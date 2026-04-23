@@ -1,3 +1,5 @@
+context("ieppa (faithful algBCD)")
+
 test_that("iEPPA converges: 1 margin, 2 cats, no bounds", {
   set.seed(42)
   n   <- 100L
