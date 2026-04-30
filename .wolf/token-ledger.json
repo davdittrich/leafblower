@@ -2,14 +2,14 @@
   "version": 1,
   "created_at": "2026-04-17T23:39:09.162Z",
   "lifetime": {
-    "total_tokens_estimated": 30514835,
-    "total_reads": 7050,
-    "total_writes": 22541,
-    "total_sessions": 24,
-    "anatomy_hits": 4774,
-    "anatomy_misses": 2276,
-    "repeated_reads_blocked": 22382,
-    "estimated_savings_vs_bare_cli": 156481535
+    "total_tokens_estimated": 30589022,
+    "total_reads": 7108,
+    "total_writes": 22626,
+    "total_sessions": 26,
+    "anatomy_hits": 4780,
+    "anatomy_misses": 2328,
+    "repeated_reads_blocked": 22569,
+    "estimated_savings_vs_bare_cli": 156791547
   },
   "sessions": [
     {
@@ -158431,708 +158431,1853 @@
         "repeated_reads_blocked": 274,
         "anatomy_lookups": 23
       }
+    },
+    {
+      "id": "session-2026-04-30-0734",
+      "started": "2026-04-30T05:34:15.731Z",
+      "ended": "2026-04-30T06:45:11.025Z",
+      "reads": [
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 1584,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 49,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 106,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/raking.cpp",
+          "tokens_estimated": 153,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greg.cpp",
+          "tokens_estimated": 30,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 31,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 90,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/chebyshev.cpp",
+          "tokens_estimated": 89,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 32,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 130,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greg.cpp",
+          "tokens_estimated": 85,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 114,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/chebyshev.cpp",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 114,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 1584,
+        "output_tokens_estimated": 1105,
+        "reads_count": 1,
+        "writes_count": 13,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-30-0734",
+      "started": "2026-04-30T05:34:15.731Z",
+      "ended": "2026-04-30T06:47:14.518Z",
+      "reads": [
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 1584,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 49,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 106,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/raking.cpp",
+          "tokens_estimated": 153,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greg.cpp",
+          "tokens_estimated": 30,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 31,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 90,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/chebyshev.cpp",
+          "tokens_estimated": 89,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 32,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 130,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greg.cpp",
+          "tokens_estimated": 85,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 114,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/chebyshev.cpp",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 114,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/c_api.cpp",
+          "tokens_estimated": 16,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_validate.hpp",
+          "tokens_estimated": 26,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 1584,
+        "output_tokens_estimated": 1147,
+        "reads_count": 1,
+        "writes_count": 15,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-30-0734",
+      "started": "2026-04-30T05:34:15.731Z",
+      "ended": "2026-04-30T06:48:56.082Z",
+      "reads": [
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 1584,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/leafblower.h",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 49,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/benchmarks/stepstone_all_methods.R",
+          "tokens_estimated": 106,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/raking.cpp",
+          "tokens_estimated": 153,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greg.cpp",
+          "tokens_estimated": 30,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 31,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 90,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/chebyshev.cpp",
+          "tokens_estimated": 89,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 32,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 130,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greg.cpp",
+          "tokens_estimated": 85,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 114,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/chebyshev.cpp",
+          "tokens_estimated": 82,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 114,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/c_api.cpp",
+          "tokens_estimated": 16,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_validate.hpp",
+          "tokens_estimated": 26,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/leafblower.h",
+          "tokens_estimated": 77,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 1584,
+        "output_tokens_estimated": 1224,
+        "reads_count": 2,
+        "writes_count": 16,
+        "repeated_reads_blocked": 0,
+        "anatomy_lookups": 1
+      }
+    },
+    {
+      "id": "session-2026-04-30-0919",
+      "started": "2026-04-30T07:19:45.128Z",
+      "ended": "2026-04-30T07:39:21.410Z",
+      "reads": [
+        {
+          "file": "/home/dd/Gemini/leafblower/src/lbw_math.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/types.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/lbw_config.h",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/validation.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_validate.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_validate.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_dispatch.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_linalg.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_linalg.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/cell_table.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/cell_table.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/chebyshev.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greg.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/raking.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/ieppa.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/c_api.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/r_bridge.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/lbfgsb_solver.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sraa.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/logit_calib.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/ieppa.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/.agents/skills/planning-with-beads/templates/task_template.md",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/.agents/skills/planning-with-beads/templates/epic_template.md",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [],
+      "totals": {
+        "input_tokens_estimated": 0,
+        "output_tokens_estimated": 0,
+        "reads_count": 25,
+        "writes_count": 0,
+        "repeated_reads_blocked": 36,
+        "anatomy_lookups": 0
+      }
+    },
+    {
+      "id": "session-2026-04-30-0919",
+      "started": "2026-04-30T07:19:45.128Z",
+      "ended": "2026-04-30T08:17:46.319Z",
+      "reads": [
+        {
+          "file": "/home/dd/Gemini/leafblower/src/lbw_math.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/types.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/lbw_config.h",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/validation.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_validate.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_validate.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_dispatch.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_linalg.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/calib_linalg.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/cell_table.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/cell_table.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/chebyshev.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sinkhorn.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greg.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/greenkhorn.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/raking.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/ieppa.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/c_api.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/r_bridge.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/lbfgsb_solver.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/sraa.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/logit_calib.cpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/ieppa.hpp",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/.agents/skills/planning-with-beads/templates/task_template.md",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/.agents/skills/planning-with-beads/templates/epic_template.md",
+          "tokens_estimated": 0,
+          "was_repeated": false,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/src/leafblower.h",
+          "tokens_estimated": 0,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 6740,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 10279,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 10383,
+          "was_repeated": true,
+          "anatomy_had_description": false
+        }
+      ],
+      "writes": [
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 6490,
+          "action": "create"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 9386,
+          "action": "create"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 10470,
+          "action": "create"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 600,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 728,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 89,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 100,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 111,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 380,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 416,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 79,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 152,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 174,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 112,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 105,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 652,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 206,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 818,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 787,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 235,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 350,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 657,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 818,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 449,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 230,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 347,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 66,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 58,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 76,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 110,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 321,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 89,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 98,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 190,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-reuse-dedup.md",
+          "tokens_estimated": 132,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-quality-fixes.md",
+          "tokens_estimated": 845,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 150,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 458,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 266,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 621,
+          "action": "edit"
+        },
+        {
+          "file": "/home/dd/Gemini/leafblower/docs/superpowers/plans/2026-04-30-efficiency-hotpath.md",
+          "tokens_estimated": 136,
+          "action": "edit"
+        }
+      ],
+      "totals": {
+        "input_tokens_estimated": 27402,
+        "output_tokens_estimated": 38557,
+        "reads_count": 29,
+        "writes_count": 41,
+        "repeated_reads_blocked": 151,
+        "anatomy_lookups": 3
+      }
     }
   ],
   "daemon_usage": [],
   "waste_flags": [
     {
       "pattern": "memory_bloat",
-      "description": "memory.md is ~26651 tokens",
-      "tokens_wasted": 21651,
+      "description": "memory.md is ~36928 tokens",
+      "tokens_wasted": 31928,
       "suggestion": "memory.md is growing large. Consolidation should run more frequently.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "33% of file lookups missed anatomy in session session-2026-04-17-0139",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "50% of file lookups missed anatomy in session session-2026-04-18-0234",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "100% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "37% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "37% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "36% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "35% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "35% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "35% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "35% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "35% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "35% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "35% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "35% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "34% of file lookups missed anatomy in session session-2026-04-24-2346",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "23% of file lookups missed anatomy in session session-2026-04-25-0001",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "23% of file lookups missed anatomy in session session-2026-04-25-0001",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "37% of file lookups missed anatomy in session session-2026-04-25-0001",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "37% of file lookups missed anatomy in session session-2026-04-25-0001",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "41% of file lookups missed anatomy in session session-2026-04-25-0001",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "42% of file lookups missed anatomy in session session-2026-04-25-0001",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "49% of file lookups missed anatomy in session session-2026-04-25-0001",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "56% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "56% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "56% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "55% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "62% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "62% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "60% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "70% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "72% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "69% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "45% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "45% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "45% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "45% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "45% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "45% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "48% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "48% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "50% of file lookups missed anatomy in session session-2026-04-26-0300",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "50% of file lookups missed anatomy in session session-2026-04-26-1628",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "43% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "43% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "64% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "67% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "67% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "67% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "57% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "57% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "57% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "57% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "57% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "57% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "38% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "38% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "38% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "37% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "37% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "36% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "36% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "36% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "36% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "36% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "30% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "29% of file lookups missed anatomy in session session-2026-04-26-1844",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "25% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "25% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "50% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "50% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "50% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "50% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "50% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "63% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "63% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "63% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "63% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "63% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
     },
     {
       "pattern": "anatomy_miss_rate",
       "description": "63% of file lookups missed anatomy in session session-2026-04-26-2345",
       "tokens_wasted": 0,
       "suggestion": "Run openwolf scan to refresh anatomy.md.",
-      "detected_at": "2026-04-27T09:00:43.597Z"
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "22% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "22% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "22% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "33% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "33% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "33% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "33% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "33% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "30% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "29% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "29% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "29% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "28% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "27% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "27% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "27% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "27% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "27% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "27% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "27% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "35% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "34% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "33% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "32% of file lookups missed anatomy in session session-2026-04-27-1102",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "50% of file lookups missed anatomy in session session-2026-04-30-0734",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "100% of file lookups missed anatomy in session session-2026-04-30-0919",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
+    },
+    {
+      "pattern": "anatomy_miss_rate",
+      "description": "90% of file lookups missed anatomy in session session-2026-04-30-0919",
+      "tokens_wasted": 0,
+      "suggestion": "Run openwolf scan to refresh anatomy.md.",
+      "detected_at": "2026-04-30T09:58:48.590Z"
     }
   ],
   "optimization_report": {
-    "last_generated": "2026-04-27T09:00:43.612Z",
+    "last_generated": "2026-04-30T09:58:48.611Z",
     "patterns": [
       "memory_bloat",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
+      "anatomy_miss_rate",
       "anatomy_miss_rate",
       "anatomy_miss_rate",
       "anatomy_miss_rate",
