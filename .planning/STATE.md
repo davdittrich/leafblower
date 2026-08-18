@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 04
-current_phase_name: Truthful Surface
+current_phase: 06
+current_phase_name: Vignettes + Performance Comparisons
 status: planning
 stopped_at: Completed 05-05-PLAN.md — Phase 5 (CRAN + PyPI Release) complete, v1.0 roadmap complete
-last_updated: "2026-08-16T01:03:26.806Z"
-last_activity: 2026-08-16
-last_activity_desc: Phase 03 execution started
+last_updated: "2026-08-18T09:03:44.698Z"
+last_activity: 2026-08-18
+last_activity_desc: Phase 05 execution resumed (wave continue)
 progress:
-  total_phases: 5
+  total_phases: 7
   completed_phases: 5
-  total_plans: 27
-  completed_plans: 27
+  total_plans: 32
+  completed_plans: 32
 ---
 
 # Project State
@@ -24,14 +24,14 @@ See: .planning/PROJECT.md (updated 2026-08-15)
 
 **Core value:** Calibrated weights that are numerically correct, bound-respecting, and
 identical from R and from Python.
-**Current focus:** Phase 03 — honest-performance-gate
+**Current focus:** Phase 05 — cran-pypi-release
 
 ## Current Position
 
-Phase: 04 — Truthful Surface
+Phase: 06 — Vignettes + Performance Comparisons
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-08-16 — Phase 03 complete, transitioned to Phase 04
+Last activity: 2026-08-18 — Phase 5 complete, transitioned to Phase 06
 user-visible surface (harvest() field parity across all 9 solvers + AUTO in R, all 9
 in Python with auto correctly R-only) after a first "approved" claim was rejected for
 coming from the orchestrator's own run rather than the user. SC1-SC5 all have durable
@@ -59,7 +59,7 @@ tickets. 0% here measures the *remaining* work in this roadmap, not the product.
 
 **Velocity:**
 
-- Total plans completed: 22
+- Total plans completed: 28
 - Average duration: —
 - Total execution time: —
 
@@ -67,9 +67,8 @@ tickets. 0% here measures the *remaining* work in this roadmap, not the product.
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 2 | 8 | - | - |
 | 04 | 2 | - | - |
-| 03 | 8 | - | - |
+| 5 | 10 | - | - |
 
 **Recent Trend:** No data yet.
 **Per-Plan Metrics:**
@@ -152,6 +151,12 @@ None captured yet.
 
 - `.wolf/buglog.json` is deleted in the working tree, so no recurring-bug history was
   available to the codebase audit.
+
+### Roadmap Evolution
+
+- Phase 5 edited: Re-scoped: SC1-5 (CRAN check-clean, tarball hygiene, wheel, version-sync) kept; added SC6 (r-universe publish) and SC7 (PyPI twine upload) — actual CRAN submission deferred to new Phase 7
+- Phase 6 inserted after Phase 5: Vignettes + performance comparisons against competing R/Python calibration software
+- Phase 7 inserted after Phase 6: CRAN submission of the tarball proven check-clean in Phase 5
 
 ## Deferred Items
 

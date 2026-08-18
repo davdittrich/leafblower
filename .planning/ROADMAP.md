@@ -45,7 +45,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: One Engine, Not Two** - R and Python reach the solvers through a single dispatch path, built the same way (completed 2026-08-15)
 - [x] **Phase 3: Honest Performance Gate** - The performance claim is measured against a live solver and restated as an achievable gate (completed 2026-08-15)
 - [x] **Phase 4: Truthful Surface** - Every documented claim matches shipped behaviour; every footgun errors instead of silently misleading (completed 2026-08-15)
-- [ ] **Phase 5: r-universe + PyPI Release** - A stranger installs leafblower with `install.packages(repos = r-universe)` and `pip install`; the CRAN tarball stays proven check-clean but unsubmitted (SC1-5 complete 2026-08-15; SC6-7 added, not yet done)
+- [x] **Phase 5: r-universe + PyPI Release** - A stranger installs leafblower with `install.packages(repos = r-universe)` and `pip install`; the CRAN tarball stays proven check-clean but unsubmitted (SC1-7 complete; one user-deferred residual — Windows PDF-manual `WARNING`, `leafblower-fxyj` — tracked for Phase 7) (completed 2026-08-18)
 - [ ] **Phase 6: Vignettes + Performance Comparisons** - Usage vignettes and a documented performance comparison against competing calibration software, the material a CRAN reviewer and a prospective user both expect
 - [ ] **Phase 7: CRAN Submission** - The proven-clean tarball from Phase 5 is actually submitted to CRAN and accepted
 
@@ -299,7 +299,7 @@ this account (a GitHub-side Intel-macOS-runner phase-out, not a package defect);
 macOS wheel coverage remains unproven by CI, a residual honestly recorded rather than
 silently folded into a blanket "macOS: done" claim. SC2 and SC5 were already closed locally
 in 05-01/05-02 and re-confirmed unchanged.
-**Plans:** 10 plans (SC1-5 closed by 05-01..05-05; SC6-7 by 05-06/05-07; 05-VERIFICATION.md
+**Plans:** 10/10 plans complete
 found SC1 FAILED and SC6 PARTIAL, closed by gap-closure plans 05-08..05-10)
 
 Plans:
@@ -311,9 +311,9 @@ Plans:
 - [x] 05-05-PLAN.md — Phase gate: full local DoD gate, combined re-verification, human sign-off on scope closure
 - [x] 05-06-PLAN.md — r-universe registration (packages.json entry) + Rd2pdf pre-flight + clean-R-session install proof from the live feed (SC6, D-07/D-08, `leafblower-bl7g`)
 - [x] 05-07-PLAN.md — PyPI Trusted Publishing: `pypi` environment + `build-sdist`/`publish-to-pypi` jobs, human pending-publisher checkpoint, `v0.1.0` tag-publish + clean-env install proof (SC7, D-09/D-10/D-11, `leafblower-ej1n`)
-- [ ] 05-08-PLAN.md — Gap closure (SC1/KPI-05 root cause): the Eq-3.5 calibration design matrix omits the constant column, so `design_effect()` returns an inflated deff_H (8.293 vs 0.198) — fix the C++ core, rebuild the PracTools oracle on primitives defined at var(w)=0, pin the deff_H <= deff_K invariant (`leafblower-xfz4`)
-- [ ] 05-09-PLAN.md — Gap closure (SC1/KPI-05 durability, D-06): drop the unresolvable `autumn` Suggests entry, delete the two r-check.yml lines that skipped all Suggests, prove on real CI that the previously-skipped tests execute, restate cran-comments.md (`leafblower-xfz4`)
-- [ ] 05-10-PLAN.md — Gap closure (SC6 Windows): add a windows-latest check job that first reproduces the missing-`lbw_config.h` compile failure, then a `configure.win` that generates the header + Makevars.win under Rtools; confirm on r-universe's Windows farm (`leafblower-sc9t`)
+- [x] 05-08-PLAN.md — Gap closure (SC1/KPI-05 root cause): the Eq-3.5 calibration design matrix omits the constant column, so `design_effect()` returns an inflated deff_H (8.293 vs 0.198) — fix the C++ core, rebuild the PracTools oracle on primitives defined at var(w)=0, pin the deff_H <= deff_K invariant (`leafblower-xfz4`)
+- [x] 05-09-PLAN.md — Gap closure (SC1/KPI-05 durability, D-06): drop the unresolvable `autumn` Suggests entry, delete the two r-check.yml lines that skipped all Suggests, prove on real CI that the previously-skipped tests execute, restate cran-comments.md (`leafblower-xfz4`)
+- [x] 05-10-PLAN.md — Gap closure (SC6 Windows): add a windows-latest check job that first reproduces the missing-`lbw_config.h` compile failure, then a `configure.win` that generates the header + Makevars.win under Rtools; confirm on r-universe's Windows farm (`leafblower-sc9t`)
 
 ### Phase 6: Vignettes + Performance Comparisons
 
@@ -327,13 +327,16 @@ before trusting a new package.
 
   1. At least one R vignette (`vignettes/*.Rmd`) walks a realistic calibration workflow
      end-to-end and builds cleanly under `R CMD build`/`R CMD check`.
+
   2. A documented performance comparison against at least the competing packages already
      named in `docs/performance.md` (`survey::calibrate`, `icarus`, `ReGenesees`) exists,
      reusing the `leafblower-2ouc` benchmark infrastructure per this roadmap's scope
      discipline rather than a parallel harness.
+
   3. The comparison is reproducible with one documented command, consistent with the
      determinism protocol established in Phase 3 (single-thread BLAS, interleaved
      before/after measurement).
+
   4. `docs/raking.md` makes no capability claim leafblower does not implement: no outer
      entropic-proximal-point loop claim for ORIS, no Gurobi-outperformance claim, no
      L-BFGS-B recommendation (removed solver, slot 2 reserved-hole).
@@ -356,8 +359,10 @@ accepted, with the vignettes and performance documentation from Phase 6 included
   1. `R CMD check --as-cran` is re-run against the tarball including Phase 6's vignettes and
      passes with 0 errors/0 warnings (re-verifies Phase 5 SC1 is still true after Phase 6's
      additions).
+
   2. The package is submitted via the CRAN submission form / `devtools::release()`, and
      `cran-comments.md` reflects the actual submission (not just local-check readiness).
+
   3. CRAN accepts the submission, or every reviewer-requested change is tracked to
      resolution and re-submitted.
 **Beads**: TBD at planning time.
@@ -375,7 +380,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 2. One Engine, Not Two | 8/8 | Complete    | 2026-08-15 |
 | 3. Honest Performance Gate | 8/8 | Complete    | 2026-08-16 |
 | 4. Truthful Surface | 2/2 | Complete    | 2026-08-15 |
-| 5. r-universe + PyPI Release | 5/7 | SC1-5 done, SC6-7 pending | — |
+| 5. r-universe + PyPI Release | 10/10 | Complete    | 2026-08-18 |
 | 6. Vignettes + Performance Comparisons | 0/? | Not planned | — |
 | 7. CRAN Submission | 0/? | Not planned | — |
 
