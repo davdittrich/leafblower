@@ -1,3 +1,7 @@
+# leafblower 0.1.2
+
+* fix(calibration): a category with a positive target and no positive start weight (for example `design_weights = c(0, 4/3, 4/3, 4/3)`, `min_weight = 0`, target `x = .1, y = .9`) now returns structural infeasibility, and `harvest()` raises an error. Before, every method except `chebyshev`, `raking` and `newton_kl` returned status 0 with the start weights unchanged and `max_error` 0.1. The check runs once in the shared pre-entry validation, so all methods follow it. The messages of `oris`, `oris_soft` and `raking` stay generic. (GH #1, leafblower-5gyp.2)
+
 # leafblower 0.1.1
 
 * fix(design_effect): the 4-argument `design_effect()`'s Henry & Valliant (2015) Eq 3.5
