@@ -32,7 +32,6 @@ solve  LDLᵀ(N) δλ = b
 - **D_eff floor** `kDeffFloor = 1e-6·range` prevents the Newton step `b/D_eff` blowing up when σ saturates (σ→0 or 1). The inverse-scaling alternative was tested and **rejected** (source comment).
 - **Armijo norm guard**: step capped so no `z` coordinate shifts > ~2 (prevents divergence into saturation).
 - **Warm start (Layer 2)**: solve `(AAᵀ)λ₀ = A·z_target` with `z_target = logit(σ_target)`, `σ_target = clip((X_init−L)/range, ε, 1−ε)` — places λ₀ in the convergence basin. Rejected if any component > 10 (would saturate).
-- **Saturation guard**: early-exit if > 50% of cells saturate (`|z| > 650`).
 
 ## Architecture
 
@@ -44,12 +43,17 @@ flowchart TD
     D --> E[normal equations N, defect b]
     E --> F[LDLT solve δλ]
     F --> G[Armijo line search + norm guard]
-    G --> H{residual plateau?}
-    H -- no, still improving --> D
-    H -- budget/stall --> I[finalize_weights]
+    G --> H{count residual within tolerance?}
+    H -- no, steps left --> D
+    H -- yes, or step limit reached --> I[finalize_weights]
 ```
 
-- **Convergence**: residual-shrinkage plateau detection (`best_resid < init·0.999` → budget vs stall).
+- **Exits** (`src/logit_calib.cpp`):
+  - Status 3 (bad argument): `max_weight` is not finite and positive, `min_weight >= max_weight`, the iteration limit is below 1, or the shared setup rejects the input (for example, too many categories).
+  - Status 2 (infeasible), before the first step: the pre-entry check finds the problem infeasible (for example, cell capacity is below `n`), or one margin category cannot reach its target within the cell bounds.
+  - Status 2 (infeasible), during a step: the normal equations cannot be built or factorised.
+  - Status 0: only if every margin count residual, divided by `n`, is within tolerance, also on the returned weights. The tolerance is the stricter of `tol_abs` and the configured one.
+  - Status 4 (budget) or 5 (stall): every other run that ends without status 0.
 - **D_eff cache**: `w` and `D_eff` recomputed post-step so the convergence check sees post-step weights.
 - **stall_kind**: logit-specific classification on `RK_ERR_STALL`.
 
@@ -62,7 +66,7 @@ flowchart TD
 
 ## Drawbacks
 
-- **Saturation pathology**: as cells approach a bound, `σ(1−σ)→0`, `D_eff→0`, and Newton steps explode — needs the floor + norm guard + 50%-saturation early-exit (substantial guard machinery).
+- **Saturation pathology**: as cells approach a bound, `σ(1−σ)→0`, `D_eff→0`, and Newton steps explode. The solver needs the floor and the norm guard.
 - On infeasible / near-infeasible tight-bound configs it can hit the iteration ceiling regardless of tuning (source profiling note).
 - Requires forming/factorising normal equations each iteration — O(K²·M)-ish.
 - Convergence basin sensitivity → needs the Layer-2 warm start to behave.
@@ -87,7 +91,6 @@ flowchart TD
 | D_eff floor | `src/logit_calib.cpp` | `kDeffFloor`, rejected inverse-scaling note |
 | Warm start | `src/logit_calib.cpp` | Layer-2 `(AAᵀ)λ₀ = A z_target` |
 | Armijo guard | `src/logit_calib.cpp` | `kArmijoC`, `kMaxHalvings`, norm guard |
-| Saturation guard | `src/logit_calib.cpp` | `|z| > 650`, 50% early-exit |
 
 ---
 
@@ -163,19 +166,18 @@ Leafblower applies per-cell bounds `[L_c, U_c]` derived from the `CalibState` (s
 **Logistic link on the cell weight directly, not the g-weight.**  
 Standard CALMAR applies the logit link to the *ratio* g_k = w_k/d_k (so the distance function is G(g_k, 1) in Deville-Särndal notation, applied to the ratio relative to the design weight). Leafblower applies the logistic link to `w_c = L_c + (U_c − L_c)·σ(z_c)` — the absolute weight, not the ratio. The two parametrisations are equivalent when d_k = 1 or when the design weights are absorbed into L_c/U_c by the caller, but differ numerically when per-cell bounds encode heterogeneous design-weight information. This is a deliberate choice: it makes the bound constraint exact in the weight scale, not in the g-weight scale.
 
-**D_eff floor and saturation guards (better near-bound stability).**  
+**D_eff floor and step cap (better near-bound stability).**  
 Standard implementations (survey's `grake.R`, CALMAR Newton loop) do not document explicit handling of the σ → 0/1 saturation pathology beyond iteration budgets. Leafblower adds:
 - `kDeffFloor = 1e-6 · range_c` prevents the Hessian from going singular by flooring the logistic derivative;
-- `kMaxDeltaZ` caps the dual step to prevent runaway z outside the linear regime;
-- 50%-saturation early-exit aborts and reports `RK_ERR_NOCONV` rather than silently diverging.
+- `kMaxDeltaZ` caps the dual step to prevent runaway z outside the linear regime.
 
 These guards make leafblower more robust on near-infeasible tight-bound configurations at the cost of potentially missing solutions that a bare Newton method (with sufficient iterations and step damping) could find.
 
 **Armijo line search (vs. Newton with fixed step).**  
-Standard CALMAR uses a Newton method with unit step. `survey::calibrate` via `grake.R` uses a similar update. Leafblower uses Armijo sufficient-decrease backtracking: the step α is halved until the residual norm decreases by at least `kArmijoC = 0.01` of the expected decrease. This globalises convergence (guarantees monotone residual decrease for any starting point with a sufficient-decrease step) at the cost of more residual evaluations per iteration, and is more conservative near bounds.
+Standard CALMAR uses a Newton method with unit step. `survey::calibrate` via `grake.R` uses a similar update. Leafblower uses Armijo sufficient-decrease backtracking: it tests at most `kMaxHalvings = 10` step sizes, halving α after each failure, and accepts the first whose squared residual norm is below `(1 − kArmijoC·α)` times the current one (`kArmijoC = 0.01`). If none passes, it takes the tested step with the smallest residual norm, even if the residual grows, so the residual does not always decrease. Backtracking costs more residual evaluations per iteration and is more conservative near bounds.
 
 **When these choices help vs. hurt:**
-- *Help*: near-infeasible configurations, tight per-cell bounds, heterogeneous design weights. The saturation guards and Armijo line search prevent silent divergence.
+- *Help*: near-infeasible configurations, tight per-cell bounds, heterogeneous design weights. The D_eff floor, the step cap and the Armijo line search limit the Newton step near the bounds.
 - *Hurt*: well-conditioned problems far from bounds where standard Newton converges in 5–10 steps — leafblower's guards add overhead (floor, step clipping, backtracking evaluations). In that regime, the standard `grake` approach is faster and numerically equivalent.
 
 ---

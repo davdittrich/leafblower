@@ -22,7 +22,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
 | **Chebyshev** | 5 | Mehrotra interior-point LP | minimax (L∞) margin error | 2nd | LP box inequalities | heavy | ❌ | complementarity μ < 1e-6 | Strong theory / Moderate practice |
 | **GREG** | 6 | Active-set Newton (QP) | χ² (Deville–Särndal linear) | 2nd | active set (clamp + KKT release) | medium-heavy | ❌ | no active-set change (KKT) | Strong |
 | **Newton-KL** | 11 | TSVD trust-region Newton (dual) | KL via smooth dual `log Z − T·λ` | 2nd | finalize | heavy (eig/iter) | ❌ | dual gap ‖∇g‖∞ < tol | Strong (in regime) |
-| **Logit** | 10 | Newton + Armijo (GLM) | logit distance (Deville–Särndal) | 2nd | **by construction** (logistic link) | medium-heavy | ❌ | residual plateau | Strong est. / Moderate conv. |
+| **Logit** | 10 | Newton + Armijo (GLM) | logit distance (Deville–Särndal) | 2nd | **by construction** (logistic link) | medium-heavy | ❌ | margin count residual within tolerance | Strong est. / Moderate conv. |
 
 ### Reading the table
 
@@ -54,7 +54,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
 - **Strong-but-scoped**: Newton-KL (proven for the non-saturating regime), Logit (estimator + bound-feasibility proven; convergence conditional on feasibility), Chebyshev (LP/IPM proven, but source documents non-convergence on dense K≥9 overlapping margins).
 - **Moderate**: ORIS, Greenkhorn — base algorithm proven, but production embellishments (SOR auto-adaptation, α-damping, greedy tie-handling; Anderson for Greenkhorn) are empirically guarded rather than formally proven.
 
-> **Honest caveat (no method has a universal convergence proof here).** Every solver carries engineering guards (stall reverts, dual-explosion guards, saturation early-exits, iteration caps) precisely because the clean theorems assume feasibility and conditioning the production inputs do not always meet. The guarantees above are for the *idealised* problem; the guards are what make the *real* inputs terminate.
+> **Honest caveat (no method has a universal convergence proof here).** Every solver carries engineering guards (stall reverts, dual-explosion guards, iteration caps) precisely because the clean theorems assume feasibility and conditioning the production inputs do not always meet. The guarantees above are for the *idealised* problem; the guards are what make the *real* inputs terminate.
 
 ## Per-method documents
 
