@@ -234,6 +234,26 @@ inline double select_solver_objective(int alg_id, const lbw::CellMetrics& m) {
     }
 }
 
+/// The ABSOLUTE part of the stop predicate as one threshold: a metric meets the run's
+/// tolerance iff `curr < convergence_abs_tol(...)`. check_convergence's abs-only and
+/// fallback branches call it. absolute_tol when set; with pct_tol also set under
+/// THRESHOLD (apply_rule: curr < pct_tol), an ANY run halts on either (the larger)
+/// and an ALL run needs both (the smaller); pct_tol alone under THRESHOLD; otherwise
+/// `tol_abs_fallback`. The history-based part (IMPROVEMENT / PLATEAU relative change)
+/// has no meaning on a single returned vector and is dropped, so a relative-rule run
+/// with no absolute_tol is judged on the fallback.
+inline double convergence_abs_tol(const CalibConvergenceCfg& cfg,
+                                  double tol_abs_fallback) noexcept {
+    const bool have_pct = (cfg.pct_tol > 0.0), have_abs = (cfg.absolute_tol > 0.0);
+    const bool pct_thr  = have_pct && cfg.rule == CalibRule::THRESHOLD;
+    if (have_abs && pct_thr)
+        return (cfg.stop_when == CalibStopWhen::ANY)
+                   ? std::max(cfg.absolute_tol, cfg.pct_tol)
+                   : std::min(cfg.absolute_tol, cfg.pct_tol);
+    if (have_abs) return cfg.absolute_tol;
+    return pct_thr ? cfg.pct_tol : tol_abs_fallback;
+}
+
 // Returns true when the convergence criterion fires. Updates prev_metric via apply_rule.
 // tol_abs_fallback: value of CalibState::tol_abs, used when neither pct_tol nor absolute_tol set.
 //
@@ -264,25 +284,7 @@ inline bool check_convergence(
         return halting;
     }
     if (have_pct) return c_pct;
-    if (have_abs) return c_abs;
-    return (curr < tol_abs_fallback);
-}
-
-/// The ABSOLUTE part of check_convergence's stop predicate, as one threshold: the
-/// returned metric meets the run's tolerance iff `curr < convergence_abs_tol(...)`.
-/// Mirrors check_convergence: absolute_tol when set (an ANY + THRESHOLD run that also
-/// sets pct_tol halts on either, so the larger of the two); pct_tol alone under
-/// THRESHOLD; otherwise `tol_abs_fallback`. The history-based part (IMPROVEMENT /
-/// PLATEAU relative change) has no meaning on a single returned vector and is
-/// dropped, so a relative-rule run with no absolute_tol is judged on the fallback.
-inline double convergence_abs_tol(const CalibConvergenceCfg& cfg,
-                                  double tol_abs_fallback) noexcept {
-    const bool have_pct = (cfg.pct_tol > 0.0), have_abs = (cfg.absolute_tol > 0.0);
-    const bool pct_thr  = have_pct && cfg.rule == CalibRule::THRESHOLD;
-    if (have_abs)
-        return (pct_thr && cfg.stop_when == CalibStopWhen::ANY)
-                   ? std::max(cfg.absolute_tol, cfg.pct_tol) : cfg.absolute_tol;
-    return pct_thr ? cfg.pct_tol : tol_abs_fallback;
+    return curr < convergence_abs_tol(cfg, tol_abs_fallback);  // abs-only or fallback
 }
 
 /// Aggregate cell masses X[] into margin k bucket[0..nj).
