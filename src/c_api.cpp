@@ -384,8 +384,8 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         pack_dispatch_result_c(result, dres);
         return dres.status;
     } else if (alg == RK_ALG_GREENKHORN) {
-        /* Direct C API callers bypass R-layer validation.
-           Caller must ensure min_weight < max_weight. */
+        /* validate_calibrate_inputs (above) already rejected min_weight < 0,
+           non-finite min_weight and min_weight >= max_weight. */
         // SC1 (leafblower-rywn): routed through the shared dispatch table
         // instead of calling lbw::greenkhorn_solve + pack_solver_result directly.
         lbw::DispatchResult dres_gk;
@@ -404,8 +404,8 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         iterations = dres_gk.iterations;
         max_error = dres_gk.max_error;
     } else if (alg == RK_ALG_LOGIT) {
-        /* Direct C API callers bypass R-layer validation.
-           Caller must ensure max_weight is finite and > min_weight. */
+        /* validate_calibrate_inputs (above) already rejected min_weight < 0,
+           non-finite min_weight and min_weight >= max_weight. */
         // SC1 (leafblower-rywn): routed through the shared dispatch table
         // instead of calling lbw::logit_calibrate + pack_solver_result directly.
         lbw::DispatchResult dres_lg;

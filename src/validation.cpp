@@ -39,6 +39,13 @@ int validate_calibrate_inputs(int n, int K,
     // max_weight is caught by the min>=max check below (finite min >= -Inf).
     if (!std::isfinite(p->min_weight))
         return err("min_weight must be finite");
+    // GH1-F40: the KL solvers cannot reach a negative weight, so -w would be returned as
+    // status 0. Reject for every method (owner ruling 2026-12-21); -0.0 passes.
+    if (p->min_weight < 0.0) {
+        char buf[64];
+        snprintf(buf, sizeof buf, "min_weight must be >= 0; got %.6g", p->min_weight);
+        return err(buf);
+    }
     if (std::isnan(p->max_weight))
         return err("max_weight must not be NaN");
     if (p->min_weight >= p->max_weight)

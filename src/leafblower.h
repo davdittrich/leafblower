@@ -55,7 +55,7 @@ typedef enum {
 
 /* ── Calibration parameters ── */
 typedef struct {
-    double          min_weight;      /* default 0.0 */
+    double          min_weight;      /* default 0.0; must be finite and >= 0 */
     double          max_weight;      /* default 5.0 */
     int             inner_max_iter;  /* inner BCD cap per outer iter, default 500 */
     int             outer_max_iter;  /* outer EPP max iters, default 50.

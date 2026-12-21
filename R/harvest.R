@@ -2,7 +2,8 @@
 #'
 #' @param data A data frame containing columns to calibrate.
 #' @param target A named list of named numeric vectors (variable -> proportions).
-#' @param min_weight Lower bound on weights. Default 0 (no lower bound).
+#' @param min_weight Lower bound on weights. Default 0 (no lower bound). Must be finite
+#'   and at least 0; a negative value stops with an error for every method.
 #' @param max_weight Upper bound on weights. Default 5.
 #' @param capacity_penalty Numeric, controls how strongly capacity bounds are
 #'   enforced during ALM optimization in \code{method="oris_soft"}. Use

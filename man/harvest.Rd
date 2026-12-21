@@ -45,7 +45,8 @@ harvest(
 
 \item{target}{A named list of named numeric vectors (variable -> proportions).}
 
-\item{min_weight}{Lower bound on weights. Default 0 (no lower bound).}
+\item{min_weight}{Lower bound on weights. Default 0 (no lower bound). Must be finite
+and at least 0; a negative value stops with an error for every method.}
 
 \item{max_weight}{Upper bound on weights. Default 5.}
 
