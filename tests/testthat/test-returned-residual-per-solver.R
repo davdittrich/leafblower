@@ -39,11 +39,9 @@ test_that("reported max_error equals the returned weights' residual, every metho
     r <- attr(w, "result")
     expect_equal(r$max_error, .returned_resid(as.numeric(w), f$df, f$tg, m),
                  tolerance = 1e-10, label = lab)
-    # The re-gate (greenkhorn, logit) never leaves an OK status above tol_abs, in either
-    # mode. ORIS demotes in unit mode only until GH1-T4b; the other solvers' status
-    # rules are unchanged by this ticket.
-    if (m %in% c("greenkhorn", "logit"))
-      expect_true(r$status != 0L || r$max_error <= 1e-6, label = paste("status", lab))
+    # Owner decision 2026-12-21: no solver leaves status 0 above tol_abs on the default
+    # max_error metric, in either mode.
+    expect_true(r$status != 0L || r$max_error <= 1e-6, label = paste("status", lab))
     n_checked <- n_checked + 1L
   }
   expect_identical(n_checked, 34L)  # 2 caps x 2 modes x 9 methods = 36 runs, minus logit at cap 2
@@ -60,6 +58,8 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error 
     # x = (2, 0): the unit cap leaves x at 1.5 of 4, so the margin misses by 1/14.
     expect_equal(r$max_error, 1 / 14, tolerance = 1e-7, label = m)  # chebyshev is an IPM iterate
     expect_equal(r$max_error, .returned_resid(as.numeric(w), df, tg, m), tolerance = 1e-10)
-    if (m == "greenkhorn") expect_identical(r$status, 5L, label = paste(m, "status"))
+    # Owner decision 2026-12-21: status 0 only when the selected metric on the returned
+    # weights meets its tolerance. 1/14 misses it, so every solver reports STALL.
+    expect_identical(r$status, 5L, label = paste(m, "status"))
   }
 })

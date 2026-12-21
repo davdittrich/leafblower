@@ -236,7 +236,9 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
   \describe{
     \item{\code{result}}{Named list of solver diagnostics. Key fields:
       \itemize{
-        \item \code{status}: integer status code. 0=converged (RK_OK);
+        \item \code{status}: integer status code. 0=converged (RK_OK): the run's
+          selected convergence metric, computed on the returned weights, meets its
+          tolerance (otherwise 5, never 0);
           1=did not converge (RK_ERR_NOCONV); 2=infeasible (RK_ERR_INFEAS);
           3=bad argument (RK_ERR_BADARG); 4=budget exhausted -- loss still
           decreasing, increase \code{max_iterations} (RK_ERR_BUDGET);

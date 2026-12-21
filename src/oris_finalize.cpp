@@ -127,39 +127,11 @@ void oris_finalize(
     res.base.convergence_solver_objective   = best.best_objective;
     res.base.convergence_minimized_metric   = static_cast<int>(st.convergence_cfg.metric);
 
-    // GH #1 T1: report max_error, mean_error, kl, chi2 and grake_norm from the
-    // RETURNED weights, once. Aggregate the returned obs weights back to cell masses
-    // so the metrics reflect exactly the returned margins (bounds_mode-agnostic).
-    // Before this, oris_soft reported the pre-projection iterate (ALM clamp and
-    // rescale, unit water-fill) and not what the caller receives. The unit-mode
-    // status gate below reuses cm_ret.
-    lbw::CellMetrics cm_ret;
-    bool have_ret = false;
-    {
-        std::vector<double> X_ret(ct.M_cell, 0.0);
-        for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += st.weights[i];
-        double W_ret = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
-        if (W_ret > 0.0) {
-            std::vector<double> S_scratch(lbw::max_cats_count(st.K, st.cat_counts));
-            cm_ret = lbw::compute_cell_metrics(st, ct, X_ret, W_ret, S_scratch);
-            have_ret = true;
-            res.base.max_error  = cm_ret.errRp;
-            res.base.mean_error = cm_ret.mean_err;
-            res.base.kl         = cm_ret.kl;
-            res.base.chi2       = cm_ret.chi2;
-            res.base.grake_norm = cm_ret.grake_norm;
-        } else {
-            // Degenerate/NaN return (Σw ≤ 0): every achieved proportion is 0, so the
-            // honest max margin error is the largest target. Do NOT keep the stale
-            // iterate error (it would falsely read "converged").
-            double max_t = 0.0;
-            for (int k = 0; k < st.K; k++)
-                for (int j = 0; j < st.cat_counts[k]; j++)
-                    max_t = std::max(max_t, st.targets[k][j]);
-            res.base.max_error = max_t;
-        }
-    }
+    // GH #1 T1/S2c: report max_error, mean_error, kl, chi2 and grake_norm from the
+    // RETURNED weights, once (bounds_mode-agnostic), and keep the selected metric on
+    // them for the status gate below. Before this, oris_soft reported the
+    // pre-projection iterate (ALM clamp and rescale, unit water-fill).
+    const double selected_ret = lbw::report_returned_metrics(st, ct, st.weights, res.base);
 
     // PCT stall detection: pct_change < pct_tol (PCT converged) but max_error >> pct_tol
     // signals infeasible problem. Threshold 10x: well-posed problems have
@@ -183,15 +155,11 @@ void oris_finalize(
         }
     }
 
-    // kxna.20 (CR-C7c): re-gate RK_OK on the post-finalize RETURNED margin error in
-    // bounds_mode="unit". Checks score the exit's weights (GH #1 S2b), but a relative
-    // stopping rule can still set RK_OK while the unit fill leaves a fully-pinned cell
-    // off-target. Structural infeasibility is rejected before the solve (preentry 3c); here a
-    // remaining RK_OK with a drifted returned margin is demoted to STALL, using the
-    // returned-weights metrics computed once above.
-    if (st.bounds_mode == RK_BOUNDS_UNIT && have_ret) {
-        lbw::regate_unit_status(res.base, st, cm_ret.errRp);
-    }
+    // kxna.20 (CR-C7c), GH #1 S2c: owner decision 2026-12-21: RK_OK only when the selected
+    // metric on the RETURNED weights meets its tolerance, in either bounds_mode (a relative
+    // stopping rule can set RK_OK while a cell stays off-target). Demoted to STALL until
+    // GH1-T4b adds ORIS status 6.
+    lbw::regate_on_selected_metric(res.base, st, selected_ret);
 
     if (st.verbose >= 1) {
         const char* status_label =

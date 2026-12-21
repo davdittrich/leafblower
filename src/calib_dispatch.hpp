@@ -268,6 +268,23 @@ inline bool check_convergence(
     return (curr < tol_abs_fallback);
 }
 
+/// The ABSOLUTE part of check_convergence's stop predicate, as one threshold: the
+/// returned metric meets the run's tolerance iff `curr < convergence_abs_tol(...)`.
+/// Mirrors check_convergence: absolute_tol when set (an ANY + THRESHOLD run that also
+/// sets pct_tol halts on either, so the larger of the two); pct_tol alone under
+/// THRESHOLD; otherwise `tol_abs_fallback`. The history-based part (IMPROVEMENT /
+/// PLATEAU relative change) has no meaning on a single returned vector and is
+/// dropped, so a relative-rule run with no absolute_tol is judged on the fallback.
+inline double convergence_abs_tol(const CalibConvergenceCfg& cfg,
+                                  double tol_abs_fallback) noexcept {
+    const bool have_pct = (cfg.pct_tol > 0.0), have_abs = (cfg.absolute_tol > 0.0);
+    const bool pct_thr  = have_pct && cfg.rule == CalibRule::THRESHOLD;
+    if (have_abs)
+        return (pct_thr && cfg.stop_when == CalibStopWhen::ANY)
+                   ? std::max(cfg.absolute_tol, cfg.pct_tol) : cfg.absolute_tol;
+    return pct_thr ? cfg.pct_tol : tol_abs_fallback;
+}
+
 /// Aggregate cell masses X[] into margin k bucket[0..nj).
 /// bucket must be pre-allocated to at least nj elements.
 /// Zeroes bucket[0..nj) before accumulating.
@@ -572,7 +589,9 @@ inline void finalize_weights(CalibState& st, const CellTable& ct,
 /// score their returned weights by that definition instead. Degenerate returned mass
 /// (sum w <= 0 or non-finite): every achieved proportion is 0, so the honest
 /// max_error is the largest target (the other fields are left unchanged).
-/// Returns the reported max_error.
+/// Returns the run's SELECTED convergence metric on the returned weights
+/// (select_metric(cfg.metric)); in the degenerate case the largest target. Feed it to
+/// regate_status.
 inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
                                       const double* w, CalibResult& base) {
     std::vector<double> X_ret(ct.M_cell, 0.0);
@@ -588,43 +607,44 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
         base.kl         = m.kl;
         base.chi2       = m.chi2;
         base.grake_norm = m.grake_norm;
-    } else {
-        double max_t = 0.0;
-        for (int k = 0; k < st.K; k++)
-            for (int j = 0; j < st.cat_counts[k]; j++)
-                max_t = std::max(max_t, st.targets[k][j]);
-        base.max_error = max_t;
+        return select_metric(st.convergence_cfg.metric, m);
     }
-    return base.max_error;
+    double max_t = 0.0;
+    for (int k = 0; k < st.K; k++)
+        for (int j = 0; j < st.cat_counts[k]; j++)
+            max_t = std::max(max_t, st.targets[k][j]);
+    base.max_error = max_t;
+    return max_t;
 }
 
-/// kxna.20 (CR-C7c), GH #1 S2c: re-gate a converged result on the RETURNED margin
-/// error, in either bounds_mode. Demote RK_OK -> RK_ERR_STALL (best-effort valid
-/// weights at a bounds-constrained optimum; NOT hard INFEAS — matches jy0m.1/.2 +
-/// harvest.R STALL vocabulary) when the returned error exceeds st.tol_abs. Unit
-/// mode: the per-obs water-fill (finalize_weights_buf) can leave a fully-pinned cell
-/// off-target after the solver set RK_OK on the pre-finalize cell iterate. Cell
-/// mode: the pre-bounds scale to n can push a cell mean past the cap, and a relative
-/// stopping rule can fire while the margins still miss tol_abs.
+/// kxna.20 (CR-C7c), GH #1 S2c: demote a converged result whose RETURNED weights miss
+/// the tolerance (owner decision 2026-12-21: status 0 only when the run's selected
+/// metric, computed on the returned weights, meets its tolerance). RK_OK ->
+/// RK_ERR_STALL (best-effort valid weights; NOT hard INFEAS — matches jy0m.1/.2 +
+/// harvest.R STALL vocabulary; ORIS gets its own status at GH1-T4b). Works in either
+/// bounds_mode: the unit water-fill can leave a fully-pinned cell off-target, the
+/// cell-mode pre-bounds scale can push a cell mean past the cap, and a relative
+/// stopping rule can fire while the margins still miss the tolerance.
 ///
-/// `post_finalize_max_error` MUST be the PROPORTION-space margin error of the
-/// RETURNED weights (e.g. logit abs/n_d, or report_returned_metrics). The threshold
-/// is st.tol_abs, also proportion-space. A feasible problem that reaches RK_OK
-/// drives the returned error to ~machine-zero, so this never false-demotes a
-/// genuinely-calibrated run. Passed explicitly (not read from base.max_error) so
-/// ORIS, which keeps its own demotion until GH1-T4b, calls it unchanged. A NaN
-/// error does NOT demote (the NaN surfaces via the weights + reported metric;
-/// masking it into a status is wrong, per finalize_weights_buf NaN contract).
-/// Never clobbers an already-non-OK status (e.g. an INFEAS promotion wins).
-inline void regate_unit_status(CalibResult& base, const CalibState& st,
-                               double post_finalize_max_error) noexcept {
-    if (base.status == RK_OK &&
-        std::isfinite(post_finalize_max_error) &&
-        post_finalize_max_error > st.tol_abs) {
+/// `returned_metric` MUST be measured on the RETURNED weights, in the units of `tol`.
+/// A NaN metric does NOT demote (the NaN surfaces via the weights + reported metric;
+/// masking it into a status is wrong, per finalize_weights_buf NaN contract). Never
+/// clobbers an already-non-OK status (e.g. an INFEAS promotion wins).
+inline void regate_status(CalibResult& base, double returned_metric, double tol) noexcept {
+    if (base.status == RK_OK && std::isfinite(returned_metric) && !(returned_metric < tol)) {
         base.status           = RK_ERR_STALL;
         base.stall_kind       = 2;   // at a bounds-constrained optimum (harvest: "stall_kl")
         base.convergence_iter = -1;  // no valid convergence — matches other non-OK exits
     }
+}
+
+/// regate_status on the run's own stop predicate: tolerance =
+/// convergence_abs_tol(st.convergence_cfg, st.tol_abs), `selected_returned_metric` =
+/// the return value of report_returned_metrics.
+inline void regate_on_selected_metric(CalibResult& base, const CalibState& st,
+                                      double selected_returned_metric) noexcept {
+    regate_status(base, selected_returned_metric,
+                  convergence_abs_tol(st.convergence_cfg, st.tol_abs));
 }
 
 /// Builds prefix-sum cat_offset[k] and returns n_cats_total.
@@ -808,7 +828,7 @@ struct DispatchResult {
     /* SUPERSET-ONLY (no rk_result_t field, Task 1 inventory): newton_kl diagnostics. */
     int             n_projected_dims             = 0;
     double          lm_mu_final                  = 0.0;
-    /* SUPERSET-ONLY: oris/oris_soft/raking SRAA scheduler-demotion flag. */
+    /* SUPERSET-ONLY: raking SRAA scheduler-demotion flag (ORIS has no SRAA path). */
     bool            sraa_demoted                 = false;
     /* ORIS/ORIS_SOFT-only diagnostics (plan 02-05). rk_result_t (leafblower.h)
      * already carries every one of these — pack_oris_result_c wrote them

@@ -2,7 +2,7 @@
 # runs AFTER the solver sets status on the pre-finalize cell iterate. A fully-pinned cell
 # (feasible mass > M_cell*max_weight, forced here by heavily-skewed within-cell design
 # weights) exits the water-fill clamp-only, so the RETURNED weights miss margins while the
-# cell-level solve reported RK_OK. regate_unit_status() demotes that false RK_OK to STALL(5)
+# cell-level solve reported RK_OK. regate_status() demotes that false RK_OK to STALL(5)
 # when the returned proportion max_error exceeds st.tol_abs. The bug manifests in oris (its
 # marginal_kl convergence rule declares RK_OK on a near-pinned cell); logit (structural
 # INFEAS pre-check) and greenkhorn (greedy convergence) reach non-OK by their own guards on

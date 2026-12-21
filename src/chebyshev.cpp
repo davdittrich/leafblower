@@ -734,7 +734,9 @@ finalize:
     lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
     // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
-    lbw::report_returned_metrics(st, ct, st.weights, res.base);
+    // Status 0 only when the selected metric on those weights meets its tolerance.
+    lbw::regate_on_selected_metric(res.base, st,
+        lbw::report_returned_metrics(st, ct, st.weights, res.base));
 
     res.base.best_weights.resize(st.n);
     std::copy(st.weights, st.weights+st.n, res.base.best_weights.begin());

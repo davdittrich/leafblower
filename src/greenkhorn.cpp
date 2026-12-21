@@ -347,7 +347,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     // finalize_weights_buf, in both bounds modes (cell mode: the pre-bounds scale and the
     // best-iterate expansion; unit mode: the per-obs water-fill, kxna.20). best_error
     // stays on the configured-metric (KL) scale; the two are distinct fields (CXX.2).
-    lbw::regate_unit_status(res.base, st,
+    lbw::regate_on_selected_metric(res.base, st,
         lbw::report_returned_metrics(st, ct, res.base.best_weights.data(), res.base));
 
     return res;

@@ -1,5 +1,15 @@
 # leafblower 0.1.2
 
+* Every method now returns `status = 0` only when the run's selected convergence metric
+  (`convergence$metric`), computed on the returned weights, meets its tolerance. Otherwise
+  the status is 5 (`STALL`, weights valid, best reached). The tolerance is the one the
+  stop test uses (`absolute`, or `pct` under `rule = "threshold"`, else `tol_abs`); a
+  relative-change rule has no absolute part and is judged on `tol_abs`. Before, only
+  `greenkhorn`, `logit` and `oris` (unit mode) re-checked, so `raking`, `sinkhorn`,
+  `greg`, `chebyshev`, `newton_kl` and `oris_soft` could report 0 with a returned
+  `max_error` above the tolerance (for example `newton_kl` on the stepstone K = 9 data,
+  `max_error` 2.6e-4, is now 5).
+
 * `"oris"` in `bounds_mode = "unit"` no longer rescales to sum n after the per-cell
   water-fill. The returned weights are `finalize_weights` applied once to the final
   iterate: one scale to sum n, then the water-fill. When a cell has no room, bounds win

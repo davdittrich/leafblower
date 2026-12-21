@@ -914,6 +914,15 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         }
     }
     res.base.max_error = max_err;
+    // Status 0 only when the selected metric on the returned weights meets its tolerance
+    // (owner decision 2026-12-21). The non-NA residual above is the max_error scale; any
+    // other selected metric is scored on a scratch result so max_error keeps that definition.
+    double selected_ret = max_err;
+    if (st.convergence_cfg.metric != CalibMetric::MAX_ERR) {
+        CalibResult scratch;
+        selected_ret = report_returned_metrics(st, ct, w_ret, scratch);
+    }
+    regate_on_selected_metric(res.base, st, selected_ret);
     if (!violation_threshold_crossed) {
         res.base.best_weights = w;
     }
