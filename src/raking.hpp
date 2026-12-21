@@ -4,6 +4,7 @@
 namespace lbw {
 struct RakingResult {
     CalibResult base;
+    char   message[256]                 = {};  // preentry failure text (as ChebyshevResult)
     // ── Raking-specific extras ──
     // +inf sentinel — every real KL objective is finite, so first-iter values
     // strictly improve the sentinel. 0.0 was a footgun for non-negative metrics.

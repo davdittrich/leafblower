@@ -13,7 +13,7 @@ TG = {"x": {"x": 0.1, "y": 0.9}}
 
 @pytest.mark.parametrize("method", METHODS)
 def test_zero_start_positive_target_raises(method):
-    with pytest.raises(RuntimeError, match="^leafblower: "):
+    with pytest.raises(RuntimeError, match="^leafblower: .*structural zero"):
         harvest(DF, TG, method=method, min_weight=0.0,
                 start_weights=np.array([0.0, 4 / 3, 4 / 3, 4 / 3]),
                 attach_weights=False)

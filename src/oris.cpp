@@ -158,7 +158,7 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
     // weight or a structurally-infeasible bound set would reach log()/the sweep and
     // burn the full NOCONV budget instead of returning instant INFEAS/BADARG.
     // n_cats_total=0 skips the cat-count-limit gate (ORIS is the high-cardinality
-    // fallback). tmp.message is discarded (ORISResult has no message field).
+    // fallback). tmp.message is copied to res.message (surfaced by dispatch_solver).
     // CR-D4b (j7x8.20): the homotopy final-level upper bound is
     // max_weight * end_factor; when end_factor>1 the final level is LOOSER than base,
     // so validate the sum_U capacity against the LOOSEST achievable bound to avoid a
@@ -201,6 +201,7 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
         st.max_weight = mw_save;
         if (vrc != RK_OK) {
             res.base.status = tmp.status;
+            std::snprintf(res.message, sizeof(res.message), "%s", tmp.message);
             return res;
         }
     }

@@ -15,14 +15,12 @@ test_that("zero-start category with positive target errors on every method (S1b)
                                design_weights = c(0, 4 / 3, 4 / 3, 4 / 3),
                                attach_weights = FALSE)),
       "^leafblower: ", info = m)
-    # sinkhorn/greg/chebyshev/greenkhorn/logit/newton_kl surface the preentry message
-    # (ORIS and raking carry no message field and keep the generic status text).
-    if (!m %in% c("oris", "oris_soft", "auto", "raking"))
-      expect_error(
-        suppressWarnings(harvest(zs_df, zs_tg, method = m, min_weight = 0,
-                                 design_weights = c(0, 4 / 3, 4 / 3, 4 / 3),
-                                 attach_weights = FALSE)),
-        "structural zero", info = m)
+    # every method surfaces the preentry message
+    expect_error(
+      suppressWarnings(harvest(zs_df, zs_tg, method = m, min_weight = 0,
+                               design_weights = c(0, 4 / 3, 4 / 3, 4 / 3),
+                               attach_weights = FALSE)),
+      "structural zero", info = m)
   }
 })
 
