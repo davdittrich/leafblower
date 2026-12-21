@@ -1,9 +1,7 @@
-# leafblower (development version)
+# leafblower 0.1.2
 
 * Removed the dead ORIS `jacobi_log` option and its Jacobi snapshot path from the C++
   core. No caller set it, so the solver output stays the same.
-
-# leafblower 0.1.1
 
 * `accelerate = TRUE` now raises an error for every method without acceleration.
   Only `"raking"`, `"greenkhorn"`, `"oris"` and `"oris_soft"` accept it. `"auto"`
@@ -11,6 +9,8 @@
   supported methods. Before, R and Python warned and dropped the flag. The raw C API
   ignored it. Calls with `accelerate = FALSE` do not change. One C++ predicate
   (`lbw::accelerate_supported`) owns the method list.
+
+# leafblower 0.1.1
 
 * fix(design_effect): the 4-argument `design_effect()`'s Henry & Valliant (2015) Eq 3.5
   calibration design matrix omitted the constant/intercept column, so its "GREG
