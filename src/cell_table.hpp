@@ -10,7 +10,7 @@ struct CellTable {
     std::vector<int> cell_of;                    // size n: obs i -> cell index
     std::vector<int> n_per_cell;                 // size M_cell: count per cell
     std::vector<int> n_supported_per_cell;       // size M_cell: rows with design weight > 0 (row_has_support)
-    std::vector<std::vector<int>> g_per_cell;    // [K][M_cell]: margin-k cat per cell
+    std::vector<std::vector<int>> g_per_cell;    // [K][M_cell]: margin-k category per cell; -1 = NA, never a category index
     double W_input;                              // sum of input weights
     double capacity_mu_auto = 0.0;  // auto-computed ALM default: M_cell/n (set by build_cell_table)
 };
@@ -47,8 +47,8 @@ inline void compute_cell_bounds(const CellTable& ct, double lo, double hi,
 
 // Build cell table from group_ids. Returns 0 on success, -1 on invalid dims (K > 64, or K <= 0 / n <= 0).
 // Caller owns all input memory; function allocates output vectors.
-// NA (group_ids[k][i] = -1) is treated as category `cat_counts[k]` internally
-// (distinct bucket per margin).
+// NA (group_ids[k][i] = -1) forms its own cells (the packed key encodes it as
+// cat_counts[k]) and stays -1 in g_per_cell. Readers skip g < 0.
 int build_cell_table(int n, int K,
                      const int32_t* const* group_ids,
                      const int* cat_counts,

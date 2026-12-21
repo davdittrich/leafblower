@@ -78,11 +78,7 @@ int build_cell_table(int n, int K,
                 current_cell++;
                 current_key = k;
                 out.n_per_cell.push_back(0);
-                for (int m = 0; m < K; m++) {
-                    int g = group_ids[m][i];
-                    int encoded = (g == -1) ? cat_counts[m] : g;
-                    out.g_per_cell[m].push_back(encoded);
-                }
+                for (int m = 0; m < K; m++) out.g_per_cell[m].push_back(group_ids[m][i]);  // NA stays -1
             }
             out.cell_of[i] = current_cell;
             out.n_per_cell[current_cell]++;
@@ -121,11 +117,7 @@ int build_cell_table(int n, int K,
             if (current_cell == -1 || !tuples_equal(i, prev_i)) {
                 current_cell++;
                 out.n_per_cell.push_back(0);
-                for (int m = 0; m < K; m++) {
-                    int g = group_ids[m][i];
-                    int encoded = (g == -1) ? cat_counts[m] : g;
-                    out.g_per_cell[m].push_back(encoded);
-                }
+                for (int m = 0; m < K; m++) out.g_per_cell[m].push_back(group_ids[m][i]);  // NA stays -1
             }
             out.cell_of[i] = current_cell;
             out.n_per_cell[current_cell]++;

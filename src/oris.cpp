@@ -176,16 +176,6 @@ ORISResult oris_solve(CalibState& st) {
     // High-water mark: max_c(log_X_init[c] + cell_lf[c]) ≈ max_c log(X_tilde[c]).
     // Monotone-nondecreasing between corrections — stale-high is intentional.
     double cell_lf_hwm = std::numeric_limits<double>::lowest();
-    // CR-H10(c): K_active(c) = #{k : g_per_cell[k][c] >= 0} is fixed by the cell
-    // topology (ct.g_per_cell is immutable per solve), so precompute it once
-    // instead of the O(K) recount inside every T1.B renorm trip.
-    std::vector<int> K_active_cell(ct.M_cell, 0);
-    for (int c = 0; c < ct.M_cell; c++) {
-        int cnt = 0;
-        for (int k = 0; k < st.K; k++)
-            if (ct.g_per_cell[k][c] >= 0) cnt++;
-        K_active_cell[c] = cnt;
-    }
 
     // ADMM dual variable for capacity constraint.
     // u[c] accumulates X_tilde - z violations; converges to 0 at fixed point.
@@ -205,8 +195,8 @@ ORISResult oris_solve(CalibState& st) {
     std::vector<std::vector<int>> cells_by_margin_cat(total_cats);
     for (int k = 0; k < st.K; k++) {
         for (int c = 0; c < ct.M_cell; c++) {
-            int j = ct.g_per_cell[k][c];  // j in [0, cat_counts[k]] (NA → cat_counts[k])
-            cells_by_margin_cat[cat_offset[k] + j].push_back(c);
+            int j = ct.g_per_cell[k][c];
+            if (j >= 0) cells_by_margin_cat[cat_offset[k] + j].push_back(c);  // the NA bucket list is never read
         }
     }
 
@@ -827,14 +817,11 @@ ORISResult oris_solve(CalibState& st) {
                     }
                 }
                 lbw::bulk_scaled_exp(1.0, lf.data(), f_lin.data(), total_cats);
-                // B8: per-cell K_active scaling. cell_lf[c] sums lf entries only over
-                // active (g_per_cell[k][c] >= 0) margins. After lf[k][·] += lf_correction
-                // for all k (including NA bucket), cell_lf[c] decreased by exactly
-                // K_active(c) * |lf_correction| = (K_active/K) * shift, NOT shift.
-                // Likewise X_cur[c] = X_init[c] * Π_{active k} f_lin[k][g_k(c)] scales
-                // by exp(K_active * lf_correction), not exp(-shift).
+                // The renorm shifts every lf entry by lf_correction, the NA bucket's
+                // included (above), so every cell_lf[c] and log X_cur[c] moves by
+                // K * lf_correction.
+                const double cell_corr = static_cast<double>(st.K) * lf_correction;
                 for (int c = 0; c < ct.M_cell; c++) {
-                    const double cell_corr = static_cast<double>(K_active_cell[c]) * lf_correction;
                     cell_lf[c] += cell_corr;
                     X_cur[c]   *= std::exp(cell_corr);
                 }
