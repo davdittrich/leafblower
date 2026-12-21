@@ -2,7 +2,7 @@
 //
 // Algorithm: F_eval performs one complete IPF sweep with per-category water-filling
 // (autumn single_adjust) that enforces X[c] ∈ [L_c, U_c] within each margin step.
-// No Dykstra correction vectors; bounds are enforced inline by water_fill_cat.
+// No Dykstra correction vectors; bounds are enforced inline by project_cat.
 //
 // Both the flat loop and SRAA-m-accelerated path call F_eval directly.
 // Water-filling convergence: cyclic KL projections onto bounded margin constraints
@@ -31,13 +31,11 @@
 namespace lbw {
 
 // Constrained raking solver: cyclic IPF with per-category water-filling box projections.
-// Each margin step applies water_fill_cat() — KL projection onto
+// Each margin step applies project_cat() — exact KL box projection onto
 // {Σ_c Xv[c]=T_kj, L_c≤Xv[c]≤U_c} (Csiszar-Tusnady 1984; autumn single_adjust).
 // No Dykstra correction vectors; stateless F enables SRAA-m Anderson Acceleration.
 // inner_max_iter is the single iteration budget; outer_max_iter is unused.
 RakingResult raking_solve(CalibState& st) {
-    static constexpr double kAbsoluteZeroThreshold = 1e-15;  // bucket_j / free_sum is genuinely zero
-    static constexpr double kRelativeZeroFraction  = 1e-15;  // bucket[j] < fraction * W_total
     static constexpr int    kErrCheckInterval     = 10;
     static constexpr int    kMaxNoImprove         = 5;
     // CR-C5b (jy0m): feasibility bar for accepting a metric-plateau as RK_OK.
@@ -102,8 +100,7 @@ RakingResult raking_solve(CalibState& st) {
                 target_mass > box_hi * (1.0 + box_eps))
                 any_box_infeasible = true;
         }
-    std::vector<double>  wf_x_orig(wf_max_cat);
-    std::vector<uint8_t> wf_status(wf_max_cat);
+    std::vector<int> wf_idx(wf_max_cat);
 
     const double hi = hi_eff;
 
@@ -161,88 +158,19 @@ RakingResult raking_solve(CalibState& st) {
     }
 
 
-    // water_fill_cat: KL projection of category j (margin k) onto
-    // {Σ_{c∈j} Xv[c] = T_kj, L_cell[c] ≤ Xv[c] ≤ U_cell[c]}.
-    // Algorithm: autumn single_adjust() (rake.R:63-93) at cell level.
-    // wf_x_orig[] and wf_status[] are pre-allocated scratch (re-used every call).
-    auto water_fill_cat = [&](int k, int j, double T_kj, double bucket_j,
-                               std::vector<double>& Xv) {
+    // project_cat: exact KL box projection of category j (margin k) onto
+    // {Σ_{c∈j} Xv[c] = T_kj, L_cell[c] ≤ Xv[c] ≤ U_cell[c]} via the shared
+    // kl_box_project kernel (calib_dispatch.hpp). Cells with Xv = 0 go to L_cell;
+    // T_kj = 0 sends every cell to L_cell. wf_idx is reusable index scratch
+    // (the kernel reorders it), so cells_per_cat stays untouched.
+    auto project_cat = [&](int k, int j, double T_kj, std::vector<double>& Xv) {
         const auto& cells = cells_per_cat[k][j];
         const int n = static_cast<int>(cells.size());
         if (n == 0) return;
-        if (bucket_j < kAbsoluteZeroThreshold) {
-            if (T_kj > 0.0) {
-                // Zero cells to lower bounds — do not leave stale values that
-                // survive post-normalization and silently violate the constraint.
-                for (int ci = 0; ci < n; ++ci)
-                    Xv[cells[ci]] = L_cell[cells[ci]];
-            }
-            return;
-        }
-
-        // Save original weights and mark all cells free
-        for (int ci = 0; ci < n; ci++) {
-            wf_x_orig[ci] = Xv[cells[ci]];
-            wf_status[ci] = 0;
-        }
-
-        double clamped_sum = 0.0;
-        double free_sum    = bucket_j;  // Σ_{free} X_orig[c]
-
-        // Bound is pass < n (not <= n): at most n clamping passes are possible
-        // before the free pool empties (each pass that clamps ≥1 cell shrinks
-        // the pool by ≥1).  The only clean-success exit is the !any_clamped
-        // commit-and-return inside the loop.  Pass index n is never needed for
-        // a real commit; it only re-applies the eps-infeasibility guard
-        // (free_sum < kAbsoluteZeroThreshold) which can spuriously flag
-        // 0 < free_sum < eps as infeasible — a case the post-loop handler
-        // (free_sum <= 0.0) would correctly treat as best-effort.
-        for (int pass = 0; pass < n; ++pass) {
-            if (free_sum < kAbsoluteZeroThreshold) { break; }
-            const double T_free = T_kj - clamped_sum;
-            if (T_free <= 0.0) break;
-            const double m = T_free / free_sum;
-
-            bool any_clamped = false;
-            for (int ci = 0; ci < n; ci++) {
-                if (wf_status[ci] != 0) continue;
-                const double proposed = wf_x_orig[ci] * m;
-                if (proposed > U_cell[cells[ci]]) {
-                    wf_status[ci] = 1;
-                    clamped_sum += U_cell[cells[ci]];
-                    free_sum    -= wf_x_orig[ci];
-                    any_clamped  = true;
-                } else if (proposed < L_cell[cells[ci]]) {
-                    wf_status[ci] = 2;
-                    clamped_sum += L_cell[cells[ci]];
-                    free_sum    -= wf_x_orig[ci];
-                    any_clamped  = true;
-                }
-            }
-
-            if (!any_clamped) {
-                // m applies cleanly — commit final values and return
-                for (int ci = 0; ci < n; ci++) {
-                    const int c = cells[ci];
-                    if      (wf_status[ci] == 0) Xv[c] = wf_x_orig[ci] * m;
-                    else if (wf_status[ci] == 1) Xv[c] = U_cell[c];
-                    else                          Xv[c] = L_cell[c];
-                }
-                return;
-            }
-        }
-        // All passes exhausted (infeasible category) — commit best-effort values
-        if (free_sum <= 0.0) {
-            return;  // cannot redistribute — leave cells at bounds
-        }
-        const double T_final = T_kj - clamped_sum;
-        const double m_final = (T_final > 0.0) ? T_final / free_sum : 0.0;
-        for (int ci = 0; ci < n; ci++) {
-            const int c = cells[ci];
-            if      (wf_status[ci] == 0) Xv[c] = wf_x_orig[ci] * m_final;
-            else if (wf_status[ci] == 1) Xv[c] = U_cell[c];
-            else                          Xv[c] = L_cell[c];
-        }
+        std::copy(cells.begin(), cells.end(), wf_idx.begin());
+        kl_box_project(Xv.data(), wf_idx.data(), n, T_kj,
+                       [&](int c) { return L_cell[c]; },
+                       [&](int c) { return U_cell[c]; });
     };
 
     // last_F_metrics: populated by F_eval via compute_cell_metrics; reused in SRAA-m convergence check.
@@ -293,36 +221,16 @@ RakingResult raking_solve(CalibState& st) {
             // SOR effective omega (under-relaxation toward current bucket)
             const double eff_omega = sor_active ? sor_omega[k] : 1.0;
 
-            // Apply water-filling per category
+            // Apply the exact box projection per category
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 double Tkj = st.targets[k][j] * W_total;
-                if (bucket[j] < kRelativeZeroFraction * W_total) {
-                    if (Tkj > 0.0) {
-                        // Clamp cells to lower bounds — stale Xv values would survive
-                        // the post-normalization step and silently violate the margin.
-                        const auto& cells_kj = cells_per_cat[k][j];
-                        for (int ci = 0; ci < (int)cells_kj.size(); ++ci)
-                            Xv[cells_kj[ci]] = L_cell[cells_kj[ci]];
-                        // 67sk: accumulate post-clamp bucket[j] so SOR ek-loop sees correct value
-                        bucket[j] = 0.0;
-                        for (int ci2 = 0; ci2 < (int)cells_kj.size(); ci2++)
-                            bucket[j] += L_cell[cells_kj[ci2]];
-                    } else {
-                        // 67sk: zero-target cells clamped to L_cell; update bucket[j] for ek-loop
-                        bucket[j] = 0.0;
-                        const auto& cells_kj = cells_per_cat[k][j];
-                        for (int ci2 = 0; ci2 < (int)cells_kj.size(); ci2++)
-                            bucket[j] += L_cell[cells_kj[ci2]];
-                    }
-                    continue;
-                }
-                if (eff_omega != 1.0) {
+                if (eff_omega != 1.0 && bucket[j] > 0.0) {
                     // SOR: under-relax target — equivalent to pow(scale, omega) at cell level
                     const double s0 = Tkj / bucket[j];
                     Tkj = bucket[j] * std::pow(s0, eff_omega);
                 }
-                water_fill_cat(k, j, Tkj, bucket[j], Xv);
-                // 67sk: inline bucket[j] update replaces aggregate_to_margin for SOR ek-loop
+                project_cat(k, j, Tkj, Xv);
+                // 67sk: recompute bucket[j] from the output for the SOR ek-loop
                 bucket[j] = 0.0;
                 {
                     const auto& cells_kj_wf = cells_per_cat[k][j];
@@ -621,7 +529,7 @@ RakingResult raking_solve(CalibState& st) {
                     // jy0m.1: box-infeasible margin denies RK_OK even at errRp≤1pp —
                     // falls through to the STALL detector below (constrained optimum).
                     if ((errRp <= kRakingFeasTol || user_abs_met) && !any_box_infeasible) {
-                        // Converged — do NOT override with INFEAS here. water_fill_cat may
+                        // Converged — do NOT override with INFEAS here. project_cat may
                         // transiently set is_infeasible when cells temporarily hit U_cell during
                         // convergence. INFEAS only overrides on stall (post-loop check below).
                         lbw::mark_converged(res, st.convergence_cfg, iter, st.tol_abs);
@@ -701,7 +609,7 @@ RakingResult raking_solve(CalibState& st) {
     // For stalled iterations: return STALL (status=5) + best weights rather than
     // hard-erroring — caller can use the best achievable calibration.
 
-    // Note: is_infeasible (water_fill_cat capacity exhaustion) is intentionally
+    // Note: is_infeasible (project_cat capacity exhaustion) is intentionally
     // NOT promoted to RK_ERR_INFEAS here. Upper-bound capacity capping is normal
     // bounded calibration — the solver returns the best achievable constrained
     // optimum with binding capacity constraints, not an infeasibility error.
