@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -42,35 +43,20 @@ void oris_finalize(
     constexpr double kInfeasStallRatio = 10.0;
 
     // ════════════════════ Post-loop: ALM projection + obs expansion + bounds ════════════════════
-    // ALM final projection: hard-clamp X[c] into [L_cell, U_cell], then a small
-    // bounded rescale loop to recover sum(X)=n while staying within bounds.
+    // ALM final projection: exact KL box projection of the cell masses onto
+    // sum X = n within [L_cell, U_cell] (kl_box_project, the single owner). On a
+    // mass-saturated (infeasible) problem X takes its bounds and sum X != n;
+    // alm_sum_drift = |sum X - n| keeps that infeasibility signal. No rescale
+    // follows: the obs-level Σw=n renorm below absorbs a uniform X scaling.
     if (alm_active) {
-        constexpr int    kMaxRescaleIters = 3;
-        constexpr double kRescaleTol      = 1e-12;
-        for (int c = 0; c < ct.M_cell; c++) X[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
-        double prev_total = 0.0;
-        for (int iter = 0; iter < kMaxRescaleIters; iter++) {
-            double total = 0.0;
-            for (int c = 0; c < ct.M_cell; c++) total += X[c];
-            if (std::abs(total - prev_total) < kRescaleTol * st.n || total <= 0.0) break;
-            prev_total = total;
-            const double rescale = static_cast<double>(st.n) / total;
-            for (int c = 0; c < ct.M_cell; c++) X[c] = std::clamp(X[c] * rescale, L_cell[c], U_cell[c]);
-        }
+        std::vector<int> cell_idx(ct.M_cell);
+        std::iota(cell_idx.begin(), cell_idx.end(), 0);
+        kl_box_project(X.data(), cell_idx.data(), ct.M_cell, static_cast<double>(st.n),
+                       [&](int c) { return L_cell[c]; },
+                       [&](int c) { return U_cell[c]; });
         double final_total = 0.0;
         for (int c = 0; c < ct.M_cell; c++) final_total += X[c];
         res.alm_sum_drift = std::abs(final_total - static_cast<double>(st.n));
-        // ohi0: force cell-aggregate Σ_c X = n. The bounded rescale loop above
-        // cannot reach it when cells are mass-saturated (infeasible), leaving a
-        // residual. Apply one unclamped scale AFTER recording alm_sum_drift so the
-        // infeasibility signal is preserved. No clamp: on infeasible inputs X may
-        // exceed [L_cell,U_cell] — the honest cell-aggregate outcome. Does not
-        // change obs weights: the obs-level Σw=n renorm below absorbs the uniform
-        // X scaling.
-        if (final_total > 0.0) {
-            const double rescale_final = static_cast<double>(st.n) / final_total;
-            for (int c = 0; c < ct.M_cell; c++) X[c] *= rescale_final;
-        }
         if (res.alm_sum_drift > 1e-6 * st.n && st.verbose >= 1) {
             char msg[256];
             std::snprintf(msg, sizeof(msg), "[oris_soft] final projection sum drift = %.2e", res.alm_sum_drift);

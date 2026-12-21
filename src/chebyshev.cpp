@@ -108,22 +108,19 @@ ChebyshevResult chebyshev_ipm(
     std::vector<double> X_design_agg;
 
     // Warm-start override: aggregate oris obs-level weights → cell masses,
-    // then apply mass-preserving clamp (clamp → rescale → reclamp).
+    // then project onto total_pre within [L_cell, U_cell] (exact KL box projection).
     if (!w_warm_obs.empty() && static_cast<int>(w_warm_obs.size()) == st.n) {
         std::vector<double> X_warm(ct.M_cell, 0.0);
         for (int i = 0; i < st.n; i++)
             X_warm[ct.cell_of[i]] += w_warm_obs[i];
 
-        double total_pre = 0.0, total_post = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) total_pre  += X_warm[c];
-        for (int c = 0; c < ct.M_cell; c++)
-            X_warm[c] = std::clamp(X_warm[c], L_cell[c], U_cell[c]);
-        for (int c = 0; c < ct.M_cell; c++) total_post += X_warm[c];
-        if (total_post > 0.0 && total_pre > 0.0) {
-            double scale = total_pre / total_post;
-            for (int c = 0; c < ct.M_cell; c++)
-                X_warm[c] = std::clamp(X_warm[c] * scale, L_cell[c], U_cell[c]);
-        }
+        double total_pre = 0.0;
+        for (int c = 0; c < ct.M_cell; c++) total_pre += X_warm[c];
+        std::vector<int> cell_idx(ct.M_cell);
+        std::iota(cell_idx.begin(), cell_idx.end(), 0);
+        kl_box_project(X_warm.data(), cell_idx.data(), ct.M_cell, total_pre,
+                       [&](int c) { return L_cell[c]; },
+                       [&](int c) { return U_cell[c]; });
         X_warm.swap(X_init);  // O(1) — X_init ← warm masses, X_warm ← design masses
         X_design_agg = std::move(X_warm);  // keep design masses for the exit denom
     }
