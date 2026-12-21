@@ -267,7 +267,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
                 lbw::AutoRouteResult route = lbw::route_auto(
                     n, K, group_ids, cat_counts, targets, m_cell_est_cache);
                 alg           = route.algorithm;
-                auto_selected = route.auto_selected;
+                auto_selected = true;  // route_auto ran
                 break;
             }
         }

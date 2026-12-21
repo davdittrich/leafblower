@@ -1285,7 +1285,6 @@ inline int resolve_m_cell_est(int n, int K,
 // Result of the AUTO routing DECISION (never solves; see route_auto below).
 struct AutoRouteResult {
     rk_algorithm_t algorithm       = RK_ALG_ORIS;
-    bool           auto_selected   = true;   // always true when route_auto ran
 };
 
 // AUTO routing (Epic-H WH-g): the single routing DECISION, shared by both
