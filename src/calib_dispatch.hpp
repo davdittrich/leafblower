@@ -383,15 +383,103 @@ inline void compute_cell_bounds(
     }
 }
 
+/// Exact KL box projection: x_i <- clamp(g * v_i, lo_i, hi_i) with sum x = S,
+/// where v_i = x_i on entry. The ONE owner of every "fixed total under box
+/// bounds" projection (unit-mode finalize, raking category fill, oris_soft exit,
+/// Chebyshev warm start). Variable fixing (Bitran-Hax 1981; Kiwiel 2008, JOTA
+/// 136): per pass the free set is scaled by its max v (no overflow of S / sum v),
+/// the trial is t_i = m' * v_i / vmax with m' = (S - C) / sum(v_i / vmax); the
+/// violation side with the larger total excess (Up = sum(t_i - hi_i), Dn =
+/// sum(lo_i - t_i)) is fixed at its bound, both sides when Up == Dn. C and the
+/// sums are recomputed from the sets every pass (no running subtraction). Each
+/// violating pass fixes >= 1 entry, so there is no pass cap and no sort.
+/// `idx[0..m)` lists the entries of x to project; it is REORDERED (free set in
+/// the prefix, fixed entries in the tail), so pass scratch, not the owner list.
+/// lo(i)/hi(i) give the bounds of entry i. v_i <= 0 entries sit at lo_i. An
+/// infeasible S gives all lo (S <= sum lo) or the bounds at capacity (S >=
+/// sum hi over v > 0 plus lo over v = 0). A non-finite v_i makes the whole group
+/// NaN (a solver failure must surface, never a valid-looking bound).
+/// Writes only confirmed pins first and the free values last. Returns the number
+/// of entries returned at a bound that differs from their input (clamp actions).
+template <class LoF, class HiF>
+inline int kl_box_project(double* x, int* idx, int m, double S,
+                          LoF lo, HiF hi) noexcept {
+    if (m <= 0) return 0;
+    double sum_lo = 0.0, cap = 0.0;
+    for (int t = 0; t < m; ++t) {
+        const double v = x[idx[t]];
+        if (!std::isfinite(v)) {
+            for (int u = 0; u < m; ++u)
+                x[idx[u]] = std::numeric_limits<double>::quiet_NaN();
+            return 0;
+        }
+        sum_lo += lo(idx[t]);
+        cap    += (v > 0.0) ? hi(idx[t]) : lo(idx[t]);
+    }
+    int n_clamp = 0;
+    auto pin = [&](int t, double b) {
+        double& xi = x[idx[t]];
+        if (xi != b) ++n_clamp;
+        xi = b;
+    };
+    if (S <= sum_lo || S >= cap) {
+        const bool at_lo = (S <= sum_lo);
+        for (int t = 0; t < m; ++t) {
+            const int i = idx[t];
+            pin(t, (at_lo || !(x[i] > 0.0)) ? lo(i) : hi(i));
+        }
+        return n_clamp;
+    }
+    int nf = m;
+    for (int t = 0; t < nf; ) {
+        if (x[idx[t]] > 0.0) { ++t; continue; }
+        pin(t, lo(idx[t]));
+        std::swap(idx[t], idx[--nf]);
+    }
+    while (nf > 0) {
+        double C = 0.0;
+        for (int t = nf; t < m; ++t) C += x[idx[t]];
+        double vmax = 0.0;
+        for (int t = 0; t < nf; ++t) vmax = std::max(vmax, x[idx[t]]);
+        double ssum = 0.0;
+        for (int t = 0; t < nf; ++t) ssum += x[idx[t]] / vmax;
+        const double mp = (S - C) / ssum;
+        double up = 0.0, dn = 0.0;
+        for (int t = 0; t < nf; ++t) {
+            const int i = idx[t];
+            const double tr = mp * (x[i] / vmax);
+            if (tr > hi(i))      up += tr - hi(i);
+            else if (tr < lo(i)) dn += lo(i) - tr;
+        }
+        if (up == 0.0 && dn == 0.0) {
+            for (int t = 0; t < nf; ++t) {
+                const int i = idx[t];
+                x[i] = mp * (x[i] / vmax);
+            }
+            break;
+        }
+        const bool fix_up = (up >= dn), fix_lo = (dn >= up);
+        for (int t = 0; t < nf; ) {
+            const int i = idx[t];
+            const double tr = mp * (x[i] / vmax);
+            if (fix_up && tr > hi(i))      { pin(t, hi(i)); std::swap(idx[t], idx[--nf]); }
+            else if (fix_lo && tr < lo(i)) { pin(t, lo(i)); std::swap(idx[t], idx[--nf]); }
+            else ++t;
+        }
+    }
+    return n_clamp;
+}
+
 /// Exit-time weight finalization shared by solvers (canonical: oris_finalize).
 /// (1) Enforces Σw=n via one pre-bounds scale (sanctioned: applied BEFORE bounds
 ///     post-processing so unit-mode water-fill sees final-scale weights — NOT a
 ///     forbidden post-water-fill renormalize).
 /// (2) bounds_mode==CELL: counts per-obs violations (diagnostic only, no clamp —
 ///     cell contract is aggregate X[c] <= U_cell, and clamping per-obs distorts
-///     marginals). bounds_mode==UNIT: per-cell water-fill enforcing
-///     [min_weight, max_weight] per obs. It keeps Σw=n only while every cell has
-///     room; a cell with no free weight keeps its bounds and Σw may differ from n.
+///     marginals). bounds_mode==UNIT: per-cell exact KL box projection
+///     (kl_box_project) onto the cell mass within [min_weight, max_weight] per
+///     obs. It keeps Σw=n while every cell mass lies in [n_c*min, n_c*max]; a
+///     cell outside that range takes its bounds and Σw may differ from n.
 /// Degenerate total_w (0 / non-finite): weights left unchanged.
 /// Writes the per-obs violation / clamp counts to the out-params (solver result
 /// structs differ in whether they surface these — callers pass their own fields
@@ -419,52 +507,20 @@ inline void finalize_weights_buf(double* w, int n, const CalibState& st,
         return;
     }
 
-    // Unit mode: per-cell water-fill (mirror of oris_finalize unit branch).
+    // Unit mode: per-cell exact KL box projection onto the cell mass (the pre-bounds
+    // scale above fixed the total, so the cell mass is the sum of its weights).
     std::vector<std::vector<int>> cells_of_obs(ct.M_cell);
     for (int i = 0; i < n; i++) cells_of_obs[ct.cell_of[i]].push_back(i);
-    const int kWaterFillMaxIter = std::max(50, st.K * 10);
+    const double lo_w = st.min_weight, hi_w = st.max_weight;
     int total_clamped = 0;
     for (int c = 0; c < ct.M_cell; c++) {
-        const auto& idxs = cells_of_obs[c];
+        auto& idxs = cells_of_obs[c];
         if (idxs.empty()) continue;
-        for (int it = 0; it < kWaterFillMaxIter; it++) {
-            double excess = 0.0, free_sum = 0.0;
-            int n_free = 0; bool any_violation = false;
-            for (int i : idxs) {
-                if (w[i] > st.max_weight) {
-                    excess += w[i] - st.max_weight;
-                    w[i] = st.max_weight; any_violation = true; ++total_clamped;
-                } else if (w[i] < st.min_weight) {
-                    excess -= st.min_weight - w[i];
-                    w[i] = st.min_weight; any_violation = true; ++total_clamped;
-                } else if (w[i] == st.max_weight || w[i] == st.min_weight) {
-                    // Pinned from prior iter (assigned, not computed — FP-equality safe).
-                    // Excluded from free_sum so factor distributes excess in full.
-                } else {
-                    free_sum += w[i]; ++n_free;
-                }
-            }
-            if (!any_violation) break;
-            if (n_free == 0 || free_sum <= 0.0) break;  // no room to redistribute
-            const double factor = 1.0 + excess / free_sum;
-            for (int i : idxs)
-                if (w[i] > st.min_weight && w[i] < st.max_weight)
-                    w[i] *= factor;
-        }
-        // CR-D11a (j7x8.15): on kWaterFillMaxIter exhaustion the final
-        // redistribution multiply can leave a free weight past a bound with no
-        // trailing clamp — the loop's clamp runs at the TOP of the next iter,
-        // which never comes. This final clamp-only pass enforces the unit-mode
-        // bound contract for every finite weight. No-op when the loop converged
-        // (all weights already in bounds); in the rare non-converged case bounds
-        // win over an O(excess) Σ drift for this one cell (bounds are the hard
-        // promise of bounds_mode="unit"). NaN iterates are deliberately NOT
-        // clamped here — a NaN weight is a solver failure that must surface, not
-        // be masked into a valid-looking bound.
-        for (int i : idxs) {
-            if (w[i] > st.max_weight)      { w[i] = st.max_weight; ++total_clamped; }
-            else if (w[i] < st.min_weight) { w[i] = st.min_weight; ++total_clamped; }
-        }
+        double S = 0.0;
+        for (int i : idxs) S += w[i];
+        total_clamped += kl_box_project(w, idxs.data(), static_cast<int>(idxs.size()), S,
+                                        [lo_w](int) { return lo_w; },
+                                        [hi_w](int) { return hi_w; });
     }
     n_bounds_violated = 0;
     n_bounds_clamped  = total_clamped;
