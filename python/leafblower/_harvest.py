@@ -317,7 +317,10 @@ def harvest(
                   count at max_weight in the cell box. "newton_kl" checks the box at
                   entry and returns design-weight-0 rows at 0. In unit mode a problem
                   stops with an infeasible status at entry when the weights the box can
-                  reach sum to less than n; this includes newton_kl.
+                  reach sum to less than n; this includes newton_kl. The same stop
+                  applies in cell mode, where a cell whose rows all have design weight 0
+                  counts at min_weight, not max_weight. A positive min_weight on such a
+                  cell is infeasible.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
         method "raking" or "greenkhorn". True with any other method (including
         "oris" and "oris_soft", which have no accelerated path) raises ValueError

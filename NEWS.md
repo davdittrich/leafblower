@@ -1,5 +1,20 @@
 # leafblower 0.1.2
 
+* In `bounds_mode = "cell"`, a cell whose rows all have design weight 0 now counts at
+  `min_weight`, not `max_weight`, in the capacity check at entry. No solver can lift such
+  a cell, because weights stay multiples of the design weights. An input whose reachable
+  capacity is below n now stops with `sum(U_c)=... < n=...` in all nine methods. Example:
+  a 2x2 table with one row per cell, design weights `c(1, 1, 1, 0)`, targets 0.5 / 0.5,
+  `min_weight = 0` and `max_weight = 1.2`. Before, `"raking"`, `"chebyshev"`, `"logit"`,
+  `"greg"`, `"oris"` and `"oris_soft"` returned status 5 and `sum(w)` 3.6. `"greenkhorn"`
+  returned status 4 and `sum(w)` 3.6. `"newton_kl"` returned status 1, and each weight
+  of 1.33 was above the cap. `"sinkhorn"` failed in its capacity bisection. Now all
+  stop at entry and give one message.
+
+  The check for a zero-start cell and a positive `min_weight` is now strict, in both
+  modes. Before, `min_weight <= 1e-12 / n_c` passed it, and a run could return a weight
+  of 0 below `min_weight`. It now stops and reports `X_init=0 but L_c=... > 0`.
+
 * The status-0 check on the returned weights now reads the real weight change for
   `convergence = list(metric = "l1_weight")` and for the `pct` shorthand. Before, it read
   an unset value of 0, so it never demoted a run. A run whose last change stays at or
