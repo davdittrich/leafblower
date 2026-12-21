@@ -12,7 +12,6 @@
 #include <cstring>
 #include <deque>
 #include <limits>
-#include <set>
 #include <vector>
 
 namespace lbw {
@@ -97,7 +96,7 @@ ORISResult oris_solve(CalibState& st) {
     // weight or a structurally-infeasible bound set would reach log()/the sweep and
     // burn the full NOCONV budget instead of returning instant INFEAS/BADARG.
     // n_cats_total=0 skips the cat-count-limit gate (ORIS is the high-cardinality
-    // fallback). tmp.message is discarded (ORISResult has no message field).
+    // fallback). tmp.message is copied to res.message (surfaced by dispatch_solver).
     // CR-D4b (j7x8.20): the homotopy final-level upper bound is
     // max_weight * end_factor; when end_factor>1 the final level is LOOSER than base,
     // so validate the sum_U capacity against the LOOSEST achievable bound to avoid a
@@ -140,6 +139,7 @@ ORISResult oris_solve(CalibState& st) {
         st.max_weight = mw_save;
         if (vrc != RK_OK) {
             res.base.status = tmp.status;
+            std::snprintf(res.message, sizeof(res.message), "%s", tmp.message);
             return res;
         }
     }
@@ -219,19 +219,17 @@ ORISResult oris_solve(CalibState& st) {
     // Paper: margin sum τ_{k,j} × W_total should match S_kj for j in [0, cat_counts[k]).
     // For NA bucket (j = cat_counts[k]), no constraint; f remains 1.0.
 
-    // Structural vs transient infeasibility split (stepstone finding):
-    //   structural_infeas_pairs — bucket has cells.empty() AND target > 0. Static;
-    //     a bucket with zero observations can never be satisfied. Latch immediately.
+    // Transient infeasibility (stepstone finding). Structural infeasibility (target > 0,
+    // no positive start mass) is rejected up front by calib_validate_preentry check 3c.
     //   infeas_streak — counts consecutive transient empties (log_S_kj < threshold).
-    //     Drives WU-3 damping auto-trigger. Does NOT latch into persistent set;
-    //     transient near-zeros arise from co-margin log-factor drift and often
-    //     recover as the Sinkhorn iterates settle. Stepstone probe (commit state:
+    //     Drives WU-3 damping auto-trigger. Transient near-zeros arise from
+    //     co-margin log-factor drift and often recover as the Sinkhorn iterates
+    //     settle. Stepstone probe (commit state:
     //     mw=5, 500 iters, persistence disabled) confirmed ORIS reaches
     //     errRp=2.24e-3 (best of 3 solvers) despite a bucket staying below
     //     threshold for 250+ iters — this is slow settling, not infeasibility.
     constexpr int kInfeasPersistence = 5;  // streak count that engages damping
     std::vector<int> infeas_streak(total_cats, 0);
-    std::set<std::pair<int,int>> structural_infeas_pairs;
 
     auto record_empty = [&](int k, int j) {
         if (st.targets[k][j] <= 0.0) return;
@@ -241,17 +239,6 @@ ORISResult oris_solve(CalibState& st) {
         if (st.targets[k][j] <= 0.0) return;
         infeas_streak[cat_offset[k] + j] = 0;
     };
-
-    // Pre-loop structural-infeas scan: buckets with cells.empty() AND target > 0
-    // cannot be satisfied regardless of iteration. Latched once; static condition.
-    for (int k = 0; k < st.K; k++) {
-        for (int j = 0; j < st.cat_counts[k]; j++) {
-            if (st.targets[k][j] > 0.0 &&
-                cells_by_margin_cat[cat_offset[k] + j].empty()) {
-                structural_infeas_pairs.emplace(k, j);
-            }
-        }
-    }
 
     if (st.verbose >= 1) {
         char msg[256];
@@ -707,7 +694,6 @@ ORISResult oris_solve(CalibState& st) {
                 X[c] = X_init[c];
             }
             std::fill(infeas_streak.begin(), infeas_streak.end(), 0);
-            // structural_infeas_pairs NOT cleared — static bucket topology.
             // reset X_prev after fallback — X semantics changed (log-path).
             for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
             // Reset best-iterate: pre-fallback snapshot is degenerate linear-space.
@@ -1566,7 +1552,7 @@ ORISResult oris_solve(CalibState& st) {
                     // set terminal status; else warm-jump to the next (tighter) level.
                     level_converged = true;
                     if (lvl == N_levels - 1) {
-                        res.base.status = structural_infeas_pairs.empty() ? RK_OK : RK_ERR_INFEAS;
+                        res.base.status = RK_OK;
                         // za9r: pin the convergence-firing iter here rather than
                         // letting oris_finalize read res.base.iterations at exit
                         // (robust if any post-convergence work advances the counter).
@@ -1593,7 +1579,7 @@ ORISResult oris_solve(CalibState& st) {
     // ════════════════════ Post-loop: ALM projection + obs expansion + bounds ════════════════════
     oris_finalize(st, res, ct, X, X_init, L_cell, U_cell,
                    alm_active, capacity_mu_adaptive, lambda_cell,
-                   best, absolute_tol_fired, structural_infeas_pairs,
+                   best, absolute_tol_fired,
                    sor_min_omega, sor_n_damped,
                    (sor_omega_n > 0) ? sor_omega_sum / sor_omega_n : 1.0,
                    sor_any_latched ? 1 : 0,

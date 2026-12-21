@@ -1,5 +1,6 @@
 #include "calib_validate.hpp"
 #include <cmath>
+#include <vector>
 #include <cstring>
 #include <cstdio>
 
@@ -83,6 +84,30 @@ int calib_validate_preentry(const CellTable& ct,
 
         sum_L += L_c;
         sum_U += U_c;
+    }
+
+    // 3c. Structural zero-start margin: a category with target > 0 whose cells all
+    // have X_init <= 0 can never gain mass under a multiplicative update. Shared by
+    // every preentry caller so no method returns RK_OK with the start weights
+    // unchanged.
+    if (X_init != nullptr) {
+        for (int k = 0; k < st.K; k++) {
+            std::vector<char> has_mass(static_cast<size_t>(st.cat_counts[k]), 0);
+            for (int c = 0; c < ct.M_cell; c++) {
+                const int j = ct.g_per_cell[k][c];  // NA slot == cat_counts[k]
+                if (j < st.cat_counts[k] && X_init[c] > 0.0) has_mass[j] = 1;
+            }
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                if (st.targets[k][j] > 0.0 && !has_mass[j]) {
+                    char msg[256];
+                    std::snprintf(msg, sizeof(msg),
+                        "infeasible: margin %d category %d has target %.4g > 0 but no "
+                        "positive start weight (structural zero)",
+                        k + 1, j + 1, st.targets[k][j]);
+                    return fail(RK_ERR_INFEAS, msg);
+                }
+            }
+        }
     }
 
     // 4. Total capacity vs target mass n
