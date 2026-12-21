@@ -4,7 +4,7 @@
 # returned NA (a tapply phantom level with W=NA defeated the Inf-guard) while K-pass
 # returned Inf (droplevels + Inf-guard). Both now agree: a <= 1e-12 target on a
 # zero-obs level is negligible, so margin_kl stays finite; a > 1e-12 target on a
-# zero-obs level is genuine infeasibility and still returns Inf.
+# zero-obs level counts as zero mass: margin_kl stays finite (GH1-T3, one smoothed formula).
 
 cqm <- leafblower:::compute_quality_metrics
 
@@ -36,14 +36,19 @@ test_that("single-pass and K-pass margin_kl are both finite at a zero-obs/zero-t
   expect_true(is.finite(mk_kp))  # was Inf pre-fix
 })
 
-test_that("a > 1e-12 target on a zero-obs level is still Inf (genuine infeasibility, CR-F11)", {
+test_that("a > 1e-12 target on a zero-obs level is finite: zero mass, smoothed KL (GH1-T3)", {
   set.seed(2); n <- 60
   w <- rep(1, n)
-  # K-pass: 'z' has 0 obs but a non-negligible target 0.2 → unmatched margin → Inf.
+  # K-pass: 'z' has 0 obs but a non-negligible target 0.2 → zero mass, term 0.2*log((0.2+e)/e).
   df2 <- data.frame(
     a = factor(sample(c("x", "y"), n, TRUE), levels = c("x", "y", "z")),
     b = factor(sample(c("p", "q"), n, TRUE))
   )
   tg2 <- list(a = c(x = 0.4, y = 0.4, z = 0.2), b = c(p = 0.5, q = 0.5))
-  expect_true(is.infinite(cqm(w, tg2, df2)$margin_kl))
+  mk <- cqm(w, tg2, df2)$margin_kl
+  expect_true(is.finite(mk))
+  # Independent expectation: w == 1, so the shares are plain counts / n; z has share 0.
+  sm <- function(T, S) sum(T * log((T + 1e-10) / (S + 1e-10)))
+  Sa <- as.vector(table(df2$a)) / n; Sb <- as.vector(table(df2$b)) / n
+  expect_equal(mk, sm(c(0.4, 0.4, 0.2), Sa) + sm(c(0.5, 0.5), Sb), tolerance = 1e-12)
 })

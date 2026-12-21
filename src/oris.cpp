@@ -1106,50 +1106,31 @@ ORISResult oris_solve(CalibState& st) {
             const double W_score = oris_exit_cells(st, ct, X, X_init, L_cell, U_cell,
                                                    alm_active, unit_lo, unit_cap,
                                                    X_score, score_idx);
-            double errRp = 0.0;
-            double marg_kl = 0.0;
-            if (use_linear) {
-                // Sequential (raking-style) errRp: 2 sequential passes over M_cell per margin.
-                // Avoids stride-5 cache pattern of bucket approach.
-                for (int k = 0; k < st.K; k++) {
-                    const int nj = st.cat_counts[k];
-                    const int off = cat_offset[k];
-                    std::fill(S_lin.begin(), S_lin.begin() + nj, 0.0);
-                    const int* gk = ct.g_per_cell[k].data();
-                    for (int c = 0; c < ct.M_cell; c++) {
-                        int j = gk[c];
-                        if (j >= 0 && j < nj) {
-                            S_lin[j] += X_score[c];
-                        }
-                    }
-                    for (int j = 0; j < nj; j++) {
-                        double e = std::fabs(S_lin[j] / W_score - st.targets[k][j]);
-                        if (e > errRp) errRp = e;
-                    }
-                    // Marginal KL: Σ_k Σ_j t_kj log(t_kj / achieved_kj)
-                    for (int j = 0; j < nj; j++) {
-                        double tkj = st.targets[k][j];
-                        double skj = (W_score > 0.0) ? S_lin[j] / W_score : 0.0;
-                        if (tkj > 1e-300 && skj > 1e-300)
-                            marg_kl += tkj * std::log(tkj / skj);
-                    }
-                }
-            } else {
-                for (int k = 0; k < st.K; k++) {
-                    for (int j = 0; j < st.cat_counts[k]; j++) {
-                        const auto& cells = cells_by_margin_cat[cat_offset[k] + j];
-                        double Skj = 0.0;
-                        for (int c : cells) Skj += X_score[c];
-                        double e = std::fabs(Skj / W_score - st.targets[k][j]);
-                        if (e > errRp) errRp = e;
-                        // Marginal KL contribution for this (k, j) cell
-                        double tkj = st.targets[k][j];
-                        double skj = (W_score > 0.0) ? Skj / W_score : 0.0;
-                        if (tkj > 1e-300 && skj > 1e-300)
-                            marg_kl += tkj * std::log(tkj / skj);
-                    }
-                }
+            // One aggregation per check (compute_cell_metrics, the single owner of errRp
+            // and marginal_kl). The extra metrics (chi2, grake_norm) are skipped unless
+            // the active criterion or the final check needs them.
+            const lbw::CalibMetric metric = st.convergence_cfg.metric;
+            const bool need_extra_metrics =
+                (metric == lbw::CalibMetric::MEAN_ERR    ||
+                 metric == lbw::CalibMetric::KL          ||
+                 metric == lbw::CalibMetric::CHI2        ||
+                 metric == lbw::CalibMetric::GRAKE_NORM  ||
+                 metric == lbw::CalibMetric::MARGINAL_KL ||
+                 metric == lbw::CalibMetric::L1_WEIGHT   ||
+                 iter_in_lvl == budget_lvl);
+            // A non-positive total mass has no shares to score: infeasible.
+            if (W_score <= 0.0) {
+                res.base.status = RK_ERR_INFEAS;
+                res.base.max_error = std::numeric_limits<double>::infinity();
+                if (st.verbose >= 1) st.log("ORIS: non-positive total mass");
+                break;
             }
+            // S_lin is sized to max_cat (bucket >= max(cat_counts[k])). X_score: cell
+            // sums of the exit's weights (GH #1 S2b), both paths.
+            const lbw::CellMetrics cm =
+                lbw::compute_cell_metrics(st, ct, X_score, W_score, S_lin, need_extra_metrics);
+            const double errRp   = cm.errRp;
+            const double marg_kl = cm.marginal_kl;
             res.marginal_kl_at_iter = marg_kl;
             res.base.max_error = errRp;
 
@@ -1384,49 +1365,25 @@ ORISResult oris_solve(CalibState& st) {
                 l1_weight += std::fabs(X[c] - X_prev[c]);
             if (ct.W_input > 0.0) l1_weight /= ct.W_input;
 
-            // extra metrics gate: skip O(K*M_cell) passes when the active
-            // stopping criterion does not need them. Always compute on the final
-            // iteration (iter_in_lvl == budget_lvl) so result struct is fully
-            // populated on exit. grake_norm moved inside this gate (was unconditional,
-            // causing 9x slowdown on K=20/M_cell=1M with MAX_ERR+IMPROVEMENT default).
-            const lbw::CalibMetric metric = st.convergence_cfg.metric;
+            // Extra metrics gate (need_extra_metrics, set at the check above): the
+            // result struct is fully populated on the final iteration; intermediate
+            // checks store 0 for the gated fields. grake_norm stays gated (an
+            // unconditional pass caused a 9x slowdown on K=20/M_cell=1M with the
+            // MAX_ERR+IMPROVEMENT default).
             const auto& cfg_m = st.convergence_cfg;
-            const bool need_extra_metrics =
-                (metric == lbw::CalibMetric::MEAN_ERR    ||
-                 metric == lbw::CalibMetric::KL          ||
-                 metric == lbw::CalibMetric::CHI2        ||
-                 metric == lbw::CalibMetric::GRAKE_NORM  ||
-                 metric == lbw::CalibMetric::MARGINAL_KL ||
-                 metric == lbw::CalibMetric::L1_WEIGHT   ||
-                 iter_in_lvl == budget_lvl);
-            // Note: MARGINAL_KL is in need_extra_metrics to ensure grake_norm, kl, etc.
-            // are populated in the result struct at convergence (marg_kl itself is already
-            // computed in the errRp loop above at zero extra cost, but the full metrics
-            // pass is needed to populate the other result fields for diagnostics).
             double grake_norm = 0.0;
 
             double mean_err_sum = 0.0;
             double kl_max       = 0.0;
             double chi2_total   = 0.0;
-            if (need_extra_metrics && W_score > 0.0) {
-                // 773f.4: fuse extra-metrics sweep into single compute_cell_metrics call.
-                // S_lin is sized to max_cat — satisfies bucket >= max(cat_counts[k]) requirement.
-                // X_score: cell sums of the exit's weights (GH #1 S2b), both paths.
-                // Field mapping (verified against manual loop above):
-                //   cm.mean_err  = mean_sum / K  ↔ mean_err_sum / K  (same formula)
-                //   cm.kl        = max_k kl_k     ↔ kl_max            (same)
-                //   cm.chi2      = sum chi2        ↔ chi2_total        (same)
-                //   cm.grake_norm= max nm           ↔ grake_norm        (same)
-                // errRp already set from first pass above; cm.errRp is identical — discard.
-                // marg_kl is NOT in CellMetrics — retained from the first pass unchanged.
-                const lbw::CellMetrics cm = lbw::compute_cell_metrics(st, ct, X_score, W_score, S_lin);
+            if (need_extra_metrics) {
                 mean_err_sum = cm.mean_err * static_cast<double>(st.K);
                 kl_max       = cm.kl;
                 chi2_total   = cm.chi2;
                 grake_norm   = cm.grake_norm;
                 // WU-E / g4oj: BLOCK 2 — best-iterate for non-MAX_ERR, non-MARGINAL_KL metrics.
                 // All metric values (mean_err_sum, kl_max, chi2_total) are valid here.
-                // MARGINAL_KL is handled by BLOCK 1b (marg_kl already computed in errRp loop).
+                // MARGINAL_KL is handled by BLOCK 1b (marg_kl from the one compute_cell_metrics call).
                 if (st.convergence_cfg.metric != lbw::CalibMetric::MAX_ERR &&
                     st.convergence_cfg.metric != lbw::CalibMetric::MARGINAL_KL) {
                     const double mean_err_blk2 = (st.K > 0)
@@ -1516,7 +1473,7 @@ ORISResult oris_solve(CalibState& st) {
 
                 // Step 1: select active metric value (shared helper).
                 // marg_kl is passed as the 7th arg (marginal_kl slot); valid for all metrics
-                // because it is computed unconditionally in the errRp loop above.
+                // because compute_cell_metrics produces it at every check.
                 const double curr_metric = lbw::select_metric(
                     cfg.metric, errRp, mean_err, kl_max, chi2_total, grake_norm, l1_weight,
                     marg_kl);

@@ -1149,18 +1149,15 @@ compute_quality_metrics <- function(weights, target_list, df, na_margins = chara
 
   # Per-margin KL helper: shared finalization across both single-pass and K-pass.
   # Inputs: T_k (named target probs), W_k (named observed probs aligned to a level set).
-  # A targeted level absent from the observed set signals infeasibility (Inf) --
-  # EXCEPT a numerically-zero target (<= 1e-12, the B13 zero-target validation
-  # boundary), whose KL contribution is ~0. Treat such a level as negligible so a
-  # solve that survived feasibility is not spuriously reported Inf. Any target
-  # > 1e-12 with no observations is genuine infeasibility and still returns Inf.
+  # The ONE smoothed per-bin term of the C++ owner (compute_cell_metrics,
+  # src/calib_dispatch.hpp): T * log((T + e) / (S + e)), e = 1e-10, over bins with
+  # T > 0 (a ratio of positive terms, so no cancellation). A targeted level absent
+  # from the observed set has zero mass S = 0 and stays finite.
   margin_kl_one <- function(T_k, W_k) {
-    if (any(T_k[setdiff(names(T_k), names(W_k))] > 1e-12)) return(Inf)
-    common <- intersect(names(T_k), names(W_k))
-    T_sub  <- T_k[common]; W_sub <- W_k[common]
-    pos    <- T_sub > 0                          # limit: 0 * log(0/W) = 0
-    if (!any(pos)) return(0)
-    sum(T_sub[pos] * log(T_sub[pos] / pmax(W_sub[pos], 1e-15)))
+    S   <- as.vector(W_k[names(T_k)])            # NA = level absent from W_k
+    S[is.na(S)] <- 0
+    pos <- T_k > 0                               # limit: 0 * log(0/S) = 0
+    sum(T_k[pos] * log((T_k[pos] + 1e-10) / (S[pos] + 1e-10)))
   }
 
   # B2 dispatch: single-pass cell-key aggregation when no NA in margin cols
