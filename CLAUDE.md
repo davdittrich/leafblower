@@ -28,20 +28,20 @@ bd close <id>         # Complete work
 
 ## Session Completion
 
-**When ending a work session**, complete the steps below. This project has **NO git remote (local-only)** — work is complete when committed locally and all quality gates pass. Do NOT `git push`/`bd dolt push`; there is nothing to push to.
+**When ending a work session**, complete the steps below. This project has a GitHub remote (origin). Work is complete when committed locally and all quality gates pass. Push (git or bd dolt push) only when the owner asks.
 
 **MANDATORY WORKFLOW:**
 
 1. **File issues for remaining work** - Create issues for anything that needs follow-up
 2. **Run quality gates** (if code changed) - Tests, linters, builds
 3. **Update issue status** - Close finished work, update in-progress items
-4. **Commit locally** - Atomic per-ticket commits with explicit pathspec (`git commit <path1> <path2> -m ...`) to keep `.beads/issues.jsonl` and stray build artifacts out of the commit. NO push (no remote).
+4. **Commit locally** - Atomic per-ticket commits with explicit pathspec (`git commit <path1> <path2> -m ...`) to keep `.beads/issues.jsonl` and stray build artifacts out of the commit. Push only when the owner asks.
 5. **Clean up** - Clear stashes; remove stray build artifacts (e.g. a regenerated `man/dot-*.Rd`)
 6. **Verify** - All changes committed locally; working tree clean
 7. **Hand off** - Provide context for next session
 
 **CRITICAL RULES:**
-- Local-only: complete = committed locally + quality gates green. There is NO remote to push to.
+- Complete = committed locally + quality gates green. Push only when the owner asks.
 - Commit with explicit pathspec, NEVER `git add -A` (a bd/graphify hook re-stages `.beads/issues.jsonl` into the index; pathspec commits only the named paths).
 - When two tickets touch one file, split-commit (reverse one ticket's edits to a backup, commit the other, restore, commit the first).
 <!-- END BEADS INTEGRATION -->
@@ -53,7 +53,7 @@ bd close <id>         # Complete work
 R CMD INSTALL --preclean .                     # R build gate — use this, NOT devtools::install
 Rscript -e "devtools::test()"                  # R tests (testthat v3)
 cd python && uv pip install -e . --reinstall-package leafblower   # venv is uv-managed — NO pip
-OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python -m pytest  # parity (rtol=1e-6); bare python/pytest loads a STALE ~/.local shadow .so
+cd python && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python -m pytest  # parity (rtol=1e-6); bare python/pytest loads a STALE ~/.local shadow .so
 ```
 
 **Definition of Done:** R tests pass + Python parity tests pass + stepstone benchmark shows no regression.
@@ -98,4 +98,4 @@ Configured via `/metaswarm:setup` (profile: `.metaswarm/project-profile.json`). 
 
 - **Quality gate is BEHAVIORAL, not line-coverage.** The orchestrated-execution VALIDATE phase reads `.coverage-thresholds.json` → `enforcement.command`, which runs the real Definition of Done: `R CMD INSTALL --preclean .` + R testthat (0 FAIL) + Python `pytest` (0 FAIL), single-thread BLAS. Stepstone no-regression is opt-in via `LBW_BENCH_GATE=1` (heavy, local-only). Do NOT add a `--cov-fail-under` gate — no `covr`/`pytest-cov` is wired and it would only cover the Python layer.
 - **External tools:** `.metaswarm/external-tools.yaml` — `gemini` enabled (CLI present), `codex` disabled (not installed). Delegated implementer = Gemini, consistent with the `model-routing` skill (Tier-2 → Gemini, Tier-3 → Opus; route web research to `agy-delegate`).
-- **Orchestrated execution:** the 4-phase loop (implement → orchestrator independently validates → FRESH adversarial reviewer → commit) is the standing methodology; pair with `planning-with-beads` for 3+-file work. Commit with explicit pathspec to avoid `.beads/issues.jsonl` hook-leak; no git remote (local-only).
+- **Orchestrated execution:** the 4-phase loop (implement → orchestrator independently validates → FRESH adversarial reviewer → commit) is the standing methodology; pair with `planning-with-beads` for 3+-file work. Commit with explicit pathspec to avoid `.beads/issues.jsonl` hook-leak; push only when the owner asks.
