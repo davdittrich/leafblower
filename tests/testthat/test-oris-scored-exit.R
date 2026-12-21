@@ -19,8 +19,8 @@ test_that("oris_soft status-0 exit meets the absolute tolerance on the returned 
   # the solver must not claim success (before S2b: status 0, returned .005).
   expect_true(a$status != 0L || ret <= .002,
               label = sprintf("status %d with returned max_err %.4g", a$status, ret))
-  expect_equal(a$max_error, ret, tolerance = 1e-10)
-  expect_equal(a$best_error, max_err(a$best_weights, df, tg), tolerance = 1e-10)
+  .expect_resid(a$max_error, ret)
+  .expect_resid(a$best_error, max_err(a$best_weights, df, tg))
   expect_true(all(a$best_weights <= 2.5 + 1e-12))
 })
 
@@ -44,9 +44,9 @@ test_that("unit mode, unequal design weights: reported errors equal the returned
     lab <- paste(m, "min_weight", v$lo)
     # Reported max_error is the returned weights' (T1); best_error is the
     # returned best_weights' (before S2b: the unprojected iterate, 13% to 100% off).
-    expect_equal(a$max_error, max_err(r$weights, df, tg), tolerance = 1e-10, label = lab)
+    .expect_resid(a$max_error, max_err(r$weights, df, tg), lab)
     expect_gt(sum(a$best_weights), 0)
-    expect_equal(a$best_error, max_err(a$best_weights, df, tg), tolerance = 1e-10, label = lab)
+    .expect_resid(a$best_error, max_err(a$best_weights, df, tg), lab)
     expect_true(all(a$best_weights >= v$lo - 1e-12 & a$best_weights <= 4 + 1e-12), label = lab)
   }
 })

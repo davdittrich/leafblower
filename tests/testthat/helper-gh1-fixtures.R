@@ -27,3 +27,18 @@ gh1_margins <- function(w, d, tg) lapply(names(tg), function(v) { a <- as.numeri
   a[is.na(a)] <- 0; list(a = a / sum(w), t = tg[[v]]) })
 gh1_mkl <- function(w, d, tg) sum(sapply(gh1_margins(w, d, tg), function(m) { i <- m$t > 0; sum(m$t[i] * log(m$t[i] / m$a[i])) }))
 gh1_mxe <- function(w, d, tg) max(sapply(gh1_margins(w, d, tg), function(m) max(abs(m$a - m$t))))
+
+# GH1-F27 (leafblower-5gyp.29): "the reported residual equals the residual recomputed from the
+# returned weights" as ONE absolute bound. Both are max over bins of |share - target|, a difference
+# of O(1) numbers: their rounding error does not scale with a small residual, so a relative
+# tolerance fails (newton_kl: residual 3.4e-7, difference 5.6e-17, relative 1.6e-10).
+# Basis of 1e-11 (approval comment of leafblower-5gyp.29): the proven first-order bound
+# 2 * n * eps (u = eps/2, weights finite and >= 0, the target the same double on both sides;
+# native share fl(S/W) with Higham 4.2 error <= (m+n)u, the R/numpy side <= (m+n-1)u, shares <= 1 and
+# ||a-t| - |b-t|| <= |a-b|, so the max over bins differs by <= (4n-1)u < 4 n u) is <= 2.2e-12 for
+# every non-ORIS fixture (n <= 5000). ORIS best_error (scored on cell masses, best_weights is the
+# observation exit) has no proved general bound (clipping breaks (3m_c+4)u); it is empirical
+# (measured <= 0.5 eps). 1e-11 still rejects a 1e-6 error by 1e5.
+.expect_resid <- function(reported, recomputed, label = NULL) {
+  expect_lte(abs(reported - recomputed), 1e-11, label = label)
+}

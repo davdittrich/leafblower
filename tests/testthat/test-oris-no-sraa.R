@@ -17,7 +17,7 @@ test_that("oris_soft reports the max_error of its returned weights", {
                                 convergence = list(absolute = .001)))
   reported <- attr(r, "result")$max_error
   returned <- .t1_max_margin_err(r$weights, f$df)
-  expect_equal(reported, returned, tolerance = 1e-10)
+  .expect_resid(reported, returned)
 })
 
 # GH #1 T4a: oris used to return x = 2.5126 here (cell mode scaled it above the cap), so

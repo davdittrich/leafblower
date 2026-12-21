@@ -408,8 +408,8 @@ test_that("T3: oris and oris_soft honour the cap and report returned errors", {
     max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
   w_soft <- leafblower::harvest(df, tgt, method="oris_soft",
     max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
-  expect_equal(attr(w_hard, "result")$max_error, ret_err(w_hard), tolerance = 1e-10)
-  expect_equal(attr(w_soft, "result")$max_error, ret_err(w_soft), tolerance = 1e-10)
+  .expect_resid(attr(w_hard, "result")$max_error, ret_err(w_hard))
+  .expect_resid(attr(w_soft, "result")$max_error, ret_err(w_soft))
   expect_true(all(as.numeric(w_hard) <= 1.8), label = "oris within the cap")
   expect_true(all(as.numeric(w_soft) <= 1.8), label = "oris_soft within the cap")
 })

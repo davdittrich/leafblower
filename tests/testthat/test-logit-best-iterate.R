@@ -75,5 +75,5 @@ test_that("logit enforces Sigma w = n and returned == reported best_error on BUD
     for (lv in names(tg[[v]]))
       resid <- max(resid, abs(tg[[v]][[lv]] * n - agg[[lv]]) / n)
   }
-  expect_equal(r$max_error, resid, tolerance = 1e-6)   # returned == reported (mxcl.5)
+  .expect_resid(r$max_error, resid)   # returned == reported (mxcl.5)
 })
