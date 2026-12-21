@@ -180,16 +180,16 @@
 #'         \item \code{convergence_used}: Named list with \code{metric}, \code{rule},
 #'           \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
 #'         \item \code{best_error}: the convergence-metric value (the
-#'           \code{convergence_used$metric} family) associated with the returned result.
-#'           For the acceleration finalize path this is RECOMPUTED on the
-#'           finalized, bound-clamped, \code{n}-normalized weights that are actually
-#'           returned (y2ks.13) -- it reflects the returned solution and is no longer a
-#'           minimum-across-iterates value, so it need not equal the metric at
-#'           \code{best_weights}. Surfaced verbatim in the budget/stall warning.
-#'         \item \code{best_weights}: numeric vector (length \code{n}, sum normalized to
-#'           \code{n}) at the best iterate the solver tracked, finalized through the same
-#'           \code{sum(w)=n} + bounds contract. It is a DIFFERENT solution from the returned
-#'           weights and from the \code{best_error} reference above. It is all-zero when
+#'           \code{convergence_used$metric} family) at the best convergence check.
+#'           \code{"oris"} and \code{"oris_soft"} score each check on the weights they
+#'           would return at that point (the \code{"oris_soft"} projection, then
+#'           \code{sum(w)=n} and the bounds step), so for them \code{best_error} is the
+#'           metric of \code{best_weights}, and their stopping test reads the same
+#'           score. Surfaced verbatim in the budget/stall warning.
+#'         \item \code{best_weights}: numeric vector (length \code{n}) at the best iterate
+#'           the solver tracked, finalized through the same \code{sum(w)=n} + bounds
+#'           contract as the returned weights. It can be a DIFFERENT solution from the
+#'           returned weights (the final iterate). It is all-zero when
 #'           the solver recorded no best iterate (exited before the first convergence
 #'           check); guard with \code{if (sum(attr(r, "result")$best_weights) > 0)}
 #'           before use.
