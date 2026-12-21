@@ -12,6 +12,11 @@
   status 5 with weights that sum to 240 (n = 300, `max_weight` 0.8, start factor 2) or
   1200 (n = 2000, `max_weight` 0.6, start factor 2). Passing the old name now gives the
   "unknown argument(s) ignored" warning in R and a `TypeError` in Python.
+* A negative `min_weight` now stops with `min_weight must be >= 0; got -1` for every
+  method and both `bounds_mode` values, in `harvest()` (R and Python) and in the C API
+  (status `RK_ERR_BADARG`). Before, the KL methods returned a weight of -1 with status 0.
+  Example: design weights `c(1, 1, 0)` and `min_weight = -1` in `bounds_mode = "unit"`.
+  `min_weight = 0` and `-0` stay valid.
 
 * In `bounds_mode = "cell"`, a cell whose rows all have design weight 0 now counts at
   `min_weight`, not `max_weight`, in the capacity check at entry. No solver can lift such

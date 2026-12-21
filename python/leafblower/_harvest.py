@@ -275,7 +275,8 @@ def harvest(
     ----------
     data : pd.DataFrame or dict of lists
     targets : dict of dicts, e.g. {"age": {"18-34": 0.3, "35+": 0.7}}
-    min_weight : float, lower bound on weights (default 0 = no bound)
+    min_weight : float, lower bound on weights (default 0 = no bound). Must be finite
+        and >= 0; a negative value raises ValueError for every method.
     max_weight : float, upper bound on weights (default 5)
     method : str, one of "oris" (default), "raking", "sinkhorn",
         "chebyshev", "greg", "oris_soft", "greenkhorn", "logit", "newton_kl"
