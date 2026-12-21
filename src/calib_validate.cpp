@@ -87,9 +87,9 @@ int calib_validate_preentry(const CellTable& ct,
     }
 
     // 3c. Structural zero-start margin: a category with target > 0 whose cells all
-    // have X_init <= 0 can never gain mass under a multiplicative update. This is
-    // the same predicate ORIS latches as structural_infeas_pairs, shared by every
-    // preentry caller so no method returns RK_OK with the start weights unchanged.
+    // have X_init <= 0 can never gain mass under a multiplicative update. Shared by
+    // every preentry caller so no method returns RK_OK with the start weights
+    // unchanged.
     if (X_init != nullptr) {
         for (int k = 0; k < st.K; k++) {
             std::vector<char> has_mass(static_cast<size_t>(st.cat_counts[k]), 0);
