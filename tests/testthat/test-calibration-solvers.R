@@ -330,11 +330,11 @@ test_that("oris: no linear overflow trip on K=20 skewed targets (T1.B)", {
   expect_length(overflow_msgs, 0L)
 })
 
-test_that("oris: cell-mode per-obs weights can exceed max_weight due to normalization", {
+test_that("oris: cell-mode weights stay within max_weight with one design weight per cell", {
   # Cell-mode contract: X[c] <= max_weight * n_per_cell (cell aggregate).
-  # Per-obs weights can exceed max_weight when: (a) non-uniform d within cell, OR
-  # (b) cells are at capacity → W_total < n → normalization scale > 1 pushes obs above cap.
-  # Use bounds_mode="unit" for strict per-obs enforcement.
+  # Per-obs weights can exceed max_weight only when design weights differ within a cell.
+  # GH #1 T4a: the normalization scale no longer pushes a capped cell above the cap
+  # (before: wmax 1.829 here); the cell bounds step runs after it.
   set.seed(1); n <- 1000L
   df <- data.frame(v1 = factor(sample(c("A","B"), n, replace=TRUE, prob=c(.5,.5))))
   tgt <- list(v1 = c("A"=0.9, "B"=0.1))
@@ -345,11 +345,10 @@ test_that("oris: cell-mode per-obs weights can exceed max_weight due to normaliz
     attach_weights = FALSE, verbose = 0)
   w <- as.numeric(r)
 
-  # Cell-mode: normalization can push bounded obs above max_weight (expected leak).
-  # Ideal weight A ≈ 1.8 > cap 1.5 → cells clamped → W_total < n
-  # → norm = n/W_total > 1 → post-norm wmax ≈ 1.5 * norm > 1.5.
-  expect_true(max(w) > 1.5,
-    label = sprintf("cell-mode should allow per-obs overflow; got wmax=%.4f", max(w)))
+  # Ideal weight A ≈ 1.8 > cap 1.5 → cells clamped → W_total < n → the normalization
+  # scale > 1, then the cell bounds step returns A to the cap and B takes the rest.
+  expect_true(all(w <= 1.5),
+    label = sprintf("cell mode keeps one-weight cells within the cap; got wmax=%.17g", max(w)))
   # sum(w) == n is preserved (normalization)
   expect_equal(sum(w), n, tolerance = 1e-6)
 })
@@ -395,11 +394,12 @@ test_that("T2: oris_soft method exists and respects max_weight", {
 })
 
 # ── T3: oris_soft vs oris on a tight-bounds problem ──
-# oris_soft trades margin error for the cap: its returned weights stay closer to
-# max_weight than oris's. GH #1 T1: both report the max_error of the RETURNED weights.
-# (The old assertion compared oris_soft's pre-projection iterate error, .0253, with
-# oris's .0274; the returned oris_soft weights miss the margins by .0428.)
-test_that("T3: oris_soft honours the cap better than oris and reports returned errors", {
+# Both stay within max_weight. GH #1 T1: both report the max_error of the RETURNED
+# weights. (The old assertion compared oris_soft's pre-projection iterate error, .0253,
+# with oris's .0274; the returned oris_soft weights miss the margins by .0428.)
+# GH #1 T4a: oris used to return 1.882 here (cell mode, scaled above the cap), so
+# oris_soft looked closer to the cap; now both end at the cap.
+test_that("T3: oris and oris_soft honour the cap and report returned errors", {
   set.seed(3L); n <- 5000L
   df  <- data.frame(v1 = factor(sample(5L, n, TRUE)))
   tgt <- list(v1 = setNames(c(0.4, 0.3, 0.15, 0.1, 0.05), as.character(1:5)))
@@ -410,9 +410,8 @@ test_that("T3: oris_soft honours the cap better than oris and reports returned e
     max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
   expect_equal(attr(w_hard, "result")$max_error, ret_err(w_hard), tolerance = 1e-10)
   expect_equal(attr(w_soft, "result")$max_error, ret_err(w_soft), tolerance = 1e-10)
-  expect_lt(max(w_soft), max(w_hard) - 1e-6,
-    label = sprintf("oris_soft must stay closer to the cap: hard=%.6f, soft=%.6f",
-                    max(w_hard), max(w_soft)))
+  expect_true(all(as.numeric(w_hard) <= 1.8), label = "oris within the cap")
+  expect_true(all(as.numeric(w_soft) <= 1.8), label = "oris_soft within the cap")
 })
 
 # ── Raking Bregman Dykstra RED test ─────────────────────────────────────────
@@ -880,12 +879,13 @@ test_that("T5: oris_soft final weights respect bounds exactly", {
   w <- as.numeric(r)
   expect_true(max(w) <= 1.8)
   expect_true(min(w) >= 0.1)
-  # Discriminating: must differ from oris hard-clamp
+  # One margin: the capped KL fit is unique, and oris (cell mode) reaches it too.
+  # GH #1 T4a: before, oris returned weights up to 1.874 here (scaled above the cap).
   r_hard <- harvest(df, tgt, method="oris",
                     max_weight=1.8, min_weight=0.1,
                     max_iterations=300, attach_weights=FALSE)
-  expect_false(isTRUE(all.equal(as.numeric(r), as.numeric(r_hard), tolerance=1e-10)),
-    label="oris_soft weights must differ from oris hard-clamp on this tight problem")
+  expect_equal(as.numeric(r_hard), w, tolerance=1e-10,
+    label="oris (cell mode) reaches the same capped weights")
 })
 
 test_that("T5b: degenerate asymmetric bounds — final projection bounded sum drift", {
@@ -952,7 +952,7 @@ test_that("T7: adaptive growth fires on tight-bounds problem with small capacity
 
 # ── T9: Backward compat — oris unchanged ────────────────────────────────────
 
-test_that("T9: method='oris' produces bit-identical weights vs pre-ALM fixture", {
+test_that("T9: method='oris' matches the pre-ALM fixture after the cell cap", {
   fixture_path <- testthat::test_path("fixtures/oris_pre_alm_ref.rds")
   if (!file.exists(fixture_path)) skip("Step 0 fixture not present")
   ref <- readRDS(fixture_path)
@@ -961,14 +961,21 @@ test_that("T9: method='oris' produces bit-identical weights vs pre-ALM fixture",
                max_iterations=ref$max_iterations,
                convergence=ref$convergence, attach_weights=FALSE)
   w_post <- as.numeric(r)
-  expect_equal(w_post, ref$weights, tolerance=1e-12,
-    label="method='oris' must produce bit-identical weights pre/post ALM merge")
+  # GH #1 T4a: the reference weights reach 1.882 (cell mode scaled them above the cap
+  # 1.8); the cell bounds step now returns them to the cap. The ORIS iterate is
+  # unchanged, so the weights are the reference after the cap: categories above it at
+  # 1.8, the rest scaled to keep sum n (gh1_waterfill, one weight per cell).
+  w_ref_capped <- gh1_waterfill(ref$weights, ref$max_weight, length(ref$weights))
+  expect_equal(w_post, w_ref_capped, tolerance=1e-12,
+    label="method='oris' weights equal the pre-ALM reference after the cell cap")
   res_post <- attr(r, "result")
   # Owner decision 2026-12-21 (GH #1): status 0 needs the returned weights to meet the
-  # tolerance. The fixture's returned max_error 0.0274 (cell-mode cap 1.8 binds) misses
-  # tol_abs, so it is STALL (5) now; weights and max_error are unchanged (checked here).
+  # tolerance. The fixture's returned max_error (cell-mode cap 1.8 binds) misses
+  # tol_abs, so it is STALL (5).
   expect_equal(res_post$status, 5L)
-  expect_equal(res_post$max_error, ref$result$max_error, tolerance=1e-12)
+  expect_equal(res_post$max_error,
+               max(abs(tapply(w_ref_capped, ref$df$v1, sum) / sum(w_ref_capped) - ref$tgt$v1)),
+               tolerance=1e-10)
 })
 
 # ── T10: capacity_penalty warning for non-oris_soft ─────────────────────────
@@ -1102,16 +1109,23 @@ test_that("T_sraa_ldlt_fallback: ill-conditioned AA history falls back to plain"
   expect_true(attr(r,"result")$status %in% c(0L, 1L, 5L))
 })
 
-test_that("T_sraa_restart: restart on divergence recovers and converges", {
+test_that("T_sraa_restart: restart on divergence recovers the plain capped fit", {
   set.seed(42); n <- 1000L
   df  <- data.frame(x=factor(sample(letters[1:4],n,TRUE)),
                     y=factor(sample(c("M","F"),n,TRUE)))
   tgt <- list(x=setNames(c(0.4,0.3,0.2,0.1),letters[1:4]),
               y=c(M=0.3, F=0.7))
+  # Category a needs 1.6 per row at cap 1.5, so no capped solution exists. GH #1 T4a:
+  # before, the cell-mode exit broke the cap (weights up to 2.061) and met the margins;
+  # now the weights stay capped and the accelerated run fits as well as the plain one.
   r <- suppressWarnings(harvest(df, tgt, method="greenkhorn", accelerate=TRUE,
                                  max_weight=1.5, min_weight=0.1,
                                  max_iterations=500L, attach_weights=FALSE))
-  expect_lt(attr(r,"result")$max_error, 1e-2)
+  r_plain <- suppressWarnings(harvest(df, tgt, method="greenkhorn", accelerate=FALSE,
+                                       max_weight=1.5, min_weight=0.1,
+                                       max_iterations=500L, attach_weights=FALSE))
+  expect_true(all(as.numeric(r) <= 1.5 & as.numeric(r) >= 0.1))
+  expect_lte(attr(r,"result")$max_error, attr(r_plain,"result")$max_error * 1.001 + 1e-10)
 })
 
 # ══════════════════════════════════════════════════════════════════════════════

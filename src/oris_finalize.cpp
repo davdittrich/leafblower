@@ -35,8 +35,10 @@ static void oris_exit(const CalibState& st, const CellTable& ct, std::vector<dou
     for (int i = 0; i < st.n; i++) {
         w[i] = st.weights[i] * mult[ct.cell_of[i]];
     }
-    // Sanctioned order: normalize (Σw=n) → bounds dispatch; no rescale after the
-    // unit-mode fill (GH #1 N1): a cell with no room keeps its bounds.
+    // Sanctioned order: normalize (Σw=n) → bounds dispatch; no rescale after it. Unit
+    // mode: a cell with no room keeps its bounds (GH #1 N1). Cell mode: bound_cell_mass
+    // keeps every cell mass within [L_c, U_c] (GH #1 T4a), which also catches the
+    // rounding of the oris_soft projection above.
     finalize_weights_buf(w, st.n, st, ct, n_bounds_violated, n_bounds_clamped);
 }
 

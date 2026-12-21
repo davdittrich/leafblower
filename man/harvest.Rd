@@ -161,7 +161,14 @@ Default \code{NULL} disables SOR. Keys:
 }}
 
 \item{bounds_mode}{One of "cell" (default) or "unit". Controls per-observation
-vs cell-aggregate bound enforcement.}
+vs cell-aggregate bound enforcement. A cell is one combination of the margin
+categories. \code{"cell"} keeps the mean weight of every cell within
+\code{[min_weight, max_weight]} and \code{sum(weights) = n}: a cell outside its
+bounds moves to the bound and the other cells take up the difference. The weights
+in a cell keep their ratios, so a single weight can fall outside the bounds when
+design weights differ within its cell. If \code{min_weight > 1} or
+\code{max_weight < 1}, the bounds win over \code{sum(weights) = n}. \code{"unit"}
+keeps every single weight within the bounds.}
 
 \item{homotopy_levels}{Number of homotopy levels (default 1 = disabled). Values > 1
 progressively tighten max_weight from homotopy_start_factor to homotopy_end_factor

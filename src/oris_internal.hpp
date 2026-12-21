@@ -32,17 +32,19 @@ inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
 // GH #1 S2b: cell sums of the weights oris_exit (oris_finalize.cpp) returns for
 // cell masses X, computed at cell level for a check score in O(M_cell): the ALM
 // projection, cells with X_init = 0 at 0 (the expansion multiplier), the
-// finalize_weights_buf pre-scale to n, then in unit mode the post-fill cell
-// total kl_box_total over the ranges unit_lo/unit_cap (kl_box_range_add over
-// the design weights, once per solve). Equal to the returned cell sums up to
-// rounding. Writes Y (M_cell), returns sum Y. idx: M_cell scratch (ALM only).
+// finalize_weights_buf pre-scale to n, then its bounds step over the per-cell
+// ranges exit_lo/exit_hi (fixed per solve): in unit mode the post-fill cell total
+// kl_box_total (exit_lo/exit_hi: kl_box_range_add over the design weights), in
+// cell mode bound_cell_mass (exit_lo/exit_hi: the cell bounds). Equal to the
+// returned cell sums up to rounding. Writes Y (M_cell), returns sum Y.
+// idx: M_cell scratch.
 inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
                               const std::vector<double>& X,
                               const std::vector<double>& X_init,
                               const std::vector<double>& L_cell,
                               const std::vector<double>& U_cell, bool alm_active,
-                              const std::vector<double>& unit_lo,
-                              const std::vector<double>& unit_cap,
+                              const std::vector<double>& exit_lo,
+                              const std::vector<double>& exit_hi,
                               std::vector<double>& Y, std::vector<int>& idx) {
     const int M = ct.M_cell;
     if (alm_active) {
@@ -56,15 +58,19 @@ inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
         Y[c] = y;
         W += y;
     }
-    const double s = (std::isfinite(W) && W > kMinSafeTotalWeight)
-        ? static_cast<double>(st.n) / W : 1.0;
+    const bool scaled = std::isfinite(W) && W > kMinSafeTotalWeight;
+    const double s = scaled ? static_cast<double>(st.n) / W : 1.0;
     const bool unit = (st.bounds_mode == RK_BOUNDS_UNIT);
     W = 0.0;
     for (int c = 0; c < M; c++) {
         double y = Y[c] * s;
-        if (unit) y = kl_box_total(y, unit_lo[c], unit_cap[c]);
+        if (unit) y = kl_box_total(y, exit_lo[c], exit_hi[c]);
         Y[c] = y;
         W += y;
+    }
+    if (!unit && scaled && bound_cell_mass(Y, idx, exit_lo, exit_hi, static_cast<double>(st.n))) {
+        W = 0.0;
+        for (int c = 0; c < M; c++) W += Y[c];
     }
     return W;
 }

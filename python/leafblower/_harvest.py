@@ -302,8 +302,12 @@ def harvest(
         "auto" (bool, default True), "omega_min" (float, default 0.3),
         "omega" (float) for fixed omega, "burnin" (int, default 20).
     bounds_mode : str, "cell" (default) or "unit". "cell": per-cell aggregate bounds —
-                  individual weights may fall outside [min_weight, max_weight] when base
-                  weights are skewed within a cell. "unit": per-observation strict bounds
+                  the mean weight of every cell stays within [min_weight, max_weight]
+                  and sum(weights) = n (a cell outside its bounds moves to the bound and
+                  the other cells take up the difference; if min_weight > 1 or
+                  max_weight < 1 the bounds win over sum n); individual weights may fall
+                  outside the bounds when base weights are skewed within a cell.
+                  "unit": per-observation strict bounds
                   via intra-cell water-filling redistribution.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
         method "raking" or "greenkhorn". True with any other method (including

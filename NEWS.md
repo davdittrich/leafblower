@@ -1,5 +1,24 @@
 # leafblower 0.1.2
 
+* `bounds_mode = "cell"` (the default) now keeps the mean weight of every cell within
+  `[min_weight, max_weight]`, with the sum of the weights at n. This holds for
+  `"oris"`, `"oris_soft"`, `"raking"`, `"sinkhorn"`, `"greg"`, `"chebyshev"`,
+  `"greenkhorn"` and `"logit"`; `"newton_kl"` keeps its own rule. Before, the exit
+  scaled to sum n and nothing else, and that scale pushed a capped cell past its cap.
+  Rows `x x` plus 8 `y`, targets `.5/.5`, `max_weight = 2`: `"oris"` and `"raking"`
+  returned `x = 2.2222`, and `"greenkhorn"` returned `x = 2.5` with status 0. With
+  targets `.1/.9` and `min_weight = .8`, `"oris"` and `"raking"` returned `x = .7547`.
+
+  Now a cell outside its bounds moves to the nearest bound, and the others take up the
+  difference through the same KL projection as `bounds_mode = "unit"`: here `x = 2`,
+  `y = .75`, `max_error = .1`, status 5. Every row of that cell moves by one factor, so
+  one row can still leave the limits when design weights differ inside its cell. Rows
+  that share one weight within a cell end exactly inside the limits. If
+  `min_weight > 1` or `max_weight < 1`, the limits win over sum n. Results that already
+  meet the limits stay byte for byte the same. The `"oris"` and `"oris_soft"` checks
+  now score the limited weights, so their stop point and best iterate can change where
+  a limit binds.
+
 * `"oris_soft"` now meets the margins when a capped solution exists, as `"oris"`
   does. Its augmented-Lagrangian step limited each cell's dual to
   `10 * capacity_penalty * max_weight` (.2 to .8 on the GH #1 data). A cell held at the cap
