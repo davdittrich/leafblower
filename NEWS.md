@@ -1,5 +1,28 @@
 # leafblower 0.1.2
 
+* `bounds_mode = "unit"` now builds the cell box from the rows that can reach the cap.
+  A row with design weight 0 cannot rise above `min_weight`, so the upper limit of a
+  cell is `max_weight` times its rows with design weight above 0, plus `min_weight`
+  times its other rows. Before, every row counted at `max_weight`. The solver then fit
+  a cell mass that the exit could not return, and `max_error` stayed above the
+  tolerance. On a 20-row fixture with four zero design weights and `max_weight = 3`,
+  `"raking"` ended with status 5 and `max_error` 0.00704; it now returns status 0 below
+  1e-6, and the zero rows stay at 0. `"cell"` mode and input with all design weights
+  above 0 return the same weights bit for bit.
+
+  Two verdicts change in unit mode. First, a problem whose reachable capacity is below n
+  now stops at entry with an infeasible status, for all nine methods. Design weights
+  `(1, 0, 1, 0)` on margin `x x y y`, `max_weight = 1.5`: `"raking"` returned
+  `(1.5, 0, 1.5, 0)` with status 0 and sum 3; now `sum(U_c)=3 < n=4`. This includes
+  `"newton_kl"`, which had no such check. With one category, design weights
+  `(2, 0, 1 x 18)` and `max_weight = 1.02`, `"newton_kl"` returned status 0 with a weight of 2
+  (above the cap); it now stops with `sum(U_c)=19.38 < n=20`. Second, `"logit"` stops with its margin
+  certificate where a single margin cannot reach its target. For `(2, 0, 1, 1)` on
+  `x x y y` with `max_weight = 1.5`, `x` can hold 1.5 of the 2 it needs.
+  The other solvers report their own best result for that case, with status 5 or 1, and
+  no longer share one value. `"newton_kl"` still returns design-weight-0 rows at 0
+  instead of `min_weight`.
+
 * `bounds_mode = "cell"` (the default) now keeps the mean weight of every cell within
   `[min_weight, max_weight]`, with the sum of the weights at n. This holds for
   `"oris"`, `"oris_soft"`, `"raking"`, `"sinkhorn"`, `"greg"`, `"chebyshev"`,

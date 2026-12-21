@@ -18,7 +18,7 @@ constexpr int kNCatsTotalMax = 2048;
  * 1. n_cats_total <= kNCatsTotalMax        → RK_ERR_BADARG  ("too many categories")
  * 2. L_c <= U_c for all cells              → RK_ERR_BADARG  with cell index
  * 3. X_init[c]==0 && L_c>0 for any cell   → RK_ERR_INFEAS  ("structural zero")
- * 4. sum(L_c) <= n <= sum(U_c)             → RK_ERR_INFEAS  ("total capacity")
+ * 4. sum(L_c) <= n <= sum(U_c)             → RK_ERR_INFEAS  ("total capacity"; unit mode counts only design-weight>0 rows at max_weight, see cell_box)
  * 5. |sum(T_kj) - 1| <= 1e-6 for all k   → RK_ERR_BADARG  (normalize before calling)
  *    (check 5 is enforced upstream in validate_calibrate_inputs, NOT in preentry)
  */

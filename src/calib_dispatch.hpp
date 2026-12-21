@@ -393,19 +393,7 @@ inline double resolve_hi(const CalibState& st) noexcept {
     return std::isfinite(st.max_weight) ? st.max_weight : kUnboundedSentinel;
 }
 
-/// Fills L[c] = lo*n_per_cell[c], U[c] = hi*n_per_cell[c] for c in [0, M_cell).
-inline void compute_cell_bounds(
-    const CellTable& ct,
-    double lo, double hi,
-    std::vector<double>& L,
-    std::vector<double>& U) noexcept
-{
-    L.resize(ct.M_cell); U.resize(ct.M_cell);
-    for (int c = 0; c < ct.M_cell; c++) {
-        L[c] = lo * static_cast<double>(ct.n_per_cell[c]);
-        U[c] = hi * static_cast<double>(ct.n_per_cell[c]);
-    }
-}
+// The per-cell box owner is cell_box / compute_cell_bounds in cell_table.hpp.
 
 /// Adds one entry (input v, bounds [lo, hi]) to the reachable total range
 /// [sum_lo, cap] of a kl_box_project group: lo always; cap takes hi when v > 0
@@ -413,7 +401,7 @@ inline void compute_cell_bounds(
 inline void kl_box_range_add(double v, double lo, double hi,
                              double& sum_lo, double& cap) noexcept {
     sum_lo += lo;
-    cap    += (v > 0.0) ? hi : lo;
+    cap    += row_has_support(v) ? hi : lo;
 }
 
 /// Total mass kl_box_project leaves in a group with input total S and range
@@ -596,7 +584,7 @@ inline void finalize_weights_buf(double* w, int n, const CalibState& st,
                 if (one_w[c] == 2) { w1[c] = w[i]; one_w[c] = 1; }
                 else if (w[i] != w1[c]) one_w[c] = 0;
             }
-            compute_cell_bounds(ct, st.min_weight, resolve_hi(st), L, U);
+            compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
             std::vector<double> f(T);
             std::vector<int> idx(M);
             if (bound_cell_mass(f, idx, L, U, static_cast<double>(n))) {
@@ -780,7 +768,7 @@ inline int solver_setup_ct(
     X_init.assign(ct.M_cell, 0.0);
     for (int i = 0; i < st.n; i++) X_init[ct.cell_of[i]] += st.weights[i];
     hi_eff = lbw::resolve_hi(st);
-    lbw::compute_cell_bounds(ct, st.min_weight, hi_eff, L_cell, U_cell);
+    lbw::compute_cell_bounds(ct, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
     n_cats_total = lbw::build_cat_offset(st.K, st.cat_counts, cat_offset);
     rk_result_t tmp = {};
     if (calib_validate_preentry(ct, st, &tmp, X_init.data(), n_cats_total) != RK_OK) {
@@ -813,7 +801,7 @@ inline int solver_setup_ct_base(
     X_init.assign(ct.M_cell, 0.0);
     for (int i = 0; i < st.n; i++) X_init[ct.cell_of[i]] += st.weights[i];
     hi_eff = lbw::resolve_hi(st);
-    lbw::compute_cell_bounds(ct, st.min_weight, hi_eff, L_cell, U_cell);
+    lbw::compute_cell_bounds(ct, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
     // CR-D4 (j7x8.4): run the same capacity/negativity feasibility check the 6
     // full-setup solvers run, so raking rejects negative-weight / structurally-
     // infeasible input up front (RK_ERR_BADARG/INFEAS) instead of letting a negative

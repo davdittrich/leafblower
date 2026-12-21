@@ -40,21 +40,20 @@ int calib_validate_preentry(const CellTable& ct,
         return fail(RK_ERR_BADARG, "max_weight must not be NaN");
 
     // Compute per-cell bounds
-    const double lo = st.min_weight;
-    const double hi = st.max_weight;
     double sum_L = 0.0, sum_U = 0.0;
 
     for (int c = 0; c < ct.M_cell; c++) {
-        double L_c = lo * static_cast<double>(ct.n_per_cell[c]);
-        double U_c = hi * static_cast<double>(ct.n_per_cell[c]);
-
-        // 2a. Empty cell guard
+        // 2a. Empty cell guard (before cell_box: cell mode with hi = +Inf gives NaN for n_c = 0)
         if (ct.n_per_cell[c] == 0) {
             char msg[256];
             std::snprintf(msg, sizeof(msg),
                 "cell %d has n_per_cell=0 — cannot calibrate an empty cell", c);
             return fail(RK_ERR_BADARG, msg);
         }
+
+        // The cell box comes from its one owner, with the RAW max_weight (may be +Inf).
+        double L_c, U_c;
+        cell_box(ct, c, st.min_weight, st.max_weight, st.bounds_mode, L_c, U_c);
 
         // 2b. L_c <= U_c
         if (L_c > U_c + 1e-12) {

@@ -11,7 +11,7 @@ extern "C" {
 /* Bounds enforcement mode (appended field in rk_params_t; default RK_BOUNDS_CELL) */
 typedef enum {
     RK_BOUNDS_CELL = 0,  /* cell-aggregate bounds (current default; may violate per-obs) */
-    RK_BOUNDS_UNIT = 1   /* per-observation strict bounds via intra-cell water-filling */
+    RK_BOUNDS_UNIT = 1   /* per-observation strict bounds via intra-cell water-filling; the cell box counts only design-weight>0 rows at max_weight (cell_box) */
 } rk_bounds_mode_t;
 
 /* ── Overlay enums ── */
