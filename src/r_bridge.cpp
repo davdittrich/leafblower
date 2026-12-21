@@ -538,9 +538,10 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     int    res_alm_n_growth_events     = 0;
     double res_alm_max_dual_norm       = 0.0;
     double res_alm_sum_drift           = 0.0;
-    /* Acceleration (SRAA) diagnostic (oris/oris_soft only; zero elsewhere) */
+    /* Acceleration (SRAA) diagnostic slot (retained for the result layout; always 0:
+       no solver accumulates it) */
     int    res_aa_accepted_count       = 0;
-    /* SRAA scheduler-demotion flag (oris/raking only; FALSE elsewhere).
+    /* SRAA scheduler-demotion flag (raking only; FALSE elsewhere).
        TRUE iff accelerate=TRUE AND greedy scheduler was demoted to round_robin. */
     int    res_sraa_demoted            = 0;
     /* Newton-KL TSVD diagnostic (Epic-Dβ WL-1; non-zero only for newton_kl) */
@@ -984,7 +985,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res_list,  38, Rf_ScalarInteger(res_alm_n_growth_events));
     SET_VECTOR_ELT(res_list,  39, Rf_ScalarReal(res_alm_max_dual_norm));
     SET_VECTOR_ELT(res_list,  40, Rf_ScalarReal(res_alm_sum_drift));
-    /* Element 41: SRAA acceleration diagnostic (oris/oris_soft only; zero elsewhere) */
+    /* Element 41: SRAA acceleration diagnostic slot (retained; always 0) */
     SET_STRING_ELT(res_names, 41, Rf_mkChar("aa_accepted_count"));
     SET_VECTOR_ELT(res_list,  41, Rf_ScalarInteger(res_aa_accepted_count));
     /* Element 42: Newton-KL TSVD diagnostic (newton_kl only; zero elsewhere) */
@@ -1000,7 +1001,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res_list,  45, Rf_ScalarReal(res_metric_prev_check));
     SET_STRING_ELT(res_names, 46, Rf_mkChar("prev_check_iter"));
     SET_VECTOR_ELT(res_list,  46, Rf_ScalarInteger(res_prev_check_iter));
-    /* Element 47: SRAA scheduler-demotion flag (oris/raking only; FALSE elsewhere) */
+    /* Element 47: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
     SET_STRING_ELT(res_names, 47, Rf_mkChar("sraa_demoted"));
     SET_VECTOR_ELT(res_list,  47, Rf_ScalarLogical(res_sraa_demoted));
     /* Element 48: solver-emitted stall kind (leafblower-8eod).

@@ -327,35 +327,6 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             res.base.iterations, res.base.best_error);
     }
 
-    // CR-C2 (kxna.2): recompute honest cell metrics on the best-iterate masses so
-    // the reported diagnostics reflect the RETURNED weights. Pre-fix
-    // res.base.{kl,chi2,mean_error,grake_norm} were never assigned (default 0.0 =
-    // phantom "perfect fit") via pack_solver_result. Field order mirrors sinkhorn.cpp.
-    // kxna.3 (CR-C3): also capture the best-iterate errRp (max marginal-residual
-    // PROPORTION) here to report as max_error below — the errRp scale that every
-    // other solver and the r_bridge consumer expect (see max_error assignment).
-    double best_iter_errRp = 0.0;
-    {
-        double W_best = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_best += best.best_weights[c];
-        if (W_best > 0.0) {
-            const lbw::CellMetrics mb =
-                lbw::compute_cell_metrics(st, ct, best.best_weights, W_best, bucket_scratch);
-            res.base.kl               = mb.kl;
-            res.base.mean_error       = mb.mean_err;
-            res.base.chi2             = mb.chi2;
-            res.base.grake_norm       = mb.grake_norm;
-            res.base.l1_weight_change = mb.l1;       // 0: greenkhorn keeps no prev-weight snapshot
-            best_iter_errRp           = mb.errRp;    // kxna.3: errRp (proportion) scale
-        } else {
-            // Degenerate Sw<=0 (no valid best iterate): report the largest target as an
-            // honest-large residual (mirrors oris_finalize degenerate branch).
-            for (int k = 0; k < K; k++)
-                for (int j = 0; j < st.cat_counts[k]; j++)
-                    best_iter_errRp = std::max(best_iter_errRp, st.targets[k][j]);
-        }
-    }
-
     // Weight reconstruction from best.best_weights (cell-level X snapshot at best iter)
     res.base.best_weights.resize(st.n);
     for (int i = 0; i < st.n; i++) {
@@ -371,33 +342,13 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct,
                               res.n_bounds_violated, res.n_bounds_clamped);
 
-    // kxna.3 (CR-C3): max_error reports the max marginal-residual PROPORTION (errRp),
-    // matching every other solver (greg/chebyshev/sinkhorn/raking/oris/newton/logit)
-    // and the r_bridge consumer. best_error (above) stays on the configured-metric
-    // (KL) scale — the two are distinct fields (CXX.2 previously conflated them).
-    res.base.max_error = best_iter_errRp;
-
-    // kxna.20 (CR-C7c): re-gate RK_OK on the post-finalize RETURNED margin error in
-    // bounds_mode="unit". The per-obs water-fill (finalize_weights_buf at L364) can leave
-    // a fully-pinned cell off-target after status was set RK_OK on the cell iterate.
-    // best_iter_errRp (max_error above) is the PRE-finalize best-iterate errRp; in unit
-    // mode the water-fill drifts cell proportions, so recompute the errRp on the RETURNED
-    // weights and use it for BOTH the status re-gate AND the reported max_error (returned
-    // == reported, mirroring oris_finalize.cpp:212 / logit). The cell/unbounded path has no
-    // per-obs drift (finalize scales uniformly + clamps already-in-bounds cells), so its
-    // pre-finalize best_iter_errRp already equals the returned errRp.
-    if (st.bounds_mode == RK_BOUNDS_UNIT) {
-        std::vector<double> X_ret(ct.M_cell, 0.0);
-        for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += res.base.best_weights[i];
-        double W_ret = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
-        if (W_ret > 0.0) {
-            const lbw::CellMetrics cmr =
-                lbw::compute_cell_metrics(st, ct, X_ret, W_ret, bucket_scratch);
-            res.base.max_error = cmr.errRp;  // kxna.3: post-finalize returned errRp (unit)
-            lbw::regate_unit_status(res.base, st, cmr.errRp);
-        }
-    }
+    // kxna.3 (CR-C3), GH #1 S2c: max_error (and mean_error/kl/chi2/grake_norm) report the
+    // proportion-space residual of the RETURNED weights, i.e. best_weights after
+    // finalize_weights_buf, in both bounds modes (cell mode: the pre-bounds scale and the
+    // best-iterate expansion; unit mode: the per-obs water-fill, kxna.20). best_error
+    // stays on the configured-metric (KL) scale; the two are distinct fields (CXX.2).
+    lbw::regate_on_selected_metric(res.base, st,
+        lbw::report_returned_metrics(st, ct, res.base.best_weights.data(), res.base));
 
     return res;
 }

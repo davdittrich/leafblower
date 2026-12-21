@@ -712,18 +712,8 @@ finalize:
     // best-errRp iterate gives the most accurate calibration.
     const std::vector<double>& X_out = X_best;
 
-    // All 6 metrics
-    double W_final = 0.0;
-    for (int c = 0; c < ct.M_cell; c++) W_final += X_out[c];
-    if (W_final > 1e-300) {
-        auto m2 = lbw::compute_cell_metrics(st, ct, X_out, W_final, bucket_tmp);
-        res.base.max_error  = m2.errRp;
-        res.base.kl         = m2.kl;
-        res.base.chi2       = m2.chi2;
-        res.base.mean_error = m2.mean_err;
-        res.base.grake_norm = m2.grake_norm;
-    }
-    // else: X_best collapsed — leave metrics at default 0.0 (not NaN)
+    // The reported residual metrics are computed after finalize_weights below, from the
+    // weights this exit returns (GH #1 S2c), not from X_out.
 
     // Obs expansion using X_out (best-errRp iterate). No per-obs clamp here:
     // Σw=n enforcement + bounds_mode post-processing are delegated to the shared
@@ -742,6 +732,11 @@ finalize:
         st.weights[i] = st.weights[i] * mult;
     }
     lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
+    // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
+    // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
+    // Status 0 only when the selected metric on those weights meets its tolerance.
+    lbw::regate_on_selected_metric(res.base, st,
+        lbw::report_returned_metrics(st, ct, st.weights, res.base));
 
     res.base.best_weights.resize(st.n);
     std::copy(st.weights, st.weights+st.n, res.base.best_weights.begin());

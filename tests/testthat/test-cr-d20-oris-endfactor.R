@@ -14,7 +14,9 @@ test_that("oris homotopy end_factor>1 does not false-positive INFEAS (CR-D20)", 
   r <- attr(suppressWarnings(harvest(df, tg, method = "oris", max_weight = 0.8,
               homotopy_levels = 3L, homotopy_start_factor = 1.0,
               homotopy_end_factor = 1.5)), "result")
-  expect_equal(r$status, 0L)
+  # Owner decision 2026-12-21 (GH #1): the point is "no INFEAS". The returned max_error
+  # (0.0236, the cap binds at the base bound) misses tol_abs, so the status is STALL (5).
+  expect_equal(r$status, 5L)
   # Control 1: genuinely infeasible (final still 0.8n<n) still rejects.
   expect_error(
     suppressWarnings(harvest(df, tg, method = "oris", max_weight = 0.8,

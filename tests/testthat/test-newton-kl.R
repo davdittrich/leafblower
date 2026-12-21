@@ -62,7 +62,9 @@ test_that("T2: newton_kl K=9 stepstone status=0 max_err < greenkhorn", {
   me_g <- attr(r_g, "result")$max_error
   st_n <- attr(r_n, "result")$status
 
-  expect_equal(st_n, 0L,
+  # Owner decision 2026-12-21 (GH #1): status 0 only when the returned weights meet the
+  # tolerance; the 2.6e-4 basin floor misses the default max_error tolerance, so STALL (5).
+  expect_equal(st_n, 5L,
     label=sprintf("newton_kl K=9: status=%d max_err=%.2e", st_n, me_n))
   # Basin floor at ~2.6e-4 is intrinsic to the dual landscape for stepstone K=9
   # (Epic-Dβ verdict PARTIAL; closure deferred to Epic-E). Threshold set above

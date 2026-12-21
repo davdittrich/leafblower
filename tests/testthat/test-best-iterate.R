@@ -136,7 +136,8 @@ test_that("g4oj: best_iter tracks active metric (kl vs max_err differ)", {
   expect_equal(r_kl$best_error, r_kl$kl,
                info = "KL run: best_error should equal kl metric at best snapshot")
   # max_err run: best_error must equal max_error (errRp at best snapshot)
-  expect_lte(r_me$best_error, r_me$max_error)
+  # max_error is recomputed from the returned weights (GH #1 S2c): equal up to rounding (1e-9 relative here).
+  expect_lte(r_me$best_error, r_me$max_error + 1e-12)
   # The two runs must produce strictly unequal best_error values (KL << errRp in absolute terms)
   expect_true(r_kl$best_error != r_me$best_error,
               info = "KL best_error != max_err best_error (different metrics tracked)")

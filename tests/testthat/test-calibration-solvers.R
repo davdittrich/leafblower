@@ -964,7 +964,10 @@ test_that("T9: method='oris' produces bit-identical weights vs pre-ALM fixture",
   expect_equal(w_post, ref$weights, tolerance=1e-12,
     label="method='oris' must produce bit-identical weights pre/post ALM merge")
   res_post <- attr(r, "result")
-  expect_equal(res_post$status, ref$result$status)
+  # Owner decision 2026-12-21 (GH #1): status 0 needs the returned weights to meet the
+  # tolerance. The fixture's returned max_error 0.0274 (cell-mode cap 1.8 binds) misses
+  # tol_abs, so it is STALL (5) now; weights and max_error are unchanged (checked here).
+  expect_equal(res_post$status, 5L)
   expect_equal(res_post$max_error, ref$result$max_error, tolerance=1e-12)
 })
 

@@ -658,6 +658,11 @@ RakingResult raking_solve(CalibState& st) {
     // violations as a diagnostic; clamping here distorts marginals — measured).
     lbw::expand_obs(ct, X, X_init, st.n, st.weights);
     lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
+    // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
+    // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
+    // Status 0 only when the selected metric on those weights meets its tolerance.
+    lbw::regate_on_selected_metric(res.base, st,
+        lbw::report_returned_metrics(st, ct, st.weights, res.base));
 
     return res;
 }

@@ -1,5 +1,15 @@
 # leafblower 0.1.2
 
+* Every method now returns `status = 0` only when the run's selected convergence metric
+  (`convergence$metric`), computed on the returned weights, meets its tolerance. Otherwise
+  the status is 5 (`STALL`, weights valid, best reached). The tolerance is the one the
+  stop test uses (`absolute`, or `pct` under `rule = "threshold"`, else `tol_abs`); a
+  relative-change rule has no absolute part and is judged on `tol_abs`. Before, only
+  `greenkhorn`, `logit` and `oris` (unit mode) re-checked, so `raking`, `sinkhorn`,
+  `greg`, `chebyshev`, `newton_kl` and `oris_soft` could report 0 with a returned
+  `max_error` above the tolerance (for example `newton_kl` on the stepstone K = 9 data,
+  `max_error` 2.6e-4, is now 5).
+
 * `"oris"` in `bounds_mode = "unit"` no longer rescales to sum n after the per-cell
   water-fill. The returned weights are `finalize_weights` applied once to the final
   iterate: one scale to sum n, then the water-fill. When a cell has no room, bounds win
@@ -17,6 +27,19 @@
   send small positive buckets to the lower bound. A tiny unit next to a large one no
   longer overflows. `n_bounds_clamped` still counts units returned at a bound that
   differs from their input.
+
+* Every solver now reports `max_error` from the weights it returns, by its own
+  definition (see `?harvest`), in both `bounds_mode`s. Before, `raking`, `sinkhorn`,
+  `greg` and `chebyshev` reported the solver iterate and not the weights after the
+  exit scale to sum n and the unit water-fill (one margin `x x y y`, start weights
+  `(2, 0, 1, 1)`, unit cap 1.5: they reported 0 or 7e-9 and returned a margin error
+  of 1/14). `greenkhorn` refreshed only in unit mode and now does so in both.
+  `newton_kl` scored an iterate that it discarded when more than 5% of the rows
+  violated the bounds; it now scores the weights it returns. `mean_error`, `kl`,
+  `chi2` and `grake_norm` follow `max_error` for the five solvers that report them
+  from the cell metrics. The unit-mode status re-gate (`RK_OK` to `RK_ERR_STALL` when
+  the returned error exceeds the absolute tolerance) now also runs in
+  `bounds_mode = "cell"`, for `greenkhorn` and `logit`.
 
 * Removed the dead ORIS `jacobi_log` option and its Jacobi snapshot path from the C++
   core. No caller set it, so the solver output stays the same.
