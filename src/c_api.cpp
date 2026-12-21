@@ -245,7 +245,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     // let validate_inputs reject the NULL/invalid inputs with RK_ERR_BADARG.
     rk_algorithm_t alg;
     bool auto_selected = false;
-    bool wh_g_severe_skew_accelerate = false;  // Epic-H WH-g: AUTO target-skew gate
     int m_cell_est_cache = -1;  // SC1 (plan 07): in/out cache for lbw::route_auto
     if (cat_counts && group_ids && targets && K > 0 && n > 0) {
         switch (p->algorithm) {
@@ -263,13 +262,12 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
                 // SC1 (leafblower-rywn): the routing DECISION now lives in the
                 // single lbw::route_auto() (calib_dispatch.hpp, plan 07),
                 // shared with r_bridge.cpp's "auto" branch. This switch's job
-                // is now only to apply the decision (alg / auto_selected /
-                // wh_g_severe_skew_accelerate), not to compute it.
+                // is now only to apply the decision (alg / auto_selected),
+                // not to compute it.
                 lbw::AutoRouteResult route = lbw::route_auto(
                     n, K, group_ids, cat_counts, targets, m_cell_est_cache);
-                alg                          = route.algorithm;
-                auto_selected                = route.auto_selected;
-                wh_g_severe_skew_accelerate  = route.force_accelerate;
+                alg           = route.algorithm;
+                auto_selected = route.auto_selected;
                 break;
             }
         }
@@ -344,18 +342,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.sor_cfg.burnin               = p->sor_burnin;
     st.sor_cfg.omega_mode_id        = p->sor_omega_mode_id;
     st.newton_tsvd_ratio            = p->newton_tsvd_ratio;  /* Epic-H WH-e */
-    // CR-D5 (j7x8.5) parity: capture the user's own accelerate request BEFORE
-    // the severe-skew AUTO override below, so a newton_kl fallback can restore
-    // it. Plan 07 found this site previously never restored st.accelerate
-    // after a severe-skew ORIS primary fell back (r_bridge.cpp did) — adopted
-    // R's behavior since its fixtures pin it — see leafblower-* filed
-    // alongside this migration.
-    const bool accel_backup = (p->accelerate != 0);
-    if (wh_g_severe_skew_accelerate) {
-        // Epic-H WH-g: severe-skew K≥5 AUTO routes to oris with SRAA enabled.
-        st.accelerate = true;
-    }
-    if (p->accelerate)                  /* PY-2: explicit opt-in to SRAA */
+    if (p->accelerate)                  /* PY-2: explicit opt-in to SRAA (raking, greenkhorn) */
         st.accelerate = true;
     if (p->alm_penalty > 0.0)           /* PY-2: ALM penalty coefficient */
         st.alm.mu = p->alm_penalty;
@@ -540,7 +527,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         if (p->verbose >= 1)
             st.log("auto: primary NOCONV; retrying with newton_kl");
         std::copy(weights_backup.begin(), weights_backup.end(), weights);
-        st.accelerate = accel_backup;  // CR-D5: undo severe-skew ORIS override
         // SC1 (plan 07): dispatch through the shared table like every other
         // branch, into a FRESH DispatchResult (not the primary's dres_*) —
         // its default-constructed ORIS-only fields ARE the documented

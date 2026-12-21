@@ -21,11 +21,10 @@ test_that("auto-fallback resets stale ORIS diagnostics to non-ORIS defaults (CR-
   # method="auto" + tiny budget: the ORIS primary (compressed route, K = 3)
   # NOCONV/BUDGETs, triggering the newton_kl fallback. The primary route and the
   # retry are asserted separately from the verbose log lines of each stage.
-  msgs <- character(0)
-  L <- attr(withCallingHandlers(
-    harvest(df, tgt, method = "auto", max_iter = 8, verbose = 1L),
-    message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") },
-    warning = function(w) invokeRestart("muffleWarning")), "result")
+  L <- NULL
+  msgs <- capture.output(type = "output",
+    L <- attr(suppressWarnings(
+      harvest(df, tgt, method = "auto", max_iter = 8, verbose = 1L)), "result"))
   expect_true(any(grepl("ORIS iter 1:", msgs)))               # primary route = ORIS
   expect_true(any(grepl("retrying with newton_kl", msgs)))    # retry fired
   expect_equal(L$algorithm_used, "newton_kl")                 # final = retry result

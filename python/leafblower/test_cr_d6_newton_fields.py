@@ -85,8 +85,8 @@ def test_explicit_newton_kl_populates_complete_fields():
 
 
 def test_auto_fallback_newton_kl_via_c_api_zeroes_oris_extras():
-    # Skewed compressed problem + accelerate + tiny budget: AUTO routes to an
-    # ORIS+SRAA primary (which populates ORIS-only diagnostics), NOCONV/BUDGETs,
+    # Skewed compressed problem + tiny budget: AUTO routes to a plain ORIS
+    # primary (which populates ORIS-only diagnostics), NOCONV/BUDGETs,
     # then falls back to newton_kl. Driven through the raw c_api binding because
     # "auto" is disabled in the harvest() wrapper.
     rng = np.random.RandomState(11)

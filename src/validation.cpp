@@ -9,8 +9,7 @@ namespace lbw {
 
 bool accelerate_supported(rk_algorithm_t alg)
 {
-    return alg == RK_ALG_RAKING || alg == RK_ALG_GREENKHORN ||
-           alg == RK_ALG_ORIS   || alg == RK_ALG_ORIS_SOFT;
+    return alg == RK_ALG_RAKING || alg == RK_ALG_GREENKHORN;
 }
 
 int validate_calibrate_inputs(int n, int K,
@@ -48,8 +47,7 @@ int validate_calibrate_inputs(int n, int K,
     // GH #1 G1: accelerate has no meaning for the other algorithms; reject, never drop.
     // Reads p->algorithm (the caller's request, so AUTO is rejected), not the resolved alg.
     if (p->accelerate && !accelerate_supported(p->algorithm))
-        return err("accelerate=TRUE is only supported for method='raking', 'greenkhorn', "
-                   "'oris', or 'oris_soft'");
+        return err("accelerate=TRUE is only supported for method='raking' or 'greenkhorn'");
 
     // cat_counts checks + overflow guard
     size_t total_cats = 0;

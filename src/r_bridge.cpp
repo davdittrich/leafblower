@@ -550,7 +550,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     double res_metric_first_check      = std::numeric_limits<double>::infinity();
     double res_metric_prev_check       = std::numeric_limits<double>::infinity();
     int    res_prev_check_iter         = -1;
-    /* stall_kind: 0=no stall, 1=wchange (SRAA path), 2=kl (plain-IPF path).
+    /* stall_kind: 0=no stall, 1=wchange (SRAA path, raking/greenkhorn), 2=kl (plain path).
        Populated by the solver at the RK_ERR_STALL emission site (leafblower-8eod). */
     int    res_stall_kind              = 0;
     std::vector<double> res_best_weights;  // obs-level, length n
@@ -603,12 +603,9 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         // fallback is now a second dispatch_solver call, not nested routing.
         //   K<5 OR M_cell/n ≤ 0.9 → raking / ORIS (compression-based, unchanged)
         //   K≥5, M_cell/n > 0.9, target_skew ≤ 5 → newton_kl  (moderate skew)
-        //   K≥5, M_cell/n > 0.9, target_skew  > 5 → oris+SRAA (severe skew)
+        //   K≥5, M_cell/n > 0.9, target_skew  > 5 → oris (severe skew)
         // Save for auto-fallback: only st.weights is mutated by solvers in-place.
         const std::vector<double> weights_backup(weights);
-        // CR-D5 (j7x8.5): the severe-skew branch forces st.accelerate=true for ORIS;
-        // capture the user's original value to restore before a newton_kl fallback.
-        const bool accel_backup = st.accelerate;
         // eb79.15: reuse the site-A m_cell_est_cache when it already ran; route_auto
         // computes fresh (and stores back into the cache) otherwise.
         lbw::AutoRouteResult route = lbw::route_auto(
@@ -618,7 +615,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         // too in this plan, which previously set this unconditionally for any AUTO
         // pick — see leafblower-* filed alongside this migration).
         st.oris_auto_selected = (route.algorithm == RK_ALG_ORIS);
-        if (route.force_accelerate) st.accelerate = true;  // severe-skew ORIS+SRAA
         lbw::dispatch_solver(route.algorithm, st, dres);
         res_status             = dres.status;
         res_iterations         = dres.iterations;
@@ -675,7 +671,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
             // Restore original weights (only mutated field in CalibState)
             std::copy(weights_backup.begin(), weights_backup.end(), weights.begin());
             st.oris_auto_selected = false;
-            st.accelerate = accel_backup;  // CR-D5: undo severe-skew ORIS override
             lbw::dispatch_solver(RK_ALG_NEWTON_KL, st, dres);
             res_status             = dres.status;
             res_iterations         = dres.iterations;

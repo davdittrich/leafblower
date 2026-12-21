@@ -24,12 +24,11 @@ test_that("WH-g: AUTO routes severe-skew K>=5 to oris", {
   })
   # Primary route and retry are asserted separately from the verbose log: plain
   # ORIS (no SRAA) exhausts the 200-iteration budget here, so AUTO ends on newton_kl.
-  msgs <- character(0)
-  r <- withCallingHandlers(
-    harvest(df, tgt, method = "auto", max_weight = 10, min_weight = 0,
-            max_iterations = 200L, attach_weights = FALSE, verbose = 1L),
-    message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") },
-    warning = function(w) invokeRestart("muffleWarning"))
+  r <- NULL
+  msgs <- capture.output(type = "output",
+    r <- suppressWarnings(
+      harvest(df, tgt, method = "auto", max_weight = 10, min_weight = 0,
+              max_iterations = 200L, attach_weights = FALSE, verbose = 1L)))
   expect_true(any(grepl("ORIS iter 1:", msgs)),
     label = "WH-g severe-skew K=5: primary route is oris")
   expect_true(any(grepl("retrying with newton_kl", msgs)),
