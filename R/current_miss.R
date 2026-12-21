@@ -2,7 +2,7 @@
 #'
 #' @param data Data frame.
 #' @param target Named list of target proportions.
-#' @param weights Numeric weight vector.
+#' @param weights Numeric weight vector. Must be >= 0 (a negative weight is an error).
 #' @return Named numeric vector of max absolute errors per variable.
 #' @details An \code{"NA"} entry in \code{target} is treated as the missing-data
 #'   bin: a row counts toward it if it is \code{NA} \emph{or} its value is the
@@ -13,6 +13,7 @@
 #'   documented collision; see \code{?harvest}).
 #' @export
 get_current_miss <- function(data, target, weights) {
+  .check_nonneg_weights(weights, "get_current_miss")
   vapply(names(target), function(v) {
     col <- data[[v]]
     # CR-F5 (dtkn.5): fail loudly on an absent variable instead of silently

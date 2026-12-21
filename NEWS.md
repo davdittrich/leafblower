@@ -1,5 +1,15 @@
 # leafblower 0.1.2
 
+* A negative design weight is now an error, never silently used. All nine methods and
+  `"auto"` return status 3 (R: error) that names the first bad row, for example
+  `weights[0] = -0.1 is negative; design weights must be >= 0`. Before, a solve with
+  one design weight of `-0.1` returned status 0 with a negative output weight (`"newton_kl"`
+  dropped the row). `design_effect()` and `effective_sample_size()` also error on a
+  negative weight when the sum is positive: `design_effect(c(-1, 2))` returned 10 and
+  now fails (Python raises `ValueError`). `diagnose_weights()`, `get_current_miss()` and
+  `weighted_pct()` (Python: `diagnose_weights()`) stop with "weights must be non-negative".
+  A weight of 0 or -0 stays valid.
+
 * `bounds_mode = "unit"` now builds the cell box from the rows that can reach the cap.
   A row with design weight 0 cannot rise above `min_weight`, so the upper limit of a
   cell is `max_weight` times its rows with design weight above 0, plus `min_weight`
