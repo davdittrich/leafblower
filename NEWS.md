@@ -1,5 +1,11 @@
 # leafblower 0.1.2
 
+* A negative `min_weight` now stops with `min_weight must be >= 0; got -1` for every
+  method and both `bounds_mode` values, in `harvest()` (R and Python) and in the C API
+  (status `RK_ERR_BADARG`). Before, the KL methods returned a weight of -1 with status 0.
+  Example: design weights `c(1, 1, 0)` and `min_weight = -1` in `bounds_mode = "unit"`.
+  `min_weight = 0` and `-0` stay valid.
+
 * In `bounds_mode = "cell"`, a cell whose rows all have design weight 0 now counts at
   `min_weight`, not `max_weight`, in the capacity check at entry. No solver can lift such
   a cell, because weights stay multiples of the design weights. An input whose reachable
