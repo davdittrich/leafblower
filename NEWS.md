@@ -6,6 +6,18 @@
   and the sum of weights may differ from n. Before, a rescale and a second clamp ran
   after the water-fill, which broke the normalize-then-bounds order.
 
+* Every output-bounds projection is now the exact KL box projection
+  `w_i = clamp(g * v_i, lo_i, hi_i)` with the total kept, through one kernel
+  (`lbw::kl_box_project`, variable fixing). It replaces the greedy per-cell water-fill
+  in `bounds_mode = "unit"` (all methods), the raking category fill, the `"oris_soft"`
+  exit projection and the Chebyshev warm start. Before, a cell with one unit above
+  `max_weight` and one below `min_weight` pinned both in one pass and lost mass (a
+  cell `(10, .1)` with bounds `[.5, 2]` and mass 2.865 returned `(2, .5)` and not
+  `(2, .865)`). Raking could also return a category unwritten (so above its cap) and
+  send small positive buckets to the lower bound. A tiny unit next to a large one no
+  longer overflows. `n_bounds_clamped` still counts units returned at a bound that
+  differs from their input.
+
 * Removed the dead ORIS `jacobi_log` option and its Jacobi snapshot path from the C++
   core. No caller set it, so the solver output stays the same.
 

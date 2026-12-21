@@ -9,13 +9,17 @@ test_that("unit mode, no room: bounds win and sum w is not rescaled to n", {
             design_weights = c(2.55, .05, 1.35, .05),
             min_weight = .3, max_weight = 1.1, bounds_mode = "unit",
             max_iterations = 10L))
-  # Hand derivation (calib_dispatch.hpp finalize_weights_buf): the cell caps
-  # (2 * 1.1 = 2.2 per cell) leave a feasible iterate of mass 1.8 / 2.2, so each
-  # cell holds one weight above 1.1 and one below .3: the water-fill pins them
-  # (L433-438), n_free == 0 breaks (L447), result 1.1 / .3 per cell, sum 2.8.
-  expect_equal(res$weights, c(1.1, .3, 1.1, .3), tolerance = 1e-10)
-  expect_equal(sum(res$weights), 2.8, tolerance = 1e-10)
-  expect_equal(attr(res, "result")$status, 5L)  # unit regate: returned error .25
+  # Hand derivation (calib_dispatch.hpp). The ORIS iterate keeps cell a at its
+  # target mass 1 and caps cell b at 2 * 1.1 = 2.2, total 3.2. finalize_weights_buf
+  # scales to n (L497): cell masses S = (1.25, 2.75). Cell b has S >= sum of hi
+  # = 2.2, so kl_box_project (L425) returns both units at 1.1 (no room: bounds
+  # win). Cell a: v = d * X/X_init * 1.25 = (1.226, .024); trial t = v has
+  # Up = 1.226 - 1.1 = .126 < Dn = .3 - .024 = .276, so the lower unit is fixed
+  # at .3 and the free unit takes S - .3 = .95 (exact KL fill, mass 1.25 kept).
+  # No rescale follows: sum w = 1.25 + 2.2 = 3.45.
+  expect_equal(res$weights, c(.95, .3, 1.1, 1.1), tolerance = 1e-10)
+  expect_equal(sum(res$weights), 3.45, tolerance = 1e-10)
+  expect_equal(attr(res, "result")$status, 5L)  # unit regate: returned error .11
 })
 
 test_that("unit mode, with room: sum w = n and every weight in bounds", {

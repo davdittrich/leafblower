@@ -1157,7 +1157,11 @@ test_that("T7: logit max_err < 1e-4 on 2-margin unconstrained problem", {
 test_that("T8: logit max_err within 2x of raking on tight-bounds problem", {
   set.seed(8); n <- 5000L
   df  <- data.frame(v=factor(sample(5, n, TRUE)))
-  tgt <- list(v=setNames(c(0.4,0.3,0.15,0.1,0.05), as.character(1:5)))
+  # GH1-F1: cat 1 (about 1013 of 5000 units) holds at most 1.8 * 1013 / 5000 = .365
+  # of the mass, so the old target .4 was infeasible; the old no-write return left
+  # that cell above its cap and reported a converged margin. Target .35 is
+  # feasible and keeps the bound active.
+  tgt <- list(v=setNames(c(0.35,0.3,0.2,0.1,0.05), as.character(1:5)))
   r_rk    <- harvest(df, tgt, method="raking", max_weight=1.8, min_weight=0,
                      convergence=list(absolute=1e-6))
   me_rk    <- attr(r_rk,    "result")$max_error

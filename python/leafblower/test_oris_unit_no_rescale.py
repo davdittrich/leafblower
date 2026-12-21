@@ -23,8 +23,10 @@ def test_unit_no_room_bounds_win():
                     design_weights=np.array([2.55, .05, 1.35, .05]),
                     min_weight=.3, max_weight=1.1, bounds_mode="unit",
                     max_iterations=10, attach_weights=False)
-    # Same hand derivation as the R test: pinned cells give 1.1 / .3, sum 2.8.
-    np.testing.assert_allclose(r["weights"], [1.1, .3, 1.1, .3], rtol=1e-10)
+    # Same hand derivation as the R test: cell b has no room (both units at 1.1),
+    # cell a is the exact KL fill (.95, .3) of its mass 1.25; sum w = 3.45.
+    np.testing.assert_allclose(r["weights"], [.95, .3, 1.1, 1.1], rtol=1e-10)
+    np.testing.assert_allclose(r["weights"].sum(), 3.45, rtol=1e-10)
     assert r["result"]["status"] == 5
 
 
