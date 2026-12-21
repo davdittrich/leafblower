@@ -36,8 +36,6 @@ ChebyshevResult chebyshev_ipm(
     res.base.best_iter                    = 1;
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
 
-    // L1_WEIGHT is not computable by IPM (no prev-weight reference).
-    // Fall back to MAX_ERR so the improvement rule tracks the actual objective.
     // CR-C16 (kxna.16): reject a non-positive inner iteration budget up front, BEFORE
     // any mutation of the caller-owned st (side-effect-free reject). Otherwise
     // max_ipm = min(kMaxIpm, inner_max_iter) <= 0 runs the IPM loop zero times and
@@ -50,9 +48,6 @@ ChebyshevResult chebyshev_ipm(
             "chebyshev: inner_max_iter (%d) must be >= 1", st.inner_max_iter);
         return res;
     }
-
-    if (st.convergence_cfg.metric == lbw::CalibMetric::L1_WEIGHT)
-        st.convergence_cfg.metric = lbw::CalibMetric::MAX_ERR;
 
     CellTable ct;
     std::vector<double> X_init;

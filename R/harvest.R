@@ -48,6 +48,11 @@
 #'     \item \code{metric}: quality metric to monitor. One of \code{"max_err"}
 #'       (default), \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
 #'       \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}.
+#'       \code{"l1_weight"} is the last weight change of the solver. \code{greg},
+#'       \code{chebyshev}, \code{greenkhorn}, \code{newton_kl} and \code{logit} do not
+#'       track it: they evaluate \code{"l1_weight"} as \code{"max_err"}, and
+#'       \code{convergence_used$metric} reports \code{"max_err"}. For the other methods
+#'       status 0 needs that last change below the tolerance.
 #'     \item \code{rule}: stopping rule. One of \code{"improvement"} (default) --
 #'       stop when metric improves by less than \code{tol} relative; \code{"threshold"} --
 #'       stop when metric falls below \code{tol} absolutely; \code{"plateau"} --
@@ -206,7 +211,11 @@
 #'           would return at that point (the \code{"oris_soft"} projection, then
 #'           \code{sum(w)=n} and the bounds step), so for them \code{best_error} is the
 #'           metric of \code{best_weights}, and their stopping test reads the same
-#'           score. Surfaced verbatim in the budget/stall warning.
+#'           score. For \code{"l1_weight"} it is the weight change at the best check,
+#'           not a property of \code{best_weights}. For \code{"greg"} it is the
+#'           chi-square objective. For \code{"logit"}, status 0 needs the count residual
+#'           under both \code{tol_abs} and the configured tolerance (the stricter wins).
+#'           Surfaced verbatim in the budget/stall warning.
 #'         \item \code{best_weights}: numeric vector (length \code{n}) at the best iterate
 #'           the solver tracked, finalized through the same \code{sum(w)=n} + bounds
 #'           contract as the returned weights. It can be a DIFFERENT solution from the

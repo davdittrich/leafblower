@@ -101,6 +101,11 @@ greedy margin steps, other solvers count full BCD sweeps.}
     \item \code{metric}: quality metric to monitor. One of \code{"max_err"}
       (default), \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
       \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}.
+      \code{"l1_weight"} is the last weight change of the solver. \code{greg},
+      \code{chebyshev}, \code{greenkhorn}, \code{newton_kl} and \code{logit} do not
+      track it: they evaluate \code{"l1_weight"} as \code{"max_err"}, and
+      \code{convergence_used$metric} reports \code{"max_err"}. For the other methods
+      status 0 needs that last change below the tolerance.
     \item \code{rule}: stopping rule. One of \code{"improvement"} (default) --
       stop when metric improves by less than \code{tol} relative; \code{"threshold"} --
       stop when metric falls below \code{tol} absolutely; \code{"plateau"} --
@@ -257,13 +262,13 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           5=loss plateau at constrained optimum, weights are valid (RK_ERR_STALL).
         \item \code{iterations}: number of outer iterations completed.
         \item \code{max_error}: maximum marginal error at the returned weights,
-recomputed from them at exit in both \code{bounds_mode}s, by each
-method's own definition. \code{raking}, \code{greenkhorn},
-\code{sinkhorn}, \code{chebyshev}, \code{greg}, \code{oris},
-\code{oris_soft}: \code{max |achieved / sum(w) - target|}.
-\code{logit}: \code{max |target * n - achieved| / n}.
-\code{newton_kl}: the same proportion, with \code{achieved} and the
-total taken over the rows with a non-missing group in that margin.
+          recomputed from them at exit in both \code{bounds_mode}s, by each
+          method's own definition. \code{raking}, \code{greenkhorn},
+          \code{sinkhorn}, \code{chebyshev}, \code{greg}, \code{oris},
+          \code{oris_soft}: \code{max |achieved / sum(w) - target|}.
+          \code{logit}: \code{max |target * n - achieved| / n}.
+          \code{newton_kl}: the same proportion, with \code{achieved} and the
+          total taken over the rows with a non-missing group in that margin.
         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
           Measured over the last convergence-check interval: sum|dX|/W_input
           (total input weight) for \code{oris}, and sum|dw|/n for \code{raking}
@@ -281,7 +286,11 @@ total taken over the rows with a non-missing group in that margin.
           would return at that point (the \code{"oris_soft"} projection, then
           \code{sum(w)=n} and the bounds step), so for them \code{best_error} is the
           metric of \code{best_weights}, and their stopping test reads the same
-          score. Surfaced verbatim in the budget/stall warning.
+          score. For \code{"l1_weight"} it is the weight change at the best check,
+          not a property of \code{best_weights}. For \code{"greg"} it is the
+          chi-square objective. For \code{"logit"}, status 0 needs the count residual
+          under both \code{tol_abs} and the configured tolerance (the stricter wins).
+          Surfaced verbatim in the budget/stall warning.
         \item \code{best_weights}: numeric vector (length \code{n}) at the best iterate
           the solver tracked, finalized through the same \code{sum(w)=n} + bounds
           contract as the returned weights. It can be a DIFFERENT solution from the
