@@ -34,7 +34,7 @@ def test_oris_soft_status0_meets_tolerance_on_returned_weights():
     ret = _max_err(r["weights"], df, tg)
     # x <= 2.5 of n = 4 caps its share at .625: no capped weights reach .002.
     assert r["result"]["status"] != 0 or ret <= .002, (r["result"]["status"], ret)
-    np.testing.assert_allclose(r["result"]["max_error"], ret, rtol=1e-10)
+    np.testing.assert_allclose(r["result"]["max_error"], ret, rtol=0, atol=1e-11)
 
 
 def test_unit_unequal_design_weights_reported_equals_returned():
@@ -55,7 +55,7 @@ def test_unit_unequal_design_weights_reported_equals_returned():
                      convergence={"metric": "max_err", "absolute": 1e-12})
             np.testing.assert_allclose(r["result"]["max_error"],
                                        _max_err(r["weights"], df, tg),
-                                       rtol=1e-10, err_msg=f"{m} min_weight {lo}")
+                                       rtol=0, atol=1e-11, err_msg=f"{m} min_weight {lo}")
 
 
 def test_solvable_capped_oris_soft_exits_on_criterion():

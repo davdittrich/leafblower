@@ -129,6 +129,6 @@ test_that("CXX.2: NON-converging metric=kl reports best_error on KL scale, not e
   expect_gt(abs(r$best_error - errRp_ref), 1e-3)
   # kxna.3: max_error lives on the errRp (proportion) scale — it equals the max
   # marginal residual of the returned weights and does NOT equal the KL value.
-  expect_equal(r$max_error, errRp_ref, tolerance = 1e-12)
+  .expect_resid(r$max_error, errRp_ref)
   expect_gt(abs(r$max_error - kl_ref), 1e-3)
 })

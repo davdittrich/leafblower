@@ -37,8 +37,7 @@ test_that("reported max_error equals the returned weights' residual, every metho
     lab <- sprintf("%s %s cap %g", m, mode, cap)
     if (is.null(w)) { expect_true(m == "logit" && cap == 2, label = paste("error only for logit cap 2:", lab)); next }
     r <- attr(w, "result")
-    expect_equal(r$max_error, .returned_resid(as.numeric(w), f$df, f$tg, m),
-                 tolerance = 1e-10, label = lab)
+    .expect_resid(r$max_error, .returned_resid(as.numeric(w), f$df, f$tg, m), lab)
     # Owner decision 2026-12-21: no solver leaves status 0 above tol_abs on the default
     # max_error metric, in either mode.
     expect_true(r$status != 0L || r$max_error <= 1e-6, label = paste("status", lab))
@@ -57,7 +56,7 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
     r <- attr(w, "result")
     # GH1-F15: the zero row sits at 0, so x holds 1.5 of the 2 it needs and the problem is
     # infeasible in the box. Each solver reports its own best (no common value).
-    expect_equal(r$max_error, .returned_resid(as.numeric(w), df, tg, m), tolerance = 1e-10)
+    .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg, m), m)
     expect_true(r$status %in% c(5L, 1L), label = paste(m, "status"))
     expect_lte(max(w), 1.5 + 1e-9, label = m)
     expect_equal(as.numeric(w)[2], 0, label = m)
@@ -112,7 +111,7 @@ test_that("1e unit mode: greenkhorn and greg keep the exit invariants", {
     o <- .run1e(m)
     expect_lte(max(o$w), 3 + 1e-9, label = m)
     expect_equal(o$w[o$f$d == 0], rep(0, 4), label = m)
-    expect_equal(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg, m), tolerance = 1e-10, label = m)
+    .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg, m), m)
   }
   expect_equal(sum(.run1e("greg")$w), 20, tolerance = 1e-9)
 })
@@ -125,7 +124,7 @@ test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, six methods
   }
   o <- .run1e("greenkhorn", lo = 0.2)
   expect_lte(max(o$w), 3 + 1e-9)
-  expect_equal(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg, "greenkhorn"), tolerance = 1e-10)
+  .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg, "greenkhorn"), "greenkhorn")
 })
 
 test_that("newton_kl is the documented exception: it returns design-weight-0 rows at 0", {
@@ -193,7 +192,7 @@ test_that("xxyy unit cap 1.5: logit stops with its margin certificate, ORIS repo
     expect_true(r$status %in% c(5L, 1L), label = paste(m, "status"))
     expect_lte(max(w), 1.5 + 1e-9, label = m)
     expect_equal(as.numeric(w)[2], 0, label = m)
-    expect_equal(r$max_error, .returned_resid(as.numeric(w), df, tg, m), tolerance = 1e-10, label = m)
+    .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg, m), m)
   }
 })
 
@@ -400,4 +399,12 @@ test_that("F13 SRAA guards: nothing discarded, nothing changes", {
   expect_equal(r$best_error, 4.9562e-08, tolerance = 1e-4)
   r <- .f13("raking", list(metric = "l1_weight", rule = "threshold", tol = 1e-12), 5, 1L, accelerate = TRUE)
   expect_equal(r$best_error, 0.7075, tolerance = 1e-4)
+})
+
+# --- GH1-F27: the shared absolute bound (helper-gh1-fixtures.R) ---
+test_that(".expect_resid is blind to 1 ulp and sensitive to a 1e-6 error", {
+  expect_success(.expect_resid(3.371215e-07 + 5.551e-17, 3.371215e-07))   # newton_kl, rel 1.6e-10
+  expect_failure(.expect_resid(3.4e-7 + 1e-6, 3.4e-7))
+  expect_success(.expect_resid(0, 9e-12))   # inside the bound
+  expect_failure(.expect_resid(0, 2e-11))   # outside the bound
 })

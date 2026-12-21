@@ -72,8 +72,9 @@ int calib_validate_preentry(const CellTable& ct,
             return fail(RK_ERR_BADARG, msg);
         }
 
-        // 3b. X_init[c]==0 && L_c>0 → structural infeasibility
-        if (X_init != nullptr && X_init[c] <= 0.0 && L_c > 1e-12) {
+        // 3b. X_init[c]==0 && L_c>0 → structural infeasibility (strict: any positive
+        // floor is out of reach of a multiplicative solver)
+        if (X_init != nullptr && X_init[c] <= 0.0 && L_c > 0.0) {
             char msg[256];
             std::snprintf(msg, sizeof(msg),
                 "cell %d: X_init=0 but L_c=%.4g > 0; multiplicative solver cannot "
