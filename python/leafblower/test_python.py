@@ -561,12 +561,12 @@ def test_accelerate_gating_by_method():
 
     df, tgts = _make_fixture(n=200)
 
-    for m in ("chebyshev", "sinkhorn", "greg", "logit", "newton_kl"):
+    for m in ("chebyshev", "sinkhorn", "greg", "logit", "newton_kl", "oris", "oris_soft"):
         with pytest.raises(ValueError, match="only supported"):
             harvest(df, tgts, method=m, accelerate=True,
                     max_iterations=1, attach_weights=False)
 
-    for m in ("raking", "greenkhorn", "oris", "oris_soft"):
+    for m in ("raking", "greenkhorn"):
         harvest(df, tgts, method=m, accelerate=True,
                 max_iterations=1, attach_weights=False)
 
@@ -740,4 +740,4 @@ def test_stall_advice_names_only_valid_methods():
     import leafblower._harvest as H
     src = inspect.getsource(H)
     assert "oris+accel" not in src
-    assert "method='oris' with accelerate=True" in src
+    assert "Try: method='newton_kl'." in src

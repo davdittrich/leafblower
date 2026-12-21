@@ -185,32 +185,12 @@ across n levels.}
 \item{eta_schedule_power}{Power for Tang-eta schedule interpolation (default 0.5).}
 
 \item{accelerate}{Logical. Enable Safeguarded Regularized Anderson Acceleration
-  (SRAA-m, window m=5) for \code{method="raking"}, \code{"greenkhorn"},
-  \code{"oris"}, and \code{"oris_soft"}. Default \code{FALSE}. Setting
-  \code{accelerate = TRUE} for any other method (including \code{"auto"})
-  is an error that names the supported methods.
-
-  \strong{For oris and oris_soft}, SRAA-m operates in log-factor space
-  (dimension n_cats_total ~= 50-500, not M_cell), so history matrices are
-  small. Expected benefit: >=30\% fewer outer iterations on tight-bounds
-  problems (K>=6, max_weight<3, or skewed margins).
-
-  \strong{Behavioral changes when accelerate=TRUE for oris/oris_soft:}
-  \itemize{
-    \item \strong{SOR disabled}: adaptive under-relaxation (SOR) is turned
-      off; omega stays fixed at omega_init (default 1.0). Use
-      \code{accelerate=FALSE} if adaptive SOR is required.
-    \item \strong{Greedy scheduler downgraded}: if \code{scheduler="greedy"},
-      it is silently changed to \code{"round_robin"} (logged at
-      \code{verbose >= 1}). AA requires a deterministic sweep map.
-    \item \strong{res$iterations}: reports F-evals consumed, not BCD outer
-      iterations (AA-accepted step = 2 F-evals; plain step = 1).
-    \item \strong{res$aa_accepted_count}: number of AA steps accepted this
-      solve (0 when accelerate=FALSE). Access via
-      \code{attr(result, "result")$aa_accepted_count}.
-    \item SRAA history is reset at each homotopy level boundary and on
-      linear-to-log-path fallback.
-  }}
+(SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.
+Default \code{FALSE}. Setting \code{accelerate = TRUE} for any other method
+(including \code{"oris"}, \code{"oris_soft"} and \code{"auto"}) is an error
+that names the supported methods. ORIS carries capacity multipliers and ALM
+multipliers besides the log factors, so its iteration is not a fixed-point map
+of the log factors alone; it has no accelerated path.}
 
 \item{add_na_proportion}{Logical (default FALSE). When TRUE, NA observations
 in each margin column are encoded as an explicit \code{"NA"} bin: existing
@@ -276,7 +256,7 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
         \item \code{best_error}: the convergence-metric value (the
           \code{convergence_used$metric} family) associated with the returned result.
-          For the acceleration / ORIS finalize path this is RECOMPUTED on the
+          For the acceleration finalize path this is RECOMPUTED on the
           finalized, bound-clamped, \code{n}-normalized weights that are actually
           returned (y2ks.13) -- it reflects the returned solution and is no longer a
           minimum-across-iterates value, so it need not equal the metric at
@@ -301,8 +281,8 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
         \item \code{sraa_demoted}: logical; \code{TRUE} iff SRAA-m
           acceleration was requested with \code{scheduler="greedy"} and the
           greedy scheduler was demoted to round-robin (greedy is incompatible
-          with SRAA's fixed-point geometry). \code{FALSE} for non-oris /
-          non-raking solvers and whenever no demotion occurred.
+          with SRAA's fixed-point geometry). \code{FALSE} for every solver
+          except raking, and whenever no demotion occurred.
       }
     }
     \item{\code{algorithm}}{Character name of the solver used.}

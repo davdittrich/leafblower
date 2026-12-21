@@ -195,7 +195,7 @@ struct BestIterTracker {
         return false;
     }
 
-    /// Reset for SRAA path restarts (oris calls this mid-run).
+    /// Reset after a path restart (oris calls this on its linear-to-log fallback).
     void reset() {
         best_metric    = std::numeric_limits<double>::infinity();
         best_objective = std::numeric_limits<double>::infinity();
@@ -1143,7 +1143,6 @@ inline int resolve_m_cell_est(int n, int K,
 struct AutoRouteResult {
     rk_algorithm_t algorithm       = RK_ALG_ORIS;
     bool           auto_selected   = true;   // always true when route_auto ran
-    bool           force_accelerate = false; // true iff the severe-skew ORIS+SRAA branch fired
 };
 
 // AUTO routing (Epic-H WH-g): the single routing DECISION, shared by both
@@ -1193,9 +1192,9 @@ inline AutoRouteResult route_auto(int n, int K,
         const double target_skew = max_target / std::max(min_target, 1e-12);
         if (target_skew > 5.0) {
             // Epic-H WH-g: kk1204 K=20 evidence -- Newton-KL stalls at
-            // gap~=6.24e-2 on severe-skew dual landscape; ORIS+SRAA converges.
-            out.algorithm        = RK_ALG_ORIS;
-            out.force_accelerate = true;
+            // gap~=6.24e-2 on severe-skew dual landscape; ORIS is tried first
+            // (plain; a NOCONV/BUDGET exit retries newton_kl).
+            out.algorithm = RK_ALG_ORIS;
         } else {
             out.algorithm = RK_ALG_NEWTON_KL;  // moderate skew
         }

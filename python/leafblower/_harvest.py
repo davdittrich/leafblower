@@ -306,8 +306,9 @@ def harvest(
                   weights are skewed within a cell. "unit": per-observation strict bounds
                   via intra-cell water-filling redistribution.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
-        method "raking", "greenkhorn", "oris" or "oris_soft". True with any
-        other method raises ValueError naming the supported methods.
+        method "raking" or "greenkhorn". True with any other method (including
+        "oris" and "oris_soft", which have no accelerated path) raises ValueError
+        naming the supported methods.
     Returns
     -------
     pd.DataFrame (if attach_weights=True) or np.ndarray
@@ -673,7 +674,7 @@ def harvest(
                 f"leafblower: fixed point at {mstr}={e_final:.2e} "
                 f"(best at iter {b_iter} of {iters}, ratio={stall_ratio:.2f}). "
                 f"More iterations will not improve calibration. "
-                f"Try: accelerate=True, method='newton_kl', or method='oris' with accelerate=True.",
+                f"Try: method='newton_kl'.",
                 UserWarning, stacklevel=2)
         else:
             e_prev    = result_dict.get("metric_prev_check", float("inf"))

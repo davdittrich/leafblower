@@ -92,12 +92,8 @@ void oris_finalize(
     if (res.base.status == RK_ERR_NOCONV) {
         res.base.status = best.has_best() ? RK_ERR_BUDGET : RK_ERR_STALL;
         if (res.base.status == RK_ERR_STALL) {
-            // leafblower-8eod: stall_kind driven by actual accelerate state at solver exit.
-            // This path is NOT bijective with the user's accelerate flag (harvest.R heuristic
-            // was wrong): oris emits status==5 for both SRAA (accelerate=true) and plain-BCD
-            // (accelerate=false). Set stall_kind from st.accelerate here so harvest.R reads
-            // the actual mechanism instead of the user input flag.
-            res.base.stall_kind = st.accelerate ? 1 : 2;  // 1=wchange (SRAA), 2=kl (plain-BCD)
+            // ORIS has no accelerated path: its STALL is always the plain-BCD loss plateau.
+            res.base.stall_kind = 2;  // 2=kl (plain-BCD)
         }
     }
 
@@ -106,8 +102,8 @@ void oris_finalize(
     res.base.convergence_rule               = static_cast<int>(st.convergence_cfg.rule);
     res.base.convergence_tol = absolute_tol_fired
         ? st.convergence_cfg.absolute_tol : st.convergence_cfg.pct_tol;
-    // za9r: convergence_iter is pinned at the firing site (non-SRAA terminal
-    // block / SRAA mark_converged). Do NOT clobber it with res.base.iterations
+    // za9r: convergence_iter is pinned at the firing site (terminal convergence
+    // block). Do NOT clobber it with res.base.iterations
     // here; only reset to -1 when the solve did not converge.
     if (res.base.status != RK_OK) res.base.convergence_iter = -1;
     res.base.convergence_solver_objective   = best.best_objective;
@@ -188,48 +184,37 @@ void oris_finalize(
         }
     }
 
-    // CR-A6 (mxcl.6): recompute the reported error on the FINAL, capacity-clamped
-    // weights on the SRAA path. The SRAA sweep is unconstrained (capacity is
-    // enforced only by the level-exit mass-preserving clamp), so res.base.max_error
-    // was set to the per-step UNCONSTRAINED errRp (oris.cpp:877) — on a tight/
-    // infeasible problem it reads ~2e-16 ("converged") while the bounds-clamped
-    // returned weights miss margins badly. Mirror the non-SRAA path, which already
-    // reports the constrained per-iter errRp (oris.cpp:1863). Aggregate the returned
-    // obs weights back to cell masses so the recomputed errRp reflects exactly the
-    // returned margins (bounds_mode-agnostic). Guarded to accelerate=TRUE so the
-    // non-SRAA path stays byte-identical.
-    if (st.accelerate) {
-        std::vector<double> X_final(ct.M_cell, 0.0);
-        for (int i = 0; i < st.n; i++) X_final[ct.cell_of[i]] += st.weights[i];
-        double W_total = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_total += X_final[c];
-        if (W_total > 0.0) {
+    // GH #1 T1: report max_error, mean_error, kl, chi2 and grake_norm from the
+    // RETURNED weights, once. Aggregate the returned obs weights back to cell masses
+    // so the metrics reflect exactly the returned margins (bounds_mode-agnostic).
+    // Before this, oris_soft reported the pre-projection iterate (ALM clamp and
+    // rescale, unit water-fill) and not what the caller receives. The unit-mode
+    // status gate below reuses cm_ret.
+    lbw::CellMetrics cm_ret;
+    bool have_ret = false;
+    {
+        std::vector<double> X_ret(ct.M_cell, 0.0);
+        for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += st.weights[i];
+        double W_ret = 0.0;
+        for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
+        if (W_ret > 0.0) {
             std::vector<double> S_scratch(lbw::max_cats_count(st.K, st.cat_counts));
-            const lbw::CellMetrics cm =
-                lbw::compute_cell_metrics(st, ct, X_final, W_total, S_scratch);
-            res.base.max_error = cm.errRp;
-            // CR-B13 (y2ks.13): best_error had the same honesty gap max_error had
-            // before mxcl.6 — L122 copies best.best_metric, tracked on the PRE-clamp
-            // accepted masses, so on a tight/infeasible BUDGET exit it reads ~2e-16
-            // ("fixed point") while the returned bounds-clamped weights miss margins.
-            // harvest.R:728,740 surfaces best_error verbatim in the BUDGET warning
-            // LABELLED with convergence_used$metric, and harvest.R:754-757 divides it
-            // by metric_prev_check (oris.cpp:1176, tracked as select_metric(metric,cm)).
-            // Report the metric-FAMILY value of the returned solution — NOT cm.errRp,
-            // which would mislabel units under the default metric (marginal_kl) and
-            // corrupt the extrapolation ratio. Reuses the SAME cm (no second
-            // aggregation); reduces to cm.errRp when metric=max_err.
-            res.base.best_error = lbw::select_metric(st.convergence_cfg.metric, cm);
+            cm_ret = lbw::compute_cell_metrics(st, ct, X_ret, W_ret, S_scratch);
+            have_ret = true;
+            res.base.max_error  = cm_ret.errRp;
+            res.base.mean_error = cm_ret.mean_err;
+            res.base.kl         = cm_ret.kl;
+            res.base.chi2       = cm_ret.chi2;
+            res.base.grake_norm = cm_ret.grake_norm;
         } else {
             // Degenerate/NaN return (Σw ≤ 0): every achieved proportion is 0, so the
             // honest max margin error is the largest target. Do NOT keep the stale
-            // unconstrained errRp (it would falsely read "converged").
+            // iterate error (it would falsely read "converged").
             double max_t = 0.0;
             for (int k = 0; k < st.K; k++)
                 for (int j = 0; j < st.cat_counts[k]; j++)
                     max_t = std::max(max_t, st.targets[k][j]);
             res.base.max_error = max_t;
-            res.base.best_error = max_t;  // CR-B13: keep best_error honest too
         }
     }
 
@@ -237,8 +222,7 @@ void oris_finalize(
     // signals infeasible problem. Threshold 10x: well-posed problems have
     // errRp/pct_change ratio 1-5x; infeasible stalls show 100x+; 10x separates them.
     // Warning only — status unchanged for backward compatibility. Placed AFTER the
-    // SRAA max_error recompute above so it sees the honest constrained error (the
-    // stale unconstrained ~2e-16 would suppress the warning on infeasible SRAA runs).
+    // returned-weights metrics above so it sees the honest constrained error.
     {
         const auto& cfg = st.convergence_cfg;
         if (res.base.status != RK_OK &&
@@ -257,24 +241,13 @@ void oris_finalize(
     }
 
     // kxna.20 (CR-C7c): re-gate RK_OK on the post-finalize RETURNED margin error in
-    // bounds_mode="unit". The per-obs water-fill (finalize_weights at L161) can leave a
+    // bounds_mode="unit". The per-obs water-fill (finalize_weights above) can leave a
     // fully-pinned cell off-target after status was set RK_OK on the pre-finalize cell
     // iterate. Structural infeasibility is rejected before the solve (preentry 3c); here a
-    // remaining RK_OK with a drifted returned margin is demoted to STALL. Recompute the
-    // returned errRp LOCALLY (both SRAA and non-SRAA unit paths) so the reported
-    // res.base.max_error/best_error — set to metric-family values on the SRAA path
-    // (L212/224) — are left untouched. compute_cell_metrics is a cold once-per-solve pass.
-    if (st.bounds_mode == RK_BOUNDS_UNIT) {
-        std::vector<double> X_ret(ct.M_cell, 0.0);
-        for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += st.weights[i];
-        double W_ret = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
-        if (W_ret > 0.0) {
-            std::vector<double> S_scratch(lbw::max_cats_count(st.K, st.cat_counts));
-            const lbw::CellMetrics cmr =
-                lbw::compute_cell_metrics(st, ct, X_ret, W_ret, S_scratch);
-            lbw::regate_unit_status(res.base, st, cmr.errRp);
-        }
+    // remaining RK_OK with a drifted returned margin is demoted to STALL, using the
+    // returned-weights metrics computed once above.
+    if (st.bounds_mode == RK_BOUNDS_UNIT && have_ret) {
+        lbw::regate_unit_status(res.base, st, cm_ret.errRp);
     }
 
     if (st.verbose >= 1) {

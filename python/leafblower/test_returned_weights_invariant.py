@@ -99,3 +99,15 @@ def test_returned_weights_realize_reported_metrics(method):
     assert abs(maxerr - r["max_error"]) < t[0], f"max_error mismatch for {method}"
     assert abs(kl     - r["kl"])        < t[1], f"kl mismatch for {method}"
     assert abs(chi2   - r["chi2"])      < t[2], f"chi2 mismatch for {method}"
+
+
+def test_oris_soft_reports_max_error_of_returned_weights():
+    """GH #1 T1: with an absolute stop the reported max_error is the returned one."""
+    df = pd.DataFrame({"g": pd.Categorical(["x", "y", "y", "y"])})
+    target = {"g": {"x": 0.63, "y": 0.37}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, target, method="oris_soft", max_weight=2.5,
+                      convergence={"absolute": 0.001}, attach_weights=False)
+    returned, _, _ = _rederive(np.asarray(out["weights"], dtype=np.float64), df, target)
+    assert out["result"]["max_error"] == pytest.approx(returned, rel=1e-10)

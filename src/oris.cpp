@@ -4,7 +4,6 @@
 #include "calib_dispatch.hpp"
 #include "cell_table.hpp"
 #include "leafblower.h"
-#include "sraa.hpp"
 #include "oris_internal.hpp"
 #include <algorithm>
 #include <cmath>
@@ -29,69 +28,9 @@ namespace lbw {
 // Log-sum-exp stabilization on S_kj prevents overflow when partial log-sums
 // approach log(DBL_MAX) ≈ 709.
 
-// SRAA-m helpers — file-local. lf is the flat per-margin log-factor vector
-// of size cat_offset[K] = Σ_k (cat_counts[k]+1). These helpers are O(M_cell)
-// and pre-allocate nothing; all destination buffers are owned by oris_solve.
-//
-// pack_lf: copy lf -> dst (size n_cats_total_with_na). NA slots (j == cat_counts[k])
-// are inert zeros; they participate in the SRAA linear system with ΔX=ΔR=0.
-static inline void pack_lf(const std::vector<double>& lf,
-                           std::vector<double>& dst) {
-    std::copy(lf.begin(), lf.end(), dst.begin());
-}
-
-// unpack_lf: from a flat lf iterate, rebuild the derived state required by
-// apply_single_margin_linear for the next sweep:
-//   1) lf      <- src
-//   2) f_lin[i] = exp(lf[i])     for i in 0..total_cats-1
-//   3) cell_lf[c] = Σ_k lf[cat_offset[k] + g_per_cell[k][c]]   (g<0 skipped)
-//   4) X_cur[c]   = X_init[c] * exp(cell_lf[c])
-//
-// inv_f_old_lin is NOT set here; apply_single_margin_linear recomputes it
-// at the head of each margin call.
-static inline void unpack_lf(const std::vector<double>& src,
-                             std::vector<double>& lf,
-                             std::vector<double>& f_lin,
-                             std::vector<double>& cell_lf,
-                             std::vector<double>& X_cur,
-                             const lbw::CellTable& ct,
-                             const std::vector<double>& X_init,
-                             const std::vector<double>& log_X_init,
-                             int K,
-                             const std::vector<int>& cat_offset,
-                             double& cell_lf_hwm) {
-    const int total_cats = cat_offset[K];
-    for (int i = 0; i < total_cats; i++) {
-        lf[i]    = src[i];
-        f_lin[i] = std::exp(src[i]);
-    }
-    const int M = ct.M_cell;
-    std::fill(cell_lf.begin(), cell_lf.end(), 0.0);
-    for (int k = 0; k < K; k++) {
-        const int* gk  = ct.g_per_cell[k].data();
-        const int  off = cat_offset[k];
-        for (int c = 0; c < M; c++) {
-            int g = gk[c];
-            if (g < 0) continue;
-            cell_lf[c] += src[off + g];
-        }
-    }
-    double hwm = std::numeric_limits<double>::lowest();
-    for (int c = 0; c < M; c++) {
-        if (X_init[c] > 0.0) {
-            X_cur[c] = X_init[c] * std::exp(cell_lf[c]);
-            double v = log_X_init[c] + cell_lf[c];
-            if (std::isfinite(v) && v > hwm) hwm = v;
-        } else {
-            X_cur[c] = 0.0;
-        }
-    }
-    cell_lf_hwm = hwm;
-}
-
 // oris_finalize() moved to oris_finalize.cpp (declared in oris_internal.hpp) — uu8r.2.
 
-ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
+ORISResult oris_solve(CalibState& st) {
     constexpr int    kErrCheckInterval = 10;
     constexpr double kEmptyBucketThreshold = 1e-15;
     constexpr double kLogClip = 700.0;  // exp(700) < DBL_MAX
@@ -228,33 +167,6 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
     total_cats = cat_offset[st.K];
     std::vector<double> lf(total_cats, 0.0);  // lf[cat_offset[k] + j]
 
-    // WI-1: best-iterate lf snapshot for optional lf_capture output.
-    // Updated alongside W_best in the SRAA branch (mirrors lf_best = lf_flat).
-    // Fallback: if best-iterate is never recorded (e.g. early-exit before any
-    // improvement, or non-SRAA path that does not maintain a lf_best), the
-    // RAII guard writes the final `lf` instead — caller documents this fallback.
-    std::vector<double> lf_best_snap(total_cats, 0.0);
-    bool                lf_best_snap_set = false;
-    // RAII guard: writes the captured lf to *lf_capture on destruction so all
-    // exit paths (returns, exceptions) are covered without manually wiring
-    // every return statement in this long function.
-    struct LfCaptureGuard {
-        std::vector<double>*       out;
-        const std::vector<double>* snap;
-        const bool*                snap_set;
-        const std::vector<double>* fallback;
-        ~LfCaptureGuard() {
-            if (out == nullptr) return;
-            if (snap_set != nullptr && *snap_set && snap != nullptr) {
-                *out = *snap;
-            } else if (fallback != nullptr) {
-                *out = *fallback;
-            }
-        }
-    };
-    LfCaptureGuard lf_capture_guard{lf_capture, &lf_best_snap,
-                                    &lf_best_snap_set, &lf};
-
     // Per-cell capacity multiplier (linear-space).
     std::vector<double> W(ct.M_cell, 1.0);
     std::vector<double> log_W(ct.M_cell, 0.0);  // log_W[c] = log(W[c]); W init=1 → log=0
@@ -384,10 +296,6 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
     // Test-only override (parallel to LBW_ORIS_FORCE_PATH): "on"|"off"|unset.
     // Always compiled; microsecond getenv cost. Enables falsifiable
     // min_alpha_seen assertion (spec §7, CTO B5).
-    // CR-B6 (y2ks.6): compute_alpha() below is invoked ONLY from the flat BCD loop.
-    // The SRAA path leaves alpha at 1.0 by design (damping shown inert there — see the
-    // apply_single_margin_linear comment), so LBW_ORIS_FORCE_DAMPING is a flat-path-only
-    // override and has no effect under accelerate=TRUE.
     const char* force_damp = std::getenv("LBW_ORIS_FORCE_DAMPING");
     bool force_damping_on  = (force_damp != nullptr && std::strcmp(force_damp, "on")  == 0);
     bool force_damping_off = (force_damp != nullptr && std::strcmp(force_damp, "off") == 0);
@@ -440,13 +348,8 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
     // Adaptation is suppressed for sor_burnin iterations so early transient oscillation
     // (driven by infeas-streak damping) does not prematurely reduce omega.
     const bool sor_active     = st.sor_cfg.enabled;
-    // When SRAA is active, SOR adaptation is allowed on plain steps
-    // (aa_accepted=false) but suppressed on AA-accepted steps (their trajectory
-    // is non-monotone from extrapolation; SOR would fight AA). The SRAA
-    // while-loop updates sor_auto_v per-step via r.aa_accepted; non-SRAA
-    // (accelerate=false) keeps the original masked semantics.
-    const bool sor_base       = st.sor_cfg.auto_adapt;
-    bool sor_auto_v           = sor_base && !st.accelerate;
+    // The automatic SOR switch comes from the SOR config alone.
+    const bool sor_auto_v     = st.sor_cfg.auto_adapt;
     const double omega_init_v  = st.sor_cfg.omega_init;    // default 1.0
     const double omega_min_v   = st.sor_cfg.omega_min;     // default 0.3
     const double omega_max_v   = st.sor_cfg.omega_max;     // default 1.5; proven (0,2) (Thibault 2021)
@@ -455,28 +358,12 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
     // omega_mode_v: 0=heuristic(0.7/1.05), 1=fixed(omega_max), 2=spectral(Lehmann 2022)
     const int    omega_mode_v  = st.sor_cfg.omega_mode_id; // default 2
 
-    // Spectral omega helpers — Lehmann et al. 2022 [lehmann2022overrelaxation].
+    // Spectral omega helper — Lehmann et al. 2022 [lehmann2022overrelaxation].
     // theta2 = (||e_{k+1}|| / ||e_k||)^2 estimated from successive-residual ratio.
     // omega_opt = 2 / (1 + sqrt(1 - theta2)),  theta2 in [0,1).
-    // Returns -1 from estimate_theta2 when non-informative (pre-burnin, NaN, ratio>=1).
-    // omega_from_theta2 falls back to ceiling on non-informative theta2.
-    // Both functions are call-overhead-free in the common case (stored residuals reused).
-    //
-    // Spectral mode uses kSorSpectralCeiling (1.99) — the Thibault 2021 strict-<2 boundary.
-    // omega_max (default 1.5) is the ceiling for fixed (mode=1) and heuristic (mode=0) only.
-    // These are independent: changing omega_max has NO effect on spectral mode.
-    static constexpr double kSorSpectralCeiling = 1.99;  // Thibault 2021: convergence strict <2
-    auto estimate_theta2 = [](double prev, double curr) -> double {
-        // CR-H10(e): !isfinite(prev) already subsumes prev==+inf (and also NaN),
-        // so the explicit +inf test was redundant.
-        if (prev <= 0.0 || curr <= 0.0 ||
-            !std::isfinite(prev) || !std::isfinite(curr))
-            return -1.0;
-        double ratio = curr / prev;
-        if (ratio >= 1.0 || !std::isfinite(ratio)) return -1.0;
-        return ratio * ratio;  // theta2 = (||e_{k+1}||/||e_k||)^2
-    };
-    // ceiling: kSorSpectralCeiling for spectral mode, omega_max_v for fixed/heuristic.
+    // Falls back to the ceiling on a non-informative theta2 (< 0).
+    // The flat BCD mode-2 path passes kSorProdCeiling; omega_max (default 1.5) is the
+    // ceiling for fixed (mode=1) and heuristic (mode=0).
     auto omega_from_theta2 = [&](double theta2, double ceiling) -> double {
         if (theta2 < 0.0) return ceiling;  // non-informative -> fallback to ceiling
         double omega = 2.0 / (1.0 + std::sqrt(1.0 - theta2));
@@ -485,16 +372,11 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
     std::vector<double> sor_omega(st.K, omega_init_v);
     std::vector<double> sor_prev_errRp(st.K, std::numeric_limits<double>::infinity());
     std::vector<bool>   sor_prev_decreasing(st.K, false);
-    // EMA theta2: -1.0 = uninformative (pre-burn-in / no informative sample yet).
-    // SRAA uses a single global-errRp EMA; the flat BCD mode-2 path uses the
-    // separate SCALAR v2_theta2_ema (the per-margin [k] errF machinery was removed,
-    // e18t.3). CR-H10(b): only index [0] was ever used, so this is a plain scalar.
-    double sor_theta2_ema = -1.0;
     static constexpr double kSorEmaAlpha = 0.2;  // EMA smoothing; lower = more stable
     double sor_min_omega = 1.0;
     int    sor_n_damped  = 0;
     // Active-set mask: 1=at bound, 0=free. Populated in clamp loops (linear ~:1393, log ~:1485).
-    // Reused by both SRAA path and mode-2 v2 global iterate-change estimator.
+    // Used by the mode-2 v2 global iterate-change estimator.
     std::vector<char>   is_pinned(ct.M_cell, 0);
     // Mode-2 v2 global iterate-change state (e18t.8).
     // Replaces per-k errF machinery from e18t.3 (removed).
@@ -502,7 +384,7 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
     double S_dX_prev        = std::numeric_limits<double>::infinity();  // lag-1 iterate-change
     bool   v2_snap_taken    = false;    // guards warm-up (first post-burnin check inits snapshot)
     bool   v2_prev_decreasing = false;  // tracks S_dX trend for oscillation gate 9
-    double v2_theta2_ema    = -1.0;     // EMA theta2 for mode-2 flat path (separate from SRAA's [0])
+    double v2_theta2_ema    = -1.0;     // EMA theta2 for the mode-2 flat path
     int    v2_consec_up     = 0;        // consecutive S_dX increases (gate 10)
     int    v2_cooldown_left = 0;        // remaining cooldown sweeps (gate 10)
     int    v2_cooldown_trips = 0;       // total trips this solve (gate 10 latch)
@@ -617,21 +499,9 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
         prev_metric_for_rule = std::numeric_limits<double>::infinity();
 
         // ────────────────────────────────────────────────────────────────────
-        // SRAA-m linear-path acceleration — outer-loop replacement.
-        // The lambdas below are hoisted out of the inner for-loop so f_eval_lf
-        // can be invoked from the SRAA while-loop branch.
+        // Margin-sweep lambdas, hoisted out of the inner for-loop.
         // apply_single_margin_linear reads alpha (declared outside the for-loop);
         // it does NOT reference iter_in_lvl or iter directly.
-        // CR-B6 (y2ks.6): alpha is UPDATED only by compute_alpha() at the flat-loop
-        // call site — the SRAA while-loop never calls it, so alpha stays 1.0 there
-        // and infeasibility damping is intentionally INERT under accelerate=TRUE.
-        // Measured (accelerate=TRUE, bound-pinned infeasibility fixture): force-wiring
-        // compute_alpha() into the SRAA loop engaged damping (min_alpha 1.0→0.667) yet
-        // left status/iters/max_error and the final weights byte-identical — SRAA's own
-        // accept/reject safeguard (sraa.hpp) already provides step-size control, so
-        // flat-style damping is redundant. Decision: retire (do not wire in). Hence
-        // res.min_alpha_seen / res.final_alpha are 1.0 == N/A on the SRAA path (see
-        // oris.hpp), and LBW_ORIS_FORCE_DAMPING is a flat-path-only override.
         // ────────────────────────────────────────────────────────────────────
         auto apply_single_margin_linear = [&](int k) -> bool {
             const int nj = st.cat_counts[k];
@@ -739,10 +609,6 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
             return false;
         };
 
-        // ────────────────────────────────────────────────────────────────────
-        // SRAA-m: apply_single_margin_log hoisted to homotopy scope so
-        // f_eval_lf can dispatch it when use_linear=false. Body unchanged.
-        // ────────────────────────────────────────────────────────────────────
         auto apply_single_margin_log = [&](int k) -> bool {
             // effective omega for this margin (log-space path).
             double eff_omega_log;
@@ -804,123 +670,15 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
             return false;  // log path does not trip overflow mid-sweep
         };
 
-        // ────────────────────────────────────────────────────────────────────
-        // SRAA-m fixed-point map for the linear path of this homotopy level.
-        // Hoisted out of the inner for-loop so the SRAA while-loop can invoke
-        // it. Captures lf, f_lin, cell_lf, X_cur, ct, X_init, st.K, cat_offset,
-        // apply_single_margin_linear, S_lin by [&].
-        //
-        // Receives a flat lf iterate (size cat_offset[st.K]); rebuilds derived
-        // state via unpack_lf; runs one round-robin BCD pass over K margins;
-        // packs updated lf back into `flat`; returns errRp on success or +inf
-        // on overflow. On overflow, lf is mid-sweep (partial); SRAA safeguard
-        // rejects via err_AA=inf>err_plain and reverts via swap with F_cur.
-        // ────────────────────────────────────────────────────────────────────
-        auto f_eval_lf = [&](std::vector<double>& flat) -> double {
-            unpack_lf(flat, lf, f_lin, cell_lf, X_cur, ct, X_init, log_X_init,
-                      st.K, cat_offset, cell_lf_hwm);
-
-            bool overflow = false;
-            if (use_linear) {
-                for (int k = 0; k < st.K && !overflow; k++) {
-                    if (apply_single_margin_linear(k)) overflow = true;
-                }
-            } else {
-                // Log-path setup: seed X_tilde = X_cur, rebuild log_W from W.
-                if (X_tilde.size() != static_cast<size_t>(ct.M_cell)) {
-                    X_tilde.assign(ct.M_cell, 0.0);
-                }
-                std::copy(X_cur.begin(), X_cur.end(), X_tilde.begin());
-                lbw::bulk_log(W.data(), log_W.data(), ct.M_cell);
-
-                for (int k = 0; k < st.K && !overflow; k++) {
-                    if (apply_single_margin_log(k)) overflow = true;  // always false for log path
-                }
-                // Refresh X_tilde from updated cell_lf.
-                for (int c = 0; c < ct.M_cell; c++) {
-                    X_tilde[c] = (X_init[c] > 0.0) ? X_init[c] * std::exp(cell_lf[c]) : 0.0;
-                }
-            }
-            // Always pack — on overflow, lf is partially updated; packing
-            // preserves the SRAA invariant that `flat` reflects the current
-            // iterate after the call.
-            pack_lf(lf, flat);
-            if (overflow) return std::numeric_limits<double>::infinity();
-
-            const std::vector<double>& X_eval = use_linear ? X_cur : X_tilde;
-            double W_total = 0.0;
-            for (int c = 0; c < ct.M_cell; c++) W_total += X_eval[c];
-            if (!(W_total > 0.0)) return std::numeric_limits<double>::infinity();
-            double errRp = 0.0;
-            for (int k = 0; k < st.K; k++) {
-                const int nj = st.cat_counts[k];
-                std::fill(S_lin.begin(), S_lin.begin() + nj, 0.0);
-                const int* gk = ct.g_per_cell[k].data();
-                for (int c = 0; c < ct.M_cell; c++) {
-                    int j = gk[c];
-                    if (j >= 0 && j < nj) S_lin[j] += X_eval[c];
-                }
-                for (int j = 0; j < nj; j++) {
-                    double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
-                    if (e > errRp) errRp = e;
-                }
-            }
-            return errRp;
-        };
-
-        // ────────────────────────────────────────────────────────────────────
-        // SRAA-m outer-loop branch (B3): replaces the inner for-loop on the
-        // linear path when accelerate=TRUE. The for-loop below is gated on
-        // !sraa_active_lvl.
-        // ────────────────────────────────────────────────────────────────────
-        // SRAA-m is path-agnostic: f_eval_lf dispatches on use_linear internally.
-        const bool sraa_active_lvl = st.accelerate;
-        // Greedy downgrade — hoist to homotopy scope so it fires for both
-        // linear and log SRAA paths (was inside for-loop, unreachable when
-        // sraa_active_lvl=true after LL3 dropped the && use_linear gate).
-        if (sraa_active_lvl && st.scheduler.mode == SchedulerMode::GREEDY) {
-            // CR-B5 (y2ks.5): set the public sraa_demoted flag at the LIVE demotion
-            // site. The only prior assignment (in the flat loop) was dead: it is
-            // guarded by st.accelerate, but the flat loop runs only when
-            // sraa_active_lvl==st.accelerate is false, so it never fired — every
-            // accelerate=TRUE+greedy run reported sraa_demoted=FALSE, breaking the
-            // result contract (oris.hpp) that r_bridge exports. Mirrors raking.cpp:127.
-            res.sraa_demoted = true;
-            if (st.verbose >= 1)
-                st.log("[oris] greedy scheduler disabled under SRAA-m; using round_robin");
-        }
-        lbw::SRAAState oris_sraa;
-        std::vector<double> lf_flat;
-        std::vector<double> lf_best;
-        // CR-B10 (y2ks.10): true once a real best-iterate has been recorded into
-        // lf_best. lf_best is zero-filled at SRAA entry (= the initial iterate), so
-        // an outer-stall revert before any best is recorded would silently reset the
-        // solve to the identity-factor start, discarding progress — this flag gates
-        // that revert.
-        bool sraa_has_best = false;
-        const std::vector<double> dummy_L;
-        const std::vector<double> dummy_U;
-        int sraa_outer_stall_count = 0;
-        double sraa_best_errRp     = std::numeric_limits<double>::infinity();
-        double nat_metric_prev_sraa = std::numeric_limits<double>::infinity();
-        int    nat_iter_prev_sraa   = -1;
-        // Shared scratch — SRAA and flat-BCD are mutually exclusive; one buffer serves both.
+        // Scratch for the flat loop: w_ratio = X / X_init per cell (best-iterate snapshot).
         std::vector<double> w_ratio_scratch(ct.M_cell);
 
-        // CR-B4 (y2ks.4): shared one-shot linear→log fallback reset, used by BOTH
-        // the SRAA while-loop and the flat BCD loop (mutually exclusive per level).
-        // Resets all solver state to a clean log-space start from X_init. The
-        // loop-restart (iter counter reset + `continue`) stays at each call site.
-        // sraa_active_lvl gates the SRAA-history clear, so this is a no-op branch in
-        // the flat context (where sraa_active_lvl==false) and live in the SRAA one.
+        // One-shot linear→log fallback reset: resets all solver state to a clean
+        // log-space start from X_init. The loop-restart (iter counter reset +
+        // `continue`) stays at the call site.
         auto apply_linear_fallback = [&]() {
             linear_fallback_used = true;
             use_linear = false;
-            // SRAA history from the linear path is stale after fallback.
-            if (sraa_active_lvl) {
-                res.aa_accepted_count = oris_sraa.aa_accepted_count;
-                oris_sraa.clear();
-            }
             std::fill(lf.begin(), lf.end(), 0.0);
             std::fill(cell_lf.begin(), cell_lf.end(), 0.0);
             cell_lf_hwm = std::numeric_limits<double>::lowest();
@@ -940,346 +698,16 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
             for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
             // Reset best-iterate: pre-fallback snapshot is degenerate linear-space.
             best.reset();
-            // CR-B12 (y2ks.12): best.reset() clears best.has_best() but NOT the SRAA
-            // snapshot (sraa_has_best/lf_best), which independently gates the outer-stall
-            // revert (see below). Leaving sraa_has_best=true lets a post-fallback revert
-            // restore the stale pre-fallback (linear-space) lf_best onto the log path.
-            // Clear both here (no-op in the flat context: lf_best is empty, revert SRAA-only).
-            sraa_has_best = false;
-            std::fill(lf_best.begin(), lf_best.end(), 0.0);
-            // u0hp (CR-B12b): the parallel LfCaptureGuard snapshot (written with lf_best
-            // at the :1202 best-record site) must reset too — otherwise a post-fallback
-            // LfCaptureGuard would emit the STALE linear-space snapshot the moment
-            // lf_capture is wired. Inert today (every caller passes lf_capture=nullptr).
-            lf_best_snap_set = false;
-            std::fill(lf_best_snap.begin(), lf_best_snap.end(), 0.0);
-            sraa_best_errRp      = std::numeric_limits<double>::infinity();
-            nat_metric_prev_sraa = std::numeric_limits<double>::infinity();
-            nat_iter_prev_sraa   = -1;
             if (st.verbose >= 1)
                 st.log("ORIS: linear-space overflow trip; fallback to log-space.");
         };
-        // ════════════════════ SRAA-m accelerated path ════════════════════
-        if (sraa_active_lvl) {
-            oris_sraa.init(total_cats, lbw::kSRAAm);
-            lf_flat.assign(total_cats, 0.0);
-            lf_best.assign(total_cats, 0.0);
-            pack_lf(lf, lf_flat);
-            // Seed F_cur ONCE before the loop; sraa_step's Step 1 evaluates F
-            // at F_cur. Subsequent steps carry F_cur forward via swap — do
-            // NOT reset F_cur inside the loop.
-            oris_sraa.F_cur = lf_flat;
-
-            int  f_evals_used = 0;
-            int  next_check   = kErrCheckInterval;  // CR-B2 (y2ks.2): parity-robust
-                                                    // check threshold (replaces the
-                                                    // f_evals_used % interval gate)
-            int  iter_sraa    = 0;   // SRAA-local iteration counter for SOR burnin
-            bool converged    = false;
-            while (f_evals_used < budget_lvl && !converged) {
-                // Re-seed F_cur = current iterate before each step so that
-                // step 1 of sraa_step evaluates f_eval(current_lf), not
-                // f_eval(stale_F_cur). Without this reseed, after the first
-                // swap F_cur holds old_lf and step 1 recomputes F(old_lf)
-                // → R_k=0 → phantom convergence in 1 iteration.
-                // (Mirrors raking.cpp:362: rk_sraa.F_cur = X.)
-                oris_sraa.F_cur = lf_flat;
-                auto r = lbw::sraa_step(f_eval_lf, lf_flat, dummy_L, dummy_U,
-                                        oris_sraa, /*apply_clamp=*/false);
-                f_evals_used += r.f_evals;
-                iter_sraa    += r.f_evals;
-                res.base.iterations = total_iters + f_evals_used;
-                res.base.max_error  = r.err_rp;
-
-                // CR-B4 (y2ks.4): one-shot linear→log fallback. A NON-accepted step
-                // with a +inf err_rp means the PLAIN F-step overflowed in linear
-                // space — f_eval_lf returns +inf and sraa_step's NaN-guard returns
-                // {false, 2, err_plain=+inf}. An AA-only overshoot leaves err_plain
-                // finite and is simply rejected (err_rp finite), so it never reaches
-                // here. Without this fallback the level keeps retrying linear, every
-                // AA is NaN-rejected, and it exits bound-pinned with a spurious
-                // STALL/BUDGET. Mirror the flat loop's one-shot reset, then restart the
-                // level in log space. One-shot per solve via linear_fallback_used.
-                if (use_linear && !r.aa_accepted && !std::isfinite(r.err_rp)
-                        && !linear_fallback_used) {
-                    apply_linear_fallback();
-                    pack_lf(lf, lf_flat);              // sync SRAA iterate to the reset lf
-                    f_evals_used = 0;                  // fresh budget for the log restart
-                    next_check   = kErrCheckInterval;  // B2 threshold reset for the level
-                    iter_sraa    = 0;
-                    continue;                          // re-enter the while-loop in log space
-                }
-
-                // B-narrow SOR coexistence: enable SOR adaptation on plain
-                // (non-AA-accepted) SRAA steps, disable on AA-accepted steps
-                // (their trajectory is non-monotone from extrapolation; SOR
-                // would fight AA). Uses global errRp from r.err_rp as the
-                // monotonicity proxy — coarser than per-margin errRp_k but
-                // preserves the dampening effect needed to stabilize max_err.
-                        // sor_base && !r.aa_accepted (the original exclusion rule). See bd leafblower-e65t.1.
-                sor_auto_v = sor_base && !r.aa_accepted;
-                if (sor_auto_v && sor_active && iter_sraa >= sor_burnin_v) {
-                    const double curr_errRp = r.err_rp;
-                    bool decreasing = (curr_errRp < sor_prev_errRp[0]);
-                    bool sign_flip  = !decreasing && sor_prev_decreasing[0];
-                    if (sign_flip) {
-                        // Oscillation: damp regardless of mode.
-                        for (int k = 0; k < st.K; k++) {
-                            sor_omega[k] = std::max(omega_min_v,
-                                sor_omega[k] * kSorOscillationDamp);
-                            if (sor_omega[k] < sor_min_omega)
-                                sor_min_omega = sor_omega[k];
-                        }
-                        sor_n_damped++;
-                    } else if (decreasing) {
-                        if (omega_mode_v == 2) {
-                            // Spectral mode: EMA-smoothed theta2 (SRAA uses global errRp → index [0]).
-                            // EMA stabilizes the noisy point-estimate: alpha=0.2 weights new
-                            // sample lightly, prevents ceiling→damp oscillation on bounded problems.
-                            double theta2_raw = estimate_theta2(sor_prev_errRp[0], curr_errRp);
-                            if (theta2_raw >= 0.0) {
-                                sor_theta2_ema = (sor_theta2_ema < 0.0)
-                                    ? theta2_raw  // first informative sample — seed
-                                    : kSorEmaAlpha * theta2_raw + (1.0 - kSorEmaAlpha) * sor_theta2_ema;
-                            }
-                            // omega_from_theta2: returns ceiling when EMA still uninformative (<0)
-                            double omega_s = omega_from_theta2(sor_theta2_ema, kSorSpectralCeiling);
-                            for (int k = 0; k < st.K; k++)
-                                sor_omega[k] = omega_s;
-                        } else if (omega_mode_v == 1) {
-                            // Fixed mode: jump to omega_max on monotone convergence.
-                            for (int k = 0; k < st.K; k++)
-                                sor_omega[k] = omega_max_v;
-                        } else {
-                            // Heuristic mode (0): cautious multiplicative grow.
-                            for (int k = 0; k < st.K; k++) {
-                                sor_omega[k] = std::min(omega_max_v,
-                                    sor_omega[k] * kSorRecoveryGrowth);
-                            }
-                        }
-                    }
-                    sor_prev_decreasing[0] = decreasing;
-                    sor_prev_errRp[0]      = curr_errRp;
-                }
-
-                // Outer stall guard — revert lf to lf_best and clear AA history
-                // when errRp degrades for kSRAAOuterStallWindow steps.
-                // Uses errRp (not best.best_metric) since best-iterate now tracks
-                // marginal_kl on the kErrCheckInterval gate, not errRp per-step.
-                sraa_best_errRp = std::min(sraa_best_errRp, r.err_rp);
-                if (r.err_rp > sraa_best_errRp * (1.0 + lbw::kSRAAOuterSlack)) {
-                    if (++sraa_outer_stall_count >= lbw::kSRAAOuterStallWindow) {
-                        // CR-B10 (y2ks.10): only revert once a REAL best-iterate exists.
-                        // lf_best is zero-filled at SRAA entry (= the identity-factor
-                        // initial iterate), so a revert before any best is recorded would
-                        // silently reset the solve to that start, discarding progress —
-                        // NOT a crash (lf_best is never empty), a regression. Reachable
-                        // when the first checks fail to record a best: the best-record is
-                        // gated on W_total>0 AND std::isfinite(nat_metric), so a
-                        // non-finite metric on early checks leaves sraa_has_best=false
-                        // while finite-err_rp degradations accumulate to the window.
-                        if (sraa_has_best) {
-                            lf_flat = lf_best;
-                            unpack_lf(lf_flat, lf, f_lin, cell_lf, X_cur, ct, X_init,
-                                      log_X_init, st.K, cat_offset, cell_lf_hwm);
-                            oris_sraa.clear();
-                            oris_sraa.F_cur = lf_flat;
-                        }
-                        sraa_outer_stall_count = 0;
-                    }
-                } else {
-                    sraa_outer_stall_count = 0;
-                }
-
-                // Convergence check — mirrors the for-loop's kErrCheckInterval
-                // gating. f_eval_lf returns errRp only; full metrics (marginal_kl,
-                // kl, chi2) are computed here at check-interval boundaries so the
-                // configured convergence metric (e.g. MARGINAL_KL for oris) is
-                // available. Between check intervals the convergence flag is false.
-                if (f_evals_used == 1 ||
-                    f_evals_used >= next_check ||
-                    f_evals_used >= budget_lvl) {
-                    // CR-B2 (y2ks.2): advance the threshold one interval past the
-                    // current f_evals so the next check fires ~kErrCheckInterval
-                    // later regardless of +1/+2 f_eval parity. The old
-                    // `f_evals_used % kErrCheckInterval == 0` gate silently skipped
-                    // EVERY mid-level check once an odd bump (9→11→13…) desynced the
-                    // sequence from the multiples of 10, so converged problems burnt
-                    // the full budget with only the terminal check firing.
-                    while (next_check <= f_evals_used) next_check += kErrCheckInterval;
-                    // mxcl.4: re-sync X_cur to the ACCEPTED iterate (lf_flat)
-                    // before evaluating convergence / best-iterate. On the LOG
-                    // path (use_linear==false) f_eval_lf refreshes X_tilde but
-                    // leaves X_cur one BCD sweep behind (it holds the unpack of
-                    // the PRE-sweep input, oris.cpp:762). On the LINEAR path
-                    // X_cur is maintained in place and is correct EXCEPT after a
-                    // rejected AA step, where the globals still hold the rejected
-                    // X_AA masses while lf_flat reverted to the plain step
-                    // (sraa.hpp:226). Re-unpacking lf_flat rebuilds
-                    // X_cur = X_init·exp(Σ lf_flat) = the accepted masses on both
-                    // paths. Check-interval-only → no per-f_eval hot-loop cost;
-                    // the linear-accepted case skips the re-unpack and stays
-                    // byte-identical.
-                    const bool masses_stale =
-                        (!use_linear) || (r.f_evals == 2 && !r.aa_accepted);
-                    if (masses_stale)
-                        unpack_lf(lf_flat, lf, f_lin, cell_lf, X_cur, ct, X_init,
-                                  log_X_init, st.K, cat_offset, cell_lf_hwm);
-                    double W_total = 0.0;
-                    for (int c = 0; c < ct.M_cell; c++) W_total += X_cur[c];
-                    if (W_total > 0.0) {
-                        auto cm = lbw::compute_cell_metrics(st, ct, X_cur, W_total,
-                                                            S_lin);
-                        // CR-B9 (y2ks.9): expose marginal_kl on the SRAA path too. The
-                        // flat loop sets res.marginal_kl_at_iter = marg_kl each iter;
-                        // under accelerate=TRUE it stayed 0.0 for the whole solve.
-                        // cm.marginal_kl is the Σ_k per-margin KL (y2ks.3).
-                        res.marginal_kl_at_iter = cm.marginal_kl;
-                        // CR-B3 (y2ks.3): use the configured metric directly — no
-                        // remap. compute_cell_metrics now populates cm.marginal_kl
-                        // (Σ_k per-margin KL, calib_dispatch.hpp), which
-                        // select_metric/check_convergence read for MARGINAL_KL,
-                        // matching the flat-path definition (oris.cpp marg_kl). The old
-                        // remap sent MARGINAL_KL to cm.kl — which is the MAX over
-                        // margins (calib_dispatch.hpp), NOT the sum — so accelerate=TRUE
-                        // ranked best-iterate/convergence on a different objective than
-                        // accelerate=FALSE for metric=marginal_kl (a silent correctness
-                        // break). cm.kl remains available as CalibMetric::KL.
-                        lbw::CalibConvergenceCfg sraa_cfg = st.convergence_cfg;
-                        converged = lbw::check_convergence(sraa_cfg, cm,
-                                                           prev_metric_for_rule,
-                                                           st.tol_abs);
-                        // jd2f: intermediate homotopy levels allow warm-jump when
-                        // errRp is loose, mirroring the non-SRAA branch
-                        // (converged = errRp < tol_lvl at L2038). Without it the
-                        // SRAA path waited for full convergence at every level,
-                        // slowing homotopy progression. Performance only — the
-                        // final level (lvl == N_levels-1) still uses full tol.
-                        if (!converged && lvl < N_levels - 1)
-                            converged = (cm.errRp < tol_lvl);
-                        // Natural-metric best-iterate update (inside W_total > 0 block).
-                        // lf_best captured at check intervals only — correct: marginal_kl
-                        // unavailable between checks. Fewer compute_weight_kl calls than errRp path.
-                        const double nat_metric = lbw::select_metric(sraa_cfg.metric, cm);
-                        if (res.base.metric_first_check == std::numeric_limits<double>::infinity())
-                            res.base.metric_first_check = nat_metric;
-                        if (std::isfinite(nat_metric_prev_sraa)) {
-                            res.base.metric_prev_check = nat_metric_prev_sraa;
-                            res.base.prev_check_iter   = nat_iter_prev_sraa;
-                        }
-                        nat_metric_prev_sraa = nat_metric;
-                        nat_iter_prev_sraa   = res.base.iterations;
-                        if (std::isfinite(nat_metric) && nat_metric < best.best_metric) {
-                            auto& w_ratio = w_ratio_scratch;
-                            for (int c = 0; c < ct.M_cell; c++)
-                                w_ratio[c] = (X_init[c] > 0.0) ? X_cur[c] / X_init[c] : 0.0;
-                            best.update(nat_metric,
-                                        lbw::compute_weight_kl(X_cur, X_init, ct.M_cell, st.n,
-                                                               kl_ratio_buf.data(), kl_weight_buf.data()),
-                                        res.base.iterations, w_ratio);
-                            lf_best          = lf_flat;
-                            lf_best_snap     = lf_flat;
-                            lf_best_snap_set = true;
-                            sraa_has_best    = true;  // CR-B10 (y2ks.10): real best recorded
-                        }
-                        // CR-B9 (y2ks.9): service LBW_TRAJECTORY_AT probes on the SRAA
-                        // path (was flat-loop only → empty CSV under accelerate=TRUE).
-                        // Mirrors the flat block: trigger on the reported iter, push
-                        // errRp. probe_queue/probe_samples are function-scoped and the
-                        // trajectory CSV writer at solve exit is shared across both paths.
-                        const int traj_iter = res.base.iterations;
-                        if (!probe_queue.empty() && traj_iter >= probe_queue.front()) {
-                            bool first_write = true;
-                            while (!probe_queue.empty() && traj_iter >= probe_queue.front()) {
-                                if (first_write) {
-                                    probe_samples.push_back({traj_iter, cm.errRp});
-                                    first_write = false;
-                                }
-                                probe_queue.pop_front();
-                            }
-                        }
-                    }
-                }
-
-                if (st.verbose >= 1) {
-                    char msg[256];
-                    std::snprintf(msg, sizeof(msg),
-                                  "ORIS[sraa] f_evals=%d errRp=%.3e aa=%d",
-                                  f_evals_used, r.err_rp,
-                                  (int)r.aa_accepted);
-                    st.log(msg);
-                }
-            }
-            res.aa_accepted_count = oris_sraa.aa_accepted_count;
-            total_iters += f_evals_used;
-            if (converged) {
-                level_converged = true;
-                // Set convergence status — mirrors the mark_converged() call
-                // in the non-SRAA for-loop. Without this, status stays at
-                // RK_ERR_NOCONV and is later mis-classified as RK_ERR_BUDGET.
-                if (lvl == N_levels - 1) {
-                    lbw::mark_converged(res, st.convergence_cfg, res.base.iterations, st.tol_abs);
-                }
-            }
-            // Clamp cell masses to [L_cell, U_cell] before syncing to X.
-            // SRAA lf extrapolation is unconstrained and can overshoot cell
-            // capacity bounds; without clamping, per-obs weights explode
-            // (e.g. wmax=75 on stepstone with max_weight=5).
-            //
-            // vtjf: mass-preserving clamp. A plain clamp sheds the over-cap excess,
-            // so Σ_c X < n and the next homotopy level's warm start begins below
-            // the SRAA fixed point. Instead pick a scalar r so that
-            //   Σ_c clamp(r·src[c], L, U) = n.
-            // f(r) is monotone non-decreasing, so bisect. If n is outside
-            // [Σ L_cell, Σ U_cell] (mass-saturated/infeasible) r saturates and X
-            // pins at the reachable bound (best effort) — the honest outcome.
-            {
-                // mxcl.4 (Amendment A): clamp the ACCEPTED masses on both paths.
-                // The check block re-syncs X_cur to lf_flat at every check
-                // interval, and both loop-exit routes (converged / budget) pass
-                // through that block, so X_cur == the accepted iterate here.
-                // Previously the log path read X_tilde, which after a rejected AA
-                // final step holds the rejected X_AA masses while lf_flat reverted.
-                const std::vector<double>& src_cells = X_cur;
-                const double target = static_cast<double>(st.n);
-                auto clamped_sum = [&](double r) {
-                    double s = 0.0;
-                    for (int c = 0; c < ct.M_cell; c++)
-                        s += std::clamp(r * src_cells[c], L_cell[c], U_cell[c]);
-                    return s;
-                };
-                double r = 1.0;
-                if (clamped_sum(0.0) >= target) {
-                    r = 0.0;                       // even all-at-L overshoots n
-                } else {
-                    double r_lo = 0.0, r_hi = 1.0;
-                    int grow = 0;
-                    while (clamped_sum(r_hi) < target && grow < 200) { r_hi *= 2.0; ++grow; }
-                    if (clamped_sum(r_hi) < target) {
-                        r = r_hi;                  // mass-saturated: pin near U
-                    } else {
-                        for (int it = 0; it < 100; it++) {
-                            r = 0.5 * (r_lo + r_hi);
-                            const double s = clamped_sum(r);
-                            if (std::abs(s - target) <= 1e-12 * target) break;
-                            if (s < target) r_lo = r; else r_hi = r;
-                        }
-                    }
-                }
-                for (int c = 0; c < ct.M_cell; c++) {
-                    X[c] = std::clamp(r * src_cells[c], L_cell[c], U_cell[c]);
-                }
-            }
-        }
-
         double nat_metric_prev_nonavec = std::numeric_limits<double>::infinity();
         int    nat_iter_prev_nonavec   = -1;
         // T20 g9jm: hoist scratch vectors out of flat-BCD iter loop — eliminates K-sized alloc per iter.
         std::vector<double> per_margin_err(st.K);
         std::vector<double> per_k_errRp_cache(st.K, 0.0);
         bool per_k_errRp_valid = false;
-        // ════════════════════ Non-accelerated flat BCD path ════════════════════
-        if (!sraa_active_lvl) {
+        // ════════════════════ Flat BCD path ════════════════════
         for (int iter_in_lvl = 1; iter_in_lvl <= budget_lvl; iter_in_lvl++) {
         const int iter = total_iters + iter_in_lvl;
         per_k_errRp_valid = false;  // T20: reset stale-cache flag at iter start
@@ -1333,14 +761,6 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
             return err;
         };
 
-        // f_eval_lf is hoisted to the homotopy-level scope above (see B3 SRAA
-        // wiring). Inside this for-loop it remains in scope but is unused on
-        // the non-SRAA path.
-
-        // CR-B5 (y2ks.5): the accelerate+greedy demotion block that used to live here
-        // was dead — this flat path runs only when sraa_active_lvl==st.accelerate is
-        // false, so its `st.accelerate` guard never held. The flag is now set at the
-        // live SRAA-scope demotion site (~L835). Greedy stays valid on the flat path.
         bool use_greedy = (st.scheduler.mode == SchedulerMode::GREEDY);
 
         if (use_linear) {
@@ -1424,9 +844,7 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
 
             if (overflow_trip && !linear_fallback_used) {
                 // One-shot fallback: shared state reset (apply_linear_fallback), then
-                // restart the flat loop from iter 0 in log space. CR-B4 (y2ks.4)
-                // hoisted the reset into the lambda so the SRAA while-loop reuses the
-                // identical state-clean list; behaviour here is unchanged.
+                // restart the flat loop from iter 0 in log space.
                 apply_linear_fallback();
                 // Reset iter_in_lvl: for-loop increment makes iter_in_lvl=1 next round
                 // (preserves prior iter=0 semantics; global iter counter may regress
@@ -1563,13 +981,6 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
                 if (alm_active) std::fill(lambda_cell.begin(), lambda_cell.end(), 0.0);
                 res.n_xcur_writes_per_iter_last = 0;
                 use_linear = false;
-                // SRAA history from linear path is stale after path flip.
-                if (sraa_active_lvl && !lf_flat.empty()) {
-                    res.aa_accepted_count = oris_sraa.aa_accepted_count;
-                    oris_sraa.clear();
-                    pack_lf(lf, lf_flat);
-                    oris_sraa.F_cur = lf_flat;
-                }
                 linear_fallback_used = true;
                 // reset X_prev after fallback — X semantics changed (log-path).
                 for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
@@ -1663,13 +1074,6 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
                     capacity_mu_adaptive < capacity_mu_base * kAlmMaxScale) {
                     capacity_mu_adaptive *= kAlmGrowthFactor;
                     st.alm.capacity_mu = eta_i_current * capacity_mu_adaptive;
-                    // SRAA history stale after capacity_mu change — fixed-point shifted.
-                    if (sraa_active_lvl && !lf_flat.empty()) {
-                        res.aa_accepted_count = oris_sraa.aa_accepted_count;
-                        oris_sraa.clear();
-                        pack_lf(lf, lf_flat);
-                        oris_sraa.F_cur = lf_flat;
-                    }
                     res.alm_n_growth_events++;
                     alm_violation_streak = 0;
                     if (st.verbose >= 2) {
@@ -1738,7 +1142,7 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
             res.marginal_kl_at_iter = marg_kl;
             res.base.max_error = errRp;
 
-            // w_ratio: alias to function-scope scratch (hoisted above sraa_active_lvl branch).
+            // w_ratio: alias to function-scope scratch (declared with the sweep lambdas above).
             // Populated lazily inside each gate only when a new best is found.
             auto& w_ratio = w_ratio_scratch;
 
@@ -2161,7 +1565,6 @@ ORISResult oris_solve(CalibState& st, std::vector<double>* lf_capture) {
         }
         res.final_alpha = alpha;
     }  // end for (iter_in_lvl)
-        }  // end if (!sraa_active_lvl)
         // Log-space overflow: oris inner loop sets res.base.status = RK_ERR_NOCONV
         // and res.base.max_error = +inf via `break`. Must not proceed to next level.
         if (!std::isfinite(res.base.max_error)) {

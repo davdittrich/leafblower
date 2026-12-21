@@ -40,7 +40,7 @@ def test_stall_accelerate_warning(monkeypatch):
     df, tgts = _simple()
     _patch_status(monkeypatch, 5)
     with pytest.warns(UserWarning, match="SRAA-m weight-change plateau"):
-        harvest(df, tgts, method="oris", accelerate=True)
+        harvest(df, tgts, method="raking", accelerate=True)
 
 
 # ── 5ye4.4: unknown kwargs rejected (typos no longer swallowed) ─────────────

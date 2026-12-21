@@ -1,7 +1,7 @@
 library(leafblower)
 
 # WH-g: AUTO routing target-skew gate (Epic-H).
-# Rule: K>=5 + M_cell/n>0.9 + target_skew>5 -> oris+sraa (else newton_kl).
+# Rule: K>=5 + M_cell/n>0.9 + target_skew>5 -> oris primary (else newton_kl); a NOCONV/BUDGET exit retries newton_kl.
 # Fixtures use K=5 with 5-cat margins and n=300 to force M_cell/n ~ 1.0
 # (5^5 = 3125 possible cells, ~300 unique tuples in random sample).
 
@@ -22,12 +22,19 @@ test_that("WH-g: AUTO routes severe-skew K>=5 to oris", {
     p <- c(0.7, 0.075, 0.075, 0.075, 0.075)
     setNames(p, levels(f))
   })
-  r <- suppressWarnings(harvest(df, tgt, method = "auto",
-    max_weight = 10, min_weight = 0,
-    max_iterations = 200L, attach_weights = FALSE, verbose = 0L))
-  expect_equal(attr(r, "algorithm"), "oris",
-    label = sprintf("WH-g severe-skew K=5: expected oris got %s",
-                    attr(r, "algorithm")))
+  # Primary route and retry are asserted separately from the verbose log: plain
+  # ORIS (no SRAA) exhausts the 200-iteration budget here, so AUTO ends on newton_kl.
+  r <- NULL
+  msgs <- capture.output(type = "output",
+    r <- suppressWarnings(
+      harvest(df, tgt, method = "auto", max_weight = 10, min_weight = 0,
+              max_iterations = 200L, attach_weights = FALSE, verbose = 1L)))
+  expect_true(any(grepl("ORIS iter 1:", msgs)),
+    label = "WH-g severe-skew K=5: primary route is oris")
+  expect_true(any(grepl("retrying with newton_kl", msgs)),
+    label = "WH-g severe-skew K=5: BUDGET exit triggers the retry")
+  expect_equal(attr(r, "algorithm"), "newton_kl",
+    label = "WH-g severe-skew K=5: final algorithm is the retry's")
 })
 
 test_that("WH-g: AUTO keeps moderate-skew K>=5 on newton_kl", {
