@@ -174,7 +174,7 @@ Standard implementations (survey's `grake.R`, CALMAR Newton loop) do not documen
 These guards make leafblower more robust on near-infeasible tight-bound configurations at the cost of potentially missing solutions that a bare Newton method (with sufficient iterations and step damping) could find.
 
 **Armijo line search (vs. Newton with fixed step).**  
-Standard CALMAR uses a Newton method with unit step. `survey::calibrate` via `grake.R` uses a similar update. Leafblower uses Armijo sufficient-decrease backtracking: the step α is halved until the residual norm decreases by at least `kArmijoC = 0.01` of the expected decrease. This globalises convergence (guarantees monotone residual decrease for any starting point with a sufficient-decrease step) at the cost of more residual evaluations per iteration, and is more conservative near bounds.
+Standard CALMAR uses a Newton method with unit step. `survey::calibrate` via `grake.R` uses a similar update. Leafblower uses Armijo sufficient-decrease backtracking: it tests at most `kMaxHalvings = 10` step sizes, halving α after each failure, and accepts the first whose squared residual norm is below `(1 − kArmijoC·α)` times the current one (`kArmijoC = 0.01`). If none passes, it takes the tested step with the smallest residual norm, even if the residual grows, so the residual does not always decrease. Backtracking costs more residual evaluations per iteration and is more conservative near bounds.
 
 **When these choices help vs. hurt:**
 - *Help*: near-infeasible configurations, tight per-cell bounds, heterogeneous design weights. The D_eff floor, the step cap and the Armijo line search limit the Newton step near the bounds.
