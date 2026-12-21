@@ -394,22 +394,25 @@ test_that("T2: oris_soft method exists and respects max_weight", {
   expect_equal(attr(r, "result")$status, 5L)
 })
 
-# ── T3: oris_soft no worse than oris on tight-bounds problem ──
-# ADMM benefit is path-dependent: permanently-saturated cells show no improvement.
-# Assertion weakened to <= (no regression guarantee, not strict improvement).
-test_that("T3: oris_soft max_err strictly < oris max_err on tight bounds", {
+# ── T3: oris_soft vs oris on a tight-bounds problem ──
+# oris_soft trades margin error for the cap: its returned weights stay closer to
+# max_weight than oris's. GH #1 T1: both report the max_error of the RETURNED weights.
+# (The old assertion compared oris_soft's pre-projection iterate error, .0253, with
+# oris's .0274; the returned oris_soft weights miss the margins by .0428.)
+test_that("T3: oris_soft honours the cap better than oris and reports returned errors", {
   set.seed(3L); n <- 5000L
   df  <- data.frame(v1 = factor(sample(5L, n, TRUE)))
   tgt <- list(v1 = setNames(c(0.4, 0.3, 0.15, 0.1, 0.05), as.character(1:5)))
-  r_hard <- leafblower::harvest(df, tgt, method="oris",
+  ret_err <- function(w) max(abs(tapply(w, df$v1, sum) / sum(w) - tgt$v1))
+  w_hard <- leafblower::harvest(df, tgt, method="oris",
     max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
-  r_soft <- leafblower::harvest(df, tgt, method="oris_soft",
+  w_soft <- leafblower::harvest(df, tgt, method="oris_soft",
     max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
-  me_hard <- attr(r_hard, "result")$max_error
-  me_soft <- attr(r_soft, "result")$max_error
-  expect_lt(me_soft, me_hard - 1e-6,
-    label = sprintf("oris_soft must beat oris by >=1e-6: hard=%.6e, soft=%.6e",
-                    me_hard, me_soft))
+  expect_equal(attr(w_hard, "result")$max_error, ret_err(w_hard), tolerance = 1e-10)
+  expect_equal(attr(w_soft, "result")$max_error, ret_err(w_soft), tolerance = 1e-10)
+  expect_lt(max(w_soft), max(w_hard) - 1e-6,
+    label = sprintf("oris_soft must stay closer to the cap: hard=%.6f, soft=%.6f",
+                    max(w_hard), max(w_soft)))
 })
 
 # ── Raking Bregman Dykstra RED test ─────────────────────────────────────────
