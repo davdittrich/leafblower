@@ -1,5 +1,38 @@
 # leafblower 0.1.2
 
+* The status-0 check on the returned weights now reads the real weight change for
+  `convergence = list(metric = "l1_weight")` and for the `pct` shorthand. Before, it read
+  an unset value of 0, so it never demoted a run. A run whose last change stays at or
+  above the tolerance now ends with status 5 instead of 0. For a relative rule (such as
+  `plateau`) the tolerance is the fallback `tol_abs`, 1e-6. This affects `"oris"`,
+  `"oris_soft"`, `"sinkhorn"` and `"raking"`. `method = "auto"` does not retry such a run
+  with `"newton_kl"`, because only status 4 and the no-convergence status retry. On the
+  8-observation test case `"oris"` at `max_weight = 2` returned status 0 with a last
+  change of 0.08; it now returns status 5.
+
+  `"greg"`, `"chebyshev"`, `"greenkhorn"`, `"newton_kl"` and `"logit"` do not track a
+  weight change. They now evaluate `"l1_weight"` as `"max_err"`, and
+  `convergence_used$metric` reports `"max_err"`. Before, `"greg"` reported `"chi2"`
+  and `"newton_kl"` and `"logit"` reported `"l1_weight"`.
+
+  `"logit"` now also meets the tolerance you configure, not only `tol_abs`. With
+  `convergence = list(rule = "threshold", pct = 1e-6, absolute = 1e-3, stop_when = "all")`
+  it returned status 0 at `max_error` 3.3e-05; it now iterates to 1.7e-08.
+
+  Flat `"raking"` (`accelerate = FALSE`) with `"l1_weight"` now scores every check and keeps
+  the lowest-change snapshot as `best_weights` and `best_error`. Before, a run that
+  converged before its last iteration reported `best_error` `Inf` and `best_iter` -1.
+
+  Accelerated `"raking"` now judges, counts, adapts and publishes only the iterate it
+  keeps. An outer revert drops the reverted step: it skips the convergence check and the
+  STALL count, restores the best iterate's adaptive SOR state, and reports the change
+  to the restored weights, also when the budget ends right after the revert. After an
+  AA rejection the metrics and the SOR state are those of the kept iterate. Some runs end
+  with a different status or iteration count. On 1,984 test runs, 236 of 992 changed with
+  SOR off and 820 of 992 with `sor = list(auto = TRUE)`. Example (8 observations, three
+  binary margins, `max_iterations = 80`): status 0 after 12 iterations with a last
+  change of 0.0034 before; status 5 after 13 iterations with 0.0018 now.
+
 * `bounds_mode = "unit"` now builds the cell box from the rows that can reach the cap.
   A row with design weight 0 cannot rise above `min_weight`, so the upper limit of a
   cell is `max_weight` times its rows with design weight above 0, plus `min_weight`

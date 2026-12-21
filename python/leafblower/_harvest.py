@@ -287,7 +287,11 @@ def harvest(
     weight_column : name of the weights column (default "weights")
     convergence : dict controlling the stopping criterion. Keys:
         "metric" (str) — one of "max_err" (default), "mean_err", "kl", "chi2",
-            "grake_norm", "l1_weight", "marginal_kl".
+            "grake_norm", "l1_weight", "marginal_kl". "l1_weight" is the last weight
+            change of the solver; greg, chebyshev, greenkhorn, newton_kl and logit do
+            not track it, so they evaluate it as "max_err" and report "max_err" in
+            convergence_used["metric"]. For the other methods status 0 needs that last
+            change below the tolerance.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
         "tol" (float) — tolerance value (default 0.001).
         "pct" (float) — shorthand: activates l1_weight + plateau rule.

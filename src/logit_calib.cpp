@@ -129,6 +129,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     double initial_resid = std::numeric_limits<double>::infinity();
     double best_resid    = std::numeric_limits<double>::infinity();
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
+    // GH1-F13: the stricter of the legacy tol_abs and the configured tolerance.
+    const double tol_eff = std::min(st.tol_abs, lbw::convergence_abs_tol(cfg, st.tol_abs));
 
     const int kMaxNewtonIters = std::min(50, st.inner_max_iter);
     constexpr double kDeffFloor = 1e-6;  // floor prevents D_eff→0 when sig saturates (sig→0 or 1)
@@ -479,9 +481,9 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // normalized by the current total W — is exactly what would falsely certify a stall as
         // max_error=0, so it must NOT gate OK). A metric plateau WITHOUT feasibility stays a
         // STALL (post-loop status below).
-        bool converged = (max_abs_resid <= st.tol_abs * static_cast<double>(st.n));
+        bool converged = (max_abs_resid <= tol_eff * static_cast<double>(st.n));
         if (converged) {
-            lbw::mark_converged(res, cfg, iter + 1, st.tol_abs * static_cast<double>(st.n));  // CR-C10b: governing threshold is tol_abs*n
+            lbw::mark_converged(res, cfg, iter + 1, tol_eff * static_cast<double>(st.n));  // CR-C10b: governing threshold is tol_eff*n
             w_best = w;
             break;
         }
@@ -588,9 +590,9 @@ LogitCalibResult logit_calibrate(CalibState& st) {
 
     // kxna.20 (CR-C7c), GH #1 S2c: re-gate RK_OK on the RETURNED margin error
     // (abs/n_d, proportion, post-finalize at L553) in either bounds_mode. logit's stop
-    // metric is its own (chi2 plus this feasibility gate, never cfg.metric), so the
-    // tolerance stays st.tol_abs, not the cfg-derived one.
-    lbw::regate_status(res.base, res.base.max_error, st.tol_abs);
+    // metric is its own (chi2 plus this feasibility gate, never cfg.metric); the
+    // tolerance is the stricter of the legacy tol_abs and the configured one.
+    lbw::regate_status(res.base, res.base.max_error, tol_eff);
 
     return res;
 }

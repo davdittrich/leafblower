@@ -9,6 +9,9 @@
 # check_convergence, which instant-fired at the first check interval (iter 10,
 # achieved max_err ~1.9e-4) instead of converging like metric="max_err".
 #
+# GH1-F13: the l1_weight -> max_err remap now lives in dispatch_solver
+# (calib_dispatch.hpp), not at solver entry.
+#
 # greenkhorn's greedy coordinate-wise structure has no per-check prev-weight
 # snapshot, so — mirroring chebyshev.cpp — the fix remaps L1_WEIGHT → MAX_ERR at
 # solver entry, tracking the actual objective. (chebyshev already does this;
