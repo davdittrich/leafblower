@@ -591,10 +591,9 @@ inline int solver_setup_ct(
 }
 
 // Partial cell-table setup for raking: build_cell_table + X_init + bounds +
-// capacity/negativity pre-entry validation. No cat_offset. ResT only needs
-// res.base.status (no message field required — the validate message is dropped
-// because RakingResult carries none, matching ORISResult).
-// Returns RK_OK on success, otherwise sets res.base.status and returns error code.
+// capacity/negativity pre-entry validation. No cat_offset. ResT needs
+// res.base.status and res.message (char[]).
+// Returns RK_OK on success, otherwise sets res.base.status + res.message and returns error code.
 template <typename ResT>
 inline int solver_setup_ct_base(
     CalibState&              st,
@@ -618,11 +617,12 @@ inline int solver_setup_ct_base(
     // infeasible input up front (RK_ERR_BADARG/INFEAS) instead of letting a negative
     // mass reach log() and burning the full NOCONV budget. n_cats_total=0 skips the
     // cat-count-limit gate — raking IS the high-cardinality fallback, so it does not
-    // apply. tmp.message is discarded (RakingResult has no message field).
+    // apply.
     rk_result_t tmp = {};
     int vrc = calib_validate_preentry(ct, st, &tmp, X_init.data(), /*n_cats_total=*/0);
     if (vrc != RK_OK) {
         res.base.status = tmp.status;
+        std::snprintf(res.message, sizeof(res.message), "%s", tmp.message);
         return vrc;
     }
     return RK_OK;
@@ -946,7 +946,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
-            out.solver_message[0]            = '\0';  // RakingResult carries no message field
+            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_RAKING;
             // SUPERSET-ONLY: r_bridge's res_sraa_demoted local is R-only
             // (rk_result_t has no counterpart — see pack_dispatch_result_c).
@@ -984,7 +984,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
-            out.solver_message[0]            = '\0';  // ORISResult carries no message field
+            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_ORIS;
             out.n_xcur_writes_per_iter_last  = res.n_xcur_writes_per_iter_last;
             out.min_alpha_seen               = res.min_alpha_seen;
@@ -1046,7 +1046,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
-            out.solver_message[0]            = '\0';  // ORISResult carries no message field
+            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_ORIS_SOFT;
             out.n_xcur_writes_per_iter_last  = res.n_xcur_writes_per_iter_last;
             out.min_alpha_seen               = res.min_alpha_seen;

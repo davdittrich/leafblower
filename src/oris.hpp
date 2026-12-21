@@ -6,6 +6,7 @@ namespace lbw {
 
 struct ORISResult {
     CalibResult base;
+    char   message[256]                 = {};  // preentry failure text (as ChebyshevResult)
     // ── ORIS-specific extras ──
     int    M_cell                       = 0;   // compression info
     int    n_cap_active                 = 0;   // cells with W[c] != 1 at convergence

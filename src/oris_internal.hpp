@@ -6,7 +6,6 @@
 // Created in leafblower-uu8r (cold-only monolith split): the hot oris_solve
 // stays in oris.cpp; only cold, once-per-solve helpers move out.
 
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -37,7 +36,6 @@ void oris_finalize(
     const std::vector<double>&                lambda_cell,
     const BestIterTracker&                    best,
     bool                                      absolute_tol_fired,
-    const std::set<std::pair<int,int>>&       structural_infeas_pairs,
     double                                    sor_min_omega,
     int                                       sor_n_damped,
     double                                    sor_omega_mean,

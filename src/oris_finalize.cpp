@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -29,7 +28,6 @@ void oris_finalize(
     const std::vector<double>&                lambda_cell,
     const BestIterTracker&                    best,
     bool                                      absolute_tol_fired,
-    const std::set<std::pair<int,int>>&       structural_infeas_pairs,
     double                                    sor_min_omega,
     int                                       sor_n_damped,
     double                                    sor_omega_mean,
@@ -258,22 +256,10 @@ void oris_finalize(
         }
     }
 
-    // B9: structural infeasibility must override RK_OK as well. SRAA convergence
-    // (line ~1684) and the post-loop classifier (NOCONV→BUDGET/STALL above)
-    // can each leave a "success" status set even though structural_infeas_pairs
-    // is non-empty — those pairs are buckets that can never be satisfied.
-    if (!structural_infeas_pairs.empty() &&
-        (res.base.status == RK_OK ||
-         res.base.status == RK_ERR_NOCONV ||
-         res.base.status == RK_ERR_BUDGET ||
-         res.base.status == RK_ERR_STALL)) {
-        res.base.status = RK_ERR_INFEAS;
-    }
-
     // kxna.20 (CR-C7c): re-gate RK_OK on the post-finalize RETURNED margin error in
     // bounds_mode="unit". The per-obs water-fill (finalize_weights at L161) can leave a
     // fully-pinned cell off-target after status was set RK_OK on the pre-finalize cell
-    // iterate. Structural infeasibility already promoted to INFEAS above (wins); here a
+    // iterate. Structural infeasibility is rejected before the solve (preentry 3c); here a
     // remaining RK_OK with a drifted returned margin is demoted to STALL. Recompute the
     // returned errRp LOCALLY (both SRAA and non-SRAA unit paths) so the reported
     // res.base.max_error/best_error — set to metric-family values on the SRAA path
@@ -300,25 +286,6 @@ void oris_finalize(
         std::snprintf(msg, sizeof(msg),
                       "ORIS %s in %d iters, errRp=%.3e",
                       status_label, res.base.iterations, res.base.max_error);
-        st.log(msg);
-    }
-
-    if (st.verbose >= 1 && !structural_infeas_pairs.empty()) {
-        char msg[256];
-        size_t off = 0;
-        off += std::snprintf(msg + off, sizeof(msg) - off,
-                             "ORIS persistent infeasible cells: ");
-        size_t idx = 0;
-        const size_t total = structural_infeas_pairs.size();
-        for (auto it = structural_infeas_pairs.begin();
-             it != structural_infeas_pairs.end() && off < sizeof(msg) - 32;
-             ++it, ++idx) {
-            off += std::snprintf(msg + off, sizeof(msg) - off,
-                                 "margin=%d cat=%d%s",
-                                 it->first + 1,
-                                 it->second + 1,
-                                 (idx + 1 < total) ? ", " : "");
-        }
         st.log(msg);
     }
 
