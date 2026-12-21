@@ -9,7 +9,7 @@ weighted_pct(x, weights)
 \arguments{
 \item{x}{Factor or character vector.}
 
-\item{weights}{Numeric weights, same length as x.}
+\item{weights}{Numeric weights, same length as x. Must be >= 0 (a negative weight is an error).}
 }
 \value{
 Named numeric vector of weighted proportions summing to 1.

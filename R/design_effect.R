@@ -20,7 +20,7 @@
 #' All numerical computation is performed in C++17 via \code{.Call(C_rk_design_effect, ...)};
 #' R + Python wrappers produce byte-identical output by construction.
 #'
-#' @param weights Numeric vector of calibrated weights. Must be finite, no NA, sum > 0.
+#' @param weights Numeric vector of calibrated weights. Must be finite, no NA, each >= 0, sum > 0.
 #' @param outcome Numeric outcome vector (optional; 4-arg form only). Must match
 #'   \code{length(weights)}, no NA, all finite.
 #' @param data Data frame with the calibration covariate columns named in \code{target}.
@@ -94,7 +94,7 @@ design_effect <- function(weights, outcome = NULL, data = NULL, target = NULL) {
 #'
 #' Computes \code{length(weights) / design_effect(weights)} (Kish 1965 form).
 #'
-#' @param weights Numeric vector of calibrated weights. Must be finite, no NA, sum > 0.
+#' @param weights Numeric vector of calibrated weights. Must be finite, no NA, each >= 0, sum > 0.
 #' @return Numeric scalar effective sample size.
 #' @references
 #'   Kish, L. (1965). \emph{Survey Sampling}. Wiley.

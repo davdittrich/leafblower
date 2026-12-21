@@ -4,7 +4,8 @@
 #'
 #' @param data Data frame used in calibration.
 #' @param target Named list of target proportions (same format as harvest()).
-#' @param weights Numeric vector of calibrated weights, length nrow(data).
+#' @param weights Numeric vector of calibrated weights, length nrow(data). Must be >= 0
+#'   (a negative weight is an error).
 #' @return Data frame with columns: variable, level, prop_original, prop_weighted,
 #'   target, error_original, error_weighted.
 #' @details An \code{"NA"} entry in \code{target} is treated as the missing-data
@@ -20,6 +21,7 @@ diagnose_weights <- function(data, target, weights) {
     stop("target must be a named list of named numeric vectors")
   if (length(weights) != nrow(data))
     stop("weights length must equal nrow(data)")
+  .check_nonneg_weights(weights, "diagnose_weights")
 
   total_rows <- sum(vapply(target, length, integer(1L)))
   rows <- vector("list", total_rows)
