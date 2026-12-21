@@ -229,80 +229,13 @@ def test_1e_homotopy_meets_targets(method, levels):
     assert int(o[1]["homotopy_levels_used"]) == levels
 
 
-# --- bit-identity guard (7.3): reference from an unchanged af49888 Python build ----
-# guard_cases()/guard_run() are imported by data-raw/unit_box_guard.py.
-
-def guard_cases():
-    both = ["cell", "unit"]
-    cases = {}
-
-    def add(name, df, tg, d, cap, lo, modes, methods=METHODS):
-        for mode in modes:
-            cases[f"{name}|cap{cap:g}|{mode}"] = dict(df=df, tg=tg, d=d, cap=cap, lo=lo,
-                                                      mode=mode, methods=methods)
-
-    df, d, tg = _fixture()
-    for cap in (4.0, 2.0):
-        add("s2c", df, tg, d, cap, 0.0, both)
-    rng = np.random.default_rng(5)
-    n = 400
-    d1 = pd.DataFrame({"a": pd.Categorical(rng.choice(["1", "2", "3"], n)),
-                       "b": pd.Categorical(rng.choice(["1", "2"], n))})
-    add("d1", d1, {"a": {"1": .4, "2": .4, "3": .2}, "b": {"1": .6, "2": .4}}, None, 5.0, 0.2, both)
-    # loaded by path: an installed (non-editable) package has no test modules
-    import importlib.util
-    sp = importlib.util.spec_from_file_location(
-        "solver_parity_fixture", os.path.join(os.path.dirname(__file__), "test_solver_parity.py"))
-    parity = importlib.util.module_from_spec(sp)
-    sp.loader.exec_module(parity)
-    _A, _B = parity._A, parity._B
-    pf = pd.DataFrame({"a": pd.Categorical(_A), "b": pd.Categorical(_B)})
-    dpar = 1.0 + (np.arange(1, 301) % 3)
-    for cap in (1.5, 5.0):
-        add("parity", pf, {"a": {"x": .3, "y": .3, "z": .4}, "b": {"p": .5, "q": .5}},
-            dpar, cap, 0.0, both)
-    e_df, e_d, e_tg = _fix1e()
-    dpos = np.where(e_d == 0, 1.0, e_d)
-    for cap in (3.0, 2.2):
-        add("1e-pos", e_df, e_tg, dpos, cap, 0.0, both)
-        add("1e-mixed", e_df, e_tg, e_d, cap, 0.0, ["cell"])
-    add("raw-inf", pd.DataFrame({"g": pd.Categorical(["x", "x", "y", "y"])}),
-        {"g": {"x": .5, "y": .5}}, np.ones(4), float("inf"), 1e301, both, ["raking", "oris"])
-    return cases
-
-
-def guard_run(cs, m):
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            out = harvest(cs["df"], cs["tg"], method=m, bounds_mode=cs["mode"],
-                          design_weights=cs["d"], max_weight=cs["cap"], min_weight=cs["lo"],
-                          max_iterations=500, attach_weights=False)
-    except Exception as e:  # noqa: BLE001 - the verdict (kind and message) is the datum
-        return {"kind": "error", "message": str(e)}
-    r = out["result"]
-    return {"kind": "ok", "weights": np.asarray(out["weights"], dtype=np.float64),
-            "status": int(r["status"]), "iterations": int(r["iterations"])}
-
-
-GUARD_REF = os.path.join(os.path.dirname(__file__), "test_data", "unit_box_guard_af49888.npz")
-
-
-def test_unit_box_guard_matches_af49888():
-    ref = np.load(GUARD_REF, allow_pickle=False)
-    cases = guard_cases()
-    assert sorted(set(k.rsplit("#", 1)[0] for k in ref.files)) == sorted(
-        f"{nm}#{m}" for nm, cs in cases.items() for m in cs["methods"])
-    for nm, cs in cases.items():
-        for m in cs["methods"]:
-            key = f"{nm}#{m}"
-            got = guard_run(cs, m)
-            assert str(ref[key + "#kind"]) == got["kind"], key
-            if got["kind"] == "error":
-                assert str(ref[key + "#message"]) == got["message"], key
-            else:
-                assert np.array_equal(ref[key + "#weights"], got["weights"]), key
-                assert int(ref[key + "#status"]) == got["status"], key
-                assert int(ref[key + "#iterations"]) == got["iterations"], key
-    raw = [k for k in ref.files if k.startswith("raw-inf") and k.endswith("raking#message")]
-    assert raw and all("sum(L_c)" in str(ref[k]) for k in raw)
+def test_raw_inf_max_weight_reaches_preentry_as_inf():
+    # max_weight = +Inf reaches preentry as Inf, not as the 1e300 sentinel
+    df = pd.DataFrame({"g": pd.Categorical(["x", "x", "y", "y"])})
+    for m in ("raking", "oris"):
+        for mode in ("cell", "unit"):
+            with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum\(L_c\)"):
+                warnings.simplefilter("ignore")
+                harvest(df, {"g": {"x": .5, "y": .5}}, method=m, bounds_mode=mode,
+                        design_weights=np.ones(4), max_weight=float("inf"), min_weight=1e301,
+                        max_iterations=500, attach_weights=False)

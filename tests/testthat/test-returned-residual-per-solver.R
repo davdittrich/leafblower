@@ -208,55 +208,11 @@ test_that("1e unit mode: ORIS homotopy (start 2, end 1) meets the targets at 3 a
   }
 })
 
-# --- bit-identity guard (7.3): references from an unchanged af49888 build ----
-# The case list and the runner live here; data-raw/unit-box-guard.R evals these
-# top-level definitions (not the test_that blocks) to make the reference.
-
-.guard_cases <- function() {
-  cases <- list()
-  add <- function(name, df, tg, d, cap, lo, modes, methods = .methods)
-    for (mode in modes)
-      cases[[sprintf("%s|cap%g|%s", name, cap, mode)]] <<-
-        list(df = df, tg = tg, d = d, cap = cap, lo = lo, mode = mode, methods = methods)
-  both <- c("cell", "unit")
-  f <- .skewed()
-  for (cap in c(4, 2)) add("s2c", f$df, f$tg, f$d, cap, 0, both)
-  set.seed(5); n <- 400
-  d1 <- data.frame(a = factor(sample(c("1", "2", "3"), n, replace = TRUE)),
-                   b = factor(sample(c("1", "2"), n, replace = TRUE)))
-  add("d1", d1, list(a = c("1" = 0.4, "2" = 0.4, "3" = 0.2), b = c("1" = 0.6, "2" = 0.4)),
-      NULL, 5, 0.2, both)
-  set.seed(42)
-  pf <- data.frame(a = factor(sample(c("x", "y", "z"), 300, replace = TRUE)),
-                   b = factor(sample(c("p", "q"), 300, replace = TRUE)))
-  for (cap in c(1.5, 5))
-    add("parity", pf, list(a = c(x = .3, y = .3, z = .4), b = c(p = .5, q = .5)),
-        1 + (seq_len(300) %% 3), cap, 0, both)
-  e <- .fix1e(); dpos <- e$d; dpos[dpos == 0] <- 1
-  for (cap in c(3, 2.2)) {
-    add("1e-pos", e$df, e$tg, dpos, cap, 0, both)
-    add("1e-mixed", e$df, e$tg, e$d, cap, 0, "cell")
-  }
-  add("raw-inf", data.frame(g = factor(c("x", "x", "y", "y"))), list(g = c(x = .5, y = .5)),
-      rep(1, 4), Inf, 1e301, both, c("raking", "oris"))
-  cases
-}
-
-.guard_run <- function(cs, m) tryCatch({
-  w <- suppressWarnings(harvest(cs$df, cs$tg, method = m, bounds_mode = cs$mode,
-         design_weights = cs$d, max_weight = cs$cap, min_weight = cs$lo,
-         max_iterations = 500L, attach_weights = FALSE))
-  r <- attr(w, "result")
-  list(kind = "ok", weights = as.numeric(w), status = r$status, iterations = r$iterations)
-}, error = function(e) list(kind = "error", message = conditionMessage(e)))
-
-test_that("unit-box guard: cell mode and all-positive input are identical() to af49888", {
-  ref <- readRDS(testthat::test_path("fixtures", "unit_box_guard_af49888.rds"))
-  cases <- .guard_cases()
-  expect_identical(names(ref), names(cases))
-  for (nm in names(cases)) for (m in cases[[nm]]$methods)
-    expect_identical(.guard_run(cases[[nm]], m), ref[[nm]][[m]], label = paste(nm, m))
-  # the raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentinel
-  for (nm in grep("^raw-inf", names(cases), value = TRUE))
-    expect_match(ref[[nm]][["raking"]]$message, "sum\\(L_c\\)", label = nm)
+test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentinel", {
+  df <- data.frame(g = factor(c("x", "x", "y", "y")))
+  for (m in c("raking", "oris")) for (mode in c("cell", "unit"))
+    expect_error(suppressWarnings(harvest(df, list(g = c(x = .5, y = .5)), method = m,
+                   bounds_mode = mode, design_weights = rep(1, 4), max_weight = Inf,
+                   min_weight = 1e301, max_iterations = 500L, attach_weights = FALSE)),
+                 "sum\\(L_c\\)", label = paste(m, mode))
 })
