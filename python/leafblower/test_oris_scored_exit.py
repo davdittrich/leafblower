@@ -46,11 +46,16 @@ def test_unit_unequal_design_weights_reported_equals_returned():
                   0.576, 1.668, 1.855, 3.653, 0.738, 1.269, 5.316, 2.755, 1.013, 1.42])
     df = pd.DataFrame({"a": a, "b": b})
     tg = {"a": {"p": .3, "q": .3, "r": .4}, "b": {"s": .4, "t": .6}}
-    for m in ("oris_soft", "oris"):
-        r = _run(df, tg, method=m, design_weights=d, max_weight=4, bounds_mode="unit",
-                 max_iterations=2000, convergence={"metric": "max_err", "absolute": 1e-12})
-        np.testing.assert_allclose(r["result"]["max_error"], _max_err(r["weights"], df, tg),
-                                   rtol=1e-10, err_msg=m)
+    d0 = d.copy()
+    d0[[0, 5, 14]] = 0.0  # rows the unit fill holds at min_weight
+    for dw, lo in ((d, 0.0), (d0, .2)):
+        for m in ("oris_soft", "oris"):
+            r = _run(df, tg, method=m, design_weights=dw, max_weight=4, min_weight=lo,
+                     bounds_mode="unit", max_iterations=2000,
+                     convergence={"metric": "max_err", "absolute": 1e-12})
+            np.testing.assert_allclose(r["result"]["max_error"],
+                                       _max_err(r["weights"], df, tg),
+                                       rtol=1e-10, err_msg=f"{m} min_weight {lo}")
 
 
 def test_solvable_capped_oris_soft_exits_on_criterion():

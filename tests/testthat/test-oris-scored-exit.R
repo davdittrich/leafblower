@@ -33,17 +33,21 @@ test_that("unit mode, unequal design weights: reported errors equal the returned
          0.576, 1.668, 1.855, 3.653, 0.738, 1.269, 5.316, 2.755, 1.013, 1.42)
   df <- data.frame(a = factor(a_), b = factor(b_))
   tg <- list(a = c(p = .3, q = .3, r = .4), b = c(s = .4, t = .6))
-  for (m in c("oris_soft", "oris")) {
-    r <- suppressWarnings(harvest(df, tg, method = m, design_weights = d, max_weight = 4,
-                                  bounds_mode = "unit", max_iterations = 2000L,
+  # Second variant: zero design weights (rows the unit fill holds at min_weight).
+  variants <- list(list(d = d, lo = 0), list(d = replace(d, c(1L, 6L, 15L), 0), lo = .2))
+  for (v in variants) for (m in c("oris_soft", "oris")) {
+    r <- suppressWarnings(harvest(df, tg, method = m, design_weights = v$d, max_weight = 4,
+                                  min_weight = v$lo, bounds_mode = "unit",
+                                  max_iterations = 2000L,
                                   convergence = list(metric = "max_err", absolute = 1e-12)))
     a <- attr(r, "result")
+    lab <- paste(m, "min_weight", v$lo)
     # Reported max_error is the returned weights' (T1); best_error is the
-    # returned best_weights' (before S2b: the unprojected iterate, 13% off).
-    expect_equal(a$max_error, max_err(r$weights, df, tg), tolerance = 1e-10, label = m)
+    # returned best_weights' (before S2b: the unprojected iterate, 13% to 100% off).
+    expect_equal(a$max_error, max_err(r$weights, df, tg), tolerance = 1e-10, label = lab)
     expect_gt(sum(a$best_weights), 0)
-    expect_equal(a$best_error, max_err(a$best_weights, df, tg), tolerance = 1e-10, label = m)
-    expect_true(all(a$best_weights >= -1e-12 & a$best_weights <= 4 + 1e-12), label = m)
+    expect_equal(a$best_error, max_err(a$best_weights, df, tg), tolerance = 1e-10, label = lab)
+    expect_true(all(a$best_weights >= v$lo - 1e-12 & a$best_weights <= 4 + 1e-12), label = lab)
   }
 })
 
