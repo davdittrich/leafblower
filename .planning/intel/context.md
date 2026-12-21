@@ -48,7 +48,7 @@ rather than silently reconciled here.
 ## Honest caveat on guarantees
 - source: docs/methods/00-overview.md
 - Verbatim position: "no method has a universal convergence proof here". Every solver
-  carries engineering guards (stall reverts, dual-explosion guards, saturation early-exits,
+  carries engineering guards (stall reverts, dual-explosion guards,
   iteration caps) precisely because the clean theorems assume feasibility and conditioning
   that production inputs do not always meet. GRADE-style summary: strongest guarantees for
   Sinkhorn, Raking, GREG; strong-but-scoped for Newton-KL, Logit, Chebyshev; moderate for
@@ -181,8 +181,8 @@ rather than silently reconciled here.
 - Bounds satisfied by construction through the logistic link, with Newton on the normal
   equations plus Armijo. Guard machinery is substantial and load-bearing: `D_eff` floor at
   `1e-6·range` (the inverse-scaling alternative was tested and REJECTED), an Armijo norm
-  guard capping any `z` shift at ~2, a Layer-2 warm start rejected if any component exceeds
-  10, and a 50%-saturation early exit at `|z| > 650`.
+  guard capping any `z` shift at ~2, and a Layer-2 warm start rejected if any component exceeds
+  10.
 - Deviation from CALMAR-style implementations: leafblower applies the logistic link to the
   ABSOLUTE cell weight, not to the g-weight ratio `w_k/d_k`. The two parametrisations agree
   when `d_k = 1` or when design-weight information is absorbed into `L_c`/`U_c`, but differ

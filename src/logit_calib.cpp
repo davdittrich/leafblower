@@ -479,8 +479,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // still REQUIRES the absolute-count residual to be met, so a proportion-only match
         // under scale drift cannot certify success (the proportion metric — compute_cell_metrics
         // normalized by the current total W — is exactly what would falsely certify a stall as
-        // max_error=0, so it must NOT gate OK). A metric plateau WITHOUT feasibility stays a
-        // STALL (post-loop status below).
+        // max_error=0, so it must NOT gate OK). A run that ends without feasibility gets its
+        // status from the post-loop block below.
         bool converged = (max_abs_resid <= tol_eff * static_cast<double>(st.n));
         if (converged) {
             lbw::mark_converged(res, cfg, iter + 1, tol_eff * static_cast<double>(st.n));  // CR-C10b: governing threshold is tol_eff*n
@@ -589,8 +589,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     res.base.l1_weight_change = l1_wc / static_cast<double>(st.n);
 
     // kxna.20 (CR-C7c), GH #1 S2c: re-gate RK_OK on the RETURNED margin error
-    // (abs/n_d, proportion, post-finalize at L553) in either bounds_mode. logit's stop
-    // metric is its own (chi2 plus this feasibility gate, never cfg.metric); the
+    // (abs/n_d, proportion, post-finalize at L553) in either bounds_mode; the
     // tolerance is the stricter of the legacy tol_abs and the configured one.
     lbw::regate_status(res.base, res.base.max_error, tol_eff);
 
