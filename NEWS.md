@@ -1,5 +1,14 @@
 # leafblower 0.1.2
 
+* `"greg"`, `"logit"` and `"chebyshev"` no longer read or write outside their buffers
+  when a margin has NA rows. Before, `"greg"` and `"logit"` could abort the process
+  with "malloc(): corrupted top size" when the NA margin came last, and `"chebyshev"`
+  read past the end of a buffer without an error. With the NA margin elsewhere,
+  `"greg"` and `"logit"` counted the NA rows in the first category of the next margin,
+  so their weights depended on the margin order. They no longer do. A `"logit"` run
+  that reported status 0 from that miscounted system can now report status 5. The
+  other methods return the same weights byte for byte.
+
 * `bounds_mode = "cell"` (the default) now keeps the mean weight of every cell within
   `[min_weight, max_weight]`, with the sum of the weights at n. This holds for
   `"oris"`, `"oris_soft"`, `"raking"`, `"sinkhorn"`, `"greg"`, `"chebyshev"`,
