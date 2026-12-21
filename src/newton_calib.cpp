@@ -883,12 +883,18 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     // Guard: only write to caller's st.weights when no threshold violation.
     // When frac_violated > 0.05 (T4 contract), st.weights retains the
     // pre-violation iterate; res.base.best_weights is left empty/default.
-    // max_error is still computed from w[] so callers get a finite diagnostic.
+    // GH #1 S2c: max_error is scored on the weights this call RETURNS: w[] when it is
+    // written, st.weights (unchanged) when the violation threshold discards w[]. Never
+    // score an iterate the caller does not receive.
     const bool violation_threshold_crossed = (frac_violated > 0.05);
     if (!violation_threshold_crossed) {
         for (int i = 0; i < n; ++i) st.weights[i] = w[i];
     }
+    const double* w_ret = st.weights;
 
+    // newton_kl residual: max |achieved/total - target| with total = the returned mass
+    // of the rows with a non-NA group in margin k (group id outside [0, cat_count)
+    // is NA), not the full Σw.
     double max_err = 0.0;
     for (int k = 0; k < K; ++k) {
         double total = 0.0;
@@ -896,8 +902,8 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         for (int i = 0; i < n; ++i) {
             const int j = st.group_ids[k][i];
             if (j >= 0 && j < st.cat_counts[k]) {
-                achieved[j] += w[i];
-                total        += w[i];
+                achieved[j] += w_ret[i];
+                total        += w_ret[i];
             }
         }
         if (total <= 0.0) continue;

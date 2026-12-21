@@ -167,7 +167,14 @@
 #'           decreasing, increase \code{max_iterations} (RK_ERR_BUDGET);
 #'           5=loss plateau at constrained optimum, weights are valid (RK_ERR_STALL).
 #'         \item \code{iterations}: number of outer iterations completed.
-#'         \item \code{max_error}: maximum marginal error at the returned weights.
+#'         \item \code{max_error}: maximum marginal error at the returned weights,
+#'           recomputed from them at exit in both \code{bounds_mode}s, by each
+#'           method's own definition. \code{raking}, \code{greenkhorn},
+#'           \code{sinkhorn}, \code{chebyshev}, \code{greg}, \code{oris},
+#'           \code{oris_soft}: \code{max |achieved / sum(w) - target|}.
+#'           \code{logit}: \code{max |target * n - achieved| / n}.
+#'           \code{newton_kl}: the same proportion, with \code{achieved} and the
+#'           total taken over the rows with a non-missing group in that margin.
 #'         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
 #'           Measured over the last convergence-check interval: sum|dX|/W_input
 #'           (total input weight) for \code{oris}, and sum|dw|/n for \code{raking}

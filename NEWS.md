@@ -18,6 +18,19 @@
   longer overflows. `n_bounds_clamped` still counts units returned at a bound that
   differs from their input.
 
+* Every solver now reports `max_error` from the weights it returns, by its own
+  definition (see `?harvest`), in both `bounds_mode`s. Before, `raking`, `sinkhorn`,
+  `greg` and `chebyshev` reported the solver iterate and not the weights after the
+  exit scale to sum n and the unit water-fill (one margin `x x y y`, start weights
+  `(2, 0, 1, 1)`, unit cap 1.5: they reported 0 or 7e-9 and returned a margin error
+  of 1/14). `greenkhorn` refreshed only in unit mode and now does so in both.
+  `newton_kl` scored an iterate that it discarded when more than 5% of the rows
+  violated the bounds; it now scores the weights it returns. `mean_error`, `kl`,
+  `chi2` and `grake_norm` follow `max_error` for the five solvers that report them
+  from the cell metrics. The unit-mode status re-gate (`RK_OK` to `RK_ERR_STALL` when
+  the returned error exceeds the absolute tolerance) now also runs in
+  `bounds_mode = "cell"`, for `greenkhorn` and `logit`.
+
 * Removed the dead ORIS `jacobi_log` option and its Jacobi snapshot path from the C++
   core. No caller set it, so the solver output stays the same.
 

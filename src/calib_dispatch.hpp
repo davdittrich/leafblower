@@ -563,34 +563,62 @@ inline void finalize_weights(CalibState& st, const CellTable& ct,
     finalize_weights_buf(st.weights, st.n, st, ct, n_bounds_violated, n_bounds_clamped);
 }
 
-/// kxna.20 (CR-C7c): re-gate a converged unit-mode result on the POST-finalize
-/// returned margin error. In bounds_mode="unit" the per-obs water-fill
-/// (finalize_weights_buf) can leave a fully-pinned cell (feasible mass >
-/// M_cell*max_weight) off-target AFTER the solver already set RK_OK on the
-/// pre-finalize cell iterate, so the RETURNED weights miss margins while status
-/// reads 0. Demote RK_OK -> RK_ERR_STALL (best-effort valid weights at a
-/// bounds-constrained optimum; NOT hard INFEAS — matches jy0m.1/.2 + harvest.R
-/// STALL vocabulary) when the returned error exceeds the solver's tolerance bar.
+/// GH #1 S2c: report the cell-metric fields (max_error, mean_error, kl, chi2,
+/// grake_norm) from the RETURNED obs weights `w` (aggregated to cell masses, W = sum w),
+/// so a solver whose iterate differs from what finalize_weights_buf returns (unit
+/// water-fill, cell-mode pre-bounds scale, best-iterate expansion) never reports the
+/// iterate. This is the proportion-space residual of compute_cell_metrics; solvers
+/// with their own documented residual (logit: count / n, newton_kl: non-NA total)
+/// score their returned weights by that definition instead. Degenerate returned mass
+/// (sum w <= 0 or non-finite): every achieved proportion is 0, so the honest
+/// max_error is the largest target (the other fields are left unchanged).
+/// Returns the reported max_error.
+inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
+                                      const double* w, CalibResult& base) {
+    std::vector<double> X_ret(ct.M_cell, 0.0);
+    for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += w[i];
+    double W_ret = 0.0;
+    for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
+    if (std::isfinite(W_ret) && W_ret > 0.0) {
+        const int max_nj = st.K ? *std::max_element(st.cat_counts, st.cat_counts + st.K) : 0;
+        std::vector<double> bucket(max_nj);
+        const CellMetrics m = compute_cell_metrics(st, ct, X_ret, W_ret, bucket);
+        base.max_error  = m.errRp;
+        base.mean_error = m.mean_err;
+        base.kl         = m.kl;
+        base.chi2       = m.chi2;
+        base.grake_norm = m.grake_norm;
+    } else {
+        double max_t = 0.0;
+        for (int k = 0; k < st.K; k++)
+            for (int j = 0; j < st.cat_counts[k]; j++)
+                max_t = std::max(max_t, st.targets[k][j]);
+        base.max_error = max_t;
+    }
+    return base.max_error;
+}
+
+/// kxna.20 (CR-C7c), GH #1 S2c: re-gate a converged result on the RETURNED margin
+/// error, in either bounds_mode. Demote RK_OK -> RK_ERR_STALL (best-effort valid
+/// weights at a bounds-constrained optimum; NOT hard INFEAS — matches jy0m.1/.2 +
+/// harvest.R STALL vocabulary) when the returned error exceeds st.tol_abs. Unit
+/// mode: the per-obs water-fill (finalize_weights_buf) can leave a fully-pinned cell
+/// off-target after the solver set RK_OK on the pre-finalize cell iterate. Cell
+/// mode: the pre-bounds scale to n can push a cell mean past the cap, and a relative
+/// stopping rule can fire while the margins still miss tol_abs.
 ///
 /// `post_finalize_max_error` MUST be the PROPORTION-space margin error of the
-/// RETURNED weights (e.g. logit abs/n_d, or compute_cell_metrics(...).errRp on
-/// the finalized obs weights aggregated to cells). The threshold is st.tol_abs,
-/// also proportion-space — this mirrors each solver's own convergence bar (e.g.
-/// logit's max_abs_resid <= tol_abs*n  ==  max_error <= tol_abs). A feasible
-/// problem that reaches RK_OK drives the returned error to ~machine-zero (the
-/// improvement rule converges to precision), so this never false-demotes a
-/// genuinely-calibrated unit run; only water-fill drift on a bounds-infeasible
-/// cell produces RK_OK + a large returned error.
-///
-/// Passed explicitly (not read from base.max_error) because greenkhorn locks
-/// base.max_error to a configured-metric scale (CXX.2) — a units mismatch. A NaN
+/// RETURNED weights (e.g. logit abs/n_d, or report_returned_metrics). The threshold
+/// is st.tol_abs, also proportion-space. A feasible problem that reaches RK_OK
+/// drives the returned error to ~machine-zero, so this never false-demotes a
+/// genuinely-calibrated run. Passed explicitly (not read from base.max_error) so
+/// ORIS, which keeps its own demotion until GH1-T4b, calls it unchanged. A NaN
 /// error does NOT demote (the NaN surfaces via the weights + reported metric;
 /// masking it into a status is wrong, per finalize_weights_buf NaN contract).
-/// Cell-mode has no water-fill mass shift, so it is untouched. Never clobbers an
-/// already-non-OK status (e.g. an INFEAS promotion that ran first wins).
+/// Never clobbers an already-non-OK status (e.g. an INFEAS promotion wins).
 inline void regate_unit_status(CalibResult& base, const CalibState& st,
                                double post_finalize_max_error) noexcept {
-    if (base.status == RK_OK && st.bounds_mode == RK_BOUNDS_UNIT &&
+    if (base.status == RK_OK &&
         std::isfinite(post_finalize_max_error) &&
         post_finalize_max_error > st.tol_abs) {
         base.status           = RK_ERR_STALL;

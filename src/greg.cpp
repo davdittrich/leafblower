@@ -160,6 +160,9 @@ GregResult greg_solve(CalibState& st) {
     // water-fill). Clamping per-obs here distorts marginals (measured 13pp).
     lbw::expand_obs(ct, X, X_init, st.n, st.weights);
     lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
+    // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
+    // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
+    lbw::report_returned_metrics(st, ct, st.weights, res.base);
 
     res.base.best_weights.resize(st.n);
     std::copy(st.weights, st.weights + st.n, res.base.best_weights.begin());
