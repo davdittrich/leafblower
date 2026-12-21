@@ -6,7 +6,7 @@ library(leafblower)
 test_that("stall advice names only valid map_method values (dtkn.3)", {
   src <- paste(deparse(body(harvest)), collapse = "\n")
   expect_false(grepl("oris\\+accel", src))          # rejected token gone
-  expect_true(grepl("method='oris'", src))           # valid replacement present
+  expect_true(grepl("Try: method='newton_kl'.", src, fixed = TRUE))  # valid replacement present
   expect_identical(leafblower:::map_method("oris"), "oris")
   expect_identical(leafblower:::map_method("newton_kl"), "newton_kl")
   expect_error(leafblower:::map_method("oris+accel"), "must be exactly one of")

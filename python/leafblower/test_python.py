@@ -740,4 +740,4 @@ def test_stall_advice_names_only_valid_methods():
     import leafblower._harvest as H
     src = inspect.getsource(H)
     assert "oris+accel" not in src
-    assert "method='oris' with accelerate=True" in src
+    assert "Try: method='newton_kl'." in src

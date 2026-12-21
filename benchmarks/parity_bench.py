@@ -104,11 +104,8 @@ def run(label, conv, **kwargs):
 
 cfg = [
     ("oris",              {"method": "oris"}),
-    ("oris_accel",        {"method": "oris",      "accelerate": True}),
     ("oris_greedy",       {"method": "oris",      "scheduler": "greedy"}),
-    ("oris_greedy_accel", {"method": "oris",      "scheduler": "greedy", "accelerate": True}),
     ("oris_soft",         {"method": "oris_soft"}),
-    ("oris_soft_accel",   {"method": "oris_soft", "accelerate": True}),
     ("raking",             {"method": "raking"}),
     ("greenkhorn",         {"method": "greenkhorn"}),
     ("greenkhorn_greedy",  {"method": "greenkhorn", "scheduler": "greedy"}),

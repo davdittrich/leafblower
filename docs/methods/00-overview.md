@@ -9,13 +9,13 @@ All eight solve the same shape of problem — **adjust design weights so every m
 - **Same input**: design masses `X_init`, margin incidence `A`, targets `T_kj`, optional per-cell box `[L_c, U_c]`.
 - **Same exit contract**: `finalize_weights` (`calib_dispatch.hpp`) enforces **Σw = n first, then `bounds_mode`** dispatch (`cell` = count violations only; `unit` = per-cell water-fill). Order is normalize→bounds; renormalising *after* water-fill is forbidden.
 - **Same fixed point** *(KL/IPF family)*: ORIS, Raking, Sinkhorn, Greenkhorn, and Newton-KL all converge to the maximum-entropy (KL) calibration solution when feasible — they are different *algorithms for the same optimum*. GREG (χ²), Logit (logit distance), and Chebyshev (minimax) target **different** optima.
-- **Shared infrastructure**: greedy/round-robin scheduler, optional SRAA-m Anderson acceleration (stateless solvers only), optional homotopy multi-level cascade over `max_weight`, `CellMetrics` (errRp/KL/χ²), `BestIterTracker`.
+- **Shared infrastructure**: greedy/round-robin scheduler, optional SRAA-m Anderson acceleration (raking and greenkhorn only), optional homotopy multi-level cascade over `max_weight`, `CellMetrics` (errRp/KL/χ²), `BestIterTracker`.
 
 ## Where they differ
 
 | Method | Enum | Algorithm class | Distance / objective | Order | Bounds handling | Per-iter cost | Stateless? (SRAA-able) | Convergence test | Guarantee grade |
 |--------|------|-----------------|----------------------|-------|-----------------|---------------|------------------------|------------------|-----------------|
-| **ORIS** | 1 | IPF / Sinkhorn + SOR | KL (I-divergence) | 1st | finalize (SOFT: ADMM penalty) | cheap | ✅ | metric improvement / plateau | Moderate |
+| **ORIS** | 1 | IPF / Sinkhorn + SOR | KL (I-divergence) | 1st | finalize (SOFT: ADMM penalty) | cheap | ❌ (carries `W` and λ) | metric improvement / plateau | Moderate |
 | **Raking** | 3 | Cyclic IPF + water-fill | bounded KL | 1st | inline water-fill (hard, each step) | cheap-medium | ✅ | metric improvement / plateau | Strong (conv.) |
 | **Sinkhorn** | 4 | Sinkhorn + Dykstra | KL on margins+box | 1st | Dykstra log-correction + bisection | medium | ❌ (stateful) | fixed point (no improvement rule) | Strong |
 | **Greenkhorn** | 9 | Greedy coordinate IPF | max marginal residual (errRp) | 1st | inline clamp each step | cheap/step | ✅ | metric / max-residual plateau | Moderate→Strong |
@@ -33,8 +33,8 @@ All eight solve the same shape of problem — **adjust design weights so every m
   - **logit distance** → Logit (bounds for free via the link).
   - **minimax (L∞)** → Chebyshev (minimises the *worst* margin error, ignores closeness-to-design).
 - **Bounds enforcement** is the sharpest design axis: *finalize-only* (ORIS, Newton-KL) → *inline projection* (Raking water-fill, Sinkhorn Dykstra, Greenkhorn clamp) → *active set* (GREG) → *parametrised away* (Logit logistic link) → *LP constraint* (Chebyshev).
-- **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be wrapped by SRAA-m Anderson acceleration: ORIS, Raking, Greenkhorn. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
-- **Over-relaxation is ORIS-only**: among the first-order block, successive over-relaxation (the power-law step `scale = ratio^ω`, `ω > 1`, with an adaptive ω) is a net win **only for ORIS**, whose stateless full sweep matches the regime where the `ω ∈ (0, 2)` convergence theory and the optimal-ω rate are proven [thibault2021overrelaxed, lehmann2022overrelaxation]. It does **not** carry over to the other two IPF-family solvers: **Sinkhorn**'s stateful Dykstra+bisection correction breaks the power-law ≡ log-SOR equivalence (the ORIS rate estimator misreads correction grind as slowness and over-shoots), and **Greenkhorn**'s greedy single-coordinate selection falls outside the proven full-sweep regime with no published theorem and no measured speed-up. Both therefore run the plain `ω = 1` step. Running Anderson (SRAA-m) and SOR together on ORIS is likewise no help — enabling Anderson disables SOR, since the two accelerators target the same fixed-point map and do not compound.
+- **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be wrapped by SRAA-m Anderson acceleration: Raking and Greenkhorn. ORIS carries the capacity multipliers `W` (and, in ORIS_SOFT, the ALM multipliers λ) besides the log factors, so its iteration is not a fixed-point map of the log factors alone; `accelerate = TRUE` is an error for ORIS and ORIS_SOFT. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
+- **Over-relaxation is ORIS-only**: among the first-order block, successive over-relaxation (the power-law step `scale = ratio^ω`, `ω > 1`, with an adaptive ω) is a net win **only for ORIS**, whose stateless full sweep matches the regime where the `ω ∈ (0, 2)` convergence theory and the optimal-ω rate are proven [thibault2021overrelaxed, lehmann2022overrelaxation]. It does **not** carry over to the other two IPF-family solvers: **Sinkhorn**'s stateful Dykstra+bisection correction breaks the power-law ≡ log-SOR equivalence (the ORIS rate estimator misreads correction grind as slowness and over-shoots), and **Greenkhorn**'s greedy single-coordinate selection falls outside the proven full-sweep regime with no published theorem and no measured speed-up. Both therefore run the plain `ω = 1` step.
 
 ## Selection guidance (practical)
 
@@ -52,7 +52,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
 
 - **Strongest guarantees**: Sinkhorn, Raking, GREG — rest on textbook convex/projection/QP theorems faithfully implemented and (for Sinkhorn's bracketing) re-proved in source.
 - **Strong-but-scoped**: Newton-KL (proven for the non-saturating regime), Logit (estimator + bound-feasibility proven; convergence conditional on feasibility), Chebyshev (LP/IPM proven, but source documents non-convergence on dense K≥9 overlapping margins).
-- **Moderate**: ORIS, Greenkhorn — base algorithm proven, but production embellishments (SOR auto-adaptation, α-damping, greedy tie-handling, Anderson) are empirically guarded rather than formally proven.
+- **Moderate**: ORIS, Greenkhorn — base algorithm proven, but production embellishments (SOR auto-adaptation, α-damping, greedy tie-handling; Anderson for Greenkhorn) are empirically guarded rather than formally proven.
 
 > **Honest caveat (no method has a universal convergence proof here).** Every solver carries engineering guards (stall reverts, dual-explosion guards, saturation early-exits, iteration caps) precisely because the clean theorems assume feasibility and conditioning the production inputs do not always meet. The guarantees above are for the *idealised* problem; the guards are what make the *real* inputs terminate.
 
