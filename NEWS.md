@@ -1,5 +1,11 @@
 # leafblower 0.1.2
 
+* `"oris"` in `bounds_mode = "unit"` no longer rescales to sum n after the per-cell
+  water-fill. The returned weights are `finalize_weights` applied once to the final
+  iterate: one scale to sum n, then the water-fill. When a cell has no room, bounds win
+  and the sum of weights may differ from n. Before, a rescale and a second clamp ran
+  after the water-fill, which broke the normalize-then-bounds order.
+
 * Removed the dead ORIS `jacobi_log` option and its Jacobi snapshot path from the C++
   core. No caller set it, so the solver output stays the same.
 

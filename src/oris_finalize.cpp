@@ -124,7 +124,7 @@ void oris_finalize(
         // bounds_mode dispatch). The previous normalize-then-clamp broke Σw=n on
         // infeasible problems, and a post-clamp renormalize would re-break the bounds.
         // Cell mode: no clamp (cell-aggregate contract). Unit mode: per-cell water-fill
-        // preserves Σw=n while enforcing [min_weight, max_weight].
+        // enforces [min_weight, max_weight]; a cell with no room keeps its bounds.
         int best_nbv = 0, best_nbc = 0;
         finalize_weights_buf(best_weights_obs.data(), st.n, st, ct, best_nbv, best_nbc);
         res.base.best_weights = std::move(best_weights_obs);
@@ -149,40 +149,10 @@ void oris_finalize(
     // Sanctioned order: normalize (Σw=n, applied AFTER expansion and BEFORE bounds
     // post-processing so unit-mode water-fill sees final-scale weights) → bounds
     // dispatch. Degenerate total_w leaves weights unchanged (status as set upstream).
-    // The unit-mode gbib.1 Σ=n renorm + post-renorm clamp below stay inline: they
-    // are final-iterate-specific (the best-iterate call at L149 deliberately omits
-    // them), so folding them into the shared helper would alter best-iterate output.
+    // GH #1 N1: no rescale after the unit-mode water-fill. When a cell has no room
+    // (all weights pinned) bounds win and Σw may differ from n; the regate below
+    // reports the resulting margin error.
     finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
-
-    if (st.bounds_mode != RK_BOUNDS_CELL) {
-        // gbib.1: water-fill preserves Σ weights = n in the redistribute branch
-        // (factor = 1 + excess/free_sum exactly absorbs `excess`), but the
-        // pathological n_free==0 / free_sum<=0 break path (lines ~1930) leaves
-        // the cell sum off by `excess` (all violators pinned at bounds, no free
-        // obs to absorb). Likewise, kWaterFillMaxIter exhaustion can leave a
-        // residual. Restore Σ=n (contract; see test-oris-bounds-mode L143).
-        // Bounds may be re-broken by this rescale on STALL/BUDGET paths, but
-        // that condition was already pathologically infeasible — Σ=n is the
-        // stronger contract.
-        double total_after = 0.0;
-        for (int i = 0; i < st.n; i++) total_after += st.weights[i];
-        if (std::isfinite(total_after) && total_after > 0.0) {
-            const double renorm = static_cast<double>(st.n) / total_after;
-            if (std::fabs(renorm - 1.0) > 1e-15) {
-                for (int i = 0; i < st.n; i++) st.weights[i] *= renorm;
-            }
-        }
-        // Clamp post-renorm: renorm can push water-fill-clamped obs above max_weight.
-        // Drift invariant: after this clamp, Σweights may be slightly < n in the
-        // pathological n_free==0 case (all weights pinned to bounds). The drift is
-        // bounded by O(ε × n_pinned × max_weight) where ε = |renorm - 1|, typically
-        // < 1e-10 × n. A second renorm after clamping is not applied — it would
-        // re-violate bounds for the pinned cells, creating an oscillating fix-up loop.
-        // Callers must tolerate Σ ≈ n (within double-precision rounding) in this path.
-        for (int i = 0; i < st.n; i++) {
-            st.weights[i] = std::max(st.min_weight, std::min(st.max_weight, st.weights[i]));
-        }
-    }
 
     // GH #1 T1: report max_error, mean_error, kl, chi2 and grake_norm from the
     // RETURNED weights, once. Aggregate the returned obs weights back to cell masses

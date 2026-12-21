@@ -390,7 +390,8 @@ inline void compute_cell_bounds(
 /// (2) bounds_mode==CELL: counts per-obs violations (diagnostic only, no clamp —
 ///     cell contract is aggregate X[c] <= U_cell, and clamping per-obs distorts
 ///     marginals). bounds_mode==UNIT: per-cell water-fill enforcing
-///     [min_weight, max_weight] per obs while preserving Σw=n.
+///     [min_weight, max_weight] per obs. It keeps Σw=n only while every cell has
+///     room; a cell with no free weight keeps its bounds and Σw may differ from n.
 /// Degenerate total_w (0 / non-finite): weights left unchanged.
 /// Writes the per-obs violation / clamp counts to the out-params (solver result
 /// structs differ in whether they surface these — callers pass their own fields
