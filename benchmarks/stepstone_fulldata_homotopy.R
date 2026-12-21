@@ -50,20 +50,33 @@ max_err_of <- function(w, data, target) {
 # Autumn reference
 run_autumn <- function() {
   cat("--- autumn::harvest (reference) ---\n")
+  # Structural-zero cells (target exactly 0) force weight 0, as in leafblower.
+  # autumn cannot take them: its second pass computes 0/0 = NaN for their rows
+  # and do_rake aborts on max(NA). Give autumn the problem without those rows
+  # and entries; their weights stay 0 in w. Filtering lowers the re-expanded
+  # mean to 0.9995495, so autumn's nominal cap 5 is about 5.00225 on the
+  # full-data mean-one scale (autumn clamps then rescales, so it can exceed 5).
+  zero <- Filter(function(t) any(t == 0), target)
+  keep <- !Reduce(`|`, Map(function(v, t) data[[v]] %in% names(t)[t == 0],
+                           names(zero), zero))
+  tg <- target
+  tg[names(zero)] <- lapply(zero, function(t) t[t > 0])
   t0 <- proc.time()["elapsed"]
   suppressWarnings(
     res <- autumn::harvest(
-      data, target = target,
+      data[keep, ], target = tg,
       max_weight   = 5,
       convergence  = c(pct = 1e-15, absolute = 1e-10),
       max_iterations = 3000,
-      accelerate   = TRUE,
       attach_weights = FALSE
     )
   )
   elapsed <- proc.time()["elapsed"] - t0
-  w <- as.numeric(res)
+  stopifnot(length(res) == sum(keep))
+  w <- numeric(nrow(data))
+  w[keep] <- res
   me <- max_err_of(w, data, target)
+  stopifnot(all(is.finite(w)), is.finite(me))
   cat(sprintf("  max_err (tapply): %.3e  |  time: %.1fs\n\n", me, elapsed))
   list(config = "autumn", max_err = me, errRp = NA_real_, elapsed = elapsed, weights = w)
 }
