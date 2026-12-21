@@ -306,10 +306,14 @@ inline void aggregate_to_margin(
 // Compute 5 calibration metrics over all K margins from cell-level weight vector X.
 // W = sum(X) — passed in to avoid recomputation.
 // bucket: pre-allocated scratch of size >= max(st.cat_counts[k]).
+// The ONE owner of marginal_kl: per bin T * log((T + e) / (S + e)) over bins with T > 0
+// (a ratio, so no cancellation; S = 0 stays finite). The R margin_kl helper uses the same
+// term (R/harvest.R margin_kl_one). extra=false skips chi2 and grake_norm and leaves them
+// 0: errRp, mean_err, kl and marginal_kl come from the same single aggregation.
 inline CellMetrics compute_cell_metrics(
     const CalibState& st, const CellTable& ct,
     const std::vector<double>& X, double W,
-    std::vector<double>& bucket) noexcept
+    std::vector<double>& bucket, bool extra = true) noexcept
 {
     constexpr double kMetricEps = 1e-10;
     CellMetrics m;
@@ -325,6 +329,7 @@ inline CellMetrics compute_cell_metrics(
             if (err > max_k)        max_k = err;
             if (err > m.errRp)      m.errRp = err;
             if (T > 0.0)            kl_k += T * std::log((T + kMetricEps) / (S_p + kMetricEps));
+            if (!extra) continue;
             double obs = bucket[j], pop = T * W;
             // Pearson chi2: (obs - pop)^2 / pop. Skip bins with pop <= kMetricEps:
             // T_j = 0 means the bin is not part of the test (no expected count), and the

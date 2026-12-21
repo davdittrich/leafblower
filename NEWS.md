@@ -1,5 +1,15 @@
 # leafblower 0.1.2
 
+* `marginal_kl` now has one definition. Per margin bin with target `T > 0` and achieved
+  share `S` the term is `T * log((T + 1e-10) / (S + 1e-10))`, summed over bins and
+  margins. The `"oris"` and `"oris_soft"` convergence check, the cell metrics of every
+  other solver and `result$margin_kl` all use it. Before, the ORIS check dropped bins
+  with `S <= 1e-300` (start weights `(1e-100, 4/3, 4/3, 4/3)`, targets `.1/.9`: first
+  check 22.83 against 1.9775 here; a zero bin could even give a negative KL), and
+  `margin_kl` floored `S` at `1e-15`. A targeted level with no observations now counts
+  as zero mass and gives a finite `margin_kl`; before it was `Inf`. ORIS now exits with
+  `status = 2` (infeasible) when the total mass of a check is not positive.
+
 * Every method now returns `status = 0` only when the run's selected convergence metric
   (`convergence$metric`), computed on the returned weights, meets its tolerance. Otherwise
   the status is 5 (`STALL`, weights valid, best reached). The tolerance is the one the
