@@ -271,32 +271,18 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     res.base.best_iter  = best.best_iter;
 
     if (best.has_best()) {
-        std::vector<double> w_snap = best.best_weights;  // cell-level X snapshot
-        double s = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) s += w_snap[c];
-        if (s > 0.0) {
-            const double sc = static_cast<double>(st.n) / s;
-            for (int c = 0; c < ct.M_cell; c++) w_snap[c] *= sc;
-        }
-        res.base.best_weights.resize(st.n);
-        for (int i = 0; i < st.n; i++) {
-            int c = ct.cell_of[i];
-            double mult = (X_init[c] > 0.0) ? w_snap[c] / X_init[c] : 1.0;
-            res.base.best_weights[i] = st.weights[i] * mult;   // no per-obs clamp
-        }
-        // CR-D11 (j7x8.11): Σw=n + bounds_mode dispatch via finalize_weights.
         int b_nbv = 0, b_nbc = 0;
-        lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct, b_nbv, b_nbc);
+        res.base.best_weights.resize(st.n);
+        lbw::finalize_weights_buf(best.best_weights.data(), X_init.data(), st.weights,
+                                  res.base.best_weights.data(), st, ct, b_nbv, b_nbc);
     } else {
         res.base.best_weights.assign(st.n, 0.0);
     }
 
-    // CR-D11 (j7x8.11): obs expansion with NO per-obs clamp. sum(X[c])=n is
-    // preserved by Sinkhorn+bisection and by the expansion; finalize_weights
-    // applies the bounds_mode contract (cell: cell-mass bounds; unit: water-fill).
-    // Clamping per-obs here distorts marginals (measured 13pp drift).
-    lbw::expand_obs(ct, X, X_init, st.n, st.weights);
-    lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
+    // CR-D11 (j7x8.11): NO per-obs clamp here (it distorts marginals, measured 13pp
+    // drift); finalize_weights applies the bounds_mode contract. It runs after the best
+    // snapshot, which reads the design weights it overwrites.
+    lbw::finalize_weights(st, ct, X, X_init, res.n_bounds_violated, res.n_bounds_clamped);
     // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
     // Status 0 only when the selected metric on those weights meets its tolerance.

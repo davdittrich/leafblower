@@ -31,12 +31,13 @@ inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
 
 // GH #1 S2b: cell sums of the weights oris_exit (oris_finalize.cpp) returns for
 // cell masses X, computed at cell level for a check score in O(M_cell): the ALM
-// projection, cells with X_init = 0 at 0 (the expansion multiplier), the
-// finalize_weights_buf pre-scale to n, then its bounds step over the per-cell
+// projection, the exit scale to n (scale_cell_masses, cells with X_init = 0 at 0),
+// then the bounds step of finalize_weights_buf over the per-cell
 // ranges exit_lo/exit_hi (fixed per solve): in unit mode the post-fill cell total
 // kl_box_total (exit_lo/exit_hi: kl_box_range_add over the design weights), in
 // cell mode bound_cell_mass (exit_lo/exit_hi: the cell bounds). Equal to the
-// returned cell sums up to rounding. Writes Y (M_cell), returns sum Y.
+// returned cell sums up to the rounding of the expansion: per cell at most n_c / 2 units of
+// 2^-1074 for subnormal rows and about n_c / 2 ulps of the largest row otherwise. Writes Y (M_cell), returns sum Y.
 // idx: M_cell scratch.
 inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
                               const std::vector<double>& X,
@@ -52,21 +53,12 @@ inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
         oris_alm_project(Y, idx, L_cell, U_cell, st.n);
     }
     const std::vector<double>& src = alm_active ? Y : X;
+    const bool scaled = scale_cell_masses(src.data(), X_init.data(), M, st.n, Y.data());
+    const bool unit = (st.bounds_mode == RK_BOUNDS_UNIT);
     double W = 0.0;
     for (int c = 0; c < M; c++) {
-        const double y = (X_init[c] > 0.0) ? src[c] : 0.0;
-        Y[c] = y;
-        W += y;
-    }
-    const bool scaled = std::isfinite(W) && W > kMinSafeTotalWeight;
-    const double s = scaled ? static_cast<double>(st.n) / W : 1.0;
-    const bool unit = (st.bounds_mode == RK_BOUNDS_UNIT);
-    W = 0.0;
-    for (int c = 0; c < M; c++) {
-        double y = Y[c] * s;
-        if (unit) y = kl_box_total(y, exit_lo[c], exit_hi[c]);
-        Y[c] = y;
-        W += y;
+        if (unit) Y[c] = kl_box_total(Y[c], exit_lo[c], exit_hi[c]);
+        W += Y[c];
     }
     if (!unit && scaled && bound_cell_mass(Y, idx, exit_lo, exit_hi, static_cast<double>(st.n))) {
         W = 0.0;

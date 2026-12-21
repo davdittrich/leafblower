@@ -28,6 +28,7 @@
 #include <vector>
 #include <algorithm>
 #include <cassert>
+#include <cfloat>
 #include <cstring>
 #include "lbw_math.hpp"
 #include "sinkhorn.hpp"
@@ -303,6 +304,10 @@ inline void aggregate_to_margin(
     }
 }
 
+/// NaN-sticky maximum: once m is NaN it stays NaN, so a non-finite residual is never
+/// hidden behind a finite one.
+inline void max_nan(double& m, double v) noexcept { if (v > m || std::isnan(v)) m = v; }
+
 // Compute 5 calibration metrics over all K margins from cell-level weight vector X.
 // W = sum(X) — passed in to avoid recomputation.
 // bucket: pre-allocated scratch of size >= max(st.cat_counts[k]).
@@ -310,6 +315,8 @@ inline void aggregate_to_margin(
 // (a ratio, so no cancellation; S = 0 stays finite). The R margin_kl helper uses the same
 // term (R/harvest.R margin_kl_one). extra=false skips chi2 and grake_norm and leaves them
 // 0: errRp, mean_err, kl and marginal_kl come from the same single aggregation.
+// A non-finite cell mass, or a W that is not finite and above 0, makes every metric NaN.
+// The test is on entry because a NaN in an NA cell never reaches a bin.
 inline CellMetrics compute_cell_metrics(
     const CalibState& st, const CellTable& ct,
     const std::vector<double>& X, double W,
@@ -317,6 +324,13 @@ inline CellMetrics compute_cell_metrics(
 {
     constexpr double kMetricEps = 1e-10;
     CellMetrics m;
+    bool finite = std::isfinite(W) && W > 0.0;
+    for (int c = 0; c < ct.M_cell; c++) finite &= std::isfinite(X[c]);
+    if (!finite) {
+        m.errRp = m.mean_err = m.kl = m.marginal_kl = m.chi2 = m.grake_norm =
+            std::numeric_limits<double>::quiet_NaN();
+        return m;
+    }
     double mean_sum = 0.0;
     for (int k = 0; k < st.K; k++) {
         const int nj = st.cat_counts[k];
@@ -348,26 +362,83 @@ inline CellMetrics compute_cell_metrics(
     return m;
 }
 
-// Post-solve obs expansion (NO per-obs clamp): w[i] ← w[i] × X[cell]/X_init[cell].
-// Yields Σw = Σ_c X[c] (since Σ_{i∈c} w_init[i] = X_init[c]); finalize_weights
-// then enforces Σw=n and the bounds_mode contract (cell: count-only diagnostic;
-// unit: per-cell water-fill, which restores Σw=n when redistribution capacity
-// suffices). Per the canonical cell contract (see finalize_weights doc),
-// clamping per-obs HERE distorts marginals and breaks Σw=n whenever it binds
-// (CR-D11 / j7x8.11: measured 13pp margin drift, Σw 3392 vs n 4000).
-// Guard: X_init[c] > 1e-10 matches greg's kEps and chebyshev's hardcoded threshold.
-// Functionally identical to > 0.0 for all realistic inputs (X_init[c] = sum of initial
-// weights for obs in cell c; always >= min_weight when the cell is non-empty).
-inline void expand_obs(
-    const CellTable& ct,
-    const std::vector<double>& X,
-    const std::vector<double>& X_init,
-    int n, double* weights) noexcept
-{
+/// Exact sign of a sum of 5 doubles (Shewchuk 1997, Grow-Expansion).
+inline int exact_sign5(const double t[5]) noexcept {
+    double e[5];
+    int m = 0;
+    for (int j = 0; j < 5; ++j) {
+        double q = t[j];
+        for (int i = 0; i < m; ++i) {
+            const double s = q + e[i], bv = s - q;
+            e[i] = (q - (s - bv)) + (e[i] - bv);
+            q = s;
+        }
+        e[m++] = q;
+    }
+    for (int i = m - 1; i >= 0; --i)
+        if (e[i] != 0.0) return e[i] > 0.0 ? 1 : -1;
+    return 0;
+}
+
+/// sign((ph + pl) * 2^S - (k + h/2) * mD), h = +1 or -1.
+inline int expand_mid_sign(double ph, double pl, int S, double mD, double k, double h) noexcept {
+    const double kh = k * mD, kl = std::fma(k, mD, -kh);
+    const double t[5] = {std::ldexp(ph, S), std::ldexp(pl, S), -kh, -kl, -0.5 * h * mD};
+    return exact_sign5(t);
+}
+
+/// d * X / D for finite d, X, D > 0 whose quotient or product leaves the normal range.
+/// Correctly rounded (ties to even) when the exact value lies below 2^-1022; a normal
+/// result carries at most two roundings, relative error below 2^-52.
+inline double expand_slow(double d, double X, double D) noexcept {
+    int ed, ex, eD;
+    const double md = std::frexp(d, &ed), mx = std::frexp(X, &ex), mD = std::frexp(D, &eD);
+    const double ph = md * mx, pl = std::fma(md, mx, -ph), qh = ph / mD;
+    const int e = ed + ex - eD, S = e + 1074;         // result = A * 2^-1074, A = (ph+pl)/mD * 2^S
+    if (S < -1) return 0.0;                           // A < 2^(S+1) <= 1/2
+    const double a = std::ldexp(qh, S);               // |a - A| < 2 for a < 2^52 + 4
+    if (a >= 0x1p52 + 4.0) return std::ldexp(qh, e);  // normal result: two roundings
+    double k = std::nearbyint(a);
+    for (;;) {
+        const int up = expand_mid_sign(ph, pl, S, mD, k, 1.0);
+        if (up > 0 || (up == 0 && std::fmod(k, 2.0) != 0.0)) { k += 1.0; continue; }
+        const int dn = expand_mid_sign(ph, pl, S, mD, k, -1.0);
+        if (dn < 0 || (dn == 0 && std::fmod(k, 2.0) != 0.0)) { k -= 1.0; continue; }
+        return std::ldexp(k, -1074);
+    }
+}
+
+/// True when r = X / D and p = d * r prove that the exact d * X / D is normal, so p is
+/// within 2^-52 of it. Both compares are strict: r == DBL_MIN may come from a subnormal
+/// quotient that rounded up.
+inline bool expand_fast_ok(double r, double p) noexcept {
+    return r > DBL_MIN && r <= DBL_MAX && p > DBL_MIN && p <= DBL_MAX;
+}
+
+/// One row's share d of a cell of mass X and design mass D: d * X / D, contract of
+/// expand_slow. A non-finite or negative argument gives NaN, never a valid-looking weight.
+inline double expand_one(double d, double X, double D) noexcept {
+    if (!(d >= 0.0 && d <= DBL_MAX && X >= 0.0 && X <= DBL_MAX && D >= 0.0 && D <= DBL_MAX))
+        return std::numeric_limits<double>::quiet_NaN();
+    if (X == 0.0 || D == 0.0 || d == 0.0) return 0.0;
+    const double r = X / D, p = d * r;
+    return expand_fast_ok(r, p) ? p : expand_slow(d, X, D);
+}
+
+/// GH1-F6: the ONE cell-to-row expansion: w_i = d_i * X_c / D_c with D_c = sum of d over the
+/// cell. No per-obs clamp here (it distorts the margins) and no absolute mass guard: a
+/// positive design mass of any size carries its solved mass. D_c is a running sum of
+/// d_i >= 0 and rounding is monotone, so d_i <= D_c and the result is at most
+/// X_c (1 + 2^-52): finite for every X_c the exits form. w may alias d.
+inline void expand_obs(const CellTable& ct, const double* X, const double* D,
+                       const double* d, double* w, int n) {
+    std::vector<double> r(ct.M_cell);
+    for (int c = 0; c < ct.M_cell; c++) r[c] = (D[c] > 0.0) ? X[c] / D[c] : 0.0;
     for (int i = 0; i < n; i++) {
-        int c = ct.cell_of[i];
-        double mult = (X_init[c] > 1e-10) ? X[c] / X_init[c] : 1.0;
-        weights[i] *= mult;
+        const int c = ct.cell_of[i];
+        assert(!(d[i] > D[c]));
+        const double p = d[i] * r[c];
+        w[i] = expand_fast_ok(r[c], p) ? p : expand_one(d[i], X[c], D[c]);
     }
 }
 
@@ -520,7 +591,7 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
 /// stands, byte for byte. Else T becomes the exact KL box projection of T onto sum n
 /// (kl_box_project) and the return is true; if the bounds cannot hold sum n, the bounds
 /// win. A cell without positive mass keeps its mass (its lower bound is its mass): the
-/// caller rescales a cell's units by one factor, which cannot lift a zero cell.
+/// expansion shares a cell's mass out by design weight, which cannot lift a zero cell.
 /// idx: M scratch.
 inline bool bound_cell_mass(std::vector<double>& T, std::vector<int>& idx,
                             const std::vector<double>& L, const std::vector<double>& U,
@@ -537,101 +608,110 @@ inline bool bound_cell_mass(std::vector<double>& T, std::vector<int>& idx,
     return true;
 }
 
-/// Exit-time weight finalization shared by solvers (canonical: oris_finalize).
-/// (1) Enforces Σw=n via one pre-bounds scale (sanctioned: applied BEFORE bounds
-///     post-processing so unit-mode water-fill sees final-scale weights — NOT a
-///     forbidden post-water-fill renormalize).
-/// (2) bounds_mode==CELL: bound_cell_mass bounds the cell masses to
-///     [n_c*min_weight, n_c*max_weight] (cell mean within the bounds); a cell it moves
-///     scales all its obs by one factor, so the within-cell shape of the weights stays
-///     (no per-obs clamp: that distorts marginals). Nothing rescales after it. A cell
-///     whose obs share one weight gets that weight clamped to the bounds (it is the
-///     cell mean; the clamp removes rounding only). An obs can still sit outside the
-///     bounds when weights differ inside its cell, or when its cell has no positive
-///     mass; n_bounds_violated counts those obs. bounds_mode==UNIT: per-cell exact KL box projection
-///     (kl_box_project) onto the cell mass within [min_weight, max_weight] per
-///     obs. It keeps Σw=n while every cell mass lies in [n_c*min, n_c*max]; a
-///     cell outside that range takes its bounds and Σw may differ from n.
-/// Degenerate total_w (0 / non-finite): weights left unchanged.
-/// Writes the per-obs violation / clamp counts to the out-params (solver result
-/// structs differ in whether they surface these — callers pass their own fields
-/// or discard).
-///
-/// _buf variant operates on an explicit weight buffer (w, n) using st only for
-/// bounds_mode / min_weight / max_weight / K — used for both the final iterate
-/// (st.weights) and the best-iterate snapshot (res.base.best_weights).
-inline void finalize_weights_buf(double* w, int n, const CalibState& st,
-                                 const CellTable& ct,
-                                 int& n_bounds_violated, int& n_bounds_clamped) {
-    double total_w = 0.0;
-    for (int i = 0; i < n; i++) total_w += w[i];
-    const bool scaled = std::isfinite(total_w) && total_w > kMinSafeTotalWeight;
-    if (scaled) {
-        const double norm = static_cast<double>(n) / total_w;
-        for (int i = 0; i < n; i++) w[i] *= norm;
+/// The ONE exit scale: Y = X scaled to sum n, with a cell without design mass at 0 (its rows
+/// cannot carry mass; X * 0 keeps a non-finite X visible as NaN). A total that is not finite
+/// or not above kMinSafeTotalWeight leaves Y unscaled and returns false. Y may alias X.
+inline bool scale_cell_masses(const double* X, const double* D, int M, int n, double* Y) noexcept {
+    double W = 0.0;
+    for (int c = 0; c < M; c++) {
+        Y[c] = (D[c] > 0.0) ? X[c] : X[c] * 0.0;
+        W += Y[c];
     }
+    if (!(std::isfinite(W) && W > kMinSafeTotalWeight)) return false;
+    const double s = static_cast<double>(n) / W;
+    for (int c = 0; c < M; c++) Y[c] *= s;
+    return true;
+}
+
+/// Exit-time weight finalization shared by solvers: cell masses X (design masses D) and
+/// design weights d to row weights w. The order is scale, bounds, one expansion:
+/// (1) scale_cell_masses scales the cell masses to sum n, BEFORE the bounds step; nothing
+///     rescales after it.
+/// (2) bounds_mode==CELL: bound_cell_mass bounds the cell masses to
+///     [n_c*min_weight, n_c*max_weight] (cell mean within the bounds). expand_obs then
+///     shares each mass out by design weight, so the within-cell shape stays (no per-obs
+///     clamp: that distorts marginals). A cell whose obs share one design weight gets that
+///     weight clamped to the bounds (it is the cell mean; the clamp removes rounding only).
+///     An obs can still sit outside the bounds when design weights differ inside its cell,
+///     or when its cell has no positive mass; n_bounds_violated counts those obs.
+///     bounds_mode==UNIT: expand_obs, then each cell with a row outside
+///     [min_weight, max_weight] is projected (kl_box_project) from its DESIGN weights onto
+///     its scaled mass Y_c, the total oris_exit_cells scores. The design weights decide
+///     which rows can reach the cap (cell_box), so a supported row that the expansion
+///     rounds to 0 keeps its capacity. The other cells keep the expansion's bits. The fill
+///     keeps Σw=n while every cell mass lies in the reachable range; a cell outside it takes
+///     its bounds and Σw may differ from n. n_bounds_clamped counts the rows the fill moved
+///     to a bound.
+/// w may alias d (the final iterate, st.weights); best snapshots pass their own buffer.
+inline void finalize_weights_buf(const double* X, const double* D, const double* d, double* w,
+                                 const CalibState& st, const CellTable& ct,
+                                 int& n_bounds_violated, int& n_bounds_clamped) {
+    const int n = st.n, M = ct.M_cell;
+    std::vector<double> Y(M);
+    const bool scaled = scale_cell_masses(X, D, M, n, Y.data());
+    n_bounds_violated = 0;
+    n_bounds_clamped  = 0;
 
     if (st.bounds_mode == RK_BOUNDS_CELL) {
+        std::vector<char> one_w(M, 2);  // obs of a cell: 2 none yet, 1 one shared design weight, 0 mixed
         if (scaled) {
-            // Cell masses T, and whether all obs of a cell share one weight
-            // (one_w: 2 no obs yet, 1 one shared weight w1, 0 mixed).
-            const int M = ct.M_cell;
-            std::vector<double> T(M, 0.0), w1(M), L, U;
-            std::vector<char> one_w(M, 2);
+            std::vector<double> d1(M), L, U;
             for (int i = 0; i < n; i++) {
                 const int c = ct.cell_of[i];
-                T[c] += w[i];
-                if (one_w[c] == 2) { w1[c] = w[i]; one_w[c] = 1; }
-                else if (w[i] != w1[c]) one_w[c] = 0;
+                if (one_w[c] == 2) { d1[c] = d[i]; one_w[c] = 1; }
+                else if (d[i] != d1[c]) one_w[c] = 0;
             }
             compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
-            std::vector<double> f(T);
             std::vector<int> idx(M);
-            if (bound_cell_mass(f, idx, L, U, static_cast<double>(n))) {
-                for (int c = 0; c < M; c++) f[c] = (T[c] > 0.0) ? f[c] / T[c] : 1.0;
-                for (int i = 0; i < n; i++) w[i] *= f[ct.cell_of[i]];
-            }
-            // In a positive cell whose obs share one weight, that weight IS the cell
-            // mean: clamp it to [min_weight, max_weight]. The cell mean is already
-            // inside up to the rounding of the sums and the factor; this removes only
-            // that rounding (in-range weights are untouched, byte for byte).
-            for (int i = 0; i < n; i++) {
-                const int c = ct.cell_of[i];
-                if (one_w[c] == 1 && T[c] > 0.0)
-                    w[i] = std::clamp(w[i], st.min_weight, st.max_weight);
-            }
+            bound_cell_mass(Y, idx, L, U, static_cast<double>(n));
         }
-        int violations = 0;
-        for (int i = 0; i < n; i++)
-            if (w[i] > st.max_weight || w[i] < st.min_weight) ++violations;
-        n_bounds_violated = violations;
-        n_bounds_clamped  = 0;
+        expand_obs(ct, Y.data(), D, d, w, n);
+        // In a positive cell whose obs share one weight, that weight IS the cell mean:
+        // clamp it to [min_weight, max_weight]. The mean is already inside up to the
+        // rounding of the bounded mass and the expansion; this removes only that rounding
+        // (in-range weights are untouched, byte for byte).
+        for (int i = 0; i < n; i++) {
+            const int c = ct.cell_of[i];
+            if (one_w[c] == 1 && Y[c] > 0.0) w[i] = std::clamp(w[i], st.min_weight, st.max_weight);
+            if (w[i] > st.max_weight || w[i] < st.min_weight) ++n_bounds_violated;
+        }
         return;
     }
 
-    // Unit mode: per-cell exact KL box projection onto the cell mass (the pre-bounds
-    // scale above fixed the total, so the cell mass is the sum of its weights).
-    std::vector<std::vector<int>> cells_of_obs(ct.M_cell);
-    for (int i = 0; i < n; i++) cells_of_obs[ct.cell_of[i]].push_back(i);
+    std::vector<double> d_copy;
+    if (w == d) { d_copy.assign(d, d + n); d = d_copy.data(); }
+    expand_obs(ct, Y.data(), D, d, w, n);
     const double lo_w = st.min_weight, hi_w = st.max_weight;
-    int total_clamped = 0;
-    for (int c = 0; c < ct.M_cell; c++) {
-        auto& idxs = cells_of_obs[c];
-        if (idxs.empty()) continue;
-        double S = 0.0;
-        for (int i : idxs) S += w[i];
-        total_clamped += kl_box_project(w, idxs.data(), static_cast<int>(idxs.size()), S,
-                                        [lo_w](int) { return lo_w; },
-                                        [hi_w](int) { return hi_w; });
+    std::vector<char> binding(M, 0);  // a NaN row is neither side: a NaN cell stays NaN
+    for (int i = 0; i < n; i++)
+        if (w[i] > hi_w || w[i] < lo_w) binding[ct.cell_of[i]] = 1;
+    std::vector<std::vector<int>> rows(M);
+    for (int i = 0; i < n; i++)
+        if (binding[ct.cell_of[i]]) rows[ct.cell_of[i]].push_back(i);
+    std::vector<double> x;    // the cell's design weights, projected in place
+    std::vector<int> idx;
+    for (int c = 0; c < M; c++) {
+        const int m = static_cast<int>(rows[c].size());
+        if (m == 0) continue;
+        x.resize(m); idx.resize(m);
+        for (int t = 0; t < m; t++) { x[t] = d[rows[c][t]]; idx[t] = t; }
+        kl_box_project(x.data(), idx.data(), m, Y[c],
+                       [lo_w](int) { return lo_w; }, [hi_w](int) { return hi_w; });
+        for (int t = 0; t < m; t++) {
+            double& wi = w[rows[c][t]];
+            if ((x[t] == lo_w || x[t] == hi_w) && x[t] != wi) ++n_bounds_clamped;
+            wi = x[t];
+        }
     }
-    n_bounds_violated = 0;
-    n_bounds_clamped  = total_clamped;
 }
 
-/// Convenience overload operating on st.weights (the final iterate).
+/// Convenience overload for the final iterate: st.weights holds the design weights on entry
+/// and the returned weights on exit.
 inline void finalize_weights(CalibState& st, const CellTable& ct,
+                             const std::vector<double>& X, const std::vector<double>& D,
                              int& n_bounds_violated, int& n_bounds_clamped) {
-    finalize_weights_buf(st.weights, st.n, st, ct, n_bounds_violated, n_bounds_clamped);
+    finalize_weights_buf(X.data(), D.data(), st.weights, st.weights, st, ct,
+                         n_bounds_violated, n_bounds_clamped);
 }
 
 /// GH #1 S2c: report the cell-metric fields (max_error, mean_error, kl, chi2,
@@ -640,9 +720,10 @@ inline void finalize_weights(CalibState& st, const CellTable& ct,
 /// water-fill, cell-mode pre-bounds scale, best-iterate expansion) never reports the
 /// iterate. This is the proportion-space residual of compute_cell_metrics; solvers
 /// with their own documented residual (logit: count / n, newton_kl: non-NA total)
-/// score their returned weights by that definition instead. Degenerate returned mass
-/// (sum w <= 0 or non-finite): every achieved proportion is 0, so the honest
-/// max_error is the largest target (the other fields are left unchanged).
+/// score their returned weights by that definition instead. Zero returned mass: every
+/// achieved proportion is 0, so the honest max_error is the largest target (the other
+/// fields are left unchanged). Non-finite returned mass: every field and the return
+/// value are NaN.
 /// Returns the run's SELECTED convergence metric on the returned weights
 /// (select_metric(cfg.metric)); in the degenerate case the largest target. For
 /// l1_weight the value is the solver's last iterate change (base.l1_weight_change),
@@ -654,7 +735,12 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
     for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += w[i];
     double W_ret = 0.0;
     for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
-    if (std::isfinite(W_ret) && W_ret > 0.0) {
+    if (!std::isfinite(W_ret)) {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        base.max_error = base.mean_error = base.kl = base.chi2 = base.grake_norm = nan;
+        return nan;
+    }
+    if (W_ret > 0.0) {
         const int max_nj = st.K ? *std::max_element(st.cat_counts, st.cat_counts + st.K) : 0;
         std::vector<double> bucket(max_nj);
         const CellMetrics m = compute_cell_metrics(st, ct, X_ret, W_ret, bucket);
@@ -687,11 +773,11 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
 /// stopping rule can fire while the margins still miss the tolerance.
 ///
 /// `returned_metric` MUST be measured on the RETURNED weights, in the units of `tol`.
-/// A NaN metric does NOT demote (the NaN surfaces via the weights + reported metric;
-/// masking it into a status is wrong, per finalize_weights_buf NaN contract). Never
-/// clobbers an already-non-OK status (e.g. an INFEAS promotion wins).
+/// A NaN or Inf metric does not meet any tolerance, so it demotes like every other miss;
+/// check_returned_weights then sets status 1 when the weights themselves are not finite.
+/// Never clobbers an already-non-OK status (e.g. an INFEAS promotion wins).
 inline void regate_status(CalibResult& base, double returned_metric, double tol) noexcept {
-    if (base.status == RK_OK && std::isfinite(returned_metric) && !(returned_metric < tol)) {
+    if (base.status == RK_OK && !(returned_metric < tol)) {
         base.status           = RK_ERR_STALL;
         base.stall_kind       = 2;   // at a bounds-constrained optimum (harvest: "stall_kl")
         base.convergence_iter = -1;  // no valid convergence — matches other non-OK exits
@@ -826,7 +912,7 @@ inline int solver_setup_ct_base(
 
 /// Weight-space KL: Σ_c X[c]*log(X[c]/X_init[c]) / n.
 /// ratio_buf and weight_buf are caller-owned scratch of size >= M_cell.
-/// Returns 0.0 when result is non-finite.
+/// A zero mass contributes 0. A non-finite mass gives NaN, never a masked 0.
 inline double compute_weight_kl(
     const std::vector<double>& X,
     const std::vector<double>& X_init,
@@ -836,18 +922,25 @@ inline double compute_weight_kl(
 {
     const double inv_n = 1.0 / static_cast<double>(n);
     int valid = 0;
+    double tail = 0.0;
     for (int c = 0; c < M_cell; c++) {
+        if (!std::isfinite(X[c]) || !std::isfinite(X_init[c]))
+            return std::numeric_limits<double>::quiet_NaN();
         if (X_init[c] > 0.0 && X[c] > 0.0) {
-            ratio_buf[valid]  = X[c] / X_init[c];
-            weight_buf[valid] = X[c];
-            valid++;
+            const double r = X[c] / X_init[c];
+            if (std::isnormal(r)) {
+                ratio_buf[valid]  = r;
+                weight_buf[valid] = X[c];
+                valid++;
+            } else {  // |log r| > 708: the difference of the logs does not cancel
+                tail += X[c] * (std::log(X[c]) - std::log(X_init[c])) * inv_n;
+            }
         }
     }
-    if (valid == 0) return 0.0;
     lbw::bulk_log(ratio_buf, ratio_buf, valid);
     double wkl = 0.0;
     for (int i = 0; i < valid; i++) wkl += weight_buf[i] * ratio_buf[i] * inv_n;
-    return std::isfinite(wkl) ? wkl : 0.0;
+    return wkl + tail;
 }
 
 // ── Shared solver dispatch (SC1, leafblower-rywn) ──────────────────────────
@@ -931,6 +1024,50 @@ struct DispatchResult {
      * member alongside their other RAII locals (RESEARCH.md Pitfall 4). */
     std::vector<double> best_weights;
 };
+
+/// Prefix of the validator's message; the R bridge surfaces a status-1 message that starts
+/// with it, and harvest() (R and Python) turns it into the warning.
+inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
+
+struct BufScan { int nonfinite = 0; bool all_zero = true; };
+
+inline BufScan scan_weights(const double* w, int n) noexcept {
+    BufScan b;
+    for (int i = 0; i < n; ++i) {
+        if (!std::isfinite(w[i])) ++b.nonfinite;
+        if (w[i] != 0.0) b.all_zero = false;  // NaN != 0: a NaN buffer is not the sentinel
+    }
+    return b;
+}
+
+/// GH1-F6: the ONE check of the weights a run returns (owner decision 2026-12-21: non-finite
+/// weights give status 1 and a message that names them). greenkhorn and logit return
+/// best_weights (both bridges copy it when its size is n); every other method returns
+/// st.weights. A distinct best_weights snapshot is published too, so it is scanned as well.
+/// An all-zero snapshot is the "no best" sentinel. INFEAS and BADARG return no weights.
+inline void check_returned_weights(rk_algorithm_t alg, const CalibState& st, DispatchResult& out) {
+    if (out.status == RK_ERR_INFEAS || out.status == RK_ERR_BADARG) return;
+    const bool have_best = static_cast<int>(out.best_weights.size()) == st.n;
+    const bool best_returned = have_best && (alg == RK_ALG_GREENKHORN || alg == RK_ALG_LOGIT);
+    const BufScan ret = scan_weights(best_returned ? out.best_weights.data() : st.weights, st.n);
+    const bool have_snap = have_best && !best_returned;
+    BufScan snap;
+    if (have_snap) snap = scan_weights(out.best_weights.data(), st.n);
+    // Slot for GH1-F20 (leafblower-5gyp.22): the returned-total check (reads ret and snap).
+    if (ret.nonfinite == 0 && snap.nonfinite == 0) return;
+    out.status = RK_ERR_NOCONV;
+    out.stall_kind = 0;
+    out.convergence_iter = -1;
+    if (have_snap)
+        std::snprintf(out.solver_message, sizeof(out.solver_message),
+            "%s %d of %d returned weights and %d of %d best_weights are NaN or Inf; "
+            "they are not valid calibration weights",
+            kNonFiniteWeightsTag, ret.nonfinite, st.n, snap.nonfinite, st.n);
+    else
+        std::snprintf(out.solver_message, sizeof(out.solver_message),
+            "%s %d of %d returned weights are NaN or Inf; they are not valid calibration weights",
+            kNonFiniteWeightsTag, ret.nonfinite, st.n);
+}
 
 // Shared solver-selection + result-extraction table. Both c_api.cpp's
 // rk_calibrate() and r_bridge.cpp's C_rk_calibrate() dispatch through this
@@ -1326,6 +1463,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
         default:
             break;  // not yet migrated (D-01); caller's existing branch handles it
     }
+    check_returned_weights(alg, st, out);
     // greg and a non-converged logit hardcode chi2 as their reported metric.
     if (l1_fallback) out.convergence_metric = static_cast<int>(CalibMetric::MAX_ERR);
 }

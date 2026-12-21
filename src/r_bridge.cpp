@@ -6,7 +6,9 @@
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
+#include <algorithm>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -97,6 +99,10 @@ SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
+SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
+SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
+SEXP C_lbw_chebyshev_warm(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 }
 
 // R log trampoline: forwards CalibState.log() calls to Rprintf
@@ -166,6 +172,10 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
         {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       38},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
+        {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
+        {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   8},
+        {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
+        {"C_lbw_chebyshev_warm", (DL_FUNC)&C_lbw_chebyshev_warm, 6},
         {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           5},
         {NULL, NULL, 0}
     };
@@ -842,8 +852,11 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // structural-INFEAS margin name, a specific BADARG reason) when it set one — instead
     // of the generic 'alg: N iters, max_error' summary that discarded it. Empty-message
     // error paths (sinkhorn/greg INFEAS/BADARG) and non-error statuses keep the summary.
-    if ((res_status == RK_ERR_INFEAS || res_status == RK_ERR_BADARG)
-        && res_solver_message[0] != '\0') {
+    // GH1-F6: the status-1 message that names non-finite weights passes through as well.
+    if (((res_status == RK_ERR_INFEAS || res_status == RK_ERR_BADARG)
+         && res_solver_message[0] != '\0')
+        || (res_status == RK_ERR_NOCONV
+            && std::string_view(res_solver_message).rfind(lbw::kNonFiniteWeightsTag, 0) == 0)) {
         std::snprintf(res_message, 256, "%s", res_solver_message);
     } else {
         std::snprintf(res_message, 256, "%s: %d iters, max_error=%.2e",
@@ -1084,6 +1097,181 @@ extern "C" SEXP C_leafblower_cell_table_probe(SEXP r_group_ids_list, SEXP r_n) {
     SET_STRING_ELT(names, 2, Rf_mkChar("n_per_cell"));
     Rf_setAttrib(ret, R_NamesSymbol, names);
     UNPROTECT(4);  // ret + cell_of_sexp + npc + names
+    return ret;
+}
+
+// ── Test-only hooks on the exit path (tests/testthat/test-exit-hooks.R, GH1-F6) ──────
+namespace {
+void hook_check_real(SEXP x, int n, const char* name) {
+    if (TYPEOF(x) != REALSXP || Rf_length(x) != n)
+        Rf_error("%s must be a double vector of length %d", name, n);
+}
+
+// Every check runs before the first C++ allocation: Rf_error must not jump over a destructor.
+void hook_check_margins(SEXP group_ids, SEXP targets, int n) {
+    if (TYPEOF(group_ids) != VECSXP || TYPEOF(targets) != VECSXP)
+        Rf_error("group_ids and targets must be lists");
+    const int K = Rf_length(group_ids);
+    if (n < 1 || K < 1 || K > lbw::K_MAX || Rf_length(targets) != K)
+        Rf_error("need n >= 1 and 1 to %d margins with one target vector each", lbw::K_MAX);
+    for (int k = 0; k < K; k++) {
+        SEXP g = VECTOR_ELT(group_ids, k), t = VECTOR_ELT(targets, k);
+        if (TYPEOF(g) != INTSXP || Rf_length(g) != n)
+            Rf_error("group_ids[[%d]] must be an integer vector of length %d", k + 1, n);
+        if (TYPEOF(t) != REALSXP || Rf_length(t) < 1)
+            Rf_error("targets[[%d]] must be a non-empty double vector", k + 1);
+        for (int i = 0; i < n; i++)
+            if (INTEGER(g)[i] < -1 || INTEGER(g)[i] >= Rf_length(t))
+                Rf_error("group_ids[[%d]] has an entry outside [-1, %d)", k + 1, Rf_length(t));
+    }
+}
+
+// CalibState over the R inputs; `w` is the weight buffer the core reads and writes.
+struct HookState {
+    std::vector<const int32_t*> gid;
+    std::vector<const double*>  tgt;
+    std::vector<int>            cats;
+    std::vector<double>         w;
+    lbw::CalibState             st{};
+    HookState(SEXP group_ids, SEXP targets, SEXP weights)
+        : w(REAL(weights), REAL(weights) + Rf_length(weights)) {
+        const int K = Rf_length(group_ids);
+        for (int k = 0; k < K; k++) {
+            gid.push_back(INTEGER(VECTOR_ELT(group_ids, k)));
+            tgt.push_back(REAL(VECTOR_ELT(targets, k)));
+            cats.push_back(Rf_length(VECTOR_ELT(targets, k)));
+        }
+        st.n = static_cast<int>(w.size());
+        st.K = K;
+        st.weights    = w.data();
+        st.group_ids  = gid.data();
+        st.cat_counts = cats.data();
+        st.targets    = tgt.data();
+        st.max_weight = std::numeric_limits<double>::max();
+        st.tol_abs    = 1e-6;
+        st.inner_max_iter = 500;
+        st.outer_max_iter = 500;
+    }
+};
+} // namespace
+
+// test-only: lbw::expand_obs on one cell table. d and cell (0-based) per row, X and D per cell.
+extern "C" SEXP C_lbw_expand_obs(SEXP d, SEXP cell, SEXP X, SEXP D) {
+    const int n = Rf_length(d), M = Rf_length(X);
+    hook_check_real(d, n, "d");
+    hook_check_real(X, M, "X");
+    hook_check_real(D, M, "D");
+    if (TYPEOF(cell) != INTSXP || Rf_length(cell) != n)
+        Rf_error("cell must be an integer vector of length %d", n);
+    for (int i = 0; i < n; i++)
+        if (INTEGER(cell)[i] < 0 || INTEGER(cell)[i] >= M)
+            Rf_error("cell has an entry outside [0, %d)", M);
+    SEXP out = PROTECT(Rf_allocVector(REALSXP, n));
+    {
+        lbw::CellTable ct;
+        ct.M_cell = M;
+        ct.cell_of.assign(INTEGER(cell), INTEGER(cell) + n);
+        lbw::expand_obs(ct, REAL(X), REAL(D), REAL(d), REAL(out), n);
+    }
+    UNPROTECT(1);
+    return out;
+}
+
+// test-only: the metric and status chain of an exit on given weights. metrics =
+// compute_cell_metrics at total W; max_error and status_regated = report_returned_metrics
+// and regate_status at abs_tol; status and message after check_returned_weights.
+extern "C" SEXP C_lbw_metric_probe(SEXP alg, SEXP group_ids, SEXP targets, SEXP w, SEXP W,
+                                   SEXP status_in, SEXP abs_tol, SEXP best_w) {
+    const int n = Rf_length(w), a = scalar_int(alg, "alg"), s_in = scalar_int(status_in, "status_in");
+    const double W_tot = scalar_real(W, "W"), tol = scalar_real(abs_tol, "abs_tol");
+    hook_check_real(w, n, "w");
+    hook_check_real(best_w, Rf_length(best_w), "best_w");
+    hook_check_margins(group_ids, targets, n);
+    double m_out[7] = {}, max_error = 0.0;
+    int rc = 0, status_regated = s_in, status = s_in;
+    char message[256] = {};
+    {
+        HookState h(group_ids, targets, w);
+        lbw::CellTable ct;
+        const std::vector<double> ones(n, 1.0);
+        rc = lbw::build_cell_table(n, h.st.K, h.gid.data(), h.cats.data(), ones.data(), ct);
+        if (rc == 0) {
+            std::vector<double> X(ct.M_cell, 0.0);
+            for (int i = 0; i < n; i++) X[ct.cell_of[i]] += h.w[i];
+            std::vector<double> bucket(*std::max_element(h.cats.begin(), h.cats.end()));
+            const lbw::CellMetrics m = lbw::compute_cell_metrics(h.st, ct, X, W_tot, bucket);
+            const double v[7] = {m.errRp, m.mean_err, m.kl, m.chi2, m.grake_norm, m.l1, m.marginal_kl};
+            std::copy(v, v + 7, m_out);
+            lbw::DispatchResult out;
+            lbw::CalibResult base;
+            base.status = s_in;
+            const double metric = lbw::report_returned_metrics(h.st, ct, h.w.data(), base);
+            max_error = base.max_error;
+            lbw::regate_status(base, metric, tol);
+            status_regated = base.status;
+            out.status = base.status;
+            out.best_weights.assign(REAL(best_w), REAL(best_w) + Rf_length(best_w));
+            lbw::check_returned_weights(static_cast<rk_algorithm_t>(a), h.st, out);
+            status = out.status;
+            std::snprintf(message, sizeof(message), "%s", out.solver_message);
+        }
+    }
+    if (rc != 0) Rf_error("build_cell_table failed (rc=%d)", rc);
+    const char* names[] = {"metrics", "max_error", "status_regated", "status", "message", ""};
+    SEXP ret = PROTECT(Rf_mkNamed(VECSXP, names));
+    const char* m_names[] = {"errRp", "mean_err", "kl", "chi2", "grake_norm", "l1", "marginal_kl", ""};
+    SEXP met = PROTECT(Rf_mkNamed(REALSXP, m_names));
+    std::copy(m_out, m_out + 7, REAL(met));
+    SET_VECTOR_ELT(ret, 0, met);
+    SET_VECTOR_ELT(ret, 1, Rf_ScalarReal(max_error));
+    SET_VECTOR_ELT(ret, 2, Rf_ScalarInteger(status_regated));
+    SET_VECTOR_ELT(ret, 3, Rf_ScalarInteger(status));
+    SET_VECTOR_ELT(ret, 4, Rf_mkString(message));
+    UNPROTECT(2);
+    return ret;
+}
+
+// test-only: lbw::compute_weight_kl on given cell masses.
+extern "C" SEXP C_lbw_weight_kl(SEXP X, SEXP X_init, SEXP n) {
+    const int M = Rf_length(X);
+    hook_check_real(X, M, "X");
+    hook_check_real(X_init, M, "X_init");
+    const int n_i = scalar_int(n, "n");
+    double kl;
+    {
+        const std::vector<double> x(REAL(X), REAL(X) + M), x0(REAL(X_init), REAL(X_init) + M);
+        std::vector<double> ratio(M), weight(M);
+        kl = lbw::compute_weight_kl(x, x0, M, n_i, ratio.data(), weight.data());
+    }
+    return Rf_ScalarReal(kl);
+}
+
+// test-only: chebyshev_ipm with an obs-level warm vector and without one.
+extern "C" SEXP C_lbw_chebyshev_warm(SEXP group_ids, SEXP targets, SEXP weights, SEXP warm,
+                                     SEXP min_weight, SEXP max_weight) {
+    const int n = Rf_length(weights);
+    hook_check_real(weights, n, "weights");
+    hook_check_real(warm, n, "warm");
+    const double lo = scalar_real(min_weight, "min_weight"), hi = scalar_real(max_weight, "max_weight");
+    hook_check_margins(group_ids, targets, n);
+    const char* names[] = {"warm", "cold", "status_warm", "status_cold", ""};
+    SEXP ret = PROTECT(Rf_mkNamed(VECSXP, names));
+    SEXP ww = PROTECT(Rf_allocVector(REALSXP, n)), wc = PROTECT(Rf_allocVector(REALSXP, n));
+    int s_warm = 0, s_cold = 0;
+    {
+        HookState hw(group_ids, targets, weights), hc(group_ids, targets, weights);
+        hw.st.min_weight = hc.st.min_weight = lo;
+        hw.st.max_weight = hc.st.max_weight = hi;
+        s_warm = lbw::chebyshev_ipm(hw.st, std::vector<double>(REAL(warm), REAL(warm) + n)).base.status;
+        s_cold = lbw::chebyshev_ipm(hc.st).base.status;
+        std::copy(hw.w.begin(), hw.w.end(), REAL(ww));
+        std::copy(hc.w.begin(), hc.w.end(), REAL(wc));
+    }
+    SET_VECTOR_ELT(ret, 0, ww);
+    SET_VECTOR_ELT(ret, 1, wc);
+    SET_VECTOR_ELT(ret, 2, Rf_ScalarInteger(s_warm));
+    SET_VECTOR_ELT(ret, 3, Rf_ScalarInteger(s_cold));
+    UNPROTECT(3);
     return ret;
 }
 

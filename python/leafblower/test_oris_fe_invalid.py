@@ -81,6 +81,11 @@ def _zero_step():  # four unit rows, two cells: n / M_cell = 2 takes the log pat
     return 4, gid, [2], [np.array([0.0, 1.0])], np.ones(4), 5.0
 
 
+def _tiny_target():  # GH1-F6: the factor of category 0 is subnormal, so 1 / f overflows
+    gid = [np.array([0, 1], dtype=np.int32)]
+    return 2, gid, [2], [np.array([1e-310, 1.0])], np.ones(2), 1.5
+
+
 FIXTURES = {"d2p": _d2p, "control": _control, "z0": _z0, "underflow": _underflow}
 ALGS = [1, 8]  # oris, oris_soft
 
@@ -107,6 +112,14 @@ def test_chebyshev_oris_fallback_no_flags(fx, monkeypatch):
     # chebyshev falls back into oris_solve; the same sweeps run there
     raised, _s, _w = _flags(FIXTURES[fx](), 5, None, monkeypatch)
     assert raised == 0, (fx, raised)
+
+
+@pytest.mark.parametrize("alg", [1, 5])  # oris, chebyshev (its oris warm start)
+@pytest.mark.parametrize("path", [None, "linear"])
+def test_subnormal_linear_factor_no_flags(path, alg, monkeypatch):
+    raised, _s, w = _flags(_tiny_target(), alg, path, monkeypatch, min_weight=0.1)
+    assert raised == 0, (path, alg, raised)
+    assert np.all(np.isfinite(w))
 
 
 @pytest.mark.parametrize("alg", ALGS)

@@ -26,7 +26,6 @@ ChebyshevResult chebyshev_ipm(
     static constexpr int    kInfeasPersistence = 5;  // consecutive negative-slack iters before INFEAS
     static constexpr double kWarmStartRelEps       = 1e-8;   // fractional shift off bound for strict-interior warm start
     static constexpr double kWarmStartAbsEps        = 1e-10; // absolute floor when gap is tiny
-    static constexpr double kEpsChebyshev           = 1e-10; // obs-expansion guard: skip cells with near-zero X_init
     static constexpr double kPrimalMachinePrecConv  = 1e-8;  // Mehrotra: accept when best errRp at machine precision
     ChebyshevResult res;
     // Chebyshev defaults differ from CalibResult — override here to preserve existing behavior.
@@ -104,6 +103,8 @@ ChebyshevResult chebyshev_ipm(
 
     // Warm-start override: aggregate oris obs-level weights → cell masses,
     // then project onto total_pre within [L_cell, U_cell] (exact KL box projection).
+    // A warm mass that is not finite and above 0 (ORIS's all-zero "no best" sentinel, a
+    // non-finite snapshot) keeps the design start.
     if (!w_warm_obs.empty() && static_cast<int>(w_warm_obs.size()) == st.n) {
         std::vector<double> X_warm(ct.M_cell, 0.0);
         for (int i = 0; i < st.n; i++)
@@ -111,13 +112,15 @@ ChebyshevResult chebyshev_ipm(
 
         double total_pre = 0.0;
         for (int c = 0; c < ct.M_cell; c++) total_pre += X_warm[c];
-        std::vector<int> cell_idx(ct.M_cell);
-        std::iota(cell_idx.begin(), cell_idx.end(), 0);
-        kl_box_project(X_warm.data(), cell_idx.data(), ct.M_cell, total_pre,
-                       [&](int c) { return L_cell[c]; },
-                       [&](int c) { return U_cell[c]; });
-        X_warm.swap(X_init);  // O(1) — X_init ← warm masses, X_warm ← design masses
-        X_design_agg = std::move(X_warm);  // keep design masses for the exit denom
+        if (std::isfinite(total_pre) && total_pre > 0.0) {
+            std::vector<int> cell_idx(ct.M_cell);
+            std::iota(cell_idx.begin(), cell_idx.end(), 0);
+            kl_box_project(X_warm.data(), cell_idx.data(), ct.M_cell, total_pre,
+                           [&](int c) { return L_cell[c]; },
+                           [&](int c) { return U_cell[c]; });
+            X_warm.swap(X_init);  // O(1) — X_init ← warm masses, X_warm ← design masses
+            X_design_agg = std::move(X_warm);  // keep design masses for the exit denom
+        }
     }
 
     // Marginal sum helper
@@ -151,7 +154,7 @@ ChebyshevResult chebyshev_ipm(
     for (int c = 0; c < ct.M_cell; c++) W_init_pre += X[c];
     double delta = 0.0;
     for (int m = 0; m < nct; m++)
-        delta = std::max(delta, std::fabs(S[m]-T_flat[m]*W_init_pre) / n_d);
+        max_nan(delta, std::fabs(S[m]-T_flat[m]*W_init_pre) / n_d);
     delta = 1.1*delta + 1e-8;
 
     // Primal slacks
@@ -247,7 +250,12 @@ ChebyshevResult chebyshev_ipm(
         if (cm.errRp < best_errRp && std::isfinite(cm.errRp)) {
             bool x_ok = true;
             for (int c = 0; c < ct.M_cell && x_ok; c++) x_ok = x_ok && std::isfinite(X[c]);
-            if (x_ok) { best_errRp = cm.errRp; res.base.best_iter = iter+1; X_best = X; }
+            if (x_ok) {
+                best_errRp = cm.errRp; res.base.best_iter = iter+1;
+                // The slack floor kEps lets X drift past a bound, below 0 when L_cell is 0.
+                // The exit gives a negative mass NaN weights, so the snapshot stays in the box.
+                for (int c = 0; c < ct.M_cell; c++) X_best[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
+            }
         }
         // If X has gone NaN (numerical drift in ill-conditioned system), stop iterating.
         // Use whatever X_best was saved before NaN propagated.
@@ -710,23 +718,14 @@ finalize:
     // The reported residual metrics are computed after finalize_weights below, from the
     // weights this exit returns (GH #1 S2c), not from X_out.
 
-    // Obs expansion using X_out (best-errRp iterate). No per-obs clamp here:
-    // Σw=n enforcement + bounds_mode post-processing are delegated to the shared
-    // finalize_weights helper (canonical oris_finalize contract). This is the
-    // only exit path (early failures goto finalize above), so Σw=n now holds on
-    // every path (xl44).
-    // Denominator MUST be the design cell mass Σ_{i∈c} st.weights[i]: st.weights
-    // still hold design weights, so mult = X_out/X_design gives Σ_{i∈c} w_i =
-    // X_out[c]. On the warm-start path X_init was overwritten with warm masses,
-    // so use the preserved design aggregate there (X_init[c]/X_warm[c] would
-    // return ≈ design weights, since a good warm start makes mult ≈ 1).
+    // Obs expansion using X_out (best-errRp iterate). Σw=n and the bounds_mode contract
+    // are finalize_weights's. This is the only exit path (early failures goto finalize
+    // above), so Σw=n holds on every path (xl44).
+    // Denominator MUST be the design cell mass Σ_{i∈c} st.weights[i]. On the warm-start
+    // path X_init was overwritten with warm masses, so use the preserved design aggregate
+    // there.
     const std::vector<double>& X_den = X_design_agg.empty() ? X_init : X_design_agg;
-    for (int i = 0; i < st.n; i++) {
-        int c = ct.cell_of[i];
-        double mult = (X_den[c] > kEpsChebyshev) ? X_out[c]/X_den[c] : 1.0;
-        st.weights[i] = st.weights[i] * mult;
-    }
-    lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
+    lbw::finalize_weights(st, ct, X_out, X_den, res.n_bounds_violated, res.n_bounds_clamped);
     // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
     // Status 0 only when the selected metric on those weights meets its tolerance.

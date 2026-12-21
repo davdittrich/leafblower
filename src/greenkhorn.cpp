@@ -56,11 +56,16 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         double e = 0.0;
         for (int j = 0; j < st.cat_counts[k]; j++) {
             double ach = (W > 0.0) ? S_flat[k*S_stride+j] / W : 0.0;
-            e = std::max(e, std::abs(ach - st.targets[k][j]));
+            max_nan(e, std::abs(ach - st.targets[k][j]));
         }
         return e;
     };
     for (int k = 0; k < K; k++) errRp[k] = compute_errRp_k(k);
+    auto max_errRp = [&]() -> double {
+        double m = 0.0;
+        for (double e : errRp) max_nan(m, e);
+        return m;
+    };
 
     // CXX.2 (leafblower-5fm8.5): DECOUPLE the per-iteration oscillation monitor
     // (errRp scale) from the REPORTED best-iterate (configured-metric scale).
@@ -91,7 +96,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     BestIterTracker best;
     BestIterTracker sraa_best;
     {
-        double init_errRp = *std::max_element(errRp.begin(), errRp.end());
+        double init_errRp = max_errRp();
         sraa_best.update(init_errRp, std::numeric_limits<double>::infinity(), 0, X);
         // MAX_ERR default: seed `best` identically to the historical code (initial
         // iterate on the errRp==metric scale). Non-MAX_ERR: leave `best` at +inf so
@@ -168,7 +173,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         // Wv now holds W_after_K_steps. If zero (all cells at lower bound = 0),
         // the AA input was degenerate; return +inf so the NaN guard in sraa_step rejects it.
         if (Wv <= 0.0) return std::numeric_limits<double>::infinity();
-        return *std::max_element(errRp.begin(), errRp.end());
+        return max_errRp();
     };
 
     // Main loop
@@ -217,7 +222,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         // outer-stall revert. The reported `best` mirrors this ONLY for MAX_ERR
         // (where select_metric == max(errRp) == curr_max); other metrics defer to
         // the interval block below.
-        double curr_max = *std::max_element(errRp.begin(), errRp.end());
+        double curr_max = max_errRp();
         if (curr_max < sraa_best.best_metric) {
             sraa_best.update(curr_max, std::numeric_limits<double>::infinity(),
                              res.base.iterations, X);
@@ -258,7 +263,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             W = 0.0;
             for (int c = 0; c < M; c++) W += X[c];
             lbw::CellMetrics m = lbw::compute_cell_metrics(st, ct, X, W, bucket_scratch);
-            double current_errRp = *std::max_element(errRp.begin(), errRp.end());
+            double current_errRp = max_errRp();
             if (first_errRp < 0.0) first_errRp = current_errRp;  // B5: capture at first check
             // CXX.2: track best-iterate on the configured convergence metric
             // (matches every other solver via select_metric), not the errRp
@@ -306,7 +311,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
 
     // Post-loop status
     if (res.base.status == RK_ERR_NOCONV) {
-        double final_errRp = *std::max_element(errRp.begin(), errRp.end());
+        double final_errRp = max_errRp();
         // B5: compare against first_errRp (initial error), not prev_metric (last update = final error)
         res.base.status = (first_errRp > 0.0 && final_errRp < first_errRp * 0.999)
             ? RK_ERR_BUDGET : RK_ERR_STALL;
@@ -317,24 +322,19 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             res.base.iterations, res.base.best_error);
     }
 
-    // Weight reconstruction from best.best_weights (cell-level X snapshot at best iter)
-    res.base.best_weights.resize(st.n);
-    for (int i = 0; i < st.n; i++) {
-        int c = ct.cell_of[i];
-        res.base.best_weights[i] = (X_init[c] > 0.0)
-            ? st.weights[i] * best.best_weights[c] / X_init[c]
-            : st.weights[i];
-    }
+    // Weight reconstruction from best.best_weights (cell-level X snapshot at best iter).
     // CR-C1 (kxna.1): enforce the Σw=n + bounds_mode contract via the shared helper
-    // (normalize→bounds order), matching oris_finalize. W is maintained purely
+    // (scale→bounds→expansion), matching oris_finalize. W is maintained purely
     // incrementally (W += delta) and never rescaled at exit, so without this
     // greenkhorn silently violates Σw=n whenever max_weight clamps bind.
-    lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct,
+    res.base.best_weights.resize(st.n);
+    lbw::finalize_weights_buf(best.best_weights.data(), X_init.data(), st.weights,
+                              res.base.best_weights.data(), st, ct,
                               res.n_bounds_violated, res.n_bounds_clamped);
 
     // kxna.3 (CR-C3), GH #1 S2c: max_error (and mean_error/kl/chi2/grake_norm) report the
     // proportion-space residual of the RETURNED weights, i.e. best_weights after
-    // finalize_weights_buf, in both bounds modes (cell mode: the pre-bounds scale and the
+    // finalize_weights_buf, in both bounds modes (cell mode: the scale to n and the
     // best-iterate expansion; unit mode: the per-obs water-fill, kxna.20). best_error
     // stays on the configured-metric (KL) scale; the two are distinct fields (CXX.2).
     lbw::regate_on_selected_metric(res.base, st,

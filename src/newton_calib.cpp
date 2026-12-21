@@ -140,31 +140,26 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         }
         return u_max;
     };
-    // eval_dual: returns g(λ); Z_out = Σ d_i exp(u_i − u_max); u_max_out = max u.
-    auto eval_dual = [&](const std::vector<double>& lam_v,
-                         double& Z_stable_out, double& u_max_out) -> double {
+    // eval_dual: returns g(λ).
+    auto eval_dual = [&](const std::vector<double>& lam_v) -> double {
         const double u_max = compute_u_max(lam_v);
         double Z_stable = 0.0;
         for (int i = 0; i < n; ++i) {
             if (st.weights[i] <= 0.0) continue;   // CR-C17: d=0 row adds 0; skip (no 0*inf)
             Z_stable += st.weights[i] * std::exp(compute_u(lam_v, i) - u_max);
         }
-        Z_stable_out = Z_stable;
-        u_max_out    = u_max;
         double Tlam = 0.0;
         for (int a = 0; a < n_lam; ++a) Tlam += T[a] * lam_v[a];
         return u_max + std::log(Z_stable) - Tlam;
     };
 
-    double Z_curr = 0.0;     // = Z_stable at current λ (u_max factored out)
-    double u_max_curr = 0.0; // current λ's u_max for stable recovery in step 6
-    double g_curr = eval_dual(lam, Z_curr, u_max_curr);
+    double g_curr = eval_dual(lam);
 
     // ── 5. Newton iterations ─────────────────────────────────────────────────
     // run_newton_inner: encapsulates the per-ε inner Newton loop.
     //   T_eps       — target vector to converge against (pass current T for now)
     //   max_iter_inner — iteration budget for this inner call
-    // Captures outer-scope state by reference: lam, lm_mu, Z_curr, u_max_curr,
+    // Captures outer-scope state by reference: lam, lm_mu,
     //   res, H, G, delta, n_lam, n, K, lam_off, st, g_curr, tol_abs, lm_mu_min,
     //   lm_mu_max, compute_u, compute_u_max, eval_dual.
     // Returns true  on converged-or-step-stalled exit (res.base.status == RK_OK).
@@ -269,7 +264,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         // Best-iterate tracking: rank-deficient near-optimum can drift λ to ∞ even
         // while Armijo accepts (model under-predicts decrease). Save λ at lowest
         // gap seen; restore before recovery if the loop exits in a worse state.
-        // lam_best/best_Z/best_u_max: dual-space state for λ recovery (dual
+        // lam_best: dual-space state for λ recovery (dual
         //   iterate is separate from weight-space output). best_gap is the
         //   lowest dual_gap seen; it also feeds convergence_solver_objective
         //   directly (CR-H7 removed the redundant BestIterTracker copy — it
@@ -277,8 +272,6 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         //   was provably identical to best_gap).
         std::vector<double> lam_best(lam);
         double best_gap     = std::numeric_limits<double>::infinity();
-        double best_Z       = Z_curr;
-        double best_u_max   = u_max_curr;
         int    best_iter_id = 0;
 
         // dk9l.2: hoist dsyevd workspace query + allocation outside iter loop.
@@ -406,8 +399,6 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
                     }
                 }
             }
-            Z_curr     = Z;            // = Σ d_i exp(u_i − u_max_step)
-            u_max_curr = u_max_step;   // shift used during this step's accumulation
 
             // 5c. Normalize G and H by Z.
             const double inv_Z = 1.0 / Z;
@@ -448,7 +439,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
             // 5g. Convergence check: ||∇g||_∞ < tol_abs.
             double dual_gap = 0.0;
             for (int a = 0; a < n_lam; ++a)
-                dual_gap = std::max(dual_gap, std::fabs(G[a]));
+                max_nan(dual_gap, std::fabs(G[a]));
             res.dual_gap = dual_gap;
 
             // Track best λ (lowest gap seen) for end-of-loop fallback recovery.
@@ -456,8 +447,6 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
             // weights are computed post-loop from lam.
             if (dual_gap < best_gap) {
                 best_gap     = dual_gap;
-                best_Z       = Z;
-                best_u_max   = u_max_step;
                 best_iter_id = iter;
                 lam_best     = lam;
             }
@@ -640,8 +629,6 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
                     // Best-iterate restoration before early exit.
                     if (best_gap < res.dual_gap * 0.99) {
                         lam        = lam_best;
-                        Z_curr     = best_Z;
-                        u_max_curr = best_u_max;
                         res.dual_gap        = best_gap;
                         res.base.iterations = best_iter_id + 1;
                     } else {
@@ -736,12 +723,12 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
             // Sufficient decrease: g(λ - α·δ) ≤ g(λ) - c1·α·(G·δ).
             double alpha = 1.0;
             // lam_trial hoisted pre-loop (lqex.1); no resize needed (n_lam fixed).
-            double Z_trial = 0.0, g_trial = 0.0, u_max_trial = 0.0;
+            double g_trial = 0.0;
             constexpr double c1 = 1e-4;
             bool accepted = false;
             for (int ls = 0; ls < 30; ++ls) {
                 for (int a = 0; a < n_lam; ++a) lam_trial[a] = lam[a] - alpha * delta[a];
-                g_trial = eval_dual(lam_trial, Z_trial, u_max_trial);
+                g_trial = eval_dual(lam_trial);
                 if (g_trial <= g_curr - c1 * alpha * g_dot_d) { accepted = true; break; }
                 alpha *= 0.5;
             }
@@ -807,8 +794,6 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
             }
             res.step_norm = std::sqrt(step2);
             g_curr     = g_trial;
-            Z_curr     = Z_trial;
-            u_max_curr = u_max_trial;
 
             // Secondary stop: step too small to make progress.
             if (res.step_norm < 1e-14) {
@@ -833,8 +818,6 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         // overrule a slightly-noisy iter-N+ result.
         if (best_gap < res.dual_gap * 0.99) {
             lam        = lam_best;
-            Z_curr     = best_Z;
-            u_max_curr = best_u_max;
             res.dual_gap         = best_gap;
             res.base.iterations  = best_iter_id + 1;
         }
@@ -853,21 +836,30 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     }
 
     // ── 6. Recover obs weights via stable form ─────────────────────────────
-    // w_i = d_i · exp(u_i) / Z_real · n
-    //     = d_i · exp(u_i − u_max) / Z_stable · n   (u_max factor cancels)
-    // Z_curr and u_max_curr are the LSE-stable values from the last accepted
-    // iter (set in step 5b for the convergence-break path, or in step 5j
-    // after Armijo accept). They correspond to the current `lam`.
-    std::vector<double> w(n);
-    const double scale = static_cast<double>(n) / Z_curr;
-    int n_violated = 0;
+    // w_i = d_i · exp(u_i) / Z · n, formed per cell (u is constant in a cell) in the log
+    // domain: X_c = exp(log D_c + u_c − lt_max + log(n / Z')), Z' = Σ exp(log D_c + u_c −
+    // lt_max) in [1, M_cell]. Folding the scale into the exponent keeps a mass whose
+    // unscaled exp underflows. expand_obs shares X_c out; a d=0 obs gets w=0.
+    constexpr double kNegInf = -std::numeric_limits<double>::infinity();
+    std::vector<double> lt(ct.M_cell, kNegInf), X(ct.M_cell, 0.0);
+    double lt_max = kNegInf;
     for (int i = 0; i < n; ++i) {
-        if (st.weights[i] <= 0.0) { w[i] = 0.0; continue; }  // CR-C17: d=0 obs → w=0 (not in sample)
-        const double u = compute_u(lam, i);
-        const double w_i = st.weights[i] * std::exp(u - u_max_curr) * scale;
-        w[i] = w_i;
-        if (w_i > st.max_weight || w_i < st.min_weight) ++n_violated;
+        const int c = ct.cell_of[i];
+        if (!(X_init[c] > 0.0) || lt[c] != kNegInf) continue;  // unsupported cell, or done
+        lt[c] = std::log(X_init[c]) + compute_u(lam, i);
+        max_nan(lt_max, lt[c]);
     }
+    double Z = 0.0;
+    for (int c = 0; c < ct.M_cell; ++c)
+        if (X_init[c] > 0.0) Z += std::exp(lt[c] - lt_max);
+    const double log_scale = std::log(static_cast<double>(n) / Z);
+    for (int c = 0; c < ct.M_cell; ++c)
+        if (X_init[c] > 0.0) X[c] = std::exp(lt[c] - lt_max + log_scale);
+    std::vector<double> w(n);
+    expand_obs(ct, X.data(), X_init.data(), st.weights, w.data(), n);
+    int n_violated = 0;  // d=0 obs are not in the sample (CR-C17), so they are not counted
+    for (int i = 0; i < n; ++i)
+        if (st.weights[i] > 0.0 && (w[i] > st.max_weight || w[i] < st.min_weight)) ++n_violated;
 
     // Always surface violation count; 5% threshold gates status change only.
     res.n_bounds_violated = n_violated;
@@ -907,10 +899,9 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
             }
         }
         if (total <= 0.0) continue;
-        const double inv_tot = 1.0 / total;
         for (int j = 0; j < st.cat_counts[k]; ++j) {
-            const double err = std::fabs(achieved[j] * inv_tot - st.targets[k][j]);
-            if (err > max_err) max_err = err;
+            // A direct quotient: 1 / total overflows for a subnormal non-NA total.
+            max_nan(max_err, std::fabs(achieved[j] / total - st.targets[k][j]));
         }
     }
     res.base.max_error = max_err;
