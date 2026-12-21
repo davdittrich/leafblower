@@ -47,7 +47,7 @@ test_that("reported max_error equals the returned weights' residual, every metho
   expect_identical(n_checked, 34L)  # 2 caps x 2 modes x 9 methods = 36 runs, minus logit at cap 2
 })
 
-test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error 1/14", {
+test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error", {
   df <- data.frame(g = factor(c("x", "x", "y", "y")))
   tg <- list(g = c(x = .5, y = .5))
   for (m in c("raking", "greenkhorn", "sinkhorn", "chebyshev", "greg")) {
@@ -55,11 +55,164 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error 
            design_weights = c(2, 0, 1, 1), max_weight = 1.5, min_weight = 0,
            attach_weights = FALSE))
     r <- attr(w, "result")
-    # x = (2, 0): the unit cap leaves x at 1.5 of 4, so the margin misses by 1/14.
-    expect_equal(r$max_error, 1 / 14, tolerance = 1e-7, label = m)  # chebyshev is an IPM iterate
+    # GH1-F15: the zero row sits at 0, so x holds 1.5 of the 2 it needs and the problem is
+    # infeasible in the box. Each solver reports its own best (no common value).
     expect_equal(r$max_error, .returned_resid(as.numeric(w), df, tg, m), tolerance = 1e-10)
-    # Owner decision 2026-12-21: status 0 only when the selected metric on the returned
-    # weights meets its tolerance. 1/14 misses it, so every solver reports STALL.
-    expect_identical(r$status, 5L, label = paste(m, "status"))
+    expect_true(r$status %in% c(5L, 1L), label = paste(m, "status"))
+    expect_lte(max(w), 1.5 + 1e-9, label = m)
+    expect_equal(as.numeric(w)[2], 0, label = m)
   }
+})
+
+# ---------------------------------------------------------------------------
+# GH1-F15 (leafblower-1yck): the unit-mode cell box counts only rows with design
+# weight above 0 at max_weight. A design-weight-0 row sits at min_weight (the exit
+# cannot lift it), so the solver must fit cell masses the returned weights can reach.
+# ---------------------------------------------------------------------------
+
+# Fixture 1e: zero design weight on rows 2, 6, 12, 19.
+.fix1e <- function() {
+  list(
+    df = data.frame(
+      a = factor(c("z","x","y","y","x","y","x","y","z","y","y","x","x","x","z","x","x","y","z","y")),
+      b = factor(c("q","p","p","q","q","p","p","q","q","p","p","q","p","p","p","p","p","p","p","q"))),
+    d = c(0.288712, 0, 1.17607, 1.92791, 0.203197, 0, 0.679617, 5.09518, 0.58001, 1.69925,
+          6.2803, 0, 1.34987, 0.737812, 2.23477, 0.65633, 0.797933, 2.74422, 0, 0.569233),
+    tg = list(a = c(x = 0.30906219, y = 0.44109519, z = 0.24984262),
+              b = c(p = 0.6762515, q = 0.3237485)))
+}
+
+.run1e <- function(m, lo = 0, mode = "unit", f = .fix1e(), ...) {
+  w <- suppressWarnings(harvest(f$df, f$tg, method = m, bounds_mode = mode,
+         design_weights = f$d, max_weight = 3, min_weight = lo, max_iterations = 500L,
+         convergence = list(absolute = 1e-8), attach_weights = FALSE, ...))
+  list(w = as.numeric(w), r = attr(w, "result"), f = f)
+}
+
+.expect_1e_met <- function(o, m, zero_at, sum_tol = 1e-9) {
+  d <- o$f$d
+  expect_identical(o$r$status, 0L, label = paste(m, "status"))
+  expect_lt(o$r$max_error, 1e-6, label = paste(m, "max_error"))
+  expect_lt(.returned_resid(o$w, o$f$df, o$f$tg, m), 1e-6, label = paste(m, "returned residual"))
+  expect_lte(max(o$w), 3 + 1e-9, label = paste(m, "cap"))
+  expect_equal(o$w[d == 0], rep(zero_at, sum(d == 0)), tolerance = 1e-9, label = paste(m, "zero rows"))
+  expect_equal(sum(o$w), 20, tolerance = sum_tol, label = paste(m, "sum"))
+}
+
+.hq <- function(...) suppressWarnings(harvest(...))
+
+.met_methods <- c("raking", "sinkhorn", "oris", "oris_soft", "chebyshev", "logit")
+
+test_that("1e unit mode: the cell box counts supported rows, six methods meet the targets", {
+  for (m in .met_methods) .expect_1e_met(.run1e(m), m, zero_at = 0)
+})
+
+test_that("1e unit mode: greenkhorn and greg keep the exit invariants", {
+  for (m in c("greenkhorn", "greg")) {
+    o <- .run1e(m)
+    expect_lte(max(o$w), 3 + 1e-9, label = m)
+    expect_equal(o$w[o$f$d == 0], rep(0, 4), label = m)
+    expect_equal(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg, m), tolerance = 1e-10, label = m)
+  }
+  expect_equal(sum(.run1e("greg")$w), 20, tolerance = 1e-9)
+})
+
+test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, six methods meet the targets", {
+  for (m in .met_methods) {
+    o <- .run1e(m, lo = 0.2)
+    .expect_1e_met(o, m, zero_at = 0.2)
+    expect_gte(min(o$w), 0.2 - 1e-9, label = paste(m, "floor"))
+  }
+  o <- .run1e("greenkhorn", lo = 0.2)
+  expect_lte(max(o$w), 3 + 1e-9)
+  expect_equal(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg, "greenkhorn"), tolerance = 1e-10)
+})
+
+test_that("newton_kl is the documented exception: it returns design-weight-0 rows at 0", {
+  o <- .run1e("newton_kl", lo = 0.2)
+  expect_equal(o$w[o$f$d == 0], rep(0, 4))
+})
+
+test_that("a cell of design-weight-0 rows is a point box in both modes, all nine methods", {
+  df <- data.frame(a = factor(rep(c("x", "y"), each = 10)),
+                   b = factor(rep(rep(c("p", "q"), each = 5), 2)))
+  d <- c(0.7, 1.3, 0.9, 1.8, 0.6, 1.1, 1.6, 1.2, 0.8, 1.4, 0.5, 1.9, 1.0, 0.75, 1.25, rep(0, 5))
+  tg <- list(a = c(x = .5, y = .5), b = c(p = .5, q = .5))
+  for (mode in c("cell", "unit")) for (m in .methods) {
+    w <- as.numeric(suppressWarnings(harvest(df, tg, method = m, bounds_mode = mode,
+           design_weights = d, max_weight = 4, min_weight = 0, max_iterations = 500L,
+           attach_weights = FALSE)))
+    lab <- paste(m, mode)
+    expect_false(anyNA(w), label = lab)
+    expect_equal(sum(w), 20, tolerance = 1e-9, label = lab)
+    expect_equal(w[d == 0], rep(0, 5), label = lab)
+  }
+})
+
+# --- capacity verdicts (owner decision Q1) ---------------------------------
+
+test_that("unit capacity below n stops at entry for all nine methods; cell mode still runs", {
+  df <- data.frame(g = factor(c("x", "x", "y", "y")))
+  tg <- list(g = c(x = .5, y = .5))
+  d <- c(1, 0, 1, 0)
+  for (m in .methods) {
+    expect_error(.hq(df, tg, method = m, bounds_mode = "unit", design_weights = d,
+                         max_weight = 1.5, min_weight = 0, attach_weights = FALSE),
+                 "sum\\(U_c\\)=3 < n=4", label = m)
+    w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "cell", design_weights = d,
+                                  max_weight = 1.5, min_weight = 0, attach_weights = FALSE))
+    expect_identical(attr(w, "result")$status, if (m == "newton_kl") 1L else 0L, label = m)
+    expect_equal(as.numeric(w), c(2, 0, 2, 0), label = m)
+  }
+})
+
+test_that("newton_kl and every other method reject d = (2, 0, 1 x 18) at cap 1.02 in unit mode", {
+  df <- data.frame(g = factor(rep("x", 20)))
+  tg <- list(g = c(x = 1))
+  d <- c(2, 0, rep(1, 18))
+  for (m in c(.methods, "auto")) {
+    expect_error(.hq(df, tg, method = m, bounds_mode = "unit", design_weights = d,
+                         max_weight = 1.02, min_weight = 0, attach_weights = FALSE),
+                 "sum\\(U_c\\)=19.38", label = m)
+    w <- .hq(df, tg, method = m, bounds_mode = "cell", design_weights = d,
+                 max_weight = 1.02, min_weight = 0, attach_weights = FALSE)
+    expect_identical(attr(w, "result")$status, 0L, label = m)
+  }
+})
+
+test_that("xxyy unit cap 1.5: logit stops with its margin certificate, ORIS reports its best", {
+  df <- data.frame(g = factor(c("x", "x", "y", "y")))
+  tg <- list(g = c(x = .5, y = .5))
+  d <- c(2, 0, 1, 1)
+  expect_error(.hq(df, tg, method = "logit", bounds_mode = "unit", design_weights = d,
+                       max_weight = 1.5, min_weight = 0, attach_weights = FALSE), "infeasible")
+  for (m in c("oris", "oris_soft")) {
+    w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "unit", design_weights = d,
+           max_weight = 1.5, min_weight = 0, attach_weights = FALSE))
+    r <- attr(w, "result")
+    expect_true(r$status %in% c(5L, 1L), label = paste(m, "status"))
+    expect_lte(max(w), 1.5 + 1e-9, label = m)
+    expect_equal(as.numeric(w)[2], 0, label = m)
+    expect_equal(r$max_error, .returned_resid(as.numeric(w), df, tg, m), tolerance = 1e-10, label = m)
+  }
+})
+
+# --- homotopy: each level refills the box through the owner -----------------
+
+test_that("1e unit mode: ORIS homotopy (start 2, end 1) meets the targets at 3 and 5 levels", {
+  for (m in c("oris", "oris_soft")) for (lv in c(3L, 5L)) {
+    o <- .run1e(m, homotopy_levels = lv, homotopy_start_factor = 2, homotopy_end_factor = 1)
+    # ORIS leaves sum(w) within its 1e-8 convergence band of n (measured: -2.6e-8 at 3 levels)
+    .expect_1e_met(o, m, zero_at = 0, sum_tol = 1e-7)
+    expect_identical(as.integer(o$r$homotopy_levels_used), lv, label = paste(m, lv))
+  }
+})
+
+test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentinel", {
+  df <- data.frame(g = factor(c("x", "x", "y", "y")))
+  for (m in c("raking", "oris")) for (mode in c("cell", "unit"))
+    expect_error(suppressWarnings(harvest(df, list(g = c(x = .5, y = .5)), method = m,
+                   bounds_mode = mode, design_weights = rep(1, 4), max_weight = Inf,
+                   min_weight = 1e301, max_iterations = 500L, attach_weights = FALSE)),
+                 "sum\\(L_c\\)", label = paste(m, mode))
 })

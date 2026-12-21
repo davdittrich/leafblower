@@ -90,7 +90,7 @@ flowchart TD
 - **Scheduler**: round-robin or greedy (largest per-margin residual first).
 - **Acceleration**: none. ORIS carries `W` (and λ in ORIS_SOFT) besides the log factors, so SRAA-m (Anderson) does not apply; `accelerate = TRUE` is an error.
 - **Homotopy**: optional multi-level cascade over `max_weight` multipliers (`rk_homotopy_cfg_t`); the outer driver iterates these levels.
-- **Finalize**: `finalize_weights` (`calib_dispatch.hpp`) enforces Σw = n, then `bounds_mode` dispatch (cell = cell masses in `[L_c, U_c]` via `bound_cell_mass`; unit = per-cell water-fill).
+- **Finalize**: `finalize_weights` (`calib_dispatch.hpp`) enforces Σw = n, then `bounds_mode` dispatch (cell = cell masses in `[L_c, U_c]` via `bound_cell_mass`; unit = per-cell water-fill; the unit box `U_c` counts only rows with design weight above 0 at `max_weight`, a design-weight-0 row sits at `min_weight`).
 
 ## ORIS vs. Sinkhorn (+Dykstra)
 

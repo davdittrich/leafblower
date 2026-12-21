@@ -150,13 +150,9 @@ ORISResult oris_solve(CalibState& st) {
         log_X_init[c] = (X_init[c] > 0.0) ? std::log(X_init[c]) : -std::numeric_limits<double>::infinity();
     }
 
-    // Per-cell bounds. U_cell is recomputed per homotopy level below from
-    // current_max_weight; L_cell is min_weight-only and level-invariant.
-    std::vector<double> L_cell(ct.M_cell), U_cell(ct.M_cell);
-    double lo = st.min_weight;
-    for (int c = 0; c < ct.M_cell; c++) {
-        L_cell[c] = lo * ct.n_per_cell[c];
-    }
+    // Per-cell bounds: L_cell and U_cell are filled per homotopy level below by
+    // compute_cell_bounds (the one box owner) from that level's current_max_weight.
+    std::vector<double> L_cell, U_cell;
 
     // Log-space Sinkhorn factors per margin-category.
     int total_cats = 0;
@@ -410,7 +406,7 @@ ORISResult oris_solve(CalibState& st) {
             kl_box_range_add(st.weights[i], st.min_weight, st.max_weight, exit_lo[c], exit_hi[c]);
         }
     } else {
-        compute_cell_bounds(ct, st.min_weight, resolve_hi(st), exit_lo, exit_hi);
+        compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, exit_lo, exit_hi);
     }
 
     // ── Homotopy outer driver ──
@@ -487,9 +483,7 @@ ORISResult oris_solve(CalibState& st) {
 
         // Recompute U_cell for this level's current_max_weight.
         double hi = std::isfinite(current_max_weight) ? current_max_weight : kUnboundedSentinel;
-        for (int c = 0; c < ct.M_cell; c++) {
-            U_cell[c] = hi * ct.n_per_cell[c];
-        }
+        compute_cell_bounds(ct, st.min_weight, hi, st.bounds_mode, L_cell, U_cell);
 
         res.homotopy_levels_used  = lvl + 1;
         res.homotopy_final_factor = factor;

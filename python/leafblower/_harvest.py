@@ -308,7 +308,12 @@ def harvest(
                   max_weight < 1 the bounds win over sum n); individual weights may fall
                   outside the bounds when base weights are skewed within a cell.
                   "unit": per-observation strict bounds
-                  via intra-cell water-filling redistribution.
+                  via intra-cell water-filling redistribution. A row with design
+                  weight 0 stays at min_weight, so only rows with design weight above 0
+                  count at max_weight in the cell box. "newton_kl" checks the box at
+                  entry and returns design-weight-0 rows at 0. In unit mode a problem
+                  stops with an infeasible status at entry when the weights the box can
+                  reach sum to less than n; this includes newton_kl.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
         method "raking" or "greenkhorn". True with any other method (including
         "oris" and "oris_soft", which have no accelerated path) raises ValueError

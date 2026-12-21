@@ -70,7 +70,7 @@ flowchart TD
 - **Eigendecomposition every iteration** (`dsyevd`) — O(K³) in the number of free duals; expensive for many categories.
 - Confined to the **"zero-compression regime"**; saturating/bounded weights are not its target (those go to logit/sinkhorn/raking).
 - Many hyperparameters (TSVD ratio, LM init, trust radius policy) — more tuning surface.
-- Hard bounds not part of the dual objective here; box enforcement is left to finalize.
+- Hard bounds not part of the dual objective here; box enforcement is left to finalize. In `bounds_mode = "unit"` the entry check still tests the reachable capacity (rows with design weight above 0 at `max_weight`, design-weight-0 rows at `min_weight`) and stops with INFEAS when it is below n; newton_kl returns design-weight-0 rows at 0.
 
 ## Mathematical guarantees and proofs
 
