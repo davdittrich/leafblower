@@ -644,7 +644,9 @@ inline void finalize_weights(CalibState& st, const CellTable& ct,
 /// (sum w <= 0 or non-finite): every achieved proportion is 0, so the honest
 /// max_error is the largest target (the other fields are left unchanged).
 /// Returns the run's SELECTED convergence metric on the returned weights
-/// (select_metric(cfg.metric)); in the degenerate case the largest target. Feed it to
+/// (select_metric(cfg.metric)); in the degenerate case the largest target. For
+/// l1_weight the value is the solver's last iterate change (base.l1_weight_change),
+/// because that metric is not a function of the returned weights. Feed it to
 /// regate_status.
 inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
                                       const double* w, CalibResult& base) {
@@ -661,7 +663,11 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
         base.kl         = m.kl;
         base.chi2       = m.chi2;
         base.grake_norm = m.grake_norm;
-        return select_metric(st.convergence_cfg.metric, m);
+        // l1_weight is a weight-vector change, not a function of the returned weights
+        // (m.l1 is never set): the gate reads the change the solver measured.
+        return st.convergence_cfg.metric == CalibMetric::L1_WEIGHT
+                   ? base.l1_weight_change
+                   : select_metric(st.convergence_cfg.metric, m);
     }
     double max_t = 0.0;
     for (int k = 0; k < st.K; k++)
@@ -939,6 +945,14 @@ struct DispatchResult {
 // not-yet-migrated callers keep running their existing branch unchanged.
 // Solver-by-solver migration (D-01, 02-CONTEXT.md) adds one case arm per plan.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
+    // GH1-F13: l1_weight is the solver's own last weight change. These solvers keep no
+    // such change (logit's is start-to-final, a different quantity), so they judge the
+    // metric as max_err and report max_err. The one owner of that rule.
+    const CalibMetric requested = st.convergence_cfg.metric;
+    const bool l1_fallback = requested == CalibMetric::L1_WEIGHT &&
+        (alg == RK_ALG_GREG || alg == RK_ALG_CHEBYSHEV || alg == RK_ALG_GREENKHORN ||
+         alg == RK_ALG_NEWTON_KL || alg == RK_ALG_LOGIT);
+    if (l1_fallback) st.convergence_cfg.metric = CalibMetric::MAX_ERR;
     switch (alg) {
         case RK_ALG_SINKHORN: {
             auto res = lbw::sinkhorn_solve(st);
@@ -1069,6 +1083,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
                 std::vector<double> weights_copy(st.weights, st.weights + st.n);
                 lbw::CalibState st_warm = st;
                 st_warm.weights = weights_copy.data();
+                st_warm.convergence_cfg.metric = requested;  // ORIS tracks l1_weight itself
                 st_warm.inner_max_iter = std::max(5, std::min(100, st.inner_max_iter / 10));
                 auto oris_res = lbw::oris_solve(st_warm);
                 if (!oris_res.base.best_weights.empty() &&
@@ -1310,6 +1325,8 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
         default:
             break;  // not yet migrated (D-01); caller's existing branch handles it
     }
+    // greg and a non-converged logit hardcode chi2 as their reported metric.
+    if (l1_fallback) out.convergence_metric = static_cast<int>(CalibMetric::MAX_ERR);
 }
 
 // Lazily-cached lbw::estimate_M_cell (eb79.15). ANY caller that needs

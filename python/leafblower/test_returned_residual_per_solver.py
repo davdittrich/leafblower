@@ -239,3 +239,181 @@ def test_raw_inf_max_weight_reaches_preentry_as_inf():
                 harvest(df, {"g": {"x": .5, "y": .5}}, method=m, bounds_mode=mode,
                         design_weights=np.ones(4), max_weight=float("inf"), min_weight=1e301,
                         max_iterations=500, attach_weights=False)
+
+
+# ---------------------------------------------------------------------------
+# GH1-F13 (leafblower-hbjr): the status-0 gate on the returned weights reads the
+# solver's real last weight change for metric l1_weight, never a default 0 (mirror
+# of the F13 blocks of the R test file).
+# ---------------------------------------------------------------------------
+
+_L1 = {"metric": "l1_weight", "rule": "threshold", "tol": 1e-6}
+
+
+def _f13(method, conv, cap=5.0, it=500, **kw):
+    df, d, tg = _fixture()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, tg, method=method, bounds_mode="cell", design_weights=d,
+                      max_weight=cap, min_weight=0.0, max_iterations=it, convergence=conv,
+                      attach_weights=False, **kw)
+    return out["result"]
+
+
+@pytest.mark.parametrize("method", ["oris", "oris_soft"])
+def test_f13_gate_oris_family(method):
+    r = _f13(method, {"pct": 1e-3}, 2.0)
+    assert r["status"] == 5
+    assert r["l1_weight_change"] > 1e-6
+
+
+def test_f13_gate_guards():
+    r = _f13("greg", _L1)   # greg ends status 1 here: the invariant is the guard
+    assert r["status"] != 0 or r["max_error"] < 1e-6
+    assert _f13("raking", _L1)["status"] == 0
+    assert _f13("oris", _L1)["status"] == 0
+    assert _f13("raking", _L1, 2.0)["status"] == 5
+
+
+@pytest.mark.parametrize("method", ["greg", "newton_kl", "logit"])
+def test_f13_untracked_solver_reports_max_err(method):
+    assert _f13(method, _L1)["convergence_used"]["metric"] == "max_err"
+
+
+@pytest.mark.parametrize("method", ["chebyshev", "greenkhorn"])
+def test_f13_untracked_guards(method):
+    assert _f13(method, _L1)["convergence_used"]["metric"] == "max_err"
+
+
+def test_f13_flat_raking_best_error_is_the_change():
+    r = _f13("raking", {"metric": "l1_weight", "rule": "threshold", "tol": 1e-12}, 5.0, 1,
+             accelerate=False)
+    assert r["status"] == 4
+    assert r["best_error"] == pytest.approx(r["l1_weight_change"], rel=1e-12)
+    r = _f13("raking", _L1, 5.0, 500, accelerate=False)   # best at a non-final check
+    assert r["status"] == 0
+    assert r["best_error"] == pytest.approx(r["l1_weight_change"], rel=1e-12)
+    assert r["best_iter"] == r["iterations"]
+    r = _f13("raking", {"metric": "l1_weight", "rule": "threshold", "tol": 1e-12}, 5.0, 1,
+             accelerate=True)                              # SRAA guard
+    assert r["best_error"] == pytest.approx(r["l1_weight_change"], rel=1e-12)
+
+
+# --- raw calibrate: AUTO and logit's tolerance ------------------------------
+
+def _raw(algorithm, cap, w0_from_d=True, **params):
+    from leafblower._leafblower import calibrate
+    df, d, tg = _fixture()
+    n = len(df)
+    ids, cc, tl = [], [], []
+    for v, tv in tg.items():
+        cats = list(tv)
+        ids.append(np.ascontiguousarray(pd.Categorical(df[v].astype(str), categories=cats).codes.astype(np.int32)))
+        cc.append(len(cats))
+        tl.append(np.asarray([tv[c] for c in cats], dtype=np.float64))
+    p = {"algorithm": algorithm, "max_weight": cap, "min_weight": 0.0, "inner_max_iter": 500,
+         "bounds_mode": 0, "stop_when": 0}
+    p.update(params)
+    _s, w, r = calibrate(n, len(ids), d * n / d.sum(), ids, cc, tl, p, lambda m: None)
+    return r
+
+
+RK_ALG_ORIS, RK_ALG_LOGIT, RK_ALG_NEWTON_KL = 1, 10, 11
+RK_ALG_AUTO = 0
+RK_METRIC_MAX_ERR, RK_METRIC_L1_WEIGHT = 0, 5
+
+
+def test_f13_raw_auto_pct_gate_demotes_oris():
+    r = _raw(RK_ALG_AUTO, 2.0, metric=RK_METRIC_L1_WEIGHT, rule=2, pct_tol=1e-3)
+    assert r["algorithm_used"] == RK_ALG_ORIS
+    assert r["status"] == 5
+
+
+def test_f13_raw_auto_retry_reports_max_err():
+    r = _raw(RK_ALG_AUTO, 5.0, metric=RK_METRIC_L1_WEIGHT, rule=0, absolute_tol=1e-6,
+             inner_max_iter=5)
+    assert r["algorithm_used"] == RK_ALG_NEWTON_KL
+    assert r["status"] == 0
+    assert r["convergence_metric"] == RK_METRIC_MAX_ERR
+
+
+@pytest.mark.parametrize("tol_abs", [0.1, 1e-3])
+@pytest.mark.parametrize("metric", [RK_METRIC_MAX_ERR, RK_METRIC_L1_WEIGHT])
+def test_f13_raw_logit_honors_configured_tolerance(metric, tol_abs):
+    # pct_tol 0: the default 0.001 would make the effective tolerance 0.001
+    r = _raw(RK_ALG_LOGIT, 6.0, metric=metric, rule=0, pct_tol=0.0, absolute_tol=1e-12,
+             tol_abs=tol_abs)
+    assert r["status"] != 0 or r["max_error"] < 1e-12
+
+
+def test_f13_raw_logit_legacy_tol_stays_when_it_is_the_effective_one():
+    r = _raw(RK_ALG_LOGIT, 6.0, metric=RK_METRIC_MAX_ERR, rule=0, tol_abs=1e-3,
+             absolute_tol=1e-12)   # default pct_tol 0.001 -> effective tolerance 0.001
+    assert r["status"] == 0
+
+
+# --- accelerated raking judges, counts, adapts and publishes the iterate it keeps ---
+
+def _f13_8(conv, it=80, **kw):
+    cols = {"a": "01100000", "b": "01100101", "c": "01000101"}
+    t = {"a": 3 / 35, "b": 3 / 7, "c": 2 / 5}
+    df = pd.DataFrame({k: pd.Categorical(list(s), categories=["0", "1"]) for k, s in cols.items()})
+    tg = {k: {"0": 1 - t[k], "1": t[k]} for k in cols}
+    d = np.array([1., 2., 128., 128., 64., 16., 8., 512.])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, tg, method="raking", accelerate=True, design_weights=d,
+                      min_weight=0.0, max_weight=100.0, bounds_mode="cell", max_iterations=it,
+                      convergence=conv, attach_weights=False, **kw)
+    return np.asarray(out["weights"], dtype=np.float64), out["result"], df, tg
+
+
+def _cell_l1(w1, w0, df):
+    key = df.astype(str).agg("|".join, axis=1).to_numpy()
+    return sum(abs(w1[key == k].sum() - w0[key == k].sum()) for k in set(key)) / len(w1)
+
+
+def _mean_resid(w, df, tg):
+    res = []
+    for v, tv in tg.items():
+        col = df[v].astype(str).to_numpy()
+        res.append(max(abs(w[col == c].sum() / w.sum() - t) for c, t in tv.items()))
+    return float(np.mean(res))
+
+
+_T1C = {"metric": "l1_weight", "rule": "improvement", "pct": 0.165, "absolute": 0.0034,
+        "stop_when": "all"}
+_T2C = _L1
+
+
+@pytest.mark.parametrize("conv", [_T1C, _T2C])
+def test_f13_sraa_reverted_step_is_dropped(conv):
+    w12 = _f13_8(_T2C, 12)[0]
+    w, r, df, _ = _f13_8(conv)
+    assert r["status"] == 5 and r["iterations"] == 13
+    assert r["l1_weight_change"] == pytest.approx(0.0017744451, rel=1e-6)
+    assert r["l1_weight_change"] == pytest.approx(_cell_l1(w, w12, df), rel=1e-6)
+
+
+def test_f13_sraa_budget_exit_after_revert_publishes_restored_iterate():
+    w12, r12, df, _ = _f13_8(_T2C, 12)
+    w11 = _f13_8(_T2C, 11)[0]
+    assert r12["status"] == 4 and r12["iterations"] == 12
+    assert r12["l1_weight_change"] == pytest.approx(_cell_l1(w12, w11, df), rel=1e-6)
+    assert r12["l1_weight_change"] == pytest.approx(0.009281860848, rel=1e-6)
+
+
+def test_f13_sraa_best_error_pairs_with_kept_weights():
+    w, r, df, tg = _f13_8({"metric": "mean_err", "rule": "plateau", "tol": 1e-3}, 200)
+    assert r["status"] == 0
+    assert r["best_iter"] < r["iterations"]
+    assert _mean_resid(w, df, tg) < 1e-12
+
+
+def test_f13_sraa_adaptive_sor_adapts_from_kept_sweeps_only():
+    _, r, _, _ = _f13_8(_T1C, sor={"auto": True})
+    assert r["status"] == 5 and r["iterations"] == 13
+    assert r["l1_weight_change"] == pytest.approx(0.002163383735, rel=1e-6)
+    _, r, _, _ = _f13_8(_T2C, sor={"auto": True})
+    assert r["status"] == 5 and r["iterations"] == 71 and r["best_iter"] == 64
+    assert r["l1_weight_change"] == pytest.approx(0.001669160874, rel=1e-6)

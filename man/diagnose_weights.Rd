@@ -11,7 +11,8 @@ diagnose_weights(data, target, weights)
 
 \item{target}{Named list of target proportions (same format as harvest()).}
 
-\item{weights}{Numeric vector of calibrated weights, length nrow(data).}
+\item{weights}{Numeric vector of calibrated weights, length nrow(data). Must be >= 0
+(a negative weight is an error).}
 }
 \value{
 Data frame with columns: variable, level, prop_original, prop_weighted,

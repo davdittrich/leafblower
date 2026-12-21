@@ -63,6 +63,11 @@ int design_effect_compute(
             std::snprintf(out->message, sizeof(out->message), "weights[%d] not finite", i);
             return RK_ERR_BADARG;
         }
+        if (weights[i] < 0.0) {
+            std::snprintf(out->message, sizeof(out->message),
+                "weights[%d] = %.6g is negative; weights must be >= 0", i, weights[i]);
+            return RK_ERR_BADARG;
+        }
         sum_w += weights[i];
     }
     if (sum_w <= 0.0) {

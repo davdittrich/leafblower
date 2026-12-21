@@ -300,6 +300,8 @@ PYBIND11_MODULE(_leafblower, m) {
 
             rk_design_effect_result_t out;
             const int status = rk_design_effect(w_ptr, y_ptr, dc_ptr, cc_ptr, n, K, &out);
+            if (status == RK_ERR_BADARG)
+                throw py::value_error(std::string("design_effect: ") + out.message);
             if (status != RK_OK)
                 throw std::runtime_error(std::string("design_effect: ") + out.message);
 
