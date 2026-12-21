@@ -118,7 +118,6 @@ def test_auto_fallback_newton_kl_via_c_api_zeroes_oris_extras():
         "inner_max_iter": 8,
         "outer_max_iter": 8,
         "tol_abs": 1e-6,
-        "accelerate": 1,
     }
     status, _w_out, r = calibrate(
         n, len(levels), w, group_ids, cat_counts, targets_list, params, None

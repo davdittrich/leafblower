@@ -20,7 +20,7 @@ test_that("auto-fallback resets stale ORIS diagnostics to non-ORIS defaults (CR-
   # method="auto" with accelerate + tiny budget: the ORIS primary runs SRAA then
   # NOCONV/BUDGETs, triggering the newton_kl fallback.
   L <- attr(suppressWarnings(
-    harvest(df, tgt, method = "auto", accelerate = TRUE, max_iter = 8)), "result")
+    harvest(df, tgt, method = "auto", max_iter = 8)), "result")
   expect_equal(L$algorithm_used, "newton_kl")        # fallback fired
 
   # ORIS-only diagnostics reset to documented non-ORIS defaults (leafblower.h):

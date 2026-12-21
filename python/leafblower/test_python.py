@@ -554,59 +554,36 @@ def test_oris_mode2_r_python_parity():
 
 
 def test_accelerate_gating_by_method():
-    """eb79.5: accelerate=True only supported for method in {raking, greenkhorn,
-    oris, oris_soft} (mirrors R/harvest.R:414-417). Unsupported methods must warn
-    and be downgraded to accelerate=0; supported methods pass through as 1, silently."""
-    import warnings
-    import leafblower._harvest as _h
+    """GH #1 G1: accelerate=True raises ValueError for every method without
+    acceleration (one C++ predicate owns the list); supported methods run.
+    Goes through the real native call, no mock."""
+    from leafblower import harvest
 
     df, tgts = _make_fixture(n=200)
-    _orig_calibrate = _h.calibrate
-    captured = {}
 
-    def _mock_calibrate(n, K, w, gids, cats, tgts_, params, log_fn):
-        captured["accelerate"] = params["accelerate"]
-        weights = np.ones(n, dtype=np.float64)
-        result = {
-            "status": 0, "iterations": 1, "max_error": 0.0,
-            "algorithm_used": 0, "message": "", "n_bounds_violated": 0,
-            "n_bounds_clamped": 0, "mean_error": 0.0, "kl": 0.0, "chi2": 0.0,
-            "l1_weight_change": 0.0, "grake_norm": 0.0,
-            "convergence_metric": params["metric"], "convergence_rule": params["rule"],
-            "convergence_tol": params["pct_tol"], "convergence_iter": 1,
-            "convergence_solver_objective": 0.0,
-            "convergence_minimized_metric": params["metric"],
-            "best_error": 0.0, "best_iter": 1,
-            "sor_min_omega": 1.0, "sor_n_damped": 0,
-            "alm_capacity_mu_final": 0.0, "alm_n_growth_events": 0,
-            "alm_max_dual_norm": 0.0, "alm_sum_drift": 0.0,
-            "metric_first_check": 0.0, "metric_prev_check": 0.0, "prev_check_iter": 0,
-        }
-        return 0, weights, result
+    for m in ("chebyshev", "sinkhorn", "greg", "logit", "newton_kl"):
+        with pytest.raises(ValueError, match="only supported"):
+            harvest(df, tgts, method=m, accelerate=True,
+                    max_iterations=1, attach_weights=False)
 
-    try:
-        _h.calibrate = _mock_calibrate
+    for m in ("raking", "greenkhorn", "oris", "oris_soft"):
+        harvest(df, tgts, method=m, accelerate=True,
+                max_iterations=1, attach_weights=False)
 
-        # (a) method='chebyshev' (unsupported): must warn AND downgrade accelerate to 0.
-        captured.clear()
-        with pytest.warns(UserWarning, match="accelerate=True is only supported"):
-            _h.harvest(df, tgts, method="chebyshev", accelerate=True,
-                       max_iterations=1, verbose=0, attach_weights=False)
-        assert captured.get("accelerate") == 0, (
-            f"chebyshev: expected accelerate downgraded to 0, got {captured.get('accelerate')}"
-        )
 
-        # (b) method='raking' (supported): no warning, accelerate passes through as 1.
-        captured.clear()
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            _h.harvest(df, tgts, method="raking", accelerate=True,
-                       max_iterations=1, verbose=0, attach_weights=False)
-        assert captured.get("accelerate") == 1, (
-            f"raking: expected accelerate=1 passed through, got {captured.get('accelerate')}"
-        )
-    finally:
-        _h.calibrate = _orig_calibrate
+def test_accelerate_raw_c_api_rejects_unsupported_and_auto():
+    """GH #1 G1: the raw native call shares the C++ predicate (BADARG status 3)."""
+    from leafblower._harvest import calibrate
+    n = 10
+    gids = [np.array([0, 1] * 5, dtype=np.int32)]
+    tgt = [np.array([0.5, 0.5])]
+    for alg in (0, 5):  # AUTO, CHEBYSHEV
+        status, _, r = calibrate(n, 1, np.ones(n), gids, [2], tgt,
+                                 {"algorithm": alg, "max_weight": 5.0, "accelerate": 1}, None)
+        assert status == 3 and "only supported" in r["message"]
+    status, _, _ = calibrate(n, 1, np.ones(n), gids, [2], tgt,
+                             {"algorithm": 3, "max_weight": 5.0, "accelerate": 1}, None)
+    assert status == 0
 
 
 # eb79.10: positive-finite-scalar validation for alm_penalty, capacity_penalty,

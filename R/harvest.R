@@ -125,7 +125,9 @@
 #'   for pseudo-inverse regularization. Ignored by all other methods.
 #' @param accelerate Logical. Enable Safeguarded Regularized Anderson Acceleration
 #'   (SRAA-m, window m=5) for \code{method="raking"}, \code{"greenkhorn"},
-#'   \code{"oris"}, and \code{"oris_soft"}. Default \code{FALSE}.
+#'   \code{"oris"}, and \code{"oris_soft"}. Default \code{FALSE}. Setting
+#'   \code{accelerate = TRUE} for any other method (including \code{"auto"})
+#'   is an error that names the supported methods.
 #'
 #'   \strong{For oris and oris_soft}, SRAA-m operates in log-factor space
 #'   (dimension n_cats_total ~= 50-500, not M_cell), so history matrices are
@@ -506,10 +508,8 @@ harvest <- function(
   }
 
   sor_cfg <- parse_sor(sor)
-  if (isTRUE(accelerate) && !method %in% c("raking", "greenkhorn", "oris", "oris_soft"))
-    warning("accelerate=TRUE is only supported for method='raking', 'greenkhorn', 'oris', or 'oris_soft'; ignoring for method='",
-            method, "'", call. = FALSE)
-  accelerate_bool <- isTRUE(accelerate) && method %in% c("raking", "greenkhorn", "oris", "oris_soft")
+  # accelerate = TRUE for a method without acceleration is rejected by the C++ validator.
+  accelerate_bool <- isTRUE(accelerate)
 
   # Validate data: must be a non-empty data.frame
   if (!is.data.frame(data) || nrow(data) == 0L)
