@@ -46,7 +46,7 @@ diagnose_weights <- function(data, target, weights) {
       col_char <- as.character(col)
       col_char[is_na] <- NA_character_
       n_total <- length(col)
-      w_total <- sum(weights)
+      w_total <- .pow2_sum(weights)
     } else {
       # No "NA" bin (common case): exclude NA observations from BOTH the level
       # masks and the denominators. harvest drops NA/gid<0 obs from the
@@ -57,32 +57,30 @@ diagnose_weights <- function(data, target, weights) {
       col_char <- as.character(col)
       col_char[is_na] <- NA_character_
       n_total <- sum(!is_na)
-      w_total <- sum(weights[!is_na])
+      w_total <- .pow2_sum(weights[!is_na])
     }
 
     # xc1s.13(g): precompute all per-level counts + weighted sums in one pass (was an
     # O(n*L) mask per level). tabulate ignores NA & out-of-vocab => integer counts equal
-    # the old sum(mask). Weighted sums use tapply+base sum() (long-double accumulation,
-    # bit-identical to the old sum(weights[mask]); NOT rowsum, whose C kernel sums in
-    # plain double). The injected "NA" bin (is_na OR literal char=="NA") is then
-    # overridden with its conflation mask.
+    # the old sum(mask). Weighted sums use split + .pow2_sum, whose base sum() keeps the
+    # long-double accumulation (NOT rowsum, whose C kernel sums in plain double). The
+    # injected "NA" bin (is_na OR literal char=="NA") is then overridden with its
+    # conflation mask.
     lvs    <- names(tgt)
     counts <- tabulate(match(col_char, lvs), nbins = length(lvs))
-    ws     <- tapply(weights, factor(col_char, levels = lvs), sum)
-    ws[is.na(ws)] <- 0
-    wsums  <- as.numeric(ws)
+    wsums  <- lapply(split(weights, factor(col_char, levels = lvs)), .pow2_sum)
     if (has_na_bin) {
       na_mask <- .encode_na_bin_mask(col, TRUE)
       na_i    <- match("NA", lvs)
       counts[na_i] <- sum(na_mask)
-      wsums[na_i]  <- sum(weights[na_mask])
+      wsums[[na_i]] <- .pow2_sum(weights[na_mask])
     }
     names(counts) <- lvs
     names(wsums)  <- lvs
 
     for (lvl in names(tgt)) {
       prop_orig <- if (n_total > 0L) counts[[lvl]] / n_total else 0.0
-      prop_wtd  <- if (w_total > 0.0) wsums[[lvl]] / w_total else 0.0
+      prop_wtd  <- .pow2_share(wsums[[lvl]], w_total)
       tgt_val   <- tgt[[lvl]]
       row_idx   <- row_idx + 1L
       rows[[row_idx]] <- data.frame(

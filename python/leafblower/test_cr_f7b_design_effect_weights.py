@@ -1,6 +1,6 @@
 """CR-F7b (leafblower-5ye4.16): design_effect must enforce the documented weight
-contract (no NA, all finite, sum > 0) on BOTH the 1-arg and 4-arg paths, mirroring
-R design_effect.R (dtkn.7). Previously neither Python path validated weights."""
+contract (no NA, all finite, >= 0, sum > 0) on BOTH the 1-arg and 4-arg paths. The C++
+core (design_effect_compute) owns these checks; the wrapper keeps the type gate (GH1-F16)."""
 
 import os
 
@@ -28,7 +28,7 @@ def _valid4():
 def test_1arg_nan_rejected():
     w = np.ones(10)
     w[3] = np.nan
-    with pytest.raises(ValueError, match="NA"):
+    with pytest.raises(ValueError, match="not finite"):
         design_effect(w)
 
 
@@ -45,7 +45,7 @@ def test_1arg_zero_sum_rejected():
 
 
 def test_1arg_negative_sum_rejected():
-    with pytest.raises(ValueError, match="positive"):
+    with pytest.raises(ValueError, match="negative"):
         design_effect(np.full(10, -1.0))
 
 
@@ -71,7 +71,7 @@ def test_1arg_bool_weights_rejected():
 def test_4arg_nan_rejected():
     w, outcome, data, target = _valid4()
     w[2] = np.nan
-    with pytest.raises(ValueError, match="NA"):
+    with pytest.raises(ValueError, match="not finite"):
         design_effect(w, outcome, data, target)
 
 

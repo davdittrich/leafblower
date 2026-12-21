@@ -90,7 +90,8 @@ reported \code{iterations} field counts f_evals for both. The pure
 (non-accelerated) paths report their native unit: \code{greenkhorn} counts single
 greedy margin steps, other solvers count full BCD sweeps.}
 
-\item{start_weights}{Starting weights vector or NULL (uniform).}
+\item{start_weights}{Starting weights vector or NULL (uniform). Any positive scale:
+the core scales them to sum n.}
 
 \item{attach_weights}{If TRUE, return data frame with weights column. Default TRUE.}
 
@@ -232,8 +233,8 @@ those variables are merged into \code{"__other__"}), independent of
 \item{target_map}{Passed through for data-frame target format handling.}
 
 \item{design_weights}{Optional design weights vector. When non-NULL and
-\code{start_weights} is NULL, used as starting weights (normalized to
-mean=1). Length must equal \code{nrow(data)}.}
+\code{start_weights} is NULL, used as starting weights. Any positive
+scale: the core scales them to sum n. Length must equal \code{nrow(data)}.}
 
 \item{newton_tsvd_ratio}{Positive finite scalar (default \code{1e-8}); the
 truncated-SVD singular-value cutoff ratio for the \code{method="newton_kl"}
