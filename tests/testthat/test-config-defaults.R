@@ -41,13 +41,11 @@ test_that("overlay args are accepted and produce identity behaviour", {
                  attach_weights = FALSE)
   baseline <- do.call(leafblower::harvest, common)
   a_only <- do.call(leafblower::harvest,
-    c(common, list(homotopy_levels = 3, homotopy_start_factor = 5,
-                   homotopy_end_factor = 1)))
+    c(common, list(homotopy_levels = 3, homotopy_start_factor = 5)))
   b_only <- do.call(leafblower::harvest,
     c(common, list(scheduler = "greedy")))
   e_only <- do.call(leafblower::harvest,
     c(common, list(homotopy_levels = 3, homotopy_start_factor = 5,
-                   homotopy_end_factor = 1,
                    eta_schedule = "tang_dynamic",
                    eta_start = 5, eta_end = 1)))
   expect_true(max(as.numeric(a_only)) <= 3 + 1e-10)

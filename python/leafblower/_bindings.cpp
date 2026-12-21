@@ -146,8 +146,6 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.homotopy.n_levels = params_dict["homotopy_levels"].cast<int>();
             if (params_dict.contains("homotopy_start_factor"))
                 p.homotopy.start_factor = params_dict["homotopy_start_factor"].cast<double>();
-            if (params_dict.contains("homotopy_end_factor"))
-                p.homotopy.end_factor = params_dict["homotopy_end_factor"].cast<double>();
             if (params_dict.contains("homotopy_budget_p"))
                 p.homotopy.budget_split_p = params_dict["homotopy_budget_p"].cast<double>();
             // Scheduler / eta (PY-1)

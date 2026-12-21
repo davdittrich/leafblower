@@ -15,7 +15,6 @@ namespace lbw {
 struct HomotopyConfigLbw {
     int    n_levels        = 1;     // 1 = disabled (single level = current behaviour)
     double start_factor    = 1.0;   // starting max_weight multiplier
-    double end_factor      = 1.0;   // ending max_weight multiplier
     double budget_split_p  = 0.5;   // Chizat-inspired budget split
     // enabled is derived: (n_levels > 1) — no separate field to desync
 };

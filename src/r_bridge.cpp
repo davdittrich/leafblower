@@ -95,7 +95,7 @@ SEXP C_logit_Hprime_check(SEXP, SEXP, SEXP);
 SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
-                    SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+                    SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 }
 
@@ -130,7 +130,6 @@ static void init_calib_state(lbw::CalibState& st,
     st.log_ctx       = p.log_ctx;
     st.homotopy.n_levels        = p.homotopy.n_levels;
     st.homotopy.start_factor    = p.homotopy.start_factor;
-    st.homotopy.end_factor      = p.homotopy.end_factor;
     st.homotopy.budget_split_p  = p.homotopy.budget_split_p;
     st.scheduler.mode           = (p.scheduler == RK_SCHED_GREEDY)
                                     ? lbw::SchedulerMode::GREEDY
@@ -165,7 +164,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_logit_F_at_zero",    (DL_FUNC)&C_logit_F_at_zero,    2},
         {"C_logit_range_check",  (DL_FUNC)&C_logit_range_check,  3},
         {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
-        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       39},
+        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       38},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           5},
         {NULL, NULL, 0}
@@ -222,7 +221,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
                     SEXP capacity_penalty_sexp, SEXP alm_penalty_sexp,
                     SEXP tol_abs_sexp, SEXP bounds_mode_sexp,
                     SEXP homotopy_levels_sexp, SEXP homotopy_start_factor_sexp,
-                    SEXP homotopy_end_factor_sexp, SEXP homotopy_budget_p_sexp,
+                    SEXP homotopy_budget_p_sexp,
                     SEXP scheduler_sexp, SEXP eta_schedule_sexp,
                     SEXP eta_start_sexp, SEXP eta_end_sexp,
                     SEXP eta_schedule_power_sexp,
@@ -360,17 +359,14 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     /* Overlay knobs */
     p.homotopy.n_levels        = scalar_int(homotopy_levels_sexp, "homotopy_levels", pre_error);
     p.homotopy.start_factor    = scalar_real(homotopy_start_factor_sexp, "homotopy_start_factor", pre_error);
-    p.homotopy.end_factor      = scalar_real(homotopy_end_factor_sexp, "homotopy_end_factor", pre_error);
     // j7x8.21: scalar_real validates only TYPEOF/LENGTH. A non-finite / non-positive
-    // homotopy factor flows into the geometric schedule k_start*pow(k_end/k_start,frac)
+    // homotopy factor flows into the geometric schedule k_start*pow(1/k_start,frac)
     // → NaN current_max_weight (oris.cpp), and a NaN start_factor silently disables the
-    // CR-D20 tightest-level guard (min(NaN,end)=NaN). Reject via the deferred-throw
+    // tightest-level guard (min(NaN,1)=NaN). Reject via the deferred-throw
     // pre_error idiom (leak-free per CR-D9).
     if (pre_error.empty() &&
-        (!std::isfinite(p.homotopy.start_factor) || p.homotopy.start_factor <= 0.0 ||
-         !std::isfinite(p.homotopy.end_factor)   || p.homotopy.end_factor   <= 0.0))
-        pre_error = "leafblower: 'homotopy_start_factor' and 'homotopy_end_factor' "
-                    "must be finite and > 0";
+        (!std::isfinite(p.homotopy.start_factor) || p.homotopy.start_factor <= 0.0))
+        pre_error = "leafblower: 'homotopy_start_factor' must be finite and > 0";
     p.homotopy.budget_split_p  = scalar_real(homotopy_budget_p_sexp, "homotopy_budget_p", pre_error);
     {
         if (pre_error.empty() && (TYPEOF(scheduler_sexp) != STRSXP || LENGTH(scheduler_sexp) != 1))

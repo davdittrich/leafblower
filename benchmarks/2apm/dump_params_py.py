@@ -40,7 +40,6 @@ alm_penalty    = None
 bounds_mode    = "cell"
 homotopy_levels       = 1
 homotopy_start_factor = 1.0
-homotopy_end_factor   = 1.0
 homotopy_budget_p     = 0.5
 scheduler      = "round_robin"
 eta_schedule   = "fixed"
@@ -118,7 +117,6 @@ params = {
     "sor_burnin":     sor_burnin,
     "homotopy_levels":       homotopy_levels,
     "homotopy_start_factor": homotopy_start_factor,
-    "homotopy_end_factor":   homotopy_end_factor,
     "homotopy_budget_p":     homotopy_budget_p,
     "scheduler":             _scheduler_int,
     "eta_mode":              _eta_mode_int,
@@ -165,7 +163,6 @@ CPP_DEFAULTS = {
     "sor_burnin":            ("IN_DICT",  sor_burnin),
     "homotopy_levels":       ("IN_DICT",  homotopy_levels),
     "homotopy_start_factor": ("IN_DICT",  homotopy_start_factor),
-    "homotopy_end_factor":   ("IN_DICT",  homotopy_end_factor),
     "homotopy_budget_p":     ("IN_DICT",  homotopy_budget_p),
     "scheduler":             ("IN_DICT",  _scheduler_int),
     "eta_mode":              ("IN_DICT",  _eta_mode_int),

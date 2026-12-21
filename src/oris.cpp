@@ -97,46 +97,18 @@ ORISResult oris_solve(CalibState& st) {
     // burn the full NOCONV budget instead of returning instant INFEAS/BADARG.
     // n_cats_total=0 skips the cat-count-limit gate (ORIS is the high-cardinality
     // fallback). tmp.message is copied to res.message (surfaced by dispatch_solver).
-    // CR-D4b (j7x8.20): the homotopy final-level upper bound is
-    // max_weight * end_factor; when end_factor>1 the final level is LOOSER than base,
-    // so validate the sum_U capacity against the LOOSEST achievable bound to avoid a
-    // false-positive INFEAS on a problem feasible at the actual final level. Override
-    // st.max_weight transiently for the check only (restored immediately; the solver
-    // recomputes per-level bounds from current_max_weight). For end_factor<=1 (default
-    // 'tighten' homotopy) the lift is a no-op -> base-max_weight check, which is
-    // CONSERVATIVE: for end_factor<1 the true final bound is end_factor*max_weight<base,
-    // so a problem infeasible only at that tighter final bound is not pre-rejected here
-    // (pre-existing; the solver still exits NOCONV -- see CR-D4b follow-up).
+    // GH #1 F18: the last homotopy level is exactly max_weight, so the returned weights
+    // obey max_weight and the capacity check reads max_weight (no start/end lift).
+    // The per-cell min<=max relation must hold at the TIGHTEST level the solver runs:
+    // min(start_factor, 1) * max_weight.
+    if (st.homotopy.n_levels > 1 &&
+        st.min_weight > st.max_weight * std::min(st.homotopy.start_factor, 1.0)) {
+        res.base.status = RK_ERR_BADARG;
+        return res;
+    }
     {
         rk_result_t tmp = {};
-        const double mw_save = st.max_weight;
-        // Homotopy only APPLIES the factors when active (N_levels>1 forces factor=1.0
-        // otherwise), so lift the capacity (sum_U) bound to the LOOSEST level the
-        // geometric schedule ever runs ONLY then — else validate against base
-        // max_weight and correctly reject a genuinely base-infeasible problem.
-        const bool homotopy_on = (st.homotopy.n_levels > 1);
-        // The per-cell min<=max relationship must hold at the TIGHTEST level the
-        // solver runs (min(start,end)*max_weight); lifting max_weight for the capacity
-        // check would otherwise let a min_weight in (tightest, max*end_factor] slip
-        // past as inverted bounds at early levels. Check the tightest level explicitly.
-        if (homotopy_on) {
-            const double tightest =
-                mw_save * std::min(st.homotopy.start_factor, st.homotopy.end_factor);
-            if (st.min_weight > tightest) {
-                res.base.status = RK_ERR_BADARG;
-                return res;
-            }
-        }
-        // j7x8.23: check capacity against the LOOSEST level = mw_save*max(start,end),
-        // NOT max(1.0,end_factor). The old form ignored start_factor (false-rejecting a
-        // start>end problem that homotopy_break would solve at an early loose level) and
-        // clamped below-base schedules up to base (under-rejecting). Rejecting on the
-        // loosest is a valid NECESSARY infeasibility: if even the loosest bound cannot
-        // fit the target mass, no scheduled level can.
-        st.max_weight = mw_save * (homotopy_on
-            ? std::max(st.homotopy.start_factor, st.homotopy.end_factor) : 1.0);
         const int vrc = calib_validate_preentry(ct, st, &tmp, X_init.data(), /*n_cats_total=*/0);
-        st.max_weight = mw_save;
         if (vrc != RK_OK) {
             res.base.status = tmp.status;
             std::snprintf(res.message, sizeof(res.message), "%s", tmp.message);
@@ -412,7 +384,7 @@ ORISResult oris_solve(CalibState& st) {
     // ── Homotopy outer driver ──
     // N=1 (default) degenerates to single level at max_weight — bit-identical to
     // prior flat-loop behaviour (net-zero identity). N>1 progressively tightens
-    // max_weight from start_factor*max_weight down to end_factor*max_weight over
+    // max_weight from start_factor*max_weight down to max_weight (factor 1) over
     // N levels with Chizat-inspired budget split (∝ (lvl+1)^p).
     // Drive homotopy from n_levels alone; enabled is derived from n_levels in the
     // bridge and checking it here is tautological (and creates a latent inconsistency
@@ -421,7 +393,6 @@ ORISResult oris_solve(CalibState& st) {
                             ? st.homotopy.n_levels : 1;
     const bool tang_active = (st.eta_schedule.mode == EtaScheduleMode::TANG_DYNAMIC && N_levels > 1);
     const double k_start  = st.homotopy.start_factor;
-    const double k_end    = st.homotopy.end_factor;
     const double p_budget = st.homotopy.budget_split_p;
     double budget_weight_sum = 0.0;
     for (int lvl = 0; lvl < N_levels; lvl++) {
@@ -438,8 +409,8 @@ ORISResult oris_solve(CalibState& st) {
     for (int lvl = 0; lvl < N_levels && !homotopy_break; lvl++) {
         const double frac   = (N_levels == 1) ? 0.0
             : static_cast<double>(lvl) / static_cast<double>(N_levels - 1);
-        const double factor = (N_levels == 1) ? 1.0
-            : k_start * std::pow(k_end / k_start, frac);
+        const double factor = (lvl == N_levels - 1) ? 1.0
+            : k_start * std::pow(1.0 / k_start, frac);
         const double current_max_weight = st.max_weight * factor;
         const int budget_lvl = (N_levels == 1) ? st.inner_max_iter
             : std::max(1, static_cast<int>(std::round(

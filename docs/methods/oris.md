@@ -89,7 +89,7 @@ flowchart TD
 - **Core loop**: `oris_solve` in `src/oris.cpp` (kept in one TU — it is the hot path; cold code lives in `oris_finalize.cpp` / `oris_trajectory.cpp`, see no-LTO note in `CLAUDE.md`).
 - **Scheduler**: round-robin or greedy (largest per-margin residual first).
 - **Acceleration**: none. ORIS carries `W` (and λ in ORIS_SOFT) besides the log factors, so SRAA-m (Anderson) does not apply; `accelerate = TRUE` is an error.
-- **Homotopy**: optional multi-level cascade over `max_weight` multipliers (`rk_homotopy_cfg_t`); the outer driver iterates these levels.
+- **Homotopy**: optional multi-level cascade over `max_weight` multipliers (`rk_homotopy_cfg_t`); the outer driver iterates these levels. The last level always solves at `max_weight` (the option `homotopy_end_factor` was removed).
 - **Finalize**: `finalize_weights` (`calib_dispatch.hpp`) enforces Σw = n, then `bounds_mode` dispatch (cell = cell masses in `[L_c, U_c]` via `bound_cell_mass`; unit = per-cell water-fill; the unit box `U_c` counts only rows with design weight above 0 at `max_weight`, a design-weight-0 row sits at `min_weight`).
 
 ## ORIS vs. Sinkhorn (+Dykstra)

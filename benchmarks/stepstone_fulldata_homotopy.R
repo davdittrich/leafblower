@@ -83,14 +83,14 @@ run_autumn <- function() {
 
 # leafblower runner — captures both tapply max_err and internal errRp
 run_lb <- function(label, homotopy_levels, homotopy_start_factor,
-                   homotopy_end_factor, scheduler,
+                   scheduler,
                    homotopy_budget_p = 0.5,
                    eta_schedule = "fixed", eta_start = 1.0, eta_end = 1.0,
                    eta_schedule_power = 0.5,
                    max_iterations = 3000L) {
   cat(sprintf("--- leafblower::%s ---\n", label))
-  cat(sprintf("    levels=%d  start_factor=%g  end_factor=%g  scheduler=%s  budget_p=%g\n",
-      homotopy_levels, homotopy_start_factor, homotopy_end_factor,
+  cat(sprintf("    levels=%d  start_factor=%g  scheduler=%s  budget_p=%g\n",
+      homotopy_levels, homotopy_start_factor,
       scheduler, homotopy_budget_p))
   t0 <- proc.time()["elapsed"]
   suppressWarnings(
@@ -102,7 +102,6 @@ run_lb <- function(label, homotopy_levels, homotopy_start_factor,
       convergence         = list(absolute = 1e-10),
       homotopy_levels     = homotopy_levels,
       homotopy_start_factor = homotopy_start_factor,
-      homotopy_end_factor = homotopy_end_factor,
       homotopy_budget_p   = homotopy_budget_p,
       scheduler           = scheduler,
       eta_schedule        = eta_schedule,
@@ -133,35 +132,35 @@ results[["autumn"]] <- run_autumn()
 # Config A: baseline (no homotopy, round-robin)
 results[["leafblower_A"]] <- run_lb(
   "leafblower_A (baseline)",
-  homotopy_levels = 1L, homotopy_start_factor = 1.0, homotopy_end_factor = 1.0,
+  homotopy_levels = 1L, homotopy_start_factor = 1.0,
   scheduler = "round_robin"
 )
 
 # Config B: greedy scheduler only
 results[["leafblower_B"]] <- run_lb(
   "leafblower_B (greedy only)",
-  homotopy_levels = 1L, homotopy_start_factor = 1.0, homotopy_end_factor = 1.0,
+  homotopy_levels = 1L, homotopy_start_factor = 1.0,
   scheduler = "greedy"
 )
 
 # Config AB: homotopy_levels=5, homotopy_start_factor=10, greedy (primary gate config)
 results[["leafblower_AB"]] <- run_lb(
   "leafblower_AB (homotopy+greedy, gate config)",
-  homotopy_levels = 5L, homotopy_start_factor = 10.0, homotopy_end_factor = 1.0,
+  homotopy_levels = 5L, homotopy_start_factor = 10.0,
   scheduler = "greedy", homotopy_budget_p = 0.5
 )
 
 # Config AB2: wider homotopy, more levels
 results[["leafblower_AB2"]] <- run_lb(
   "leafblower_AB2 (levels=10, start=20)",
-  homotopy_levels = 10L, homotopy_start_factor = 20.0, homotopy_end_factor = 1.0,
+  homotopy_levels = 10L, homotopy_start_factor = 20.0,
   scheduler = "greedy", homotopy_budget_p = 0.5
 )
 
 # Config ABE: AB + Tang dynamic-eta
 results[["leafblower_ABE"]] <- run_lb(
   "leafblower_ABE (homotopy+greedy+tang-eta)",
-  homotopy_levels = 5L, homotopy_start_factor = 10.0, homotopy_end_factor = 1.0,
+  homotopy_levels = 5L, homotopy_start_factor = 10.0,
   scheduler = "greedy", homotopy_budget_p = 0.5,
   eta_schedule = "tang_dynamic", eta_start = 20.0, eta_end = 1.0,
   eta_schedule_power = 0.5

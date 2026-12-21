@@ -5,7 +5,7 @@ library(leafblower)
 # targets shorter than K (or a target vector shorter than its cat_count)
 # previously OOB-read. The bridge must now raise a graceful R error.
 
-# Build the exact 39-arg C_rk_calibrate payload for a small valid problem,
+# Build the exact 38-arg C_rk_calibrate payload for a small valid problem,
 # then return the arg list so individual tests can corrupt one slot.
 make_call_args <- function() {
   cats <- c("a", "b", "c")
@@ -30,19 +30,19 @@ make_call_args <- function() {
     as.double(1e-6),         # 13: tol_abs
     0L,                      # 14: bounds_mode
     1L,                      # 15: homotopy_levels
-    1.0, 1.0, 1.0,           # 16-18: homotopy start/end/budget
-    as.character("none"),    # 19: scheduler
-    as.character("none"),    # 20: eta_schedule
-    1.0, 1.0, 1.0,           # 21-23: eta start/end/power
-    as.double(0.01),         # 24: pct_tol
-    as.double(1e-6),         # 25: absolute_tol
-    1L, 1L, 1L,              # 26-28: metric, rule, stop_when
-    0L, 0L,                  # 29-30: sor_enabled, sor_auto
-    1.5, 1.0, 1.5, 1.0, 0L, # 31-35: sor omega_init/min/max/fixed, burnin
-    2L,                      # 36: sor_omega_mode_id (2=spectral)
-    0L,                      # 37: accelerate
-    as.double(1e-8),         # 38: newton_tsvd_ratio
-    as.double(0.0)           # 39: ridge_lambda
+    1.0, 1.0,                # 16-17: homotopy start/budget
+    as.character("none"),    # 18: scheduler
+    as.character("none"),    # 19: eta_schedule
+    1.0, 1.0, 1.0,           # 20-22: eta start/end/power
+    as.double(0.01),         # 23: pct_tol
+    as.double(1e-6),         # 24: absolute_tol
+    1L, 1L, 1L,              # 25-27: metric, rule, stop_when
+    0L, 0L,                  # 28-29: sor_enabled, sor_auto
+    1.5, 1.0, 1.5, 1.0, 0L, # 30-34: sor omega_init/min/max/fixed, burnin
+    2L,                      # 35: sor_omega_mode_id (2=spectral)
+    0L,                      # 36: accelerate
+    as.double(1e-8),         # 37: newton_tsvd_ratio
+    as.double(0.0)           # 38: ridge_lambda
   )
 }
 

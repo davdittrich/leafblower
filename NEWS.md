@@ -1,5 +1,18 @@
 # leafblower 0.1.2
 
+* `harvest()` no longer has the argument `homotopy_end_factor` (R and Python). The last
+  homotopy level of `"oris"` and `"oris_soft"` always solves at `max_weight`, so the
+  returned weights, the score and the exit box use one cap. Before, any end factor other
+  than 1 solved the last level at `max_weight * homotopy_end_factor` while the score and
+  the exit box read `max_weight`, and a start factor such as 49 left the last level one
+  ulp below `max_weight` (`homotopy_final_factor` 0.99999999999999989, now exactly 1).
+  The entry check for the total weight capacity now reads `max_weight` and no longer the
+  loosest level of the schedule. A capacity below `n` at `max_weight` stops at entry
+  with the infeasible status. Before, it ran with a start factor above 1 and returned
+  status 5 with weights that sum to 240 (n = 300, `max_weight` 0.8, start factor 2) or
+  1200 (n = 2000, `max_weight` 0.6, start factor 2). Passing the old name now gives the
+  "unknown argument(s) ignored" warning in R and a `TypeError` in Python.
+
 * The status-0 check on the returned weights now reads the real weight change for
   `convergence = list(metric = "l1_weight")` and for the `pct` shorthand. Before, it read
   an unset value of 0, so it never demoted a run. A run whose last change stays at or
