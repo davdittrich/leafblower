@@ -159,7 +159,6 @@ void rk_params_init(rk_params_t* p) {
     p->bounds_mode   = RK_BOUNDS_CELL;  /* explicit for clarity; memset=0 already gives this */
     p->homotopy.n_levels       = 1;
     p->homotopy.start_factor   = 1.0;
-    p->homotopy.end_factor     = 1.0;
     p->homotopy.budget_split_p = 0.5;
     p->scheduler               = RK_SCHED_ROUND_ROBIN;
     p->eta_mode                = RK_ETA_FIXED;
@@ -280,13 +279,12 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
 
     // j7x8.21: reject non-finite / non-positive homotopy factors at the c_api boundary
     // (mirrors the r_bridge .Call check). A NaN/Inf factor flows into the geometric
-    // schedule k_start*pow(k_end/k_start,frac) → NaN current_max_weight; a NaN
-    // start_factor also silently disables the CR-D20 tightest-level guard.
-    if (!std::isfinite(p->homotopy.start_factor) || p->homotopy.start_factor <= 0.0 ||
-        !std::isfinite(p->homotopy.end_factor)   || p->homotopy.end_factor   <= 0.0) {
+    // schedule k_start*pow(1/k_start,frac) → NaN current_max_weight; a NaN
+    // start_factor also silently disables the tightest-level guard.
+    if (!std::isfinite(p->homotopy.start_factor) || p->homotopy.start_factor <= 0.0) {
         if (result)
             std::snprintf(result->message, sizeof(result->message),
-                "homotopy start/end factor must be finite and > 0");
+                "homotopy_start_factor must be finite and > 0");
         return RK_ERR_BADARG;
     }
 
@@ -317,7 +315,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     // Thread overlay config
     st.homotopy.n_levels        = p->homotopy.n_levels;
     st.homotopy.start_factor    = p->homotopy.start_factor;
-    st.homotopy.end_factor      = p->homotopy.end_factor;
     st.homotopy.budget_split_p  = p->homotopy.budget_split_p;
     st.scheduler.mode           = (p->scheduler == RK_SCHED_GREEDY)
                                     ? lbw::SchedulerMode::GREEDY

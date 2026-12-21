@@ -28,7 +28,6 @@ suppressWarnings(
     convergence         = list(absolute = 1e-12),
     homotopy_levels     = 5L,
     homotopy_start_factor = 10.0,
-    homotopy_end_factor = 1.0,
     scheduler           = "greedy",
     eta_schedule        = "tang_dynamic",
     eta_start           = 20.0,

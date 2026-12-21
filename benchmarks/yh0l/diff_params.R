@@ -207,7 +207,7 @@ params_in_order <- c(
   "sw_vec",
   # pos 11-37: calibration params
   "capacity_penalty","alm_penalty","tol_abs","bounds_mode",
-  "homotopy_n_levels","homotopy_start_factor","homotopy_end_factor","homotopy_budget_p",
+  "homotopy_n_levels","homotopy_start_factor","homotopy_budget_p",
   "scheduler","eta_mode","eta_start","eta_end","eta_schedule_power",
   "pct_tol","absolute_tol","metric","rule","stop_when",
   "sor_enabled","sor_auto","sor_omega_init","sor_omega_min","sor_omega_fixed","sor_burnin",

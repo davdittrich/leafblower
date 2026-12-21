@@ -22,7 +22,6 @@ harvest(
   bounds_mode = "cell",
   homotopy_levels = 1L,
   homotopy_start_factor = 1,
-  homotopy_end_factor = 1,
   homotopy_budget_p = 0.5,
   scheduler = c("round_robin", "greedy"),
   eta_schedule = c("fixed", "tang_dynamic"),
@@ -184,12 +183,10 @@ whose rows all have design weight 0 counts at \code{min_weight}, not
 \code{max_weight}. A positive \code{min_weight} on such a cell is infeasible.}
 
 \item{homotopy_levels}{Number of homotopy levels (default 1 = disabled). Values > 1
-progressively tighten max_weight from homotopy_start_factor to homotopy_end_factor
-across n levels.}
+move max_weight from \code{homotopy_start_factor * max_weight} to \code{max_weight}
+across n levels. The last level always solves at \code{max_weight}.}
 
 \item{homotopy_start_factor}{Starting max_weight multiplier (default 1.0 = no change).}
-
-\item{homotopy_end_factor}{Ending max_weight multiplier (default 1.0 = no change).}
 
 \item{homotopy_budget_p}{Budget split fraction across homotopy levels (default 0.5).}
 

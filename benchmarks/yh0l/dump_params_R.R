@@ -30,7 +30,6 @@ alm_penalty     <- NULL
 bounds_mode     <- "cell"
 homotopy_levels       <- 1L
 homotopy_start_factor <- 1.0
-homotopy_end_factor   <- 1.0
 homotopy_budget_p     <- 0.5
 scheduler       <- "round_robin"
 eta_schedule    <- "fixed"
@@ -99,7 +98,6 @@ args_list <- list(
   bounds_mode          = as.integer(bounds_mode_int),
   homotopy_levels      = as.integer(homotopy_levels),
   homotopy_start_factor = as.double(homotopy_start_factor),
-  homotopy_end_factor  = as.double(homotopy_end_factor),
   homotopy_budget_p    = as.double(homotopy_budget_p),
   scheduler            = as.character(scheduler_str),
   eta_schedule         = as.character(eta_schedule_str),

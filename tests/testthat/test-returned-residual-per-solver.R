@@ -198,9 +198,9 @@ test_that("xxyy unit cap 1.5: logit stops with its margin certificate, ORIS repo
 
 # --- homotopy: each level refills the box through the owner -----------------
 
-test_that("1e unit mode: ORIS homotopy (start 2, end 1) meets the targets at 3 and 5 levels", {
+test_that("1e unit mode: ORIS homotopy (start 2) meets the targets at 3 and 5 levels", {
   for (m in c("oris", "oris_soft")) for (lv in c(3L, 5L)) {
-    o <- .run1e(m, homotopy_levels = lv, homotopy_start_factor = 2, homotopy_end_factor = 1)
+    o <- .run1e(m, homotopy_levels = lv, homotopy_start_factor = 2)
     # ORIS leaves sum(w) within its 1e-8 convergence band of n (measured: -2.6e-8 at 3 levels)
     .expect_1e_met(o, m, zero_at = 0, sum_tol = 1e-7)
     expect_identical(as.integer(o$r$homotopy_levels_used), lv, label = paste(m, lv))

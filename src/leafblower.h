@@ -23,7 +23,7 @@ typedef enum { RK_ETA_FIXED = 0, RK_ETA_TANG_DYNAMIC = 1 } rk_eta_mode_t;
 typedef struct {
     int    n_levels;
     double start_factor;
-    double end_factor;
+    double _reserved_end_factor; /* removed GH #1 F18: ABI slot kept; zeroed by rk_params_init, never read */
     double budget_split_p;
 } rk_homotopy_cfg_t;
 /* ── End overlay enums ── */

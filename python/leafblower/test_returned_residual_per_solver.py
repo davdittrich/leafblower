@@ -222,8 +222,7 @@ def test_xxyy_logit_margin_certificate_and_oris_reports_best():
 @pytest.mark.parametrize("levels", [3, 5])
 @pytest.mark.parametrize("method", ["oris", "oris_soft"])
 def test_1e_homotopy_meets_targets(method, levels):
-    o = _run1e(method, homotopy_levels=levels, homotopy_start_factor=2.0,
-               homotopy_end_factor=1.0)
+    o = _run1e(method, homotopy_levels=levels, homotopy_start_factor=2.0)
     # ORIS leaves sum(w) within its 1e-8 convergence band of n (measured: -2.6e-8 at 3 levels)
     _expect_1e_met(o, method, 0.0, sum_tol=1e-7)
     assert int(o[1]["homotopy_levels_used"]) == levels
@@ -417,3 +416,53 @@ def test_f13_sraa_adaptive_sor_adapts_from_kept_sweeps_only():
     _, r, _, _ = _f13_8(_T2C, sor={"auto": True})
     assert r["status"] == 5 and r["iterations"] == 71 and r["best_iter"] == 64
     assert r["l1_weight_change"] == pytest.approx(0.001669160874, rel=1e-6)
+
+
+# GH #1 F18: homotopy_end_factor is removed; the last level is exactly max_weight and
+# the preentry capacity check reads max_weight.
+def _f18_data(n=300):
+    rng = np.random.default_rng(5)
+    df = pd.DataFrame({
+        "a": pd.Categorical(rng.choice(["x", "y"], n)),
+        "b": pd.Categorical(rng.choice(["p", "q"], n)),
+        "cc": pd.Categorical(rng.choice(["m", "o"], n)),
+    })
+    tg = {"a": {"x": .5, "y": .5}, "b": {"p": .5, "q": .5}, "cc": {"m": .5, "o": .5}}
+    return df, tg
+
+
+@pytest.mark.parametrize("method", ["oris", "oris_soft"])
+def test_f18_capacity_below_n_stops_at_preentry(method):
+    df, tg = _f18_data()
+    with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum\(U_c\)=240 < n=300"):
+        warnings.simplefilter("ignore")
+        harvest(df, tg, method=method, max_weight=0.8, homotopy_levels=3,
+                homotopy_start_factor=2.0, attach_weights=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, tg, method="oris", max_weight=1.2, homotopy_levels=3,
+                      homotopy_start_factor=2.0, attach_weights=False)
+    assert out["result"]["status"] == 0
+
+
+def test_f18_last_level_is_exactly_max_weight():
+    df, tg = _f18_data()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, tg, method="oris", max_weight=3.0, homotopy_levels=3,
+                      homotopy_start_factor=49.0, attach_weights=False)
+    assert out["result"]["homotopy_final_factor"] == 1.0
+
+
+def test_f18_end_factor_argument_removed():
+    df, tg = _f18_data()
+    with pytest.raises(TypeError, match="homotopy_end_factor"):
+        harvest(df, tg, method="oris", max_weight=3.0, homotopy_levels=3,
+                homotopy_end_factor=1.5, attach_weights=False)
+
+
+def test_f18_min_weight_above_tightest_level_rejected():
+    df, tg = _f18_data()
+    with pytest.raises(ValueError, match="invalid arguments"):
+        harvest(df, tg, method="oris", min_weight=0.9, max_weight=3.0, homotopy_levels=3,
+                homotopy_start_factor=0.2, attach_weights=False)

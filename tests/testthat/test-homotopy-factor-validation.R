@@ -11,9 +11,8 @@ test_that("harvest rejects non-finite / non-positive homotopy factors (j7x8.21)"
                                attach_weights = FALSE, ...)
   for (bad in list(NaN, Inf, -Inf, 0, -1)) {
     expect_error(run(homotopy_start_factor = bad), "finite and > 0")
-    expect_error(run(homotopy_end_factor   = bad), "finite and > 0")
   }
   # a valid tightening schedule still runs (guard not over-broad)
   expect_silent(suppressWarnings(
-    run(homotopy_start_factor = 2.0, homotopy_end_factor = 1.0)))
+    run(homotopy_start_factor = 2.0)))
 })

@@ -250,7 +250,6 @@ def harvest(
     bounds_mode: str = "cell",
     homotopy_levels: int = 1,
     homotopy_start_factor: float = 1.0,
-    homotopy_end_factor: float = 1.0,
     homotopy_budget_p: float = 0.5,
     scheduler: str = "round_robin",
     eta_schedule: str = "fixed",
@@ -606,7 +605,6 @@ def harvest(
         # Homotopy config (PY-1)
         "homotopy_levels":       homotopy_levels,
         "homotopy_start_factor": homotopy_start_factor,
-        "homotopy_end_factor":   homotopy_end_factor,
         "homotopy_budget_p":     homotopy_budget_p,
         # Scheduler / eta (PY-1)
         "scheduler":             _scheduler_int,
