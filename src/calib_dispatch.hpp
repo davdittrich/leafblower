@@ -387,8 +387,9 @@ inline void compute_cell_bounds(
 /// where v_i = x_i on entry. The ONE owner of every "fixed total under box
 /// bounds" projection (unit-mode finalize, raking category fill, oris_soft exit,
 /// Chebyshev warm start). Variable fixing (Bitran-Hax 1981; Kiwiel 2008, JOTA
-/// 136): per pass the free set is scaled by its max v (no overflow of S / sum v),
-/// the trial is t_i = m' * v_i / vmax with m' = (S - C) / sum(v_i / vmax); the
+/// 136): per pass the trial is t_i = g * v_i with g = (S - C) / sum v (multiply
+/// only); only when sum v or g is not finite (overflow) the free set is scaled
+/// by its max v, t_i = g' * (v_i / vmax), g' = (S - C) / sum(v_i / vmax). The
 /// violation side with the larger total excess (Up = sum(t_i - hi_i), Dn =
 /// sum(lo_i - t_i)) is fixed at its bound, both sides when Up == Dn. C and the
 /// sums are recomputed from the sets every pass (no running subtraction). Each
@@ -439,29 +440,41 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
     while (nf > 0) {
         double C = 0.0;
         for (int t = nf; t < m; ++t) C += x[idx[t]];
-        double vmax = 0.0;
-        for (int t = 0; t < nf; ++t) vmax = std::max(vmax, x[idx[t]]);
+        // Fast path: g = (S - C) / sum v, trial g * v (multiply only). With a
+        // finite sum and finite g, v <= sum v bounds g * v by |S - C| (no
+        // overflow). Otherwise rescale by vmax (vs = 1 / vmax; v * vs <= 1).
         double ssum = 0.0;
-        for (int t = 0; t < nf; ++t) ssum += x[idx[t]] / vmax;
-        const double mp = (S - C) / ssum;
+        for (int t = 0; t < nf; ++t) ssum += x[idx[t]];
+        double mp = (S - C) / ssum;
+        double vs = 1.0;
+        if (!std::isfinite(ssum) || !std::isfinite(mp)) {
+            double vmax = 0.0;
+            for (int t = 0; t < nf; ++t) vmax = std::max(vmax, x[idx[t]]);
+            ssum = 0.0;
+            for (int t = 0; t < nf; ++t) ssum += x[idx[t]] / vmax;
+            mp = (S - C) / ssum;
+            vs = vmax;  // trial = mp * (v / vmax)
+        }
+        const bool scaled = (vs != 1.0);
+        auto trial = [&](double v) { return scaled ? mp * (v / vs) : mp * v; };
         double up = 0.0, dn = 0.0;
         for (int t = 0; t < nf; ++t) {
             const int i = idx[t];
-            const double tr = mp * (x[i] / vmax);
+            const double tr = trial(x[i]);
             if (tr > hi(i))      up += tr - hi(i);
             else if (tr < lo(i)) dn += lo(i) - tr;
         }
         if (up == 0.0 && dn == 0.0) {
             for (int t = 0; t < nf; ++t) {
                 const int i = idx[t];
-                x[i] = mp * (x[i] / vmax);
+                x[i] = trial(x[i]);
             }
             break;
         }
         const bool fix_up = (up >= dn), fix_lo = (dn >= up);
         for (int t = 0; t < nf; ) {
             const int i = idx[t];
-            const double tr = mp * (x[i] / vmax);
+            const double tr = trial(x[i]);
             if (fix_up && tr > hi(i))      { pin(t, hi(i)); std::swap(idx[t], idx[--nf]); }
             else if (fix_lo && tr < lo(i)) { pin(t, lo(i)); std::swap(idx[t], idx[--nf]); }
             else ++t;
