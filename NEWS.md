@@ -1,5 +1,16 @@
 # leafblower 0.1.2
 
+* `"oris_soft"` now meets the margins when a capped solution exists, as `"oris"`
+  does. Its augmented-Lagrangian step limited each cell's dual to
+  `10 * capacity_penalty * max_weight` (.2 to .8 on the GH #1 data). A cell held at the cap
+  needs the dual `1 - cap mass / raked mass`, which is larger when the raked mass is
+  well above the cap, so the run stopped off the margins with status 4. On the GH #1
+  synthetic data at `max_weight = 4` and a `max_err` threshold of 1e-12 it ended at
+  `max_error` 1.0e-5 (n = 200,000) and 1.7e-5 (n = 400,000) after 2000 iterations; it
+  now returns status 0 after 860 and 1830 iterations with `max_error` below 1e-12.
+  The dual step moves toward that value and stays below 1, so it needs no limit.
+  `alm_max_dual_norm` can now exceed the old limit. `"oris"` results are unchanged.
+
 * `marginal_kl` now has one definition. Per margin bin with target `T > 0` and achieved
   share `S` the term is `T * log((T + 1e-10) / (S + 1e-10))`, summed over bins and
   margins. The `"oris"` and `"oris_soft"` convergence check, the cell metrics of every

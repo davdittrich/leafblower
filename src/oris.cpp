@@ -961,9 +961,9 @@ ORISResult oris_solve(CalibState& st) {
                     double X_alm = X_tilde_c * (1.0 - lambda_cell[c] + st.alm.capacity_mu * z) / (1.0 + rho);
                     if (!std::isfinite(X_alm) || X_alm <= 0.0) X_alm = z;  // NaN guard
                     X[c] = X_alm; W[c] = X_alm / X_tilde_c; X_cur[c] = X_alm;
-                    const double lambda_cap = 10.0 * capacity_mu_base * st.max_weight;
+                    // Dual step = lambda <- (lambda + rho*lambda*)/(1+rho), lambda* = 1 - z/X_tilde < 1:
+                    // no clamp; a capped cell needs the full lambda* to meet the margins (GH #1 T2).
                     lambda_cell[c] += st.alm.capacity_mu * (X_alm - z);
-                    lambda_cell[c]  = std::clamp(lambda_cell[c], -lambda_cap, lambda_cap);
                 } else {
                     // Hard clamp (oris default or X_tilde_c <= 0).
                     double xc = std::clamp(X_tilde_c, L_cell[c], U_cell[c]);
@@ -1041,9 +1041,7 @@ ORISResult oris_solve(CalibState& st) {
                     if (!std::isfinite(X_alm) || X_alm <= 0.0) X_alm = z;
                     X[c] = X_alm;
                     W[c] = X_alm / X_tilde[c];
-                    const double lambda_cap = 10.0 * capacity_mu_base * st.max_weight;
-                    lambda_cell[c] += st.alm.capacity_mu * (X_alm - z);
-                    lambda_cell[c]  = std::clamp(lambda_cell[c], -lambda_cap, lambda_cap);
+                    lambda_cell[c] += st.alm.capacity_mu * (X_alm - z);  // no clamp: see linear path
                 } else {
                     double xc = std::clamp(X_tilde[c], L_cell[c], U_cell[c]);
                     X[c] = xc;
