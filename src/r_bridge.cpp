@@ -316,7 +316,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         }
     }
 
-    // Build weights (start_weights already normalized to mean=1 by R layer).
+    // Build weights (start weights of any positive scale; dispatch_solver scales them to sum n).
     // CR-D7: size 0 when a pre_error is pending (e.g. n<=0) so this pre-try alloc
     // never receives a negative/huge n — the deferred throw at :~623 handles it.
     std::vector<double> weights(pre_error.empty() ? n : 0);

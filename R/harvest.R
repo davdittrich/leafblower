@@ -41,7 +41,8 @@
 #'   reported \code{iterations} field counts f_evals for both. The pure
 #'   (non-accelerated) paths report their native unit: \code{greenkhorn} counts single
 #'   greedy margin steps, other solvers count full BCD sweeps.
-#' @param start_weights Starting weights vector or NULL (uniform).
+#' @param start_weights Starting weights vector or NULL (uniform). Any positive scale:
+#'   the core scales them to sum n.
 #' @param attach_weights If TRUE, return data frame with weights column. Default TRUE.
 #' @param weight_column Name of weight column. Default "weights".
 #' @param convergence Named list controlling the stopping criterion. Accepted keys:
@@ -172,8 +173,8 @@
 #'   \code{auto_collapse = TRUE}, in which case all target variables are scanned.
 #' @param target_map Passed through for data-frame target format handling.
 #' @param design_weights Optional design weights vector. When non-NULL and
-#'   \code{start_weights} is NULL, used as starting weights (normalized to
-#'   mean=1). Length must equal \code{nrow(data)}.
+#'   \code{start_weights} is NULL, used as starting weights. Any positive
+#'   scale: the core scales them to sum n. Length must equal \code{nrow(data)}.
 #' @param ... Additional arguments ignored.
 #' @return data frame with weights column if \code{attach_weights=TRUE}, else a numeric
 #'   vector of length \code{n}. In both cases the object carries attributes:
@@ -526,14 +527,14 @@ harvest <- function(
   if (!is.data.frame(data) || nrow(data) == 0L)
     stop("leafblower: 'data' must be a non-empty data.frame", call. = FALSE)
 
-  # design_weights: used as start_weights when supplied (normalized to mean=1 by normalize_start_weights)
+  # design_weights: used as start_weights when supplied (any positive scale; dispatch_solver scales to sum n)
   if (!is.null(design_weights)) {
     if (!is.null(start_weights))
       warning("leafblower: both design_weights and start_weights supplied; design_weights ignored")
     else
       start_weights <- design_weights
   }
-  sw_vec  <- normalize_start_weights(start_weights, nrow(data))
+  sw_vec  <- as_start_weights(start_weights, nrow(data))
 
   # parse_bounds_mode() is match.arg-based over c("cell","unit"), so it either
   # returns one of those or errors -- bounds_mode_int can never be NA (CR-H13(d):
@@ -1128,7 +1129,7 @@ parse_sor <- function(sor) {
   )
 }
 
-normalize_start_weights <- function(start_weights, n) {
+as_start_weights <- function(start_weights, n) {
   if (is.null(start_weights)) return(NULL)
   # CR-E10b (5ye4.14): reject a 2-D (matrix/array) start_weights for parity with the
   # Python 1-D guard; as.double() would otherwise silently flatten it.
@@ -1141,15 +1142,7 @@ normalize_start_weights <- function(start_weights, n) {
       stop("start_weights length must equal nrow(data)")
     sw <- as.double(start_weights)
   }
-  # CR-E10b (5ye4.14): parity with Python -- reject non-finite and negative entries
-  # (R previously accepted both). Length-1 broadcast above already matches Python.
-  if (!all(is.finite(sw)))
-    stop("start_weights contains non-finite values (NaN or inf)")
-  if (any(sw < 0))
-    stop("start_weights contains negative values")
-  if (sum(sw) < 1e-15)
-    stop("start_weights must sum to a positive value")
-  sw * length(sw) / sum(sw)
+  sw
 }
 
 compute_quality_metrics <- function(weights, target_list, df, na_margins = character(0)) {

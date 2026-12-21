@@ -1,7 +1,9 @@
 #pragma once
 #include "lbw_config.h"
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
+#include <limits>
 
 #if LBW_HAS_GLIBC_MVEC
 #  include <immintrin.h>
@@ -80,6 +82,44 @@ inline void bulk_exp_clipped(const double* __restrict__ in,
 #else
     for (int i = 0; i < n; ++i) out[i] = std::exp(std::clamp(in[i], -clip, clip));
 #endif
+}
+
+// Scale w (finite, >= 0, at least one > 0; validation owns that) in place to
+// sum n. Scale-free: the result for c*w equals the result for w bit for bit
+// when c*w is exact (c a power of two). Exact power-of-two prescale, Neumaier
+// sum of exact terms; row i is one rounding of w_i times the computed factor
+// f = r * 2^E; a positive w_i stays positive (GH1-F16).
+inline void normalize_to_sum_n(double* w, int n) noexcept {
+    double m = 0.0;
+    for (int i = 0; i < n; ++i) m = std::max(m, w[i]);
+    if (!(m > 0.0)) return;
+    int e;
+    (void)std::frexp(m, &e);                    // m = f * 2^e, f in [0.5, 1)
+    double s = 0.0, c = 0.0;                    // Neumaier sum of w_i * 2^-e
+    for (int i = 0; i < n; ++i) {
+        const double x = std::ldexp(w[i], -e);
+        const double t = s + x;
+        c += (s >= x) ? (s - t) + x : (x - t) + s;
+        s = t;
+    }
+    s += c;                                     // s in [0.5, n]: n / s cannot overflow
+    int k;
+    double r = std::frexp(static_cast<double>(n) / s, &k);   // n / s = r * 2^k
+    // Snap a factor within 4 eps of a power of two to it, so input already on
+    // the n scale (up to a power of two) keeps its bits.
+    if (r - 0.5 <= 2.0 * DBL_EPSILON) r = 0.5;
+    else if (1.0 - r <= 4.0 * DBL_EPSILON) r = 1.0;
+    const int E = k - e;
+    if ((r == 0.5 && E == 1) || (r == 1.0 && E == 0)) return;
+    // R = r * 2^b is normal and finite; a row shifts by E - b only when m >= 2^1022 or
+    // m < 2^(k - 1024), and that shift is exact for every row that can round above 0.
+    const int b = std::min(std::max(E, -1021), 1023);
+    const double R = std::ldexp(r, b);
+    const int sh = E - b;
+    for (int i = 0; i < n; ++i) {
+        const double v = (sh == 0 ? w[i] : std::ldexp(w[i], sh)) * R;
+        w[i] = (v == 0.0 && w[i] > 0.0) ? std::numeric_limits<double>::denorm_min() : v;
+    }
 }
 
 } // namespace lbw

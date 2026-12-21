@@ -50,12 +50,12 @@ test_that("convergence$absolute is forwarded to solver", {
   )
 })
 
-test_that("normalize_start_weights rejects all-zero vector", {
+test_that("start_weights: all-zero vector is rejected", {
   df  <- data.frame(x = factor(c("a","b","a")))
   tgt <- list(x = c(a=0.5, b=0.5))
   expect_error(
     harvest(df, tgt, start_weights = c(0, 0, 0), convergence = list(absolute = 1e-6)),
-    regexp = "start_weights must sum to a positive value"
+    regexp = "total weight is zero or negative"
   )
 })
 
@@ -108,7 +108,7 @@ test_that("zero-sum input weights rejected", {
   sw <- rep(0.0, n)
   expect_error(harvest(data, tgt, method = "oris", start_weights = sw,
                        convergence = list(absolute = 1e-6)),
-               regexp = "start_weights.*positive|sum.*zero", ignore.case = TRUE)
+               regexp = "total weight is zero or negative")
 })
 
 test_that("B3: target sum 1.0 + 5e-7 accepted after tolerance unification", {

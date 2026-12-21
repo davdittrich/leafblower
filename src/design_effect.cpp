@@ -4,6 +4,7 @@
 
 #include "design_effect.hpp"
 #include "calib_linalg.hpp"
+#include "lbw_math.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -75,6 +76,12 @@ int design_effect_compute(
             "sum(weights) must be positive (got %g)", sum_w);
         return RK_ERR_BADARG;
     }
+
+    // GH1-F16: every formula below is homogeneous of degree 0 in the weights;
+    // work on the n scale so no square, product or absolute floor sees the input scale.
+    std::vector<double> w_n(weights, weights + n);
+    normalize_to_sum_n(w_n.data(), n);
+    weights = w_n.data();
 
     // ---- Kish deff (always) ----
     out->deff_K = kish_deff(weights, n);

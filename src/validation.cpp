@@ -69,7 +69,7 @@ int validate_calibrate_inputs(int n, int K,
         return err("problem too large for platform size_t");
 
     // Initial weight checks
-    double total_w = 0.0;
+    bool any_positive = false;   // a flag, not a sum: a sum has a scale and can overflow
     for (int i = 0; i < n; i++) {
         if (!std::isfinite(weights[i]))
             return err("NaN or Inf in initial weights[]");
@@ -80,9 +80,9 @@ int validate_calibrate_inputs(int n, int K,
                 "weights[%d] = %.6g is negative; design weights must be >= 0", i, weights[i]);
             return err(msg);
         }
-        total_w += weights[i];
+        any_positive = any_positive || weights[i] > 0.0;
     }
-    if (total_w < 1e-15)
+    if (!any_positive)
         return err("total weight is zero or negative");
 
     // targets checks

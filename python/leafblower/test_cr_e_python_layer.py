@@ -147,8 +147,8 @@ def test_start_weights_wrong_length():
 
 def test_start_weights_all_zero():
     df, tgts = _simple()
-    # CR-E10b (5ye4.14): message aligned with R for parity ("must sum to a positive value").
-    with pytest.raises(ValueError, match="positive value"):
+    # GH1-F16: the core gives the message, the same one as in R.
+    with pytest.raises(ValueError, match="zero or negative"):
         harvest(df, tgts, start_weights=[0.0] * 6)
 
 
@@ -160,16 +160,13 @@ def test_start_weights_negative():
 
 def test_start_weights_nonfinite():
     df, tgts = _simple()
-    with pytest.raises(ValueError, match="non-finite"):
+    with pytest.raises(ValueError, match="NaN or Inf"):
         harvest(df, tgts, start_weights=[1.0, 1.0, float("nan"), 1.0, 1.0, 1.0])
 
 
 def test_start_weights_valid_unchanged():
     """Smoke test: a valid (positive, finite, right-length) start_weights passes
-    the new guards and still solves, preserving the Σw==n exit invariant. Note
-    finalize_weights enforces Σw=n at solver exit regardless of start scaling, so
-    this asserts the guards don't reject valid input — the rescale arithmetic
-    itself is unchanged by code identity (`w * len(w) / w_sum`, w_sum==w.sum())."""
+    the guards and still solves, preserving the Σw==n exit invariant."""
     import numpy as np
     df, tgts = _simple()  # n == 6
     out = harvest(df, tgts, start_weights=[2.0] * 6, attach_weights=False)

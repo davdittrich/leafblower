@@ -209,7 +209,9 @@ void rk_result_init(rk_result_t* r);
  *   n          : number of observations
  *   K          : number of calibration margins
  *   weights    : [n] on input = design weights, each finite and >= 0 (a negative
- *                weight returns RK_ERR_BADARG naming the first such row);
+ *                weight returns RK_ERR_BADARG naming the first such row). Any
+ *                positive scale is valid: the solve scales them to sum n at entry;
+ *                a return before the solve leaves the buffer as passed.
  *                on output = calibrated weights
  *   group_ids  : [K] array of pointers; group_ids[k][i] in {-1, 0..cat_counts[k]-1}
  *   cat_counts : [K] number of categories per margin

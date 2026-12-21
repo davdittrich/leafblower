@@ -282,7 +282,8 @@ def harvest(
         "chebyshev", "greg", "oris_soft", "greenkhorn", "logit", "newton_kl"
     verbose : int, 0=silent, 1=progress, 2=debug
     max_iterations : int, inner BCD max sweeps per outer iter (default 500)
-    start_weights : optional 1D float64 array of initial weights
+    start_weights : optional 1D float64 array of initial weights (any positive
+        scale; the core scales them to sum n)
     attach_weights : if True, return DataFrame with weights column appended
     weight_column : name of the weights column (default "weights")
     convergence : dict controlling the stopping criterion. Keys:
@@ -535,10 +536,9 @@ def harvest(
     # Build initial weights
     if start_weights is not None:
         w = np.atleast_1d(np.ascontiguousarray(start_weights, dtype=np.float64))
-        # CR-E10b (5ye4.14): a length-1 start_weights broadcasts to n (parity with R's
-        # normalize_start_weights rep()). CR-E10 (5ye4.10): validate BEFORE the rescale
-        # (`w * len(w) / w.sum()` yields all-NaN when the sum is ~0), failing fast and
-        # naming the parameter. R and Python agree on accept/reject (5ye4.14).
+        # CR-E10b (5ye4.14): a length-1 start_weights broadcasts to n (parity with R).
+        # Value checks (finite, >= 0, one > 0) belong to validate_calibrate_inputs, the
+        # scale to dispatch_solver (GH1-F16).
         if w.ndim != 1:
             raise ValueError("start_weights must be a 1-D array")
         if w.shape[0] == 1:
@@ -548,14 +548,6 @@ def harvest(
                 f"start_weights has length {w.shape[0]}, expected {n} "
                 "(one per observation)"
             )
-        if not np.isfinite(w).all():
-            raise ValueError("start_weights contains non-finite values (NaN or inf)")
-        if (w < 0).any():
-            raise ValueError("start_weights contains negative values")
-        w_sum = w.sum()
-        if w_sum < 1e-15:
-            raise ValueError("start_weights must sum to a positive value")
-        w = w * len(w) / w_sum
     else:
         w = np.ones(n, dtype=np.float64)
 
@@ -806,6 +798,23 @@ def harvest(
     return out
 
 
+def _pow2_sum(w):
+    """GH1-F16: sum(w) as (s, k) with sum(w) = s * 2**k. The rows are scaled by the exact
+    power of two that puts max(w) in [0.5, 1), so no sum overflows. NaN, inf and an
+    all-zero w pass through unscaled (k = 0)."""
+    m = w.max(initial=0.0)
+    if not np.isfinite(m) or m == 0.0:
+        return w.sum(), 0
+    k = int(np.frexp(m)[1])
+    return np.ldexp(w, -k).sum(), k
+
+
+def _pow2_share(a, e):
+    """GH1-F16: share sum(a) / sum(e) of a subset a of e from two _pow2_sum pairs; each
+    sum keeps its own scale, so a small share is not flushed against a large total."""
+    return float(np.ldexp(a[0] / e[0], a[1] - e[1])) if e[0] > 0 else 0.0
+
+
 def diagnose_weights(data, targets, weights):
     """
     Diagnose calibration quality (Python equivalent of R diagnose_weights()).
@@ -848,7 +857,7 @@ def diagnose_weights(data, targets, weights):
             # counted via the explicit "NA" bin so shares sum to 1 when every obs
             # falls in a named level or the NA bin (an out-of-vocabulary value
             # lands in no bin -> sum < 1).
-            w_total = weights.sum()
+            w_total = _pow2_sum(weights)
             n_total = len(series)
         else:
             # No "NA" bin (common case): exclude NA observations from BOTH the
@@ -858,7 +867,7 @@ def diagnose_weights(data, targets, weights):
             # to <1 and produce a spurious error_weighted ~ -na_frac*target on
             # every level for well-calibrated data.
             not_na = ~na_mask
-            w_total = weights[not_na].sum()
+            w_total = _pow2_sum(weights[not_na])
             n_total = int(not_na.sum())
         for level, tgt_val in tgt_dict.items():
             # The injected add_na_proportion bin (literally named "NA") CONFLATES
@@ -873,8 +882,7 @@ def diagnose_weights(data, targets, weights):
                 mask = (~na_mask) & (col_str.values == str(level))
             n_lvl = mask.sum()
             prop_orig = n_lvl / n_total if n_total > 0 else 0.0
-            w_lvl = weights[mask].sum()
-            prop_wtd = w_lvl / w_total if w_total > 0 else 0.0
+            prop_wtd = _pow2_share(_pow2_sum(weights[mask]), w_total)
             rows.append({
                 "variable":       varname,
                 "level":          level,

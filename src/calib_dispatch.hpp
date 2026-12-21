@@ -945,6 +945,7 @@ struct DispatchResult {
 // not-yet-migrated callers keep running their existing branch unchanged.
 // Solver-by-solver migration (D-01, 02-CONTEXT.md) adds one case arm per plan.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
+    normalize_to_sum_n(st.weights, st.n);   // GH1-F16: the solve is scale-free in d
     // GH1-F13: l1_weight is the solver's own last weight change. These solvers keep no
     // such change (logit's is start-to-final, a different quantity), so they judge the
     // metric as max_err and report max_err. The one owner of that rule.

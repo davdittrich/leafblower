@@ -220,6 +220,8 @@ static int validate_inputs(int n, int K,
 // doing so silently invalidates bounds_mode="unit" strict-bounds guarantees,
 // because oris's water-fill clamps would be re-pushed above max_weight.
 // On RK_ERR_INFEAS / RK_ERR_BADARG the output weights are undefined.
+// Input design weights may have any positive scale: dispatch_solver scales them to
+// sum n at entry; a return before the solve leaves the buffer as passed.
 LBW_NODISCARD int rk_calibrate(int n, int K,
                                 double* weights,
                                 const int32_t** group_ids,

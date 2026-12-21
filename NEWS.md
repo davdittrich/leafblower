@@ -1,5 +1,13 @@
 # leafblower 0.1.2
 
+* Results no longer depend on the scale of the design weights. The core scales them to
+  sum n before every solve, in the C API as in `harvest()`, so `d` and `2 * d` give the
+  same weights and status. Very small and very large totals are now valid: `harvest()`
+  used to reject a total below 1e-15. A design weight above 0 stays above 0.
+  `design_effect()`, `diagnose_weights()`, `get_current_miss()` and `weighted_pct()` give
+  the same result for any scale of the weights and accept weights up to the largest
+  double. `harvest()` and `design_effect()` now report invalid weights with the core's
+  messages, such as `total weight is zero or negative`.
 * `harvest()` no longer has the argument `homotopy_end_factor` (R and Python). The last
   homotopy level of `"oris"` and `"oris_soft"` always solves at `max_weight`, so the
   returned weights, the score and the exit box use one cap. Before, any end factor other
