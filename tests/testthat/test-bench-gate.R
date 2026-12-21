@@ -2,25 +2,20 @@ test_that("stepstone-fulldata AB config meets merge floor (errRp) + Pearson agre
   skip_on_cran()
   # Only run when explicitly triggered (not in normal devtools::test() runs).
   skip_if(Sys.getenv("LBW_BENCH_GATE") == "")
-  rpt_path <- "benchmarks/stepstone_fulldata_homotopy_report.rds"
-  skip_if(!file.exists(rpt_path))
+  rpt_path <- bench_path("stepstone_fulldata_homotopy_report.rds")
   report   <- readRDS(rpt_path)
   ab_row   <- report[report$config == "leafblower_AB", ]
   # Gate uses internal errRp (comparable to lb_max_error=0.00222 in reference commit 9a97cc8).
   # tapply max_err and errRp are different metrics — gate uses errRp column.
   errRp_col <- if ("errRp" %in% names(report)) "errRp" else "max_err"
   expect_lte(ab_row[[errRp_col]], 1.60e-3)
-  pearson <- attr(report, "pearson_r")
-  if (!is.null(pearson) && !is.na(pearson[["AB"]])) {
-    expect_gte(pearson[["AB"]], 0.99)
-  }
+  expect_gte(attr(report, "pearson_r")[["AB"]], 0.99)
 })
 
 test_that("stepstone-fulldata rate slope <= -0.75 (beats O(t^-0.5) baseline)", {
   skip_on_cran()
   skip_if(Sys.getenv("LBW_BENCH_GATE") == "")
-  rds_path <- "benchmarks/final_rate_slope.rds"
-  skip_if(!file.exists(rds_path))
+  rds_path <- bench_path("final_rate_slope.rds")
   res <- readRDS(rds_path)
   expect_lte(res$slope, -0.75)
 })
@@ -28,17 +23,7 @@ test_that("stepstone-fulldata rate slope <= -0.75 (beats O(t^-0.5) baseline)", {
 test_that("honest gate: leafblower_oris_soft medium_100k_5margins bound/accuracy", {
   skip_on_cran()
   skip_if(Sys.getenv("LBW_BENCH_GATE") == "")
-  # Bare-relative "benchmarks/..." (the sibling tests' idiom above) breaks
-  # under a filtered testthat::test_dir(filter="bench-gate") run: only
-  # test-algo-selection.R's own top-level setwd() resets cwd to the package
-  # root, and a filter excluding that file never executes it, leaving cwd at
-  # tests/testthat/ for the whole run. testthat::test_path() is cwd-agnostic
-  # by design (test-sinkhorn-invariants.R already anchors on it the same
-  # way) and resolves correctly under both devtools::test() and a filtered
-  # test_dir() call, so it is used here instead of a bare relative string.
-  pkg_root <- normalizePath(file.path(testthat::test_path(), "../.."))
-  csv_path <- file.path(pkg_root, "benchmarks", "results", "oris_soft_vs_competitors.csv")
-  skip_if(!file.exists(csv_path))
+  csv_path <- bench_path("results", "oris_soft_vs_competitors.csv")
   d <- read.csv(csv_path)
   r <- d[d$arm == "leafblower_oris_soft" & d$input_class == "medium_100k_5margins", ]
   expect_equal(nrow(r), 1L, label = "exactly one leafblower_oris_soft/medium_100k_5margins row")
