@@ -305,6 +305,9 @@ def harvest(
                   individual weights may fall outside [min_weight, max_weight] when base
                   weights are skewed within a cell. "unit": per-observation strict bounds
                   via intra-cell water-filling redistribution.
+    accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
+        method "raking", "greenkhorn", "oris" or "oris_soft". True with any
+        other method raises ValueError naming the supported methods.
     Returns
     -------
     pd.DataFrame (if attach_weights=True) or np.ndarray
@@ -538,15 +541,6 @@ def harvest(
         w = w * len(w) / w_sum
     else:
         w = np.ones(n, dtype=np.float64)
-
-    # Mirror R harvest.R:414-417: accelerate only supported for these methods.
-    _ACCELERATE_METHODS = {"raking", "greenkhorn", "oris", "oris_soft"}
-    if accelerate and method_lc not in _ACCELERATE_METHODS:
-        warnings.warn(
-            f"accelerate=True is only supported for method='raking', 'greenkhorn', "
-            f"'oris', or 'oris_soft'; ignoring for method='{method}'",
-            UserWarning, stacklevel=2)
-        accelerate = False
 
     # Positive-finite-scalar validation, per-param to match R exactly.
     # capacity_penalty / alm_penalty are validated only when not None (their

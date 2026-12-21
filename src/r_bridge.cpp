@@ -344,6 +344,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     p.min_weight     = scalar_real(min_weight_sexp, "min_weight", pre_error);
     p.max_weight     = scalar_real(max_weight_sexp, "max_weight", pre_error);
     p.verbose        = scalar_int(verbose_sexp, "verbose", pre_error);
+    p.accelerate     = (scalar_int(accelerate_sexp, "accelerate", pre_error) != 0);
     p.inner_max_iter = scalar_int(inner_max_iter_sexp, "max_iter", pre_error);
     // newton_kl: 2nd-order outer loop defaults to 50 (see newton_calib.cpp:90).
     // Other solvers: outer = inner (outer_max_iter is ignored for non-newton_kl paths).
@@ -450,7 +451,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     st.oris_auto_selected          = false;  // R bridge always resolves method explicitly
     st.alm.lambda = 0.0;
     st.alm.mu     = 0.0;
-    st.accelerate = (scalar_int(accelerate_sexp, "accelerate", pre_error) != 0);
+    st.accelerate = (p.accelerate != 0);
 
     // Resolve capacity_mu for oris_soft: harmonized to estimate_M_cell path matching c_api.cpp.
     // leafblower-yh0l.4: T3 benchmark identified Py as winner on fulldata; differentiator was

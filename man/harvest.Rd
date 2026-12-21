@@ -186,7 +186,9 @@ across n levels.}
 
 \item{accelerate}{Logical. Enable Safeguarded Regularized Anderson Acceleration
   (SRAA-m, window m=5) for \code{method="raking"}, \code{"greenkhorn"},
-  \code{"oris"}, and \code{"oris_soft"}. Default \code{FALSE}.
+  \code{"oris"}, and \code{"oris_soft"}. Default \code{FALSE}. Setting
+  \code{accelerate = TRUE} for any other method (including \code{"auto"})
+  is an error that names the supported methods.
 
   \strong{For oris and oris_soft}, SRAA-m operates in log-factor space
   (dimension n_cats_total ~= 50-500, not M_cell), so history matrices are

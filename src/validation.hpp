@@ -13,6 +13,10 @@ namespace lbw {
 // On RK_ERR_BADARG, sets result->status and result->message if result != nullptr.
 // This is the single source of truth for input validation — called from both
 // c_api.cpp (rk_calibrate C ABI path) and r_bridge.cpp (direct C++ path).
+// The one owner of the list of algorithms that implement accelerate (SRAA).
+// validate_calibrate_inputs rejects accelerate=1 for every other algorithm.
+bool accelerate_supported(rk_algorithm_t alg);
+
 int validate_calibrate_inputs(int n, int K,
     const double* weights, const int32_t** group_ids,
     const int* cat_counts, const double** targets,
