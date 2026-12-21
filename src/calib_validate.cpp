@@ -94,8 +94,8 @@ int calib_validate_preentry(const CellTable& ct,
         for (int k = 0; k < st.K; k++) {
             std::vector<char> has_mass(static_cast<size_t>(st.cat_counts[k]), 0);
             for (int c = 0; c < ct.M_cell; c++) {
-                const int j = ct.g_per_cell[k][c];  // NA slot == cat_counts[k]
-                if (j < st.cat_counts[k] && X_init[c] > 0.0) has_mass[j] = 1;
+                const int j = ct.g_per_cell[k][c];  // -1 = NA
+                if (j >= 0 && X_init[c] > 0.0) has_mass[j] = 1;
             }
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 if (st.targets[k][j] > 0.0 && !has_mass[j]) {
