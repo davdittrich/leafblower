@@ -111,6 +111,16 @@ Shipped and confirmed by the codebase map (`.planning/codebase/`) and the test s
   metric (re-introduced twice).
 - **Adding a solver is an 8-step checklist** (`CLAUDE.md`); adding a result field means
   editing both dispatch tables and both bridges.
+- **Calibration contract (owner, 2026-12-21, GH #1)**: a weight cap is the analyst's
+  deliberate design choice; never advise changing a cap or a target to hide a solver
+  symptom. When a capped solution exists, `oris` meets every margin within tolerance and
+  every bound; `oris_soft` fits at least as well as `oris`, stays within the caps, and
+  reports success only when the returned weights meet the tolerance. When no capped
+  solution exists, the solver returns the best value of the run's convergence metric it
+  reached within the caps, with a status that says "best reached" (never "constrained
+  optimum" without proof), and a larger budget never returns a worse fit. In cell mode
+  the returned weights stay within the caps. `accelerate=TRUE` errors for every method
+  without acceleration.
 
 ## Key Decisions
 
