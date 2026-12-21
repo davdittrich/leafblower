@@ -338,7 +338,8 @@ ORISResult oris_solve(CalibState& st) {
     double prev_metric_for_rule = std::numeric_limits<double>::infinity();
 
     // WU-E / G8b: best-iterate tracking via BestIterTracker (replaces ad-hoc vars).
-    // best.best_weights stores cell-level W ratio (X/X_init) at the best observed metric.
+    // GH #1 S2b: best.best_weights stores the exit INPUT (cell masses X) of the best
+    // check and best.best_metric its score; oris_finalize runs oris_exit on it once.
     BestIterTracker best;
 
     // SOR adaptive under-relaxation state (ORIS-only).
@@ -402,6 +403,22 @@ ORISResult oris_solve(CalibState& st) {
     // Scratch buffers for compute_weight_kl.
     std::vector<double> kl_ratio_buf(ct.M_cell);
     std::vector<double> kl_weight_buf(ct.M_cell);
+
+    // GH #1 S2b: every check scores the weights the exit would return for the live
+    // X (oris_exit_cells into X_score). Unit mode closes the per-cell fill with the
+    // reachable total ranges of the design weights, the same kl_box_range_add
+    // accumulation the exit's kl_box_project runs (fixed for the whole solve).
+    std::vector<double> X_score(ct.M_cell);
+    std::vector<int> score_idx(alm_active ? ct.M_cell : 0);
+    std::vector<double> unit_lo, unit_cap;
+    if (st.bounds_mode == RK_BOUNDS_UNIT) {
+        unit_lo.assign(ct.M_cell, 0.0);
+        unit_cap.assign(ct.M_cell, 0.0);
+        for (int i = 0; i < st.n; i++) {
+            const int c = ct.cell_of[i];
+            kl_box_range_add(st.weights[i], st.min_weight, st.max_weight, unit_lo[c], unit_cap[c]);
+        }
+    }
 
     // ── Homotopy outer driver ──
     // N=1 (default) degenerates to single level at max_weight — bit-identical to
@@ -670,9 +687,6 @@ ORISResult oris_solve(CalibState& st) {
             return false;  // log path does not trip overflow mid-sweep
         };
 
-        // Scratch for the flat loop: w_ratio = X / X_init per cell (best-iterate snapshot).
-        std::vector<double> w_ratio_scratch(ct.M_cell);
-
         // One-shot linear→log fallback reset: resets all solver state to a clean
         // log-space start from X_init. The loop-restart (iter counter reset +
         // `continue`) stays at the call site.
@@ -705,12 +719,9 @@ ORISResult oris_solve(CalibState& st) {
         int    nat_iter_prev_nonavec   = -1;
         // T20 g9jm: hoist scratch vectors out of flat-BCD iter loop — eliminates K-sized alloc per iter.
         std::vector<double> per_margin_err(st.K);
-        std::vector<double> per_k_errRp_cache(st.K, 0.0);
-        bool per_k_errRp_valid = false;
         // ════════════════════ Flat BCD path ════════════════════
         for (int iter_in_lvl = 1; iter_in_lvl <= budget_lvl; iter_in_lvl++) {
         const int iter = total_iters + iter_in_lvl;
-        per_k_errRp_valid = false;  // T20: reset stale-cache flag at iter start
         res.base.iterations = iter;
         alpha = compute_alpha();
         if (alpha < res.min_alpha_seen) res.min_alpha_seen = alpha;
@@ -1089,8 +1100,12 @@ ORISResult oris_solve(CalibState& st) {
 
         // Convergence check.
         if (iter == 1 || iter % kErrCheckInterval == 0 || iter_in_lvl == budget_lvl) {
-            double W_total = 0.0;
-            for (int c = 0; c < ct.M_cell; c++) W_total += X[c];
+            // GH #1 S2b: score the weights the exit returns for this X, not the live
+            // iterate (the oris_soft ALM iterate is unprojected). Every metric below,
+            // the best iterate and the stopping test read X_score / W_score.
+            const double W_score = oris_exit_cells(st, ct, X, X_init, L_cell, U_cell,
+                                                   alm_active, unit_lo, unit_cap,
+                                                   X_score, score_idx);
             double errRp = 0.0;
             double marg_kl = 0.0;
             if (use_linear) {
@@ -1104,20 +1119,17 @@ ORISResult oris_solve(CalibState& st) {
                     for (int c = 0; c < ct.M_cell; c++) {
                         int j = gk[c];
                         if (j >= 0 && j < nj) {
-                            S_lin[j] += X[c];
+                            S_lin[j] += X_score[c];
                         }
                     }
-                    double errRp_k = 0.0;                          // 773f.7
                     for (int j = 0; j < nj; j++) {
-                        double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
+                        double e = std::fabs(S_lin[j] / W_score - st.targets[k][j]);
                         if (e > errRp) errRp = e;
-                        if (e > errRp_k) errRp_k = e;             // 773f.7: per-margin max
                     }
-                    per_k_errRp_cache[k]  = errRp_k;              // 773f.7
                     // Marginal KL: Σ_k Σ_j t_kj log(t_kj / achieved_kj)
                     for (int j = 0; j < nj; j++) {
                         double tkj = st.targets[k][j];
-                        double skj = (W_total > 0.0) ? S_lin[j] / W_total : 0.0;
+                        double skj = (W_score > 0.0) ? S_lin[j] / W_score : 0.0;
                         if (tkj > 1e-300 && skj > 1e-300)
                             marg_kl += tkj * std::log(tkj / skj);
                     }
@@ -1127,24 +1139,19 @@ ORISResult oris_solve(CalibState& st) {
                     for (int j = 0; j < st.cat_counts[k]; j++) {
                         const auto& cells = cells_by_margin_cat[cat_offset[k] + j];
                         double Skj = 0.0;
-                        for (int c : cells) Skj += X[c];
-                        double e = std::fabs(Skj / W_total - st.targets[k][j]);
+                        for (int c : cells) Skj += X_score[c];
+                        double e = std::fabs(Skj / W_score - st.targets[k][j]);
                         if (e > errRp) errRp = e;
                         // Marginal KL contribution for this (k, j) cell
                         double tkj = st.targets[k][j];
-                        double skj = (W_total > 0.0) ? Skj / W_total : 0.0;
+                        double skj = (W_score > 0.0) ? Skj / W_score : 0.0;
                         if (tkj > 1e-300 && skj > 1e-300)
                             marg_kl += tkj * std::log(tkj / skj);
                     }
                 }
             }
-            per_k_errRp_valid = (use_linear && W_total > 0.0);    // 773f.7
             res.marginal_kl_at_iter = marg_kl;
             res.base.max_error = errRp;
-
-            // w_ratio: alias to function-scope scratch (declared with the sweep lambdas above).
-            // Populated lazily inside each gate only when a new best is found.
-            auto& w_ratio = w_ratio_scratch;
 
             // WU-E / g4oj: BLOCK 1 — MAX_ERR best-iterate (errRp always valid here,
             // outside need_extra_metrics gate). Tracks min errRp when MAX_ERR is active.
@@ -1164,11 +1171,9 @@ ORISResult oris_solve(CalibState& st) {
                 nat_metric_prev_nonavec = errRp;
                 nat_iter_prev_nonavec   = iter;
                 if (errRp < best.best_metric) {
-                    for (int c = 0; c < ct.M_cell; c++)
-                        w_ratio[c] = (X_init[c] > 0.0) ? X[c] / X_init[c] : 0.0;
                     best.update(errRp,
                                 lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_buf.data(), kl_weight_buf.data()),
-                                iter, w_ratio);
+                                iter, X);
                 }
             }
             // BLOCK 1b — MARGINAL_KL best-iterate (marg_kl always valid alongside errRp).
@@ -1183,11 +1188,9 @@ ORISResult oris_solve(CalibState& st) {
                 nat_metric_prev_nonavec = res.marginal_kl_at_iter;
                 nat_iter_prev_nonavec   = iter;
                 if (res.marginal_kl_at_iter < best.best_metric) {
-                    for (int c = 0; c < ct.M_cell; c++)
-                        w_ratio[c] = (X_init[c] > 0.0) ? X[c] / X_init[c] : 0.0;
                     best.update(res.marginal_kl_at_iter,
                                 lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_buf.data(), kl_weight_buf.data()),
-                                iter, w_ratio);
+                                iter, X);
                 }
             }
 
@@ -1195,29 +1198,26 @@ ORISResult oris_solve(CalibState& st) {
             // modes 0 and 1: per-margin, based on per-margin errRp.
             // mode 2 (e18t.8 v2): single global ω from free-coordinate iterate-change S_dX.
             if (sor_active && sor_auto_v && iter >= sor_burnin_v) {
+                double W_total = 0.0;  // live mass: SOR adapts to the live iterate
+                for (int c = 0; c < ct.M_cell; c++) W_total += X[c];
                 if (W_total > 0.0) {
                     // Per-k loop: handle per-margin errRp sign-flip / monotone for modes 0 and 1.
                     // Mode 2: per-k loop only advances sor_prev_{errRp,decreasing}; ω assigned
                     // globally below (modes 0/1 skip the global block, mode 2 skips per-k assign).
                     for (int k = 0; k < st.K; k++) {
                         const int nj_k = st.cat_counts[k];
-                        double errRp_k;
-                        if (per_k_errRp_valid) {
-                            // 773f.7: reuse per-margin errRp captured during convergence sweep.
-                            errRp_k = per_k_errRp_cache[k];
-                        } else {
-                            // Log path: re-accumulate (unchanged behavior).
-                            std::fill(S_lin.begin(), S_lin.begin() + nj_k, 0.0);
-                            const int* gk_s = ct.g_per_cell[k].data();
-                            for (int c = 0; c < ct.M_cell; c++) {
-                                int j = gk_s[c];
-                                if (j >= 0 && j < nj_k) S_lin[j] += X[c];
-                            }
-                            errRp_k = 0.0;
-                            for (int j = 0; j < nj_k; j++) {
-                                double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
-                                if (e > errRp_k) errRp_k = e;
-                            }
+                        // Per-margin residual of the live iterate (the check above
+                        // aggregates X_score, so there is no shared pass to reuse).
+                        std::fill(S_lin.begin(), S_lin.begin() + nj_k, 0.0);
+                        const int* gk_s = ct.g_per_cell[k].data();
+                        for (int c = 0; c < ct.M_cell; c++) {
+                            int j = gk_s[c];
+                            if (j >= 0 && j < nj_k) S_lin[j] += X[c];
+                        }
+                        double errRp_k = 0.0;
+                        for (int j = 0; j < nj_k; j++) {
+                            double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
+                            if (e > errRp_k) errRp_k = e;
                         }
                         bool decreasing = (errRp_k < sor_prev_errRp[k]);
                         bool sign_flip  = !decreasing && sor_prev_decreasing[k];
@@ -1408,10 +1408,10 @@ ORISResult oris_solve(CalibState& st) {
             double mean_err_sum = 0.0;
             double kl_max       = 0.0;
             double chi2_total   = 0.0;
-            if (need_extra_metrics && W_total > 0.0) {
+            if (need_extra_metrics && W_score > 0.0) {
                 // 773f.4: fuse extra-metrics sweep into single compute_cell_metrics call.
                 // S_lin is sized to max_cat — satisfies bucket >= max(cat_counts[k]) requirement.
-                // X is the post-capacity cell mass vector (valid for both linear and log paths).
+                // X_score: cell sums of the exit's weights (GH #1 S2b), both paths.
                 // Field mapping (verified against manual loop above):
                 //   cm.mean_err  = mean_sum / K  ↔ mean_err_sum / K  (same formula)
                 //   cm.kl        = max_k kl_k     ↔ kl_max            (same)
@@ -1419,7 +1419,7 @@ ORISResult oris_solve(CalibState& st) {
                 //   cm.grake_norm= max nm           ↔ grake_norm        (same)
                 // errRp already set from first pass above; cm.errRp is identical — discard.
                 // marg_kl is NOT in CellMetrics — retained from the first pass unchanged.
-                const lbw::CellMetrics cm = lbw::compute_cell_metrics(st, ct, X, W_total, S_lin);
+                const lbw::CellMetrics cm = lbw::compute_cell_metrics(st, ct, X_score, W_score, S_lin);
                 mean_err_sum = cm.mean_err * static_cast<double>(st.K);
                 kl_max       = cm.kl;
                 chi2_total   = cm.chi2;
@@ -1443,11 +1443,9 @@ ORISResult oris_solve(CalibState& st) {
                     nat_metric_prev_nonavec = curr_best;
                     nat_iter_prev_nonavec   = iter;
                     if (std::isfinite(curr_best) && curr_best < best.best_metric) {
-                        for (int c = 0; c < ct.M_cell; c++)
-                            w_ratio[c] = (X_init[c] > 0.0) ? X[c] / X_init[c] : 0.0;
                         best.update(curr_best,
                                     lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_buf.data(), kl_weight_buf.data()),
-                                    iter, w_ratio);
+                                    iter, X);
                     }
                 }
             }

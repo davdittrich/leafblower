@@ -113,14 +113,14 @@ typedef struct {
 typedef struct {
     int             status;          /* RK_OK / RK_ERR_* */
     int             iterations;      /* outer iterations completed */
-    double          max_error;       /* max calibration error at last iterate */
+    double          max_error;       /* max calibration error of the returned weights */
     rk_algorithm_t  algorithm_used;  /* actual algorithm run (never RK_ALG_AUTO) */
     char            message[256];    /* null-terminated status message */
     int             n_xcur_writes_per_iter_last;  /* P1.1 diagnostic */
     double          min_alpha_seen;                 /* P2.1: min alpha over all sweeps; 1.0 if never damped */
     double          final_alpha;                    /* P2.1: alpha at solver exit */
     int             n_bounds_violated;  /* cell-mode diagnostic: count of w_i outside bounds (no action) */
-    int             n_bounds_clamped;   /* unit-mode action: count of w_i clamped after water-fill exhausted */
+    int             n_bounds_clamped;   /* unit-mode action: count of w_i the box projection moved to a bound */
     /* ── Overlay diagnostics ── */
     int             homotopy_levels_used;   /* actual levels run; 1 for single-pass (n_levels=1), not 0 */
     double          homotopy_final_factor;  /* max_weight multiplier at last level */
@@ -137,7 +137,7 @@ typedef struct {
     int    convergence_rule;   /* CalibRule at exit (0=THRESHOLD...) */
     double convergence_tol;    /* threshold that fired */
     int    convergence_iter;   /* iteration at convergence (-1 if max_iter) */
-    double best_error;         /* errRp at best iterate */
+    double best_error;         /* selected-metric score of the best iterate (ORIS: scored on its exit output) */
     int    best_iter;
     double sor_min_omega;    /* ORIS only; non-ORIS = 1.0 */
     int    sor_n_damped;     /* ORIS only; non-ORIS = 0 */

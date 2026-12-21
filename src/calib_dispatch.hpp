@@ -383,6 +383,23 @@ inline void compute_cell_bounds(
     }
 }
 
+/// Adds one entry (input v, bounds [lo, hi]) to the reachable total range
+/// [sum_lo, cap] of a kl_box_project group: lo always; cap takes hi when v > 0
+/// and lo otherwise (a multiplicative projection cannot lift v <= 0 off lo).
+inline void kl_box_range_add(double v, double lo, double hi,
+                             double& sum_lo, double& cap) noexcept {
+    sum_lo += lo;
+    cap    += (v > 0.0) ? hi : lo;
+}
+
+/// Total mass kl_box_project leaves in a group with input total S and range
+/// [sum_lo, cap] (kl_box_range_add): S inside the range, else the violated bound.
+/// The ONE encoding of the post-projection group total: the kernel's infeasible
+/// branch and the ORIS unit-mode check score (oris_exit_cells) call it.
+inline double kl_box_total(double S, double sum_lo, double cap) noexcept {
+    return (S <= sum_lo) ? sum_lo : (S >= cap) ? cap : S;
+}
+
 /// Exact KL box projection: x_i <- clamp(g * v_i, lo_i, hi_i) with sum x = S,
 /// where v_i = x_i on entry. The ONE owner of every "fixed total under box
 /// bounds" projection (unit-mode finalize, raking category fill, oris_soft exit,
@@ -414,8 +431,7 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
                 x[idx[u]] = std::numeric_limits<double>::quiet_NaN();
             return 0;
         }
-        sum_lo += lo(idx[t]);
-        cap    += (v > 0.0) ? hi(idx[t]) : lo(idx[t]);
+        kl_box_range_add(v, lo(idx[t]), hi(idx[t]), sum_lo, cap);
     }
     int n_clamp = 0;
     auto pin = [&](int t, double b) {
@@ -424,7 +440,9 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
         xi = b;
     };
     if (S <= sum_lo || S >= cap) {
-        const bool at_lo = (S <= sum_lo);
+        // Infeasible S: the group takes the bound total kl_box_total names (all
+        // lo at sum_lo; at cap, hi where v > 0). When sum_lo == cap both give it.
+        const bool at_lo = (kl_box_total(S, sum_lo, cap) == sum_lo);
         for (int t = 0; t < m; ++t) {
             const int i = idx[t];
             pin(t, (at_lo || !(x[i] > 0.0)) ? lo(i) : hi(i));

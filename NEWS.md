@@ -48,6 +48,17 @@
   reported the error of the iterate before the ALM projection and the bounds step
   (for example `.001801` against `.004228` on the returned weights).
 
+* `"oris"` and `"oris_soft"` now score every convergence check on the weights they
+  would return at that point: the `"oris_soft"` projection, then the scale to sum n
+  and the bounds step. The stopping test, the best iterate and `best_error` use this
+  score. Before, they read the iterate before the projection. On rows `x y y y` with
+  target `.63/.37`, `max_weight = 2.5` and `convergence = list(absolute = .002)`,
+  `"oris_soft"` stopped with status 0 after 1 iteration, but the returned weights
+  missed the margin by .005. Now it reports status 4 (budget). `best_weights` now
+  goes through the same exit as the returned weights, so in `"oris_soft"` it stays
+  within the caps, and `best_error` is its error. Before, `best_error` could differ
+  from it by 13% to 100% in `bounds_mode = "unit"`.
+
 * The fixed-point warning now advises `Try: method='newton_kl'.` in R and Python.
 
 * fix(calibration): a category with a positive target and no positive start weight (for example `design_weights = c(0, 4/3, 4/3, 4/3)`, `min_weight = 0`, target `x = .1, y = .9`) now returns structural infeasibility, and `harvest()` raises an error. Before, every method except `chebyshev`, `raking` and `newton_kl` returned status 0 with the start weights unchanged and `max_error` 0.1. The check runs once in the shared pre-entry validation, so all methods follow it. The error text names the margin and category ("structural zero"), for every method including `oris`, `oris_soft`, `auto` and `raking`. (GH #1, leafblower-5gyp.2)

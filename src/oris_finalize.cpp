@@ -10,11 +10,35 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <numeric>
 #include <utility>
 #include <vector>
 
 namespace lbw {
+
+// GH #1 S2b: the ONE ORIS exit. Writes to w the weights for cell masses X: the
+// oris_soft ALM projection (oris_alm_project, X in place), the obs expansion
+// w_i = d_i * X_c / X_init_c with d = st.weights (w may alias st.weights), then
+// finalize_weights_buf (normalize, then bounds_mode). Check scores are its cell
+// sums (oris_exit_cells).
+static void oris_exit(const CalibState& st, const CellTable& ct, std::vector<double>& X,
+                      const std::vector<double>& X_init, const std::vector<double>& L_cell,
+                      const std::vector<double>& U_cell, bool alm_active, double* w,
+                      int& n_bounds_violated, int& n_bounds_clamped) {
+    if (alm_active) {
+        std::vector<int> idx(ct.M_cell);
+        oris_alm_project(X, idx, L_cell, U_cell, st.n);
+    }
+    std::vector<double> mult(ct.M_cell);
+    for (int c = 0; c < ct.M_cell; c++) {
+        mult[c] = (X_init[c] > 0.0) ? X[c] / X_init[c] : 0.0;
+    }
+    for (int i = 0; i < st.n; i++) {
+        w[i] = st.weights[i] * mult[ct.cell_of[i]];
+    }
+    // Sanctioned order: normalize (Σw=n) → bounds dispatch; no rescale after the
+    // unit-mode fill (GH #1 N1): a cell with no room keeps its bounds.
+    finalize_weights_buf(w, st.n, st, ct, n_bounds_violated, n_bounds_clamped);
+}
 
 void oris_finalize(
     CalibState&                               st,
@@ -42,18 +66,26 @@ void oris_finalize(
 ) {
     constexpr double kInfeasStallRatio = 10.0;
 
-    // ════════════════════ Post-loop: ALM projection + obs expansion + bounds ════════════════════
-    // ALM final projection: exact KL box projection of the cell masses onto
-    // sum X = n within [L_cell, U_cell] (kl_box_project, the single owner). On a
-    // mass-saturated (infeasible) problem X takes its bounds and sum X != n;
-    // alm_sum_drift = |sum X - n| keeps that infeasibility signal. No rescale
-    // follows: the obs-level Σw=n renorm below absorbs a uniform X scaling.
+    // ════════════════════ Post-loop: exit (ALM projection + obs expansion + bounds) ════════════════════
+    // GH #1 S2b: oris_exit runs once on the best input snapshot (the cell masses
+    // X of the best check, whose score is this exit's metric) and once on the
+    // final X. The best exit runs first: it reads the design weights that the
+    // final exit overwrites. No best (exit before the first check): all zeros.
+    res.base.best_error = best.best_metric;
+    res.base.best_iter  = best.best_iter;
+    res.base.best_weights.assign(st.n, 0.0);
+    if (best.has_best()) {
+        std::vector<double> X_best = best.best_weights;
+        int best_nbv = 0, best_nbc = 0;
+        oris_exit(st, ct, X_best, X_init, L_cell, U_cell, alm_active,
+                  res.base.best_weights.data(), best_nbv, best_nbc);
+    }
+    oris_exit(st, ct, X, X_init, L_cell, U_cell, alm_active, st.weights,
+              res.n_bounds_violated, res.n_bounds_clamped);
+
+    // ALM: on a mass-saturated (infeasible) problem the exit projection leaves X
+    // at its bounds and sum X != n; alm_sum_drift = |sum X - n| keeps that signal.
     if (alm_active) {
-        std::vector<int> cell_idx(ct.M_cell);
-        std::iota(cell_idx.begin(), cell_idx.end(), 0);
-        kl_box_project(X.data(), cell_idx.data(), ct.M_cell, static_cast<double>(st.n),
-                       [&](int c) { return L_cell[c]; },
-                       [&](int c) { return U_cell[c]; });
         double final_total = 0.0;
         for (int c = 0; c < ct.M_cell; c++) final_total += X[c];
         res.alm_sum_drift = std::abs(final_total - static_cast<double>(st.n));
@@ -94,51 +126,6 @@ void oris_finalize(
     if (res.base.status != RK_OK) res.base.convergence_iter = -1;
     res.base.convergence_solver_objective   = best.best_objective;
     res.base.convergence_minimized_metric   = static_cast<int>(st.convergence_cfg.metric);
-
-    // WU-E / G8b: expand best.best_weights (cell-level W ratio snapshot) to obs-level,
-    // then finalize through the shared Σw=n + bounds_mode contract (same as the final
-    // iterate below). If best.has_best() is false (solver exited before first check),
-    // best_weights is all zeros.
-    res.base.best_error = best.best_metric;
-    res.base.best_iter  = best.best_iter;
-    if (best.has_best()) {
-        std::vector<double> best_weights_obs(st.n);
-        for (int i = 0; i < st.n; i++) {
-            best_weights_obs[i] = st.weights[i] * best.best_weights[ct.cell_of[i]];
-        }
-        // l6to: enforce Σw=n via the shared finalize_weights contract (normalize then
-        // bounds_mode dispatch). The previous normalize-then-clamp broke Σw=n on
-        // infeasible problems, and a post-clamp renormalize would re-break the bounds.
-        // Cell mode: no clamp (cell-aggregate contract). Unit mode: per-cell water-fill
-        // enforces [min_weight, max_weight]; a cell with no room keeps its bounds.
-        int best_nbv = 0, best_nbc = 0;
-        finalize_weights_buf(best_weights_obs.data(), st.n, st, ct, best_nbv, best_nbc);
-        res.base.best_weights = std::move(best_weights_obs);
-    } else {
-        res.base.best_weights.assign(st.n, 0.0);
-    }
-
-    // Expansion to observation weights.
-    std::vector<double> mult(ct.M_cell);
-    for (int c = 0; c < ct.M_cell; c++) {
-        mult[c] = (X_init[c] > 0.0) ? X[c] / X_init[c] : 0.0;
-    }
-    for (int i = 0; i < st.n; i++) {
-        st.weights[i] = st.weights[i] * mult[ct.cell_of[i]];
-    }
-
-    // Solver-owned normalization (moved from wrapper 2026-04-24 per user directive)
-    // + bounds_mode dispatch via the shared finalize_weights contract.
-    // o2o6.1: the normalize (l7sg subnormal guard), cell-mode diagnostic-only
-    // counting, and unit-mode per-cell water-fill core were duplicated here and in
-    // calib_dispatch.hpp::finalize_weights_buf. Delegate to the single source.
-    // Sanctioned order: normalize (Σw=n, applied AFTER expansion and BEFORE bounds
-    // post-processing so unit-mode water-fill sees final-scale weights) → bounds
-    // dispatch. Degenerate total_w leaves weights unchanged (status as set upstream).
-    // GH #1 N1: no rescale after the unit-mode water-fill. When a cell has no room
-    // (all weights pinned) bounds win and Σw may differ from n; the regate below
-    // reports the resulting margin error.
-    finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
 
     // GH #1 T1: report max_error, mean_error, kl, chi2 and grake_norm from the
     // RETURNED weights, once. Aggregate the returned obs weights back to cell masses
@@ -197,9 +184,9 @@ void oris_finalize(
     }
 
     // kxna.20 (CR-C7c): re-gate RK_OK on the post-finalize RETURNED margin error in
-    // bounds_mode="unit". The per-obs water-fill (finalize_weights above) can leave a
-    // fully-pinned cell off-target after status was set RK_OK on the pre-finalize cell
-    // iterate. Structural infeasibility is rejected before the solve (preentry 3c); here a
+    // bounds_mode="unit". Checks score the exit's weights (GH #1 S2b), but a relative
+    // stopping rule can still set RK_OK while the unit fill leaves a fully-pinned cell
+    // off-target. Structural infeasibility is rejected before the solve (preentry 3c); here a
     // remaining RK_OK with a drifted returned margin is demoted to STALL, using the
     // returned-weights metrics computed once above.
     if (st.bounds_mode == RK_BOUNDS_UNIT && have_ret) {
