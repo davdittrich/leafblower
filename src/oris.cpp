@@ -407,17 +407,20 @@ ORISResult oris_solve(CalibState& st) {
     // GH #1 S2b: every check scores the weights the exit would return for the live
     // X (oris_exit_cells into X_score). Unit mode closes the per-cell fill with the
     // reachable total ranges of the design weights, the same kl_box_range_add
-    // accumulation the exit's kl_box_project runs (fixed for the whole solve).
+    // accumulation the exit's kl_box_project runs; cell mode (T4a) bounds the cell
+    // masses with the cell bounds of finalize_weights_buf (fixed for the whole solve).
     std::vector<double> X_score(ct.M_cell);
-    std::vector<int> score_idx(alm_active ? ct.M_cell : 0);
-    std::vector<double> unit_lo, unit_cap;
+    std::vector<int> score_idx(ct.M_cell);
+    std::vector<double> exit_lo, exit_hi;
     if (st.bounds_mode == RK_BOUNDS_UNIT) {
-        unit_lo.assign(ct.M_cell, 0.0);
-        unit_cap.assign(ct.M_cell, 0.0);
+        exit_lo.assign(ct.M_cell, 0.0);
+        exit_hi.assign(ct.M_cell, 0.0);
         for (int i = 0; i < st.n; i++) {
             const int c = ct.cell_of[i];
-            kl_box_range_add(st.weights[i], st.min_weight, st.max_weight, unit_lo[c], unit_cap[c]);
+            kl_box_range_add(st.weights[i], st.min_weight, st.max_weight, exit_lo[c], exit_hi[c]);
         }
+    } else {
+        compute_cell_bounds(ct, st.min_weight, resolve_hi(st), exit_lo, exit_hi);
     }
 
     // ── Homotopy outer driver ──
@@ -1102,7 +1105,7 @@ ORISResult oris_solve(CalibState& st) {
             // iterate (the oris_soft ALM iterate is unprojected). Every metric below,
             // the best iterate and the stopping test read X_score / W_score.
             const double W_score = oris_exit_cells(st, ct, X, X_init, L_cell, U_cell,
-                                                   alm_active, unit_lo, unit_cap,
+                                                   alm_active, exit_lo, exit_hi,
                                                    X_score, score_idx);
             // One aggregation per check (compute_cell_metrics, the single owner of errRp
             // and marginal_kl). The extra metrics (chi2, grake_norm) are skipped unless

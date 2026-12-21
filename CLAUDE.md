@@ -81,7 +81,7 @@ cd python && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bi
 8. Benchmark fixture for stepstone regression gate
 
 - **Version sync:** bump `DESCRIPTION` AND `python/pyproject.toml` manually — no automation.
-- **Output weights:** Σw=n enforced at exit via `lbw::finalize_weights[_buf]` (calib_dispatch.hpp): a single pre-bounds scale to n, THEN `bounds_mode` dispatch (cell = count-only, unit = per-cell water-fill). The sanctioned order is normalize→bounds. FORBIDDEN: renormalizing AFTER water-fill — that silently breaks the `bounds_mode="unit"` clamps. Degenerate `total_w < kMinSafeTotalWeight` (1e-100) is left unscaled (avoids subnormal-overflow).
+- **Output weights:** Σw=n enforced at exit via `lbw::finalize_weights[_buf]` (calib_dispatch.hpp): a single pre-bounds scale to n, THEN `bounds_mode` dispatch (cell = `bound_cell_mass`: KL box projection of the cell masses onto [L_c, U_c], then one factor per cell; unit = per-cell water-fill). The sanctioned order is normalize→bounds. FORBIDDEN: renormalizing AFTER water-fill — that silently breaks the `bounds_mode="unit"` clamps. Degenerate `total_w < kMinSafeTotalWeight` (1e-100) is left unscaled (avoids subnormal-overflow).
 - **`bounds_mode`:** `"cell"` = cell-aggregate (default). `"unit"` = strict per-obs via ORIS water-fill.
 - `homotopy_levels_used` returns `1` for `n_levels=1` (single-pass), not `0`. Struct comment is wrong.
 - SRAA best-iterate: use `select_metric(sraa_cfg.metric, cm)` at `kErrCheckInterval` — NOT `errRp` fast proxy. Bug has been re-introduced twice.

@@ -525,13 +525,42 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
     return n_clamp;
 }
 
+/// GH #1 T4a: the ONE owner of the cell-mode bounds rule. T holds cell masses that the
+/// caller has already scaled to sum n (normalize, then bounds); L and U hold the cell
+/// bounds n_c * min_weight and n_c * max_weight. If every cell with positive mass is
+/// inside [L_c, U_c], T stays unchanged and the return is false: the normalize output
+/// stands, byte for byte. Else T becomes the exact KL box projection of T onto sum n
+/// (kl_box_project) and the return is true; if the bounds cannot hold sum n, the bounds
+/// win. A cell without positive mass keeps its mass (its lower bound is its mass): the
+/// caller rescales a cell's units by one factor, which cannot lift a zero cell.
+/// idx: M scratch.
+inline bool bound_cell_mass(std::vector<double>& T, std::vector<int>& idx,
+                            const std::vector<double>& L, const std::vector<double>& U,
+                            double n) noexcept {
+    const int M = static_cast<int>(T.size());
+    bool inside = true;
+    for (int c = 0; c < M && inside; c++)
+        inside = !(T[c] > 0.0 && (T[c] < L[c] || T[c] > U[c]));
+    if (inside) return false;
+    for (int c = 0; c < M; c++) idx[c] = c;
+    kl_box_project(T.data(), idx.data(), M, n,
+                   [&](int c) { return T[c] > 0.0 ? L[c] : T[c]; },
+                   [&](int c) { return U[c]; });
+    return true;
+}
+
 /// Exit-time weight finalization shared by solvers (canonical: oris_finalize).
 /// (1) Enforces Σw=n via one pre-bounds scale (sanctioned: applied BEFORE bounds
 ///     post-processing so unit-mode water-fill sees final-scale weights — NOT a
 ///     forbidden post-water-fill renormalize).
-/// (2) bounds_mode==CELL: counts per-obs violations (diagnostic only, no clamp —
-///     cell contract is aggregate X[c] <= U_cell, and clamping per-obs distorts
-///     marginals). bounds_mode==UNIT: per-cell exact KL box projection
+/// (2) bounds_mode==CELL: bound_cell_mass bounds the cell masses to
+///     [n_c*min_weight, n_c*max_weight] (cell mean within the bounds); a cell it moves
+///     scales all its obs by one factor, so the within-cell shape of the weights stays
+///     (no per-obs clamp: that distorts marginals). Nothing rescales after it. A cell
+///     whose obs share one weight gets that weight clamped to the bounds (it is the
+///     cell mean; the clamp removes rounding only). An obs can still sit outside the
+///     bounds when weights differ inside its cell, or when its cell has no positive
+///     mass; n_bounds_violated counts those obs. bounds_mode==UNIT: per-cell exact KL box projection
 ///     (kl_box_project) onto the cell mass within [min_weight, max_weight] per
 ///     obs. It keeps Σw=n while every cell mass lies in [n_c*min, n_c*max]; a
 ///     cell outside that range takes its bounds and Σw may differ from n.
@@ -548,12 +577,42 @@ inline void finalize_weights_buf(double* w, int n, const CalibState& st,
                                  int& n_bounds_violated, int& n_bounds_clamped) {
     double total_w = 0.0;
     for (int i = 0; i < n; i++) total_w += w[i];
-    if (std::isfinite(total_w) && total_w > kMinSafeTotalWeight) {
+    const bool scaled = std::isfinite(total_w) && total_w > kMinSafeTotalWeight;
+    if (scaled) {
         const double norm = static_cast<double>(n) / total_w;
         for (int i = 0; i < n; i++) w[i] *= norm;
     }
 
     if (st.bounds_mode == RK_BOUNDS_CELL) {
+        if (scaled) {
+            // Cell masses T, and whether all obs of a cell share one weight
+            // (one_w: 2 no obs yet, 1 one shared weight w1, 0 mixed).
+            const int M = ct.M_cell;
+            std::vector<double> T(M, 0.0), w1(M), L, U;
+            std::vector<char> one_w(M, 2);
+            for (int i = 0; i < n; i++) {
+                const int c = ct.cell_of[i];
+                T[c] += w[i];
+                if (one_w[c] == 2) { w1[c] = w[i]; one_w[c] = 1; }
+                else if (w[i] != w1[c]) one_w[c] = 0;
+            }
+            compute_cell_bounds(ct, st.min_weight, resolve_hi(st), L, U);
+            std::vector<double> f(T);
+            std::vector<int> idx(M);
+            if (bound_cell_mass(f, idx, L, U, static_cast<double>(n))) {
+                for (int c = 0; c < M; c++) f[c] = (T[c] > 0.0) ? f[c] / T[c] : 1.0;
+                for (int i = 0; i < n; i++) w[i] *= f[ct.cell_of[i]];
+            }
+            // In a positive cell whose obs share one weight, that weight IS the cell
+            // mean: clamp it to [min_weight, max_weight]. The cell mean is already
+            // inside up to the rounding of the sums and the factor; this removes only
+            // that rounding (in-range weights are untouched, byte for byte).
+            for (int i = 0; i < n; i++) {
+                const int c = ct.cell_of[i];
+                if (one_w[c] == 1 && T[c] > 0.0)
+                    w[i] = std::clamp(w[i], st.min_weight, st.max_weight);
+            }
+        }
         int violations = 0;
         for (int i = 0; i < n; i++)
             if (w[i] > st.max_weight || w[i] < st.min_weight) ++violations;

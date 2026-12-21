@@ -60,7 +60,7 @@ flowchart TD
 - **Marginal sweep + capacity bisection** alternate each iteration.
 - **Dykstra state** `a[c]` is carried across iterations (this solver is *not* stateless → no SRAA-m wrapper, unlike RAKING/Greenkhorn).
 - `convergence_rule = 0` — sinkhorn uses no improvement criterion; it iterates to the fixed point.
-- **Finalize**: Σw=n already holds; `bounds_mode` dispatch still runs for per-obs unit mode.
+- **Finalize**: Σw=n already holds; the `bounds_mode` step still runs (cell: cell masses in `[L_c, U_c]`; unit: per-obs water-fill).
 
 ## Advantages
 

@@ -646,7 +646,7 @@ RakingResult raking_solve(CalibState& st) {
             res.base.best_weights[i] = st.weights[i] * mult;   // no per-obs clamp
         }
         // CR-D11 (j7x8.11): Σw=n + bounds_mode dispatch via the canonical
-        // finalize_weights contract (cell: count-only; unit: water-fill).
+        // finalize_weights contract (cell: cell-mass bounds; unit: water-fill).
         int b_nbv = 0, b_nbc = 0;
         lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct, b_nbv, b_nbc);
     } else {

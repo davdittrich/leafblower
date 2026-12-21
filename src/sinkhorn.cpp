@@ -293,7 +293,7 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
 
     // CR-D11 (j7x8.11): obs expansion with NO per-obs clamp. sum(X[c])=n is
     // preserved by Sinkhorn+bisection and by the expansion; finalize_weights
-    // applies the bounds_mode contract (cell: count-only; unit: water-fill).
+    // applies the bounds_mode contract (cell: cell-mass bounds; unit: water-fill).
     // Clamping per-obs here distorts marginals (measured 13pp drift).
     lbw::expand_obs(ct, X, X_init, st.n, st.weights);
     lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);

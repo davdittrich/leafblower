@@ -234,7 +234,10 @@ test_that("A1: default convergence (kl+improvement) converges smooth synthetic",
 # CONFIRMATORY TEST (not TDD red-green): added in same commit as implementation.
 # Retroactive analysis: this test WOULD fail on pre-WU-C code because
 # convergence_used$rule is NULL until harvest.R WU-E2 wires the nesting.
-test_that("A2: oscillating input — best_error < 0.9 * max_error on NOCONV", {
+# GH #1 T4a: the checks now score the capped weights. Before, the returned weights broke
+# the cap (up to 2.82 at cap 2) and the scores swung from .0515 (best) to .0881 (final);
+# capped, they are .1692 and .1710, so the old 0.9 ratio no longer holds.
+test_that("A2: oscillating input — best_error < max_error on NOCONV", {
   set.seed(31415)
   n <- 2000
   data <- data.frame(
@@ -256,7 +259,7 @@ test_that("A2: oscillating input — best_error < 0.9 * max_error on NOCONV", {
   result <- attr(w, "result")
   expect_lte(result$best_error, result$max_error)
   if (result$status %in% c(4L, 5L)) {
-    expect_lt(result$best_error, 0.9 * result$max_error)
+    expect_lt(result$best_error, result$max_error)
   }
 })
 
