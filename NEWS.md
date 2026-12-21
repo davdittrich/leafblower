@@ -1,3 +1,8 @@
+# leafblower (development version)
+
+* Removed the dead ORIS `jacobi_log` option and its Jacobi snapshot path from the C++
+  core. No caller set it, so the solver output stays the same.
+
 # leafblower 0.1.1
 
 * fix(design_effect): the 4-argument `design_effect()`'s Henry & Valliant (2015) Eq 3.5
