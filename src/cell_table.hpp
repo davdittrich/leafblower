@@ -20,7 +20,9 @@ struct CellTable {
 inline bool row_has_support(double v) noexcept { return v > 0.0; }
 
 /// The ONE owner of the per-cell box [L, U] of a cell of ct (L = lo * n_c).
-/// Cell mode: U = hi * n_c (the cell mean ranges over all n_c rows).
+/// Cell mode: U = hi * n_c when the cell has a row with design weight above 0 (the cell
+/// mean ranges over all n_c rows), else lo * n_c (nothing can lift an unsupported cell;
+/// with lo > 0, preentry check 3b stops first).
 /// Unit mode: U counts only supported rows at hi (rows with design weight 0 sit at lo,
 /// where the exit puts them): U = hi * n_s + lo * (n_c - n_s). A cell of zero rows is a
 /// point box. With n_s = n_c the second term is exactly zero, so all-positive input gives
@@ -30,9 +32,9 @@ inline bool row_has_support(double v) noexcept { return v > 0.0; }
 inline void cell_box(const CellTable& ct, int c, double lo, double hi,
                      rk_bounds_mode_t mode, double& L, double& U) noexcept {
     const int n_c = ct.n_per_cell[c];
-    L = lo * static_cast<double>(n_c);
-    if (mode != RK_BOUNDS_UNIT) { U = hi * static_cast<double>(n_c); return; }
     const int n_s = ct.n_supported_per_cell[c];
+    L = lo * static_cast<double>(n_c);
+    if (mode != RK_BOUNDS_UNIT) { U = (n_s > 0 ? hi : lo) * static_cast<double>(n_c); return; }
     U = (n_s > 0 ? hi * static_cast<double>(n_s) : 0.0)
         + lo * static_cast<double>(n_c - n_s);
 }

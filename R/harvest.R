@@ -123,7 +123,9 @@
 #'   at \code{max_weight} in the cell box. \code{"newton_kl"} checks the box at entry
 #'   and returns design-weight-0 rows at 0. In unit mode a problem stops with an
 #'   infeasible status at entry when the weights the box can reach sum to less than n;
-#'   this includes \code{"newton_kl"}.
+#'   this includes \code{"newton_kl"}. The same stop applies in cell mode, where a cell
+#'   whose rows all have design weight 0 counts at \code{min_weight}, not
+#'   \code{max_weight}. A positive \code{min_weight} on such a cell is infeasible.
 #' @param homotopy_levels Number of homotopy levels (default 1 = disabled). Values > 1
 #'   progressively tighten max_weight from homotopy_start_factor to homotopy_end_factor
 #'   across n levels.
