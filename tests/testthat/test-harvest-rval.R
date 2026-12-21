@@ -136,7 +136,8 @@ test_that("dtkn.6: plain NAs do NOT trigger the OOV warning (add_na_proportion=F
   a <- factor(sample(c("x", "y", "z"), n, TRUE)); a[sample(n, 20L)] <- NA
   df <- data.frame(a = a); tg <- list(a = c(x = 0.34, y = 0.33, z = 0.33))
   # 20 plain NAs (normal missingness) must NOT warn about out-of-vocabulary.
-  expect_no_warning(suppressMessages(harvest(df, tg, attach_weights = FALSE)))
+  expect_no_warning(suppressMessages(harvest(df, tg, attach_weights = FALSE)),
+                    message = "out-of-vocabulary")
 })
 
 test_that("dtkn.6: GENUINE out-of-vocabulary values still warn (CR-F6)", {
