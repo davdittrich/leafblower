@@ -35,6 +35,9 @@ def design_effect(
       calibration weighting in single-stage samples. Survey Methodology,
       41(2), 315-331. Statistics Canada Catalogue No. 12-001-X. Eq 3.5.
 
+    ``weights`` must be finite, without NA, each >= 0, with a positive sum; a
+    negative weight raises ValueError (checked by the C++ core).
+
     All numerical computation is in C++17; R + Python wrappers produce
     byte-identical output by construction.
     """

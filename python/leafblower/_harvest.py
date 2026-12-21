@@ -808,7 +808,8 @@ def diagnose_weights(data, targets, weights):
     ----------
     data : pd.DataFrame
     targets : dict of dicts, e.g. {"age": {"18-34": 0.3, "35+": 0.7}}
-    weights : 1D array-like of calibrated weights, length len(data)
+    weights : 1D array-like of calibrated weights, length len(data); each >= 0
+        (a negative weight raises ValueError)
 
     Returns
     -------
@@ -826,6 +827,8 @@ def diagnose_weights(data, targets, weights):
     weights = np.asarray(weights, dtype=float)
     if len(weights) != len(data):
         raise ValueError("weights length must equal len(data)")
+    if (weights < 0).any():
+        raise ValueError("diagnose_weights: weights must be non-negative")
 
     rows = []
     for varname, tgt_dict in targets.items():

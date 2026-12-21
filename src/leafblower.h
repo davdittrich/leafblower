@@ -178,7 +178,7 @@ typedef struct {
 /*
  * Compute Kish + H&V design effects in a single C entry.
  *
- * weights[n]       Calibrated weights. All-finite, no NA, sum > 0.
+ * weights[n]       Calibrated weights. All-finite, no NA, each >= 0, sum > 0.
  * outcome[n]       Outcome variable. All-finite, no NA. Pass NULL for Kish-only.
  *                  out->deff_H = NaN.
  * data_codes[n*K]  Row-major integer-coded categorical (0-based level indices).
@@ -208,7 +208,9 @@ void rk_result_init(rk_result_t* r);
  * Calibrate survey weights in-place.
  *   n          : number of observations
  *   K          : number of calibration margins
- *   weights    : [n] on input = design weights; on output = calibrated weights
+ *   weights    : [n] on input = design weights, each finite and >= 0 (a negative
+ *                weight returns RK_ERR_BADARG naming the first such row);
+ *                on output = calibrated weights
  *   group_ids  : [K] array of pointers; group_ids[k][i] in {-1, 0..cat_counts[k]-1}
  *   cat_counts : [K] number of categories per margin
  *   targets    : [K] array of pointers; targets[k][j] = target proportion for cat j

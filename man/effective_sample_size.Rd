@@ -7,7 +7,7 @@
 effective_sample_size(weights)
 }
 \arguments{
-\item{weights}{Numeric vector of calibrated weights. Must be finite, no NA, sum > 0.}
+\item{weights}{Numeric vector of calibrated weights. Must be finite, no NA, each >= 0, sum > 0.}
 }
 \value{
 Numeric scalar effective sample size.

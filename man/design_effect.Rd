@@ -7,7 +7,7 @@
 design_effect(weights, outcome = NULL, data = NULL, target = NULL)
 }
 \arguments{
-\item{weights}{Numeric vector of calibrated weights. Must be finite, no NA, sum > 0.}
+\item{weights}{Numeric vector of calibrated weights. Must be finite, no NA, each >= 0, sum > 0.}
 
 \item{outcome}{Numeric outcome vector (optional; 4-arg form only). Must match
 \code{length(weights)}, no NA, all finite.}
