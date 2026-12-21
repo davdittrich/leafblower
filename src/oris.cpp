@@ -34,6 +34,9 @@ ORISResult oris_solve(CalibState& st) {
     constexpr int    kErrCheckInterval = 10;
     constexpr double kEmptyBucketThreshold = 1e-15;
     constexpr double kLogClip = 700.0;  // exp(700) < DBL_MAX
+    // Linear-path lf of a zeroed category (f_lin == 0): exp() of it is exactly 0 and,
+    // unlike -Inf, raises no FE_INVALID in the libmvec exp of the T1.B rebuild.
+    constexpr double kLfZeroed = -1000.0;
     // Intermediate homotopy levels stop early once errRp drops below this loose
     // threshold; only the final level uses the user's tol_abs for full precision.
     constexpr double kHomotopyIntermediateTol = 1e-5;
@@ -511,7 +514,10 @@ ORISResult oris_solve(CalibState& st) {
             const int nj = st.cat_counts[k];
             const int off = cat_offset[k];
             std::fill(S_lin.begin(), S_lin.begin() + nj, 0.0);
-            for (int j = 0; j < nj; j++) inv_f_old_lin[j] = 1.0 / f_lin[off + j];
+            // f_lin == 0 marks a zeroed category whose cells are already 0: a 0
+            // reciprocal keeps its S_lin at 0 (empty) without forming 1/0 or 0 * Inf.
+            for (int j = 0; j < nj; j++)
+                inv_f_old_lin[j] = (f_lin[off + j] > 0.0) ? 1.0 / f_lin[off + j] : 0.0;
             const int* gk = ct.g_per_cell[k].data();
             for (int c = 0; c < ct.M_cell; c++) {
                 int j = gk[c];
@@ -532,7 +538,8 @@ ORISResult oris_solve(CalibState& st) {
                 eff_omega = sor_omega[k];
             }
             for (int j = 0; j < nj; j++) {
-                if (!(S_lin[j] >= empty_threshold_abs) ||
+                // S_lin > 0 keeps a zero-mass bucket empty under any cutoff (no 0/0 below).
+                if (!(S_lin[j] > 0.0 && S_lin[j] >= empty_threshold_abs) ||
                     !std::isfinite(S_lin[j])) {
                     record_empty(k, j);
                     rescale_lin[j] = 1.0;
@@ -625,7 +632,12 @@ ORISResult oris_solve(CalibState& st) {
             }
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 const auto& cells = cells_by_margin_cat[cat_offset[k] + j];
-                if (cells.empty()) { record_empty(k, j); continue; }
+                // lf == -Inf marks a zeroed category: every s below would be -Inf - (-Inf).
+                if (cells.empty() ||
+                    lf[cat_offset[k] + j] == -std::numeric_limits<double>::infinity()) {
+                    record_empty(k, j);
+                    continue;
+                }
                 lv.assign(cells.size(), -std::numeric_limits<double>::infinity());
                 double lv_max = -std::numeric_limits<double>::infinity();
                 for (size_t r = 0; r < cells.size(); r++) {
@@ -652,11 +664,15 @@ ORISResult oris_solve(CalibState& st) {
                     continue;
                 }
                 record_nonempty(k, j);
-                double log_target = std::log(st.targets[k][j] * ct.W_input);
+                // The scaled target, not T, decides: a positive T can round to 0 here.
+                const double scaled_target = st.targets[k][j] * ct.W_input;
+                const double log_target = (scaled_target > 0.0)
+                    ? std::log(scaled_target) : -std::numeric_limits<double>::infinity();
                 // in log-space, SOR applies as a fractional step:
                 // lf_new = lf_old + net*(log_target - log_S_kj), where net = alpha * eff_omega_log.
                 // alpha=1 && eff_omega_log=1 → lf_new = log_target - log_S_kj (fast path, no change).
                 double net_log = alpha * eff_omega_log;
+                if (net_log == 0.0) continue;  // a zero step leaves lf; 0 * -Inf would be NaN
                 {
                     double lf_old = lf[cat_offset[k] + j];
                     double lf_new = (net_log == 1.0)
@@ -806,9 +822,13 @@ ORISResult oris_solve(CalibState& st) {
                 // j <= cat_counts[k]: include NA bucket (cat_offset has +1 per margin).
                 // Without NA shift, cells NA for a margin would have cell_lf decremented
                 // by full shift but lf[k][NA] unchanged — invariant violated.
+                // A zeroed category (f_lin == 0) keeps a stale lf; kLfZeroed rebuilds
+                // its f_lin as exactly 0. cell_lf stays as is (result-neutral).
                 for (int k = 0; k < st.K; k++) {
-                    for (int j = 0; j <= st.cat_counts[k]; j++)
-                        lf[cat_offset[k] + j] += lf_correction;
+                    for (int j = 0; j <= st.cat_counts[k]; j++) {
+                        const int i = cat_offset[k] + j;
+                        lf[i] = (f_lin[i] == 0.0) ? kLfZeroed : lf[i] + lf_correction;
+                    }
                     if (st.verbose >= 2) {
                         char lf_msg[128];
                         std::snprintf(lf_msg, sizeof(lf_msg),
