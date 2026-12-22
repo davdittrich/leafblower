@@ -381,14 +381,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         // instead of calling lbw::greenkhorn_solve + pack_solver_result directly.
         lbw::DispatchResult dres_gk;
         lbw::dispatch_solver(alg, st, dres_gk);
-        // Solver stores calibrated weights only in best_weights, not in st.weights.
-        // Copy to caller buffer on all exits (RK_OK, NOCONV, BUDGET); mirrors
-        // r_bridge.cpp's centralized greenkhorn/logit weights copy-back after
-        // the solver dispatch chain.
-        if (!dres_gk.best_weights.empty() &&
-            static_cast<int>(dres_gk.best_weights.size()) == n)
-            std::copy(dres_gk.best_weights.begin(),
-                      dres_gk.best_weights.end(), weights);
         pack_dispatch_result_c(result, dres_gk);
         used = RK_ALG_GREENKHORN;
         status = dres_gk.status;
@@ -401,14 +393,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         // instead of calling lbw::logit_calibrate + pack_solver_result directly.
         lbw::DispatchResult dres_lg;
         lbw::dispatch_solver(alg, st, dres_lg);
-        // Solver stores calibrated weights only in best_weights, not in st.weights.
-        // Copy to caller buffer on all exits (RK_OK, NOCONV, BUDGET); mirrors
-        // r_bridge.cpp's centralized greenkhorn/logit weights copy-back after
-        // the solver dispatch chain.
-        if (!dres_lg.best_weights.empty() &&
-            static_cast<int>(dres_lg.best_weights.size()) == n)
-            std::copy(dres_lg.best_weights.begin(),
-                      dres_lg.best_weights.end(), weights);
         pack_dispatch_result_c(result, dres_lg);
         used = RK_ALG_LOGIT;
         status = dres_lg.status;

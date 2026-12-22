@@ -224,26 +224,6 @@ inline double select_metric(CalibMetric metric, const CellMetrics& m) noexcept {
     // defaulted to 0.0 and instant-triggered convergence for metric="marginal_kl".
 }
 
-// Mathematical objective for NON-KL solvers only.
-// KL-minimizing solvers (oris, sinkhorn, raking) use compute_weight_kl inline.
-inline double select_solver_objective(int alg_id, const lbw::CellMetrics& m) {
-    switch (alg_id) {
-    case RK_ALG_GREG:      return m.chi2;
-    case RK_ALG_CHEBYSHEV: return m.errRp;
-    default:
-        // CR-D12 (j7x8.12): CRAN forbids R packages writing to stderr directly.
-        // Route through REprintf under the R build; keep stderr for the LBW_NO_R
-        // (Python/standalone) build where REprintf is unavailable — matching the
-        // established convention in types.hpp.
-#ifndef LBW_NO_R
-        REprintf("internal: unknown alg_id %d in select_solver_objective\n", alg_id);
-#else
-        std::fprintf(stderr, "internal: unknown alg_id %d in select_solver_objective\n", alg_id);
-#endif
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-}
-
 /// The ABSOLUTE part of the stop predicate as one threshold: a metric meets the run's
 /// tolerance iff `curr < convergence_abs_tol(...)`. check_convergence's abs-only and
 /// fallback branches call it. absolute_tol when set; with pct_tol also set under
@@ -506,12 +486,20 @@ inline double expand_one(double d, double X, double D) noexcept {
 inline void expand_obs(const CellTable& ct, const double* X, const double* D,
                        const double* d, double* w, int n) {
     std::vector<double> r(ct.M_cell);
-    for (int c = 0; c < ct.M_cell; c++) r[c] = (D[c] > 0.0) ? X[c] / D[c] : 0.0;
+    // expand_fast_ok(r[c], p) is p > above[c] and p <= DBL_MAX. A cell at 0 is common
+    // (min_weight = 0) and its product 0 is exact, so it takes the same path: a branch per row
+    // on the mass costs more than the whole expansion.
+    std::vector<double> above(ct.M_cell);
+    for (int c = 0; c < ct.M_cell; c++) {
+        r[c] = (D[c] > 0.0) ? X[c] / D[c] : 0.0;
+        above[c] = (X[c] == 0.0 && D[c] > 0.0 && D[c] <= DBL_MAX) ? -1.0
+                 : (r[c] > DBL_MIN && r[c] <= DBL_MAX)            ? DBL_MIN : DBL_MAX;
+    }
     for (int i = 0; i < n; i++) {
         const int c = ct.cell_of[i];
         assert(!(d[i] > D[c]));
         const double p = d[i] * r[c];
-        w[i] = expand_fast_ok(r[c], p) ? p : expand_one(d[i], X[c], D[c]);
+        w[i] = (p > above[c] && p <= DBL_MAX) ? p : expand_one(d[i], X[c], D[c]);
     }
 }
 
@@ -806,13 +794,14 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
             }
         }
         expand_obs(ct, Y.data(), D, d, w, n);
-        // In a positive cell whose obs share one weight, that weight IS the cell mean:
+        // In a cell whose obs share one weight, that weight IS the cell mean (a cell mass of 0
+        // implies min_weight = 0):
         // clamp it to [min_weight, max_weight]. The mean is already inside up to the
         // rounding of the bounded mass and the expansion; this removes only that rounding
         // (in-range weights are untouched, byte for byte).
         for (int i = 0; i < n; i++) {
             const int c = ct.cell_of[i];
-            if (one_w[c] == 1 && Y[c] > 0.0) w[i] = std::clamp(w[i], st.min_weight, st.max_weight);
+            if (one_w[c] == 1) w[i] = std::clamp(w[i], st.min_weight, st.max_weight);
             if (w[i] > st.max_weight || w[i] < st.min_weight) ++n_bounds_violated;
         }
         return;
@@ -843,15 +832,6 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
             wi = x[t];
         }
     }
-}
-
-/// Convenience overload for the final iterate: st.weights holds the design weights on entry
-/// and the returned weights on exit.
-inline void finalize_weights(CalibState& st, const CellTable& ct,
-                             const std::vector<double>& X, const std::vector<double>& D,
-                             int& n_bounds_violated, int& n_bounds_clamped) {
-    finalize_weights_buf(X.data(), D.data(), st.weights, st.weights, st, ct,
-                         n_bounds_violated, n_bounds_clamped);
 }
 
 /// GH #1 S2c: report the cell-metric fields (max_error, mean_error, kl, chi2,
@@ -1089,6 +1069,101 @@ inline double compute_weight_kl(
     return wkl + tail;
 }
 
+/// GH1-F23: the ONE best rule and exit of the solvers (newton_kl keeps its own). A candidate is
+/// a vector of cell masses X. It is scored by the run's selected metric on the cell sums of the
+/// weights the exit returns for it: one bound_cell_mass on the exit box (max_weight, never a
+/// homotopy level's wider box), as in finalize_weights_buf. The winner is the candidate with the
+/// strictly lowest finite score; X is kept, not its scaled copy.
+/// The start is step 0, a candidate at every budget. For l1_weight the score is the change
+/// sum |X - X_prev| / n of one sweep, and the start scores +Inf (it has no sweep).
+/// The steps a solver offers must not depend on max_iterations: then a larger budget only adds
+/// candidates and never returns a worse value.
+/// D (design cell masses) and ct must outlive the object. The loop control of a solver keeps
+/// its own values; only its best rule and exit live here.
+struct BestExit {
+    const CellTable& ct;
+    const std::vector<double>& D;
+    const CalibMetric metric;
+    const bool l1, extra;
+    std::vector<double> L, U;    // the exit box
+    std::vector<double> X_prev;  // l1_weight only: X one sweep before the next kept candidate
+    std::vector<double> bucket;  // scratch of compute_cell_metrics
+    CellMetrics cm;              // of the last score; zeros when its total W is not above 0
+    double W = 0.0;              // total of the last score
+    BestIterTracker best;
+
+    BestExit(const CalibState& st, const CellTable& ct_, const std::vector<double>& D_,
+             const std::vector<double>* start = nullptr)
+        : ct(ct_), D(D_), metric(st.convergence_cfg.metric), l1(metric == CalibMetric::L1_WEIGHT),
+          extra(metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM),
+          st_(st), Y_(ct_.M_cell), idx_(ct_.M_cell) {
+        compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
+        const std::vector<double>& X = start ? *start : D;
+        score(X);
+        best.best_iter    = 0;
+        best.best_weights = X;
+        if (!l1 && W > 0.0 && std::isfinite(select_metric(metric, cm)))
+            best.best_metric = select_metric(metric, cm);
+        if (l1) X_prev = D;
+    }
+
+    /// Scores X into cm and W. False: the total of X is degenerate, so it stays unscaled.
+    bool score(const std::vector<double>& X) {
+        const int M = ct.M_cell;
+        const bool scaled = bound_cell_mass(X.data(), D.data(), M, st_.n, L.data(), U.data(),
+                                            idx_, g_, Y_.data());
+        const double* y = Y_.data();
+        double s = 0.0;
+#pragma omp simd reduction(+:s)
+        for (int c = 0; c < M; c++) s += y[c];
+        W = s;
+        cm = (W <= 0.0) ? CellMetrics{} : compute_cell_metrics(st_, ct, Y_, W, bucket, extra);
+        return scaled;
+    }
+
+    /// Keeps the X that score() just scored when it is strictly better.
+    void keep(const std::vector<double>& X, int step) {
+        double v = 0.0;
+        if (l1) {
+            for (int c = 0; c < ct.M_cell; c++) v += std::fabs(X[c] - X_prev[c]);
+            v /= static_cast<double>(st_.n);
+            X_prev = X;
+        } else {
+            v = select_metric(metric, cm);
+        }
+        if (W > 0.0 && std::isfinite(v)) best.update(v, v, step, X);
+    }
+
+    void offer(const std::vector<double>& X, int step) { score(X); keep(X, step); }
+
+private:
+    const CalibState& st_;
+    std::vector<double> Y_;
+    std::vector<int> idx_;
+    double g_ = 1.0;  // multiplier of the last score, the start of the next (kl_box_project_all)
+};
+
+/// GH1-F23: writes the winner of `be` to st.weights (design weights on entry) and to
+/// base.best_weights, and reports the run from it. Sanctioned order: scale to n, bounds, one
+/// expansion (finalize_weights_buf); nothing rescales after it, and nothing clamps rows in cell
+/// mode (that distorts the margins). Returns the run's selected metric on the returned weights
+/// (report_returned_metrics), the value for regate_on_selected_metric.
+inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
+                          int& n_bounds_violated, int& n_bounds_clamped) {
+    const std::vector<double>& X = be.best.best_weights;
+    base.best_error         = be.best.best_metric;
+    base.best_iter          = be.best.best_iter;
+    base.convergence_metric = static_cast<int>(be.metric);  // best_error is on this scale
+    if (be.l1) base.l1_weight_change = be.best.best_metric;
+    std::vector<double> ratio(be.ct.M_cell), mass(be.ct.M_cell);
+    base.convergence_solver_objective =
+        compute_weight_kl(X, be.D, be.ct.M_cell, st.n, ratio.data(), mass.data());
+    finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
+                         n_bounds_violated, n_bounds_clamped);
+    base.best_weights.assign(st.weights, st.weights + st.n);
+    return report_returned_metrics(st, be.ct, st.weights, base);
+}
+
 // ── Shared solver dispatch (SC1, leafblower-rywn) ──────────────────────────
 //
 // Neutral, internal, ABI-unconstrained result type shared by both FFI
@@ -1200,18 +1275,15 @@ inline BufScan scan_weights(const double* w, int n) noexcept {
 }
 
 /// GH1-F6: the ONE check of the weights a run returns (owner decision 2026-12-21: non-finite
-/// weights give status 1 and a message that names them). greenkhorn and logit return
-/// best_weights (both bridges copy it when its size is n); every other method returns
-/// st.weights. A distinct best_weights snapshot is published too, so it is scanned as well.
+/// weights give status 1 and a message that names them). Every method returns st.weights. A
+/// best_weights snapshot is published too, and newton_kl's can differ, so it is scanned as well.
 /// An all-zero snapshot is the "no best" sentinel. INFEAS and BADARG return no weights.
 /// GH1-F20: a total that is not n (total_off_n; finite entries can still overflow it) gives
 /// status 2 and a message with the total.
-inline void check_returned_weights(rk_algorithm_t alg, const CalibState& st, DispatchResult& out) {
+inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
     if (out.status == RK_ERR_INFEAS || out.status == RK_ERR_BADARG) return;
-    const bool have_best = static_cast<int>(out.best_weights.size()) == st.n;
-    const bool best_returned = have_best && (alg == RK_ALG_GREENKHORN || alg == RK_ALG_LOGIT);
-    const BufScan ret = scan_weights(best_returned ? out.best_weights.data() : st.weights, st.n);
-    const bool have_snap = have_best && !best_returned;
+    const bool have_snap = static_cast<int>(out.best_weights.size()) == st.n;
+    const BufScan ret = scan_weights(st.weights, st.n);
     BufScan snap;
     if (have_snap) snap = scan_weights(out.best_weights.data(), st.n);
     const bool finite = ret.nonfinite == 0 && snap.nonfinite == 0;
@@ -1254,13 +1326,11 @@ inline void check_returned_weights(rk_algorithm_t alg, const CalibState& st, Dis
 // Solver-by-solver migration (D-01, 02-CONTEXT.md) adds one case arm per plan.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
     normalize_to_sum_n(st.weights, st.n);   // GH1-F16: the solve is scale-free in d
-    // GH1-F13: l1_weight is the solver's own last weight change. These solvers keep no
-    // such change (logit's is start-to-final, a different quantity), so they judge the
-    // metric as max_err and report max_err. The one owner of that rule.
-    const CalibMetric requested = st.convergence_cfg.metric;
-    const bool l1_fallback = requested == CalibMetric::L1_WEIGHT &&
-        (alg == RK_ALG_GREG || alg == RK_ALG_CHEBYSHEV || alg == RK_ALG_GREENKHORN ||
-         alg == RK_ALG_NEWTON_KL || alg == RK_ALG_LOGIT);
+    // GH1-F13: l1_weight is the solver's own weight change. newton_kl keeps no such change, so
+    // it judges the metric as max_err and reports max_err. The other solvers without one reject
+    // the metric at entry (l1_weight_supported, validation.cpp).
+    const bool l1_fallback = alg == RK_ALG_NEWTON_KL &&
+        st.convergence_cfg.metric == CalibMetric::L1_WEIGHT;
     if (l1_fallback) st.convergence_cfg.metric = CalibMetric::MAX_ERR;
     switch (alg) {
         case RK_ALG_SINKHORN: {
@@ -1380,29 +1450,29 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             // hand-duplicated in r_bridge.cpp and c_api.cpp — xc1s.15/kxna.23)
             // so it runs exactly once per solve. Cold code (once-per-solve,
             // not per-iteration), so living in this header costs nothing.
-            // GH1-F14: the sweeps count toward max_iterations, and one step is left for the IPM.
+            // GH1-F14: the sweeps count toward max_iterations. GH1-F23: their number does not grow
+            // with max_iterations, so a larger budget only adds candidates. A budget of
+            // kDefaultMaxIter / 10 or less ends inside the warm start.
             std::vector<double> w_warm_obs;
-            int warm_sweeps = 0;
-            const int warm_budget = std::min(std::clamp(st.inner_max_iter / 10, 5, 100),
-                                             st.inner_max_iter - 1);
-            if (warm_budget >= 1) {
+            int warm_sweeps = 0, warm_best_iter = 0;
+            {
                 // SAFETY: weights_copy protects st.weights from oris_solve
                 // mutation. st_warm must NOT escape this block (dangling
                 // pointer into weights_copy once it is destroyed).
                 std::vector<double> weights_copy(st.weights, st.weights + st.n);
                 lbw::CalibState st_warm = st;
                 st_warm.weights = weights_copy.data();
-                st_warm.convergence_cfg.metric = requested;  // ORIS tracks l1_weight itself
-                st_warm.inner_max_iter = warm_budget;
+                st_warm.inner_max_iter = std::min(kDefaultMaxIter / 10, st.inner_max_iter);
                 auto oris_res = lbw::oris_solve(st_warm);
-                warm_sweeps = oris_res.base.iterations;
+                warm_sweeps    = oris_res.base.iterations;
+                warm_best_iter = oris_res.base.best_iter;
                 if (!oris_res.base.best_weights.empty() &&
                     static_cast<int>(oris_res.base.best_weights.size()) == st.n &&
                     std::isfinite(oris_res.base.max_error)) {
                     w_warm_obs = std::move(oris_res.base.best_weights);
                 }
             }
-            auto res = lbw::chebyshev_ipm(st, w_warm_obs, warm_sweeps);
+            auto res = lbw::chebyshev_ipm(st, w_warm_obs, warm_sweeps, warm_best_iter);
             out.status                       = res.base.status;
             out.iterations                   = res.base.iterations;
             out.max_error                    = res.base.max_error;
@@ -1629,8 +1699,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
         default:
             break;  // not yet migrated (D-01); caller's existing branch handles it
     }
-    check_returned_weights(alg, st, out);
-    // greg and a non-converged logit hardcode chi2 as their reported metric.
+    check_returned_weights(st, out);
     if (l1_fallback) out.convergence_metric = static_cast<int>(CalibMetric::MAX_ERR);
 }
 

@@ -33,10 +33,10 @@ GregResult greg_solve(CalibState& st) {
                               cat_offset, n_cats_total, res) != RK_OK)
         return res;
     res.M_cell = ct.M_cell;
-    const double hi = hi_eff;
 
-    std::vector<bool> fixed_lo(ct.M_cell, false), fixed_hi(ct.M_cell, false);
+    std::vector<char> fixed_lo(ct.M_cell, 0), fixed_hi(ct.M_cell, 0);
     std::vector<double> X(X_init);
+    BestExit be(st, ct, X_init);  // every Newton iterate is a candidate
 
     const int max_cats = lbw::max_cats_count(st.K, st.cat_counts);
     // Hoist per-iteration work vectors to avoid heap churn (D_eff/N/b reused each Newton step)
@@ -112,6 +112,8 @@ GregResult greg_solve(CalibState& st) {
             }
         }
 
+        be.offer(X, newton_iter + 1);
+
         // R1: invalidate factorization cache only when active set changed
         need_refactor = kkt_dirty;
 
@@ -140,31 +142,11 @@ GregResult greg_solve(CalibState& st) {
                       "greg: budget exhausted after %d Newton steps", res.base.iterations);
     }
 
-    // Compute 6 metrics at exit
-    double W = 0.0;
-    for (int c = 0; c < ct.M_cell; c++) W += X[c];
-    {
-        auto m = lbw::compute_cell_metrics(st, ct, X, W, bucket_b);
-        res.base.max_error  = m.errRp;
-        res.base.kl         = m.kl;
-        res.base.chi2       = m.chi2;
-        res.base.mean_error = m.mean_err;
-        res.base.grake_norm = m.grake_norm;
-        res.base.convergence_solver_objective = lbw::select_solver_objective(RK_ALG_GREG, m);
-        res.base.best_error = m.chi2;
-    }
-
-    // CR-D11 (j7x8.11): NO per-obs clamp here (it distorts marginals, measured 13pp);
-    // finalize_weights enforces Σw=n + the bounds_mode contract.
-    lbw::finalize_weights(st, ct, X, X_init, res.n_bounds_violated, res.n_bounds_clamped);
-    // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
-    // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
-    // Status 0 only when the selected metric on those weights meets its tolerance.
+    // Status 0 only when the selected metric on the returned weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, st.weights, res.base), res.base.iterations);
-
-    res.base.best_weights.resize(st.n);
-    std::copy(st.weights, st.weights + st.n, res.base.best_weights.begin());
+        lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped),
+        res.base.iterations);
+    res.base.convergence_solver_objective = res.base.chi2;  // what greg minimizes
     return res;
 }
 

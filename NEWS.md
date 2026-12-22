@@ -1,5 +1,25 @@
 # leafblower 0.1.2
 
+* Every method except `"newton_kl"` now returns the best weights it reached, judged by the metric
+  you select, and a larger `max_iterations` never returns a worse value. Before, only `"oris"` and
+  `"oris_soft"` did; the other methods returned the last step or judged the steps by another
+  metric. On 500 rows with no capped solution, `"greg"` returned a `marginal_kl` up to .54 worse
+  with a larger budget, and `"chebyshev"` one of .842 after 80 steps for .437 after 4.
+  `best_error` is now the selected metric of the returned weights, `best_weights` equals them, and
+  `best_iter` 0 means the start weights. `"sinkhorn"` and `"greenkhorn"` score steps 1 to 10 and
+  every 10th step, the other methods every step.
+
+  The `"oris"` warm start of `"chebyshev"` now takes up to 50 iterations whatever the budget
+  is; before, it took a tenth of `max_iterations`. A run with `max_iterations` of 50 or less ends
+  inside the warm start and returns the best weights of the warm start.
+
+* `convergence = list(metric = "l1_weight")` and `list(pct = )` are now an error for `"greg"`,
+  `"chebyshev"`, `"logit"` and `"greenkhorn"`, which do not measure that change. The message lists
+  the supported metrics. Before, they used `"max_err"` without notice. The C API returns
+  `RK_ERR_BADARG`. `"newton_kl"` still uses `"max_err"` and reports it.
+  With `"l1_weight"`, `"raking"` and `"sinkhorn"` now report the change of one sweep; before, the
+  change over up to 10 sweeps.
+
 * Every method now returns weights that sum to n in both `bounds_mode` values, up to rounding.
   Before, cells at their caps could lose mass, and a run could report status 0 with a wrong
   total. Three rows (x, z, z) with targets 1 / 0 and `max_weight = 2` gave `(2, 0, 0)`; now
@@ -192,18 +212,12 @@
   8-observation test case `"oris"` at `max_weight = 2` returned status 0 with a last
   change of 0.08; it now returns status 5.
 
-  `"greg"`, `"chebyshev"`, `"greenkhorn"`, `"newton_kl"` and `"logit"` do not track a
-  weight change. They now evaluate `"l1_weight"` as `"max_err"`, and
-  `convergence_used$metric` reports `"max_err"`. Before, `"greg"` reported `"chi2"`
-  and `"newton_kl"` and `"logit"` reported `"l1_weight"`.
+  `"newton_kl"` does not track a weight change. It evaluates `"l1_weight"` as `"max_err"`, and
+  `convergence_used$metric` now reports `"max_err"`. Before, it reported `"l1_weight"`.
 
   `"logit"` now also meets the tolerance you configure, not only `tol_abs`. With
   `convergence = list(rule = "threshold", pct = 1e-6, absolute = 1e-3, stop_when = "all")`
   it returned status 0 at `max_error` 3.3e-05; it now iterates to 1.7e-08.
-
-  Flat `"raking"` (`accelerate = FALSE`) with `"l1_weight"` now scores every check and keeps
-  the lowest-change snapshot as `best_weights` and `best_error`. Before, a run that
-  converged before its last iteration reported `best_error` `Inf` and `best_iter` -1.
 
   Accelerated `"raking"` now judges, counts, adapts and publishes only the iterate it
   keeps. An outer revert drops the reverted step: it skips the convergence check and the

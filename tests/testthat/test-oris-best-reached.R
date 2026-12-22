@@ -2,37 +2,6 @@
 # selected metric, a larger max_iterations never returns a worse one, and one classification
 # on the returned weights sets the status (0 met, 1 overflow, 4 budget spent, 6 best reached).
 
-.br_run <- function(d, tg, method, budget, ..., path = NULL, verbose = 0L) {
-  if (!is.null(path)) withr::local_envvar(LBW_ORIS_FORCE_PATH = path)
-  warns <- character(); w <- NULL
-  log <- capture.output(w <- withCallingHandlers(
-    harvest(d, tg, method = method, max_iterations = budget, attach_weights = FALSE,
-            verbose = verbose, ...),
-    warning = function(c) { warns <<- c(warns, conditionMessage(c)); invokeRestart("muffleWarning") }))
-  r <- attr(w, "result")
-  list(w = as.numeric(w), r = r, status = r$status, iter = r$iterations, log = log, warns = warns,
-       alg = r$algorithm_used, reason = r$convergence_used$convergence_reason)
-}
-.br_thr <- function(metric, tol = 1e-12) list(metric = metric, rule = "threshold", tol = tol)
-.br_score <- function(x, d, tg, metric) (if (metric == "max_err") gh1_mxe else gh1_mkl_solver)(x$w, d, tg)
-
-.crd5 <- function() withr::with_seed(11, { n <- 500
-  list(d = data.frame(a  = factor(sample(c("x", "y", "z"), n, TRUE, c(.85, .10, .05))),
-                      b  = factor(sample(c("p", "q"),      n, TRUE, c(.75, .25))),
-                      cc = factor(sample(c("m", "o"),      n, TRUE, c(.6, .4)))),
-       tg = list(a = c(x = .34, y = .33, z = .33), b = c(p = .5, q = .5), cc = c(m = .5, o = .5))) })
-.br_skewed <- function() withr::with_seed(7, { n <- 60L
-  list(d = data.frame(a = factor(sample(c("p", "q", "r"), n, TRUE, c(.6, .3, .1))),
-                      b = factor(sample(c("s", "t"), n, TRUE, c(.8, .2)))),
-       dw = rlnorm(n, 0, 1), tg = list(a = c(p = .3, q = .4, r = .3), b = c(s = .5, t = .5))) })
-.br_stepstone <- function() {
-  skip_if_not_installed("arrow")
-  d <- as.data.frame(arrow::read_parquet(test_path("fixtures", "stepstone_small.parquet")))
-  tg <- readRDS(test_path("fixtures", "stepstone_small_targets.rds"))
-  d <- d[names(tg)]; d[] <- lapply(d, factor)
-  list(d = d, tg = tg)
-}
-
 test_that("Test 1: a larger budget never returns a worse selected metric", {
   g <- gh1_gen_small(); eps <- gh1_slack(nrow(g$d), length(g$tg))
   for (metric in c("marginal_kl", "max_err")) for (m in c("oris", "oris_soft"))

@@ -1106,11 +1106,13 @@ test_that("T_sraa_restart: restart on divergence recovers the plain capped fit",
   # Category a needs 1.6 per row at cap 1.5, so no capped solution exists. GH #1 T4a:
   # before, the cell-mode exit broke the cap (weights up to 2.061) and met the margins;
   # now the weights stay capped and the accelerated run fits as well as the plain one.
+  # GH1-F23: each run returns its best candidate on the selected metric, here max_err.
+  cv <- list(metric="max_err")
   r <- suppressWarnings(harvest(df, tgt, method="greenkhorn", accelerate=TRUE,
-                                 max_weight=1.5, min_weight=0.1,
+                                 max_weight=1.5, min_weight=0.1, convergence=cv,
                                  max_iterations=500L, attach_weights=FALSE))
   r_plain <- suppressWarnings(harvest(df, tgt, method="greenkhorn", accelerate=FALSE,
-                                       max_weight=1.5, min_weight=0.1,
+                                       max_weight=1.5, min_weight=0.1, convergence=cv,
                                        max_iterations=500L, attach_weights=FALSE))
   expect_true(all(as.numeric(r) <= 1.5 & as.numeric(r) >= 0.1))
   expect_lte(attr(r,"result")$max_error, attr(r_plain,"result")$max_error * 1.001 + 1e-10)

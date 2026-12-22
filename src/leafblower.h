@@ -81,7 +81,7 @@ typedef struct {
     /* ── Convergence config ── */
     double pct_tol;          /* threshold for IMPROVEMENT/PLATEAU rules (default 0.001) */
     double absolute_tol;     /* threshold for THRESHOLD rule + stop_when secondary (default 0.0) */
-    int    metric;           /* CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL */
+    int    metric;           /* CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT (RK_ERR_BADARG for greg, chebyshev, logit, greenkhorn) 6=MARGINAL_KL */
     int    rule;             /* CalibRule: 0=THRESHOLD 1=IMPROVEMENT 2=PLATEAU */
     int    stop_when;        /* 0=ANY 1=ALL */
     /* ── SOR config (ORIS only) ── */
@@ -136,8 +136,8 @@ typedef struct {
     int    convergence_rule;   /* CalibRule at exit (0=THRESHOLD...) */
     double convergence_tol;    /* threshold that fired */
     int    convergence_iter;   /* iteration at convergence; -1 unless status 0 */
-    double best_error;         /* selected-metric score of the best iterate (ORIS: scored on its exit output) */
-    int    best_iter;
+    double best_error;         /* selected metric (convergence_metric) of the returned weights; newton_kl: of its best iterate */
+    int    best_iter;          /* iteration of the returned weights, 0 = the start weights; newton_kl: of its best iterate */
     double sor_min_omega;    /* ORIS only; non-ORIS = 1.0 */
     int    sor_n_damped;     /* ORIS only; non-ORIS = 0 */
     double sor_omega_mean;   /* ORIS only; mean realized omega (adapted steps); non-ORIS = 1.0 */

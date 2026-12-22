@@ -217,8 +217,9 @@ test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentin
 
 # ---------------------------------------------------------------------------
 # GH1-F13 (leafblower-hbjr): the status-0 gate on the returned weights reads the
-# solver's real last weight change for metric l1_weight, never a default 0. A solver
-# that does not track that change judges the metric as max_err and reports max_err.
+# solver's real weight change for metric l1_weight, never a default 0. newton_kl does not track
+# that change: it judges the metric as max_err and reports max_err. The other solvers without it
+# reject the metric (GH1-F23, test-best-reached-per-solver.R).
 # ---------------------------------------------------------------------------
 
 .f13 <- function(m, conv, cap = 5, it = 500L, f = .skewed(), ...) {
@@ -242,7 +243,6 @@ test_that("F13 gate: status 0 needs the last weight change under the tolerance",
     expect_identical(r3$status, 0L, label = paste(m, "3 levels"))
     expect_lt(r3$l1_weight_change, 1e-6, label = paste(m, "3 levels"))
   }
-  expect_identical(.f13("greg", .f13_l1)$status, 5L)
   r <- .f13("auto", .f13_pct, 2, 10L)
   expect_identical(r$status, 4L)
   expect_identical(r$algorithm_used, "oris")
@@ -258,28 +258,12 @@ test_that("F13 gate guards: a real l1 below the tolerance stays status 0", {
   expect_identical(r$status, 0L); expect_identical(r$algorithm_used, "oris")
 })
 
-test_that("F13 metadata: a solver without a weight-change tracker reports max_err", {
-  for (m in c("greg", "newton_kl", "logit", "chebyshev", "greenkhorn"))
-    expect_identical(.f13(m, .f13_l1)$convergence_used$metric, "max_err", label = m)
-  r <- .f13("logit", .f13_l1, 6, 2L)  # not converged
-  expect_identical(r$status, 4L)
-  expect_identical(r$convergence_used$metric, "max_err")
+test_that("F13 metadata: newton_kl reports max_err for l1_weight", {
+  expect_identical(.f13("newton_kl", .f13_l1)$convergence_used$metric, "max_err")
   r <- .f13("auto", .f13_l1, 5, 8L)  # AUTO retry through newton_kl
   expect_identical(r$algorithm_used, "newton_kl"); expect_identical(r$status, 0L)
   expect_identical(r$convergence_used$metric, "max_err")
   expect_lt(r$max_error, 1e-6)
-})
-
-test_that("F13 chebyshev warm start keeps the requested metric", {
-  # The warm start (ORIS) runs on l1_weight, the IPM on max_err, so the weights differ
-  # from a run that asks for max_err throughout. Compare weights, not best_iter: the
-  # IPM's best_iter moves with the compiler's -O level.
-  f <- .skewed()
-  wts <- function(metric) as.numeric(suppressWarnings(harvest(f$df, f$tg, method = "chebyshev",
-    bounds_mode = "cell", design_weights = f$d, max_weight = 3, min_weight = 0,
-    max_iterations = 500L, convergence = list(metric = metric, rule = "plateau", pct = 1e-3),
-    attach_weights = FALSE)))
-  expect_gt(max(abs(wts("l1_weight") - wts("max_err"))), 0.1)
 })
 
 test_that("F13 flat raking scores and keeps its best iterate on the real change", {
@@ -301,22 +285,18 @@ test_that("F13 flat raking scores and keeps its best iterate on the real change"
 })
 
 test_that("F13 logit honors the configured tolerance as well as tol_abs", {
-  r <- .f13("logit", list(rule = "threshold", pct = 1e-6, absolute = 1e-3, stop_when = "all"), 6)
+  r <- .f13("logit", list(metric = "max_err", rule = "threshold", pct = 1e-6, absolute = 1e-3, stop_when = "all"), 6)
   expect_identical(r$status, 0L); expect_lt(r$max_error, 1e-6)
   r <- .f13("logit", list(rule = "threshold", absolute = 1e-3), 6)   # guard: within its 1e-3
   expect_identical(r$status, 0L); expect_lt(r$max_error, 1e-3)
-  r <- .f13("logit", list(metric = "l1_weight", rule = "threshold", tol = 1e-9), 5)  # guard
-  expect_identical(r$status, 0L); expect_lt(r$max_error, 1e-9)
 })
 
 test_that("F13 invariant: status 0 implies the metric's tolerance on the returned weights", {
   tracked <- c("raking", "sinkhorn", "oris", "oris_soft")
-  untracked <- c("greg", "newton_kl", "chebyshev", "greenkhorn", "logit")
+  untracked <- "newton_kl"
   for (cap in c(2, 5)) for (cv in list(.f13_pct, .f13_l1)) for (m in c(tracked, untracked)) for (acc in c(FALSE, TRUE)) {
     if (m != "raking" && acc) next
-    r <- tryCatch(if (m == "raking") .f13(m, cv, cap, accelerate = acc) else .f13(m, cv, cap),
-                  error = function(e) NULL)
-    if (is.null(r)) { expect_identical(m, "logit"); next }   # logit stops with an error at cap 2
+    r <- if (m == "raking") .f13(m, cv, cap, accelerate = acc) else .f13(m, cv, cap)
     if (r$status != 0L) next
     lab <- sprintf("%s cap %g acc %s", m, cap, acc)
     if (m %in% tracked) expect_lt(r$l1_weight_change, 1e-6, label = lab)
@@ -354,22 +334,51 @@ test_that("F13 invariant: status 0 implies the metric's tolerance on the returne
 .t1c <- list(metric = "l1_weight", rule = "improvement", pct = 0.165, absolute = 0.0034, stop_when = "all")
 .t2c <- .f13_l1
 
+# GH1-F23: every sweep is a candidate, a rejected trial and a reverted step too, so the change is
+# at most that of the last kept step. The trial sweeps of this fixture are rounding-sensitive
+# after sweep 4 (nearly parallel differences), so only the bound is asserted there.
+.expect_change_at_most <- function(r, kept) {
+  expect_identical(r$best_error, r$l1_weight_change)
+  expect_lte(r$l1_weight_change, kept * (1 + 1e-6))
+}
+
 test_that("F13 SRAA T1/T2: a reverted step is dropped, not judged", {
-  w12 <- .f13_8run(.t2c, 12L)$w
   for (cv in list(.t1c, .t2c)) {
-    o <- .f13_8run(cv)
-    expect_identical(o$r$status, 5L)
-    expect_identical(o$r$iterations, 13L)
-    expect_equal(o$r$l1_weight_change, 0.0017744451, tolerance = 1e-6)
-    expect_equal(o$r$l1_weight_change, .cell_l1(o$w, w12, o$f), tolerance = 1e-6)
+    r <- .f13_8run(cv)$r
+    expect_identical(r$status, 5L)
+    expect_identical(r$iterations, 13L)
+    .expect_change_at_most(r, 0.0017744451)
   }
 })
 
-test_that("F13 SRAA Tterm: a budget exit right after a revert publishes the restored iterate", {
-  o12 <- .f13_8run(.t2c, 12L); w11 <- .f13_8run(.t2c, 11L)$w
-  expect_identical(o12$r$status, 4L); expect_identical(o12$r$iterations, 12L)
-  expect_equal(o12$r$l1_weight_change, .cell_l1(o12$w, w11, o12$f), tolerance = 1e-6)
-  expect_equal(o12$r$l1_weight_change, 0.009281860848, tolerance = 1e-6)
+test_that("F13 SRAA Tterm: a budget exit right after a revert", {
+  r <- .f13_8run(.t2c, 12L)$r
+  expect_identical(r$status, 4L); expect_identical(r$iterations, 12L)
+  .expect_change_at_most(r, 0.009281860848)
+})
+
+test_that("F23 SRAA: the change of a trial sweep starts at the mixed iterate", {
+  # Replay of the first 4 sweeps: X1 = F(X0), X2 = F(X1), X3 = F(X2), then the Anderson trial
+  # F(XA). No bound is active, so each projection of the sweep F is a scaling.
+  f <- .f13_8(); n <- 8
+  key <- do.call(paste, c(lapply(f$df, as.character), sep = "|"))
+  D <- c(tapply(f$d / sum(f$d) * n, key, sum)); cells <- f$df[match(names(D), key), ]
+  sweep1 <- function(X) {
+    for (k in names(f$tg)) {
+      S <- as.vector(tapply(X, cells[[k]], sum))
+      X <- X * (sum(X) * f$tg[[k]] / S)[cells[[k]]]
+    }
+    X * n / sum(X)
+  }
+  X0 <- D; X1 <- sweep1(X0); X2 <- sweep1(X1); X3 <- sweep1(X2)
+  dX <- cbind(X1 - X0, X2 - X1); dR <- cbind(X2 - X1 - (X1 - X0), X3 - X2 - (X2 - X1))
+  G <- crossprod(dR); diag(G) <- diag(G) + 1e-10 * max(diag(G))
+  XA <- pmax(X3 - drop((dX + dR) %*% solve(G, crossprod(dR, X3 - X2))), 0)
+  X4 <- sweep1(XA)
+  o <- .f13_8run(.t2c, 4L)
+  expect_identical(o$r$best_iter, 4L)
+  expect_equal(o$r$l1_weight_change, sum(abs(X4 - XA)) / n, tolerance = 1e-5)
+  expect_equal(o$w, unname((f$d / sum(f$d) * n) * (X4 / D)[key]), tolerance = 1e-6)
 })
 
 test_that("F13 SRAA T3: best_error pairs with the kept weights after an AA rejection", {
@@ -384,11 +393,10 @@ test_that("F13 SRAA T3: best_error pairs with the kept weights after an AA rejec
 test_that("F13 SRAA: adaptive SOR adapts from the kept sweeps only", {
   o <- .f13_8run(.t1c, sor = list(auto = TRUE))      # Tsor_rej
   expect_identical(o$r$status, 5L); expect_identical(o$r$iterations, 13L)
-  expect_equal(o$r$l1_weight_change, 0.002163383735, tolerance = 1e-6)
+  .expect_change_at_most(o$r, 0.002163383735)
   o <- .f13_8run(.t2c, sor = list(auto = TRUE))      # Tsor_rev
   expect_identical(o$r$status, 5L); expect_identical(o$r$iterations, 71L)
-  expect_identical(o$r$best_iter, 64L)
-  expect_equal(o$r$l1_weight_change, 0.001669160874, tolerance = 1e-6)
+  .expect_change_at_most(o$r, 0.001669160874)
 })
 
 test_that("F13 SRAA guards: nothing discarded, nothing changes", {

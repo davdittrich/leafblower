@@ -290,11 +290,13 @@ def harvest(
     weight_column : name of the weights column (default "weights")
     convergence : dict controlling the stopping criterion. Keys:
         "metric" (str) — one of "max_err" (default), "mean_err", "kl", "chi2",
-            "grake_norm", "l1_weight", "marginal_kl". "l1_weight" is the last weight
-            change of the solver; greg, chebyshev, greenkhorn, newton_kl and logit do
-            not track it, so they evaluate it as "max_err" and report "max_err" in
-            convergence_used["metric"]. For the other methods status 0 needs that last
-            change below the tolerance.
+            "grake_norm", "l1_weight", "marginal_kl". "l1_weight" is the weight
+            change of the solver from one step to the next; status 0 needs it below the
+            tolerance. greg, chebyshev, greenkhorn and logit do not measure it, so
+            "l1_weight" and "pct" raise ValueError for them. newton_kl evaluates it as
+            "max_err" and reports "max_err" in convergence_used["metric"].
+            Every method but newton_kl returns the best candidate of this metric, so a
+            larger max_iterations never returns a worse value.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
         "tol" (float) — tolerance value (default 0.001).
         "pct" (float) — shorthand: activates l1_weight + plateau rule.
@@ -302,9 +304,11 @@ def harvest(
         "improvement" (float) — shorthand: activates max_err + improvement rule.
         "stop_when" (str) — "any" (default) or "all".
         Unknown keys raise ValueError.
-        Note: method="chebyshev" ignores "rule" (and "metric"/"stop_when"); its
-        interior-point solver stops on its own complementarity-gap criterion,
-        falling back to the "pct"/"absolute" tolerance on the max marginal error.
+        Note: method="chebyshev" ignores "rule" and "stop_when"; its interior-point
+        solver stops on its own complementarity-gap criterion, or when the max marginal
+        error meets the tolerance. "metric" selects which of its candidates is returned.
+        It starts with up to 50 oris iterations (warm start), so a run with max_iterations of
+        50 or less returns the best weights of the warm start.
     sor : dict for SOR adaptive under-relaxation (ORIS and raking; raking applies it only when
         a weight bound is active). None, {} and False disable SOR. Keys:
         "auto" (bool, default True), "omega_min" (float, default 0.3),

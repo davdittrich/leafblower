@@ -189,7 +189,7 @@ test_that("chebyshev: schur_nu diagnostic logged at verbose=2 (non-degeneracy)",
   log_lines <- capture.output(
     leafblower::harvest(data, target, method = "chebyshev",
                         min_weight = 0.2, max_weight = 5,
-                        max_iterations = 5, attach_weights = FALSE,
+                        max_iterations = 60, attach_weights = FALSE,  # 50 sweeps of warm start
                         verbose = 2),
     type = "output"
   )

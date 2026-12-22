@@ -110,8 +110,8 @@ test_that("a margin with one category returns total n", {
 })
 
 test_that("T9: the validator rejects a returned or best-iterate total off n", {
-  probe <- function(w, status_in, best_w = numeric(0), alg = 0L)
-    .Call(getNativeSymbolInfo("C_lbw_metric_probe", "leafblower")$address, alg,
+  probe <- function(w, status_in, best_w = numeric(0))
+    .Call(getNativeSymbolInfo("C_lbw_metric_probe", "leafblower")$address,
           list(c(0L, 0L, 1L, 1L), c(0L, 1L, 0L, 1L)), list(c(.5, .5), c(.5, .5)), w, 4,
           status_in, 1.5, best_w)
   bad <- rep(.9, 4); one <- rep(1, 4)
@@ -129,7 +129,6 @@ test_that("T9: the validator rejects a returned or best-iterate total off n", {
   expect_probe(probe(c(1, 1, 1, 1 - 2.5e-14), 0L), 2L, FALSE, "returned weights sum to 3\\.99999999999997")
   expect_probe(probe(one, 1L, best_w = numeric(4)), 1L, TRUE, "")  # all zero: the "no best" sentinel
   expect_probe(probe(one, 0L, best_w = c(1, -1, 0, 0)), 2L, FALSE, "best-iterate weights sum to 0, not n = 4")
-  expect_probe(probe(one, 0L, best_w = bad, alg = 9L), 2L, FALSE, ret)  # greenkhorn returns best_w
   expect_probe(probe(one, 0L, best_w = bad), 2L, FALSE, "best-iterate weights sum to 3\\.6000000000000001")
   expect_probe(probe(c(1, 1, 1, NaN), 0L), 1L, TRUE, "^non-finite weights:")
   expect_probe(probe(c(1e308, 1e308, 0, 0), 0L), 2L, FALSE, "sum to inf")

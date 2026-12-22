@@ -124,13 +124,8 @@ RakingResult raking_solve(CalibState& st) {
     // Convergence rule state
     double prev_metric_for_rule = std::numeric_limits<double>::infinity();
 
-    // G8b: best-iterate tracking via BestIterTracker (replaces ad-hoc vars).
-    // best.best_weights stores cell-level X snapshot at the best observed metric.
-    BestIterTracker best;
-
-    // Scratch buffers for compute_weight_kl vectorized log path.
-    std::vector<double> kl_ratio_scratch(ct.M_cell, 0.0);
-    std::vector<double> kl_weight_scratch(ct.M_cell, 0.0);
+    // GH1-F23: every sweep is a candidate, the plain and the trial sweep of SRAA included.
+    BestExit be(st, ct, X_init);
 
     // SOR: wire st.sor_cfg into raking's IPF step (same API as oris).
     // Apply only when bounds are active (oscillation risk).
@@ -176,8 +171,8 @@ RakingResult raking_solve(CalibState& st) {
     // Declared here (outer scope) so the [&] lambda capture includes it.
     lbw::CellMetrics last_F_metrics;
 
-    // 773f.6: controls whether F_eval runs full compute_cell_metrics or fast errRp-only path.
-    // Set true before check-interval iterations and always for SRAA (needs full metrics).
+    // 773f.6: F_eval refreshes last_F_metrics only when true: at the check iterations, and always
+    // for SRAA. Nothing reads its value or last_F_metrics at the other sweeps.
     bool f_eval_full_metrics = false;
 
     // F_eval: one complete bounded IPF iteration using water-filling.
@@ -262,29 +257,9 @@ RakingResult raking_solve(CalibState& st) {
             for (int c = 0; c < ct.M_cell; c++) Xv[c] *= sc_hp;
         }
 
-        // 773f.6: full metrics only on check iterations; fast errRp-only otherwise.
-        if (f_eval_full_metrics) {
+        if (f_eval_full_metrics)
             last_F_metrics = lbw::compute_cell_metrics(st, ct, Xv, static_cast<double>(st.n), bucket);
-            return last_F_metrics.errRp;
-        }
-        // Fast path: compute errRp only (single O(K×M_cell) pass, no chi2/kl/grake).
-        double errRp_fast = 0.0;
-        {
-            const double W_fast = static_cast<double>(st.n);
-            for (int k = 0; k < st.K; k++) {
-                const int nj = st.cat_counts[k];
-                std::fill(bucket.begin(), bucket.begin() + nj, 0.0);
-                for (int c = 0; c < ct.M_cell; c++) {
-                    int g = ct.g_per_cell[k][c];
-                    if (g >= 0 && g < nj) bucket[g] += Xv[c];
-                }
-                for (int j = 0; j < nj; j++) {
-                    double e = std::fabs(bucket[j] / W_fast - st.targets[k][j]);
-                    max_nan(errRp_fast, e);
-                }
-            }
-        }
-        return errRp_fast;
+        return last_F_metrics.errRp;
     };
 
     // SRAA-m state (replaces SRAA-m step-halving while-loop)
@@ -298,6 +273,9 @@ RakingResult raking_solve(CalibState& st) {
         // Loop mirrors greenkhorn: sraa_step called once per outer iteration until budget exhausted.
         int f_eval_budget = st.inner_max_iter;
         int f_evals_used = 0;
+        int n_sweeps = 0;
+        // The revert monitor of this loop, on the iterate's own metric; `be` holds the result.
+        BestIterTracker best;
         int rk_outer_stall_count = 0;
         // GH1-F13: a discarded step (AA rejection, outer revert) must leave no trace in
         // what the loop judges, counts, adapts and publishes. F_eval writes last_F_metrics
@@ -313,7 +291,10 @@ RakingResult raking_solve(CalibState& st) {
                 plain_sor_omega = sor_omega;
                 plain_sor_prev = sor_prev_errRp;
             }
-            return F_eval(Xv);
+            if (be.l1) be.X_prev = Xv;  // the change of this one sweep
+            const double err = F_eval(Xv);
+            be.offer(Xv, ++n_sweeps);
+            return err;
         };
         while (f_evals_used + 1 <= f_eval_budget) {
             rk_sraa.F_cur = X;  // seed F_cur with current X before each sraa_step call
@@ -350,11 +331,9 @@ RakingResult raking_solve(CalibState& st) {
             res.base.max_error  = last_F_metrics.errRp;
             res.base.iterations = f_evals_used;
 
-            // Best-iterate tracking (uses cfg-specified metric, not max_err proxy)
+            // Best kept step, for the revert below (uses cfg-specified metric, not max_err proxy)
             if (sraa_metric_val < best.best_metric) {
-                best.update(sraa_metric_val,
-                            lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_scratch.data(), kl_weight_scratch.data()),
-                            f_evals_used, X);
+                best.update(sraa_metric_val, sraa_metric_val, f_evals_used, X);
                 best_sor_omega = sor_omega;
                 best_sor_prev = sor_prev_errRp;
             }
@@ -453,13 +432,10 @@ RakingResult raking_solve(CalibState& st) {
 
             f_eval_full_metrics = (iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter);
             double errRp = F_eval(X);
+            be.offer(X, iter);
 
             if (f_eval_full_metrics) {
                 res.base.max_error = errRp;
-
-                // 6uyk.2: compute wkl once per check iteration; reuse for best-iterate
-                // tracking (MAX_ERR and non-MAX_ERR branches) and KL stall detection.
-                const double wkl_flat = lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_scratch.data(), kl_weight_scratch.data());
 
                 // L1 weight change from previous check
                 double l1_weight = 0.0;
@@ -471,18 +447,9 @@ RakingResult raking_solve(CalibState& st) {
                 // xc1s.4: F_eval already computed the full metrics of this post-hyperplane X
                 // (normalized by W=st.n, errRp's basis). compute_cell_metrics never sets .l1
                 // (it needs the previous check's X), so the measured change joins them here;
-                // the best tracker and the convergence check below then read real values.
+                // the convergence check below then reads a real value.
                 last_F_metrics.l1 = l1_weight;
                 const lbw::CellMetrics& m = last_F_metrics;
-                const double curr_best = lbw::select_metric(st.convergence_cfg.metric, m);
-                if (std::isfinite(curr_best) && curr_best < best.best_metric) {
-                    best.update(curr_best, wkl_flat, iter, X);
-                }
-
-                res.base.mean_error       = m.mean_err;
-                res.base.kl               = m.kl;
-                res.base.chi2             = m.chi2;
-                res.base.grake_norm       = m.grake_norm;
                 res.base.l1_weight_change = l1_weight;
 
                 if (st.verbose >= 1) {
@@ -567,27 +534,6 @@ RakingResult raking_solve(CalibState& st) {
     if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter)
         res.base.status = RK_ERR_BUDGET;
 
-    // leafblower-236s: propagate chi2 from last full-metrics eval.
-    // leafblower-24f7 audit (false-positive): this assignment is always fresh.
-    //   Flat loop:   convergence is checked only inside the `if (f_eval_full_metrics)`
-    //     block, and on that same iter F_eval already refreshed last_F_metrics
-    //     (compute_cell_metrics over the current X). res.base.chi2 was also set just
-    //     above from chi2_total (the same compute_cell_metrics result), so this overwrite
-    //     is redundant but correct — both use the same X and W≈n.
-    //   SRAA loop:   f_eval_full_metrics is always true → F_eval refreshes last_F_metrics
-    //     every iter; this line is the ONLY chi2 assignment on the SRAA path.
-    // Test guard: test-raking-chi2-freshness.R verifies all scenarios.
-    if (best.has_best()) {
-        // CR-C6 (kxna.6): assign the full diagnostic set from last_F_metrics so the
-        // SRAA path returns the same completeness as the flat path. Redundant-but-equal
-        // for the flat path — same X, W≈n as the convergence-iter compute_cell_metrics
-        // (see chi2 audit above). l1_weight_change is set per-path (both set .l1).
-        res.base.chi2       = last_F_metrics.chi2;
-        res.base.mean_error = last_F_metrics.mean_err;
-        res.base.kl         = last_F_metrics.kl;
-        res.base.grake_norm = last_F_metrics.grake_norm;
-    }
-
     // Water-filling detects partial infeasibility (some categories can't reach targets
     // within bounds). With Dykstra this was silently masked by bound violations.
     // For stalled iterations: return STALL (status=5) + best weights rather than
@@ -599,29 +545,11 @@ RakingResult raking_solve(CalibState& st) {
     // optimum with binding capacity constraints, not an infeasibility error.
     // True structural INFEAS (lower bounds exceed target) is caught at validation.
 
-    // G8b: expand best.best_weights (cell-level X snapshot) to obs-level.
-    res.base.convergence_solver_objective = best.best_objective;
     res.base.convergence_minimized_metric = static_cast<int>(st.convergence_cfg.metric);
-    res.base.best_error = best.best_metric;
-    res.base.best_iter  = best.best_iter;
-    if (best.has_best()) {
-        int b_nbv = 0, b_nbc = 0;
-        res.base.best_weights.resize(st.n);
-        lbw::finalize_weights_buf(best.best_weights.data(), X_init.data(), st.weights,
-                                  res.base.best_weights.data(), st, ct, b_nbv, b_nbc);
-    } else {
-        res.base.best_weights.assign(st.n, 0.0);
-    }
-
-    // CR-D11 (j7x8.11): NO per-obs clamp here; finalize_weights enforces Σw=n and the
-    // bounds_mode contract (clamping here distorts marginals — measured). It runs after
-    // the best snapshot, which reads the design weights it overwrites.
-    lbw::finalize_weights(st, ct, X, X_init, res.n_bounds_violated, res.n_bounds_clamped);
-    // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
-    // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
-    // Status 0 only when the selected metric on those weights meets its tolerance.
+    // Status 0 only when the selected metric on the returned weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, st.weights, res.base), res.base.iterations);
+        lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped),
+        res.base.iterations);
 
     return res;
 }

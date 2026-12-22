@@ -14,7 +14,8 @@ namespace lbw {
 ChebyshevResult chebyshev_ipm(
     CalibState& st,
     const std::vector<double>& w_warm_obs,
-    int warm_sweeps)
+    int warm_sweeps,
+    int warm_best_iter)
 {
     static constexpr double kSigma     = 0.1;    // centering parameter
     static constexpr double kTolMu     = 1e-6;   // complementarity gap convergence threshold
@@ -30,7 +31,6 @@ ChebyshevResult chebyshev_ipm(
     res.base.status                       = RK_ERR_NOCONV;
     res.base.convergence_rule             = 0;
     res.base.convergence_tol             = 0.0;
-    res.base.best_iter                    = 1;
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
 
     CellTable ct;
@@ -81,10 +81,11 @@ ChebyshevResult chebyshev_ipm(
             }
     }
 
-    // Design cell masses (Σ_{i∈c} st.weights[i]) — the exit-expansion denominator.
-    // Populated only on the warm-start path, where the swap below overwrites X_init
-    // with warm masses; empty ⇒ no warm start ⇒ X_init still holds the design masses.
-    std::vector<double> X_design_agg;
+    // Design cell masses (Σ_{i∈c} st.weights[i]), the exit-expansion denominator: the warm start
+    // below overwrites X_init with warm masses.
+    const std::vector<double> X_design = X_init;
+    // GH1-F23: the candidates are the design start, the warm vector and every IPM iterate.
+    BestExit be(st, ct, X_design);
 
     // Warm-start override: aggregate oris obs-level weights → cell masses,
     // then project onto total_pre within [L_cell, U_cell] (exact KL box projection).
@@ -105,8 +106,8 @@ ChebyshevResult chebyshev_ipm(
             kl_box_project(X_warm.data(), cell_idx.data(), ct.M_cell, total_pre,
                            [&](int c) { return L_cell[c]; },
                            [&](int c) { return U_cell[c]; });
-            X_warm.swap(X_init);  // O(1) — X_init ← warm masses, X_warm ← design masses
-            X_design_agg = std::move(X_warm);  // keep design masses for the exit denom
+            X_init = std::move(X_warm);
+            be.offer(X_init, warm_best_iter);
         }
     }
 
@@ -168,7 +169,6 @@ ChebyshevResult chebyshev_ipm(
     const int n_comp = 2*ct.M_cell + 2*nct + 1;  // s_lo,s_hi,s_up,s_dn,s_delta
 
     // Hoisted work vectors
-    const int max_cats = lbw::max_cats_count(st.K, st.cat_counts);
     std::vector<double> D_eff(ct.M_cell), D_marg(nct);
     std::vector<bool> locked(ct.M_cell, false);  // cells with inv_D≈0: step forced to 0
 
@@ -198,23 +198,31 @@ ChebyshevResult chebyshev_ipm(
     std::vector<double> dS_up(nct), dS_dn(nct);
     std::vector<double> dY_lo(ct.M_cell), dY_hi(ct.M_cell), dY_up(nct), dY_dn(nct);
     std::vector<double> delta_S(nct);   // full nct — reference margins included
-    std::vector<double> bucket_tmp(max_cats);
     std::vector<double> dX_A(ct.M_cell), dX_B(ct.M_cell);
     std::vector<double> dS_up_A(nct), dS_dn_A(nct);      // Phase A slack steps
     double best_delta = delta;
-    // Track best X by actual calibration error (errRp) rather than LP delta.
+    // The stop test reads the lowest calibration error (errRp) so far rather than LP delta.
     // LP delta can hit the floor (kEps) due to numerical degeneration while the
     // primal is far from the LP optimum; errRp directly measures calibration quality.
     double best_errRp = std::numeric_limits<double>::infinity();
-    std::vector<double> X_best(X), X_box(ct.M_cell);
+    std::vector<double> X_box(ct.M_cell);
+    // Scores the live X into be.cm. The slack floor kEps lets X drift past a bound, below 0 when
+    // L_cell is 0. The exit gives a negative mass NaN weights, so the candidate stays in the box.
+    // X can hold NaN or Inf (Mehrotra on ill-conditioned K>=9 systems): every metric is then NaN,
+    // and `be` does not keep it.
+    auto score_X = [&] {
+        for (int c = 0; c < ct.M_cell; c++) X_box[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
+        be.score(X_box);
+        if (be.cm.errRp < best_errRp) best_errRp = be.cm.errRp;
+    };
+    score_X();  // the interior shift of the warm vector: judged, but no candidate of its own
     int slack_violations = 0;  // consecutive iterations with negative s_up or s_dn
 
     // GH1-F14: the warm-start sweeps and the IPM steps share max_iterations.
     const int max_ipm = st.inner_max_iter - warm_sweeps;
-    int iter = 0;
-    for (; iter < max_ipm; iter++) {
+    for (int iter = 0; ; iter++) {
         const int step = warm_sweeps + iter + 1;
-        res.base.iterations = step;
+        res.base.iterations = warm_sweeps + iter;  // the steps taken so far
         // CR-H9 (xc1s.9): the loop-top compute_S(X, S) was removed as redundant. The
         // primal X IS updated each iteration (Mehrotra step below), but the compute_S at
         // the END of the loop body (post-primal-update) already refreshes S from the new X,
@@ -234,17 +242,7 @@ ChebyshevResult chebyshev_ipm(
         double W = 0.0;
         for (int c = 0; c < ct.M_cell; c++) W += X[c];
         if (W < 1e-300) { res.base.status = RK_ERR_INFEAS; goto finalize; }
-        // The slack floor kEps lets X drift past a bound, below 0 when L_cell is 0. The exit
-        // gives a negative mass NaN weights, so the snapshot stays in the box, and the score
-        // is that of the snapshot. X can hold NaN or Inf (Mehrotra on ill-conditioned K>=9
-        // systems): W is then not finite, every metric is NaN, and the snapshot is not kept.
-        double W_box = W - W;
-        for (int c = 0; c < ct.M_cell; c++) W_box += X_box[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
-        CellMetrics cm = lbw::compute_cell_metrics(st, ct, X_box, W_box, bucket_tmp);
-        if (cm.errRp < best_errRp) {
-            best_errRp = cm.errRp; res.base.best_iter = step;
-            std::swap(X_best, X_box);
-        }
+        const CellMetrics& cm = be.cm;  // of the live X (score_X)
         // CR-H9 (xc1s.9): six per-iteration locals (errRp/mean_err/kl_max/chi2_total/
         // grake_norm/l1_weight) were copied out of cm and never read — removed; cm is
         // consulted directly (via select_metric) below.
@@ -269,16 +267,20 @@ ChebyshevResult chebyshev_ipm(
             // Quarternary:  best_errRp < pct_tol — IPM stalled but primal quality meets user
             //               tolerance. For tight K≥3 problems μ may not reach 1e-6 within the budget
             //               while the calibration objective (max marginal error) is already met.
-            bool converged = (mu < kTolMu) || (iter > 0 && best_errRp < kPrimalMachinePrecConv);
+            // At iter 0 the start is not judged while a step is left to improve it.
+            const bool judge = iter > 0 || iter == max_ipm;
+            bool converged = (mu < kTolMu) || (judge && best_errRp < kPrimalMachinePrecConv);
             if (have_abs) converged = converged || converged_abs;
-            if (!converged && have_pct && iter > 0 && std::isfinite(best_errRp))
+            if (!converged && have_pct && judge && std::isfinite(best_errRp))
                 converged = (best_errRp < cfg.pct_tol);
 
             if (converged) {
-                lbw::mark_converged(res, cfg, step, st.tol_abs);
+                lbw::mark_converged(res, cfg, res.base.iterations, st.tol_abs);
                 break;
             }
         }
+        if (iter == max_ipm) { res.base.status = RK_ERR_BUDGET; break; }
+        res.base.iterations = step;
 
         // D_eff: 1/D_eff[c] = sum of all barrier weights for cell c
         for (int c = 0; c < ct.M_cell; c++) {
@@ -631,6 +633,8 @@ ChebyshevResult chebyshev_ipm(
                 s_hi[c] = std::max(U_cell[c]-X[c], kEps);
             }
             compute_S(X, S);
+            score_X();
+            be.keep(X_box, step);
             {
                 double W_upd = 0.0;
                 for (int c = 0; c < ct.M_cell; c++) W_upd += X[c];
@@ -693,42 +697,17 @@ ChebyshevResult chebyshev_ipm(
             if (delta < best_delta) { best_delta = delta; }
         }  // end Mehrotra predictor-corrector block
     }
-    if (iter == max_ipm) res.base.status = RK_ERR_BUDGET;
 
 finalize:
-    // Single exit: early failure returns (RK_ERR_INFEAS/RK_ERR_BADARG) jump here so
-    // best_weights is populated from X_best and obs-expansion runs on every path
-    // (izql). Failure status set before the goto is preserved.
-    // Populate metrics
-    res.base.convergence_solver_objective = best_delta;
-    res.base.best_error = best_errRp;  // actual calibration error at best_iter
-    res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::MAX_ERR);
-    res.base.convergence_metric = res.base.convergence_minimized_metric;
-
-    // Use X_best (X at lowest errRp iteration) for final metrics and weights.
-    // The final IPM iterate may have drifted due to numerical degeneration; the
-    // best-errRp iterate gives the most accurate calibration.
-    const std::vector<double>& X_out = X_best;
-
-    // The reported residual metrics are computed after finalize_weights below, from the
-    // weights this exit returns (GH #1 S2c), not from X_out.
-
-    // Obs expansion using X_out (best-errRp iterate). Σw=n and the bounds_mode contract
-    // are finalize_weights's. This is the only exit path (early failures goto finalize
-    // above), so Σw=n holds on every path (xl44).
-    // Denominator MUST be the design cell mass Σ_{i∈c} st.weights[i]. On the warm-start
-    // path X_init was overwritten with warm masses, so use the preserved design aggregate
-    // there.
-    const std::vector<double>& X_den = X_design_agg.empty() ? X_init : X_design_agg;
-    lbw::finalize_weights(st, ct, X_out, X_den, res.n_bounds_violated, res.n_bounds_clamped);
-    // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
-    // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
-    // Status 0 only when the selected metric on those weights meets its tolerance.
+    // Single exit: early failure returns (RK_ERR_INFEAS/RK_ERR_BADARG) jump here so that the
+    // best candidate is returned on every path (izql). Failure status set before the goto is
+    // preserved. Status 0 only when the selected metric on the returned weights meets its
+    // tolerance.
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, st.weights, res.base), res.base.iterations);
-
-    res.base.best_weights.resize(st.n);
-    std::copy(st.weights, st.weights+st.n, res.base.best_weights.begin());
+        lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped),
+        res.base.iterations);
+    res.base.convergence_solver_objective = best_delta;
+    res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::MAX_ERR);
     return res;
 }
 

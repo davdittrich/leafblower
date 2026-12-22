@@ -45,7 +45,7 @@ flowchart TD
     F --> G[Armijo line search + norm guard]
     G --> H{count residual within tolerance?}
     H -- no, steps left --> D
-    H -- yes, or step limit reached --> I[finalize_weights]
+    H -- yes, or step limit reached --> I[finalize_weights_buf]
 ```
 
 - **Exits** (`src/logit_calib.cpp`):
@@ -56,6 +56,7 @@ flowchart TD
   - Status 4 (budget): `max_iterations` Newton steps are spent and the tolerance is not met.
   - Status 5 (stall): a step before the last allowed one met the count residual, but the returned weights miss the tolerance.
 - **D_eff cache**: `w` and `D_eff` recomputed post-step so the convergence check sees post-step weights.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start point and every Newton step. Each is scored on the weights the exit would return for it.
 
 ## Advantages
 

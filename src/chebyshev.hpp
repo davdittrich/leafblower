@@ -9,7 +9,7 @@ struct ChebyshevResult {
     CalibResult base;
     // ── Chebyshev-specific extras ──
     // Chebyshev defaults differ from CalibResult: set in chebyshev.cpp init block.
-    //   convergence_rule=0, convergence_tol=0.0, best_iter=1,
+    //   convergence_rule=0, convergence_tol=0.0,
     //   convergence_solver_objective=inf
     int    n_factorizations             = 0;   // Mehrotra audit counter (populated in T5)
     int    M_cell                       = 0;
@@ -22,7 +22,8 @@ struct ChebyshevResult {
 ChebyshevResult chebyshev_ipm(
     CalibState& st,
     const std::vector<double>& w_warm_obs = {},  // obs-level warm weights; empty=cold start
-    int warm_sweeps = 0                           // steps of max_iterations the warm start spent
+    int warm_sweeps = 0,                          // steps of max_iterations the warm start spent
+    int warm_best_iter = 0                        // sweep of the warm vector
 );
 
 inline ChebyshevResult chebyshev_solve(CalibState& st) {

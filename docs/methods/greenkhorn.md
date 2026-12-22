@@ -7,7 +7,7 @@
 
 A **greedy coordinate-descent variant of IPF/Sinkhorn**: instead of sweeping every margin each iteration, each step updates **only the single margin with the largest current calibration residual** (`argmax_k errRp[k]`), then incrementally maintains the affected bucket sums. This is the Greenkhorn algorithm (Altschuler–Weed–Rigollet 2017), here in the project's "autumn::harvest" style. Because the greedy choice is deterministic (same `X` ⇒ same argmax), the map is stationary and SRAA-m can accelerate it.
 
-Crucially, Greenkhorn **does not minimise KL directly** — it drives down the max marginal residual `errRp` (source comment: `best_objective` stays ∞ for greenkhorn).
+Crucially, Greenkhorn **does not minimise KL directly** — it drives down the max marginal residual `errRp`.
 
 ## Mathematical formulation
 
@@ -51,14 +51,15 @@ flowchart TD
     E --> F[incremental W & S_flat update]
     F --> G{converged / budget?}
     G -- no --> C
-    G -- yes --> H[finalize_weights]
+    G -- yes --> H[finalize_weights_buf]
     B -. optional .-> I[SRAA-m via f_eval_sraa]
 ```
 
 - **Greedy selection** drives each step; incremental `S_flat` / `W` updates avoid full re-sums.
-- **Two best-iterate trackers**: `sraa_best` on the cheap `errRp` scale (drives SRAA outer-stall revert) vs. the reported `best` on the configured metric — kept distinct to avoid the recurring SRAA best-iterate bug noted in `CLAUDE.md`.
+- **Oscillation monitor**: `sraa_best` on the cheap `errRp` scale drives the SRAA outer-stall revert. It does not choose the result.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, steps 1 to 10 and every 10th step (scoring every step costs about 20% more time); with `accelerate`, every evaluation. Each is scored on the weights the exit would return for it.
 - **Stall**: a KL plateau returns `RK_ERR_STALL`.
-- **Finalize**: shared `finalize_weights`.
+- **Finalize**: shared `finalize_weights_buf`.
 
 ## Advantages
 
@@ -69,7 +70,7 @@ flowchart TD
 
 ## Drawbacks
 
-- **Does not minimise KL directly** — best-iterate on a KL/χ² metric is awkward (`best_objective = ∞`); the natural objective is max-residual.
+- **Does not minimise KL directly** — the step lowers one margin residual; the natural objective is max-residual.
 - Greedy pick can ping-pong between two near-tied margins, wasting steps (oscillation monitored, not eliminated).
 - `errRp` recomputation across all margins each step partly offsets the per-step saving.
 - First-order; no second-order curvature use.
@@ -85,7 +86,7 @@ The over-relaxation that accelerates ORIS (`scale = ratio^ω`, `ω > 1`) has no 
 | Converges to the marginal-feasible (IPF) solution | **Strong** | Greenkhorn convergence — Altschuler, Weed, Rigollet (NeurIPS 2017): greedy Sinkhorn converges, with explicit iteration complexity. |
 | Improved Õ(n/ε²) complexity vs Sinkhorn | **Moderate** | Proven for the entropic-OT setting in the cited paper; this implementation matches the algorithm but the bound is not re-derived for the calibration variant. |
 | Box-feasibility of every iterate | **Strong** | `clamp(·,L,U)` each step. |
-| Best-iterate selection correctness | **Moderate** | Guarded by separate `errRp`-scale vs metric-scale trackers (regression-tested; bug re-introduced twice per `CLAUDE.md`). |
+| Best-iterate selection correctness | **Moderate** | One shared rule on the selected metric (`BestExit`); `sraa_best` only steers the loop. |
 
 **Appraisal: Moderate→Strong.** Convergence and the complexity advantage are backed by a peer-reviewed proof for the OT scaling problem. The repo's bounded/calibration adaptation is faithful but the complexity bound is inherited, not re-proved.
 
@@ -94,10 +95,10 @@ The over-relaxation that accelerates ORIS (`scale = ratio^ω`, `ω > 1`) has no 
 | Component | File | Key symbols |
 |-----------|------|-------------|
 | Greedy pick + step | `src/greenkhorn.cpp` | `errRp`, `compute_errRp_k`, `k_step`, `S_flat`, `delta`, `W +=` |
-| Best-iterate trackers | `src/greenkhorn.cpp` | `sraa_best`, `best` |
+| Oscillation monitor, result | `src/greenkhorn.cpp` | `sraa_best`, `be` |
 | No direct KL note | `src/greenkhorn.cpp` | "greenkhorn does not minimise KL directly" |
 | Acceleration | `src/sraa.hpp` | SRAA-m via `f_eval_sraa` |
-| Finalize | `src/calib_dispatch.hpp` | `finalize_weights` |
+| Finalize | `src/calib_dispatch.hpp` | `finalize_weights_buf` |
 
 ---
 
@@ -133,7 +134,7 @@ The algorithm's lineage runs through three papers.
 
 2. **Per-step recomputation overhead.** The argmax scan costs O(K) per step. In the calibration setting K is small (2–20 margins), so this is minor, but for large K the scan can negate the gain from touching a single margin's cells.
 
-3. **No direct KL minimisation.** Sinkhorn minimises the entropic transport objective monotonically per full sweep; Greenkhorn has no monotone potential. The natural convergence criterion is `max_k errRp[k]`, not KL or χ². Reporting KL/χ² requires tracking a separate best-iterate on the configured metric (see CXX.2 in `greenkhorn.cpp`).
+3. **No direct KL minimisation.** Sinkhorn minimises the entropic transport objective monotonically per full sweep; Greenkhorn has no monotone potential. The natural convergence criterion is `max_k errRp[k]`, not KL or χ². The result is chosen on the configured metric (`BestExit`).
 
 4. **Ping-pong between near-tied margins.** When two margins have nearly equal residual, the greedy rule can alternate between them without making net progress. leafblower reports this KL plateau as status 5 (`"stall"`); the SRAA-m outer-stall revert partially mitigates it.
 

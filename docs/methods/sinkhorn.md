@@ -42,7 +42,7 @@ scale[j] = T_kj · W / S_kj ,      X[c] *= scale[ cat(c) ]
 
 **Dykstra correction**: after projecting, the log-residual is accumulated into `a[c]` so the next pass corrects the previous projection's distortion — this is what makes the combined iteration converge to the *joint* KL projection rather than oscillating.
 
-`Σ X[c] = n` is preserved by the Sinkhorn + bisection structure, so the exit scale of the shared `finalize_weights` changes the cell masses by rounding only.
+`Σ X[c] = n` is preserved by the Sinkhorn + bisection structure, so the exit scale of the shared `finalize_weights_buf` changes the cell masses by rounding only.
 
 ## Architecture
 
@@ -54,13 +54,14 @@ flowchart TD
     D --> E[Dykstra: a[c] += log residual]
     E --> F{converged?}
     F -- no --> C
-    F -- yes --> G[finalize_weights]
+    F -- yes --> G[finalize_weights_buf]
 ```
 
 - **Marginal sweep + capacity bisection** alternate each iteration.
 - **Dykstra state** `a[c]` is carried across iterations (this solver is *not* stateless → no SRAA-m wrapper, unlike RAKING/Greenkhorn).
 - `convergence_rule = 0` — sinkhorn uses no improvement criterion; it iterates to the fixed point.
 - **Finalize**: Σw=n already holds; the `bounds_mode` step still runs (cell: cell masses in `[L_c, U_c]`; unit: per-obs water-fill).
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, sweeps 1 to 10 and every 10th sweep: scoring every sweep costs up to 11% more time. Each is scored on the weights the exit would return for it.
 
 ## Advantages
 
@@ -105,7 +106,7 @@ The recommended and shipped configuration is therefore **plain Sinkhorn (`ω = 1
 | Dykstra correction | `src/sinkhorn.cpp` | `a[c]` accumulation |
 | Marginal sweep | `src/sinkhorn.cpp` | `scale[j]`, `S_kj` |
 | Invariant note | `src/sinkhorn.cpp` | "sum(X)=n preserved … no normalization needed" |
-| Finalize | `src/calib_dispatch.hpp` | `finalize_weights` |
+| Finalize | `src/calib_dispatch.hpp` | `finalize_weights_buf` |
 
 ---
 
@@ -173,7 +174,7 @@ Leafblower's Sinkhorn is **not** a general entropic OT solver and does not opera
 - **Marginal sweep = Sinkhorn row scaling.** The inner `scale[j]` loop normalises the marginal distribution of $X$ across cells within each category, exactly as Sinkhorn row/column scaling normalises a matrix to its marginals.
 - **`at_lower` freeze.** Cells permanently clamped to their lower bound are frozen (`at_lower` flag) and excluded from future Dykstra corrections to prevent unbounded `a[c]` accumulation — a numerical guard not present in the standard textbook algorithm.
 - **No entropic bias.** Because there is no $\varepsilon$ parameter, leafblower does not suffer entropic blur. The KL penalty is inherited from the Sinkhorn fixed-point structure, not injected as a regulariser. The target is exact marginal balance, not an approximate transport plan.
-- **Output:** calibrated survey weights summing to $n$ (via `finalize_weights`), not a probability coupling matrix.
+- **Output:** calibrated survey weights summing to $n$ (via `finalize_weights_buf`), not a probability coupling matrix.
 
 ---
 

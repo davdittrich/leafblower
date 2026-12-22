@@ -2,7 +2,7 @@
 
 Verifies the existing architecture (CONTEXT.md D-03): every bounded solver
 delegates its `bounds_mode="unit"` per-cell finalization to the single shared
-`calib_dispatch.hpp::finalize_weights`/`finalize_weights_buf` helper instead of
+exit `calib_dispatch.hpp::return_best` (the caller of `finalize_weights_buf`) instead of
 carrying a local copy. This is verification-only per D-03/D-04 -- no solver
 code changes here. Two independent regressions this guards against:
   1. A solver stops calling the shared helper (re-copies the water-fill logic
@@ -35,7 +35,7 @@ _SOLVERS_EXPECTED_TO_CALL_FINALIZE = {
 # (unlike ORIS/raking's cell-table water-fill machinery) -- it only COUNTS
 # bound violations (see newton_calib.cpp's `n_bounds_violated` accounting) and
 # falls back to RK_ERR_NOCONV above a 5% violation fraction; it never
-# redistributes per observation and never calls finalize_weights/
+# redistributes per observation and never calls return_best or
 # finalize_weights_buf at all (RESEARCH.md Pitfall 2 / Assumption A1). This is
 # an accepted pre-existing capability gap, NOT evidence that bounds_mode="unit"
 # is enforced for newton_kl -- tracked on leafblower-og7d.5 (measured seed
@@ -49,7 +49,7 @@ _EXCLUDED_NO_FINALIZE = "newton_calib.cpp"
 # integral to the raking algorithm itself) is different math from the shared
 # post-hoc per-cell finalize step this test asserts about (CONTEXT.md D-03,
 # RESEARCH.md "Water-fill consolidation (SC3)"). raking.cpp is asserted here
-# purely for its (separate) call to the shared `finalize_weights` helper,
+# purely for its (separate) call to the shared `return_best` exit,
 # not for water_fill_cat.
 
 
@@ -57,7 +57,7 @@ def test_every_bounded_solver_calls_shared_finalize():
     missing = []
     for name in sorted(_SOLVERS_EXPECTED_TO_CALL_FINALIZE):
         text = (SRC / name).read_text()
-        if "finalize_weights" not in text:
+        if "return_best(st, be" not in text:
             missing.append(name)
     assert not missing, (
         f"solver(s) stopped delegating to the shared finalize helper: {missing}"

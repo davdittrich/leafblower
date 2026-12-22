@@ -4,7 +4,7 @@
 
 .kl_probe <- function(masses, targets, cells = seq_along(masses) - 1L) {
   sym <- getNativeSymbolInfo("C_lbw_metric_probe", getLoadedDLLs()[["leafblower"]])
-  .Call(sym, 0L, list(as.integer(cells)), list(targets), masses, sum(masses), 0L, .6, numeric(0))$metrics[["marginal_kl"]]
+  .Call(sym, list(as.integer(cells)), list(targets), masses, sum(masses), 0L, .6, numeric(0))$metrics[["marginal_kl"]]
 }
 
 test_that("marginal_kl keeps its relative accuracy near an exact fit", {

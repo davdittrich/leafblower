@@ -100,7 +100,7 @@ SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
-SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
 SEXP C_lbw_margin_kl(SEXP, SEXP, SEXP);
 SEXP C_lbw_chebyshev_warm(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -173,7 +173,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       38},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
-        {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   8},
+        {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   7},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
         {"C_lbw_margin_kl",      (DL_FUNC)&C_lbw_margin_kl,      3},
         {"C_lbw_chebyshev_warm", (DL_FUNC)&C_lbw_chebyshev_warm, 6},
@@ -749,15 +749,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
                       alg_name_cstr, res_iterations, res_max_error);
     }
 
-    // greenkhorn and logit do not modify st.weights in-place; copy calibrated
-    // weights into the weights vector so raw$weights in harvest.R is correct.
-    // (raking/oris already write to st.weights in-place — don't copy.)
-    if (!res_best_weights.empty() && (int)res_best_weights.size() == n &&
-        (res_alg_used == static_cast<int>(RK_ALG_GREENKHORN) ||
-         res_alg_used == static_cast<int>(RK_ALG_LOGIT))) {
-        std::copy(res_best_weights.begin(), res_best_weights.end(), weights.begin());
-    }
-
     // CR-D9b (j7x8.18): the result-list build below calls Rf_allocVector/Rf_mkChar,
     // any of which can Rf_error (OOM) and longjmp past every function-scope C++ local
     // -> leak. Only `weights` (->wts) and `res_best_weights` (->best_weights field)
@@ -1071,9 +1062,9 @@ extern "C" SEXP C_lbw_margin_kl(SEXP S, SEXP W, SEXP T) {
 // test-only: the metric and status chain of an exit on given weights. metrics =
 // compute_cell_metrics at total W; max_error and status_regated = report_returned_metrics
 // and regate_status at abs_tol; status, message and auto_retry after check_returned_weights.
-extern "C" SEXP C_lbw_metric_probe(SEXP alg, SEXP group_ids, SEXP targets, SEXP w, SEXP W,
+extern "C" SEXP C_lbw_metric_probe(SEXP group_ids, SEXP targets, SEXP w, SEXP W,
                                    SEXP status_in, SEXP abs_tol, SEXP best_w) {
-    const int n = Rf_length(w), a = scalar_int(alg, "alg"), s_in = scalar_int(status_in, "status_in");
+    const int n = Rf_length(w), s_in = scalar_int(status_in, "status_in");
     const double W_tot = scalar_real(W, "W"), tol = scalar_real(abs_tol, "abs_tol");
     hook_check_real(w, n, "w");
     hook_check_real(best_w, Rf_length(best_w), "best_w");
@@ -1103,7 +1094,7 @@ extern "C" SEXP C_lbw_metric_probe(SEXP alg, SEXP group_ids, SEXP targets, SEXP 
             status_regated = base.status;
             out.status = base.status;
             out.best_weights.assign(REAL(best_w), REAL(best_w) + Rf_length(best_w));
-            lbw::check_returned_weights(static_cast<rk_algorithm_t>(a), h.st, out);
+            lbw::check_returned_weights(h.st, out);
             status = out.status;
             auto_retry = out.auto_retry;
             std::snprintf(message, sizeof(message), "%s", out.solver_message);
