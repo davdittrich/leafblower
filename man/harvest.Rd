@@ -41,7 +41,11 @@ harvest(
 \arguments{
 \item{data}{A data frame containing columns to calibrate.}
 
-\item{target}{A named list of named numeric vectors (variable -> proportions).}
+\item{target}{A named list of named numeric vectors (variable -> proportions). A target is a
+share of the weight of the rows without a missing value in that variable. The proportions of
+a variable must sum to 1 within 1e-6; they are divided by their sum. Every value in the data
+needs a target: a value without one is an error. Use a target of 0 for a level that must get
+no weight.}
 
 \item{min_weight}{Lower bound on weights. Default 0 (no lower bound). Must be finite
 and at least 0; a negative value stops with an error for every method.}
@@ -211,15 +215,12 @@ that names the supported methods. ORIS carries capacity multipliers and ALM
 multipliers besides the log factors, so its iteration is not a fixed-point map
 of the log factors alone; it has no accelerated path.}
 
-\item{add_na_proportion}{Logical (default FALSE). When TRUE, NA observations
-in each margin column are encoded as an explicit \code{"NA"} bin: existing
-targets are renormalized by \code{(1 - na_frac)} and an \code{"NA"} target
-equal to \code{na_frac} is injected, so that the NA observations receive
-positive calibration weights rather than being excluded. An error is raised
-if a margin is entirely NA (\code{na_frac == 1}).
-\strong{Known limitation:} a column that simultaneously contains real
-\code{NA} values \emph{and} a literal factor level or character value named
-\code{"NA"} will collide -- both will be mapped to the injected NA bin.}
+\item{add_na_proportion}{What to do with the rows that have a missing value in a margin.
+\code{FALSE} (default): these rows keep a weight, and their total share is free. The
+targets are met among the rows with a value. \code{TRUE}: their share is held at their
+share of the design weights, and the targets are met among the other rows. An error is
+raised if a margin has no row with a value. A level with the name \code{"NA"} is an
+ordinary level.}
 
 \item{auto_collapse}{When \code{TRUE}, automatically merge rare categories
 (target proportion < 0.01 or fewer than 30 observations) into an
@@ -266,7 +267,10 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
         \item \code{iterations}: number of outer iterations completed.
         \item \code{max_error}: maximum marginal error at the returned weights,
           recomputed from them at exit in both \code{bounds_mode}s, for every method:
-          \code{max |achieved / sum(w) - target|}.
+          \code{max |achieved / D - target|}, with D the weight of the rows without a
+          missing value in the variable.
+        \item \code{margin_kl}: sum over the variables of the Kullback-Leibler divergence of
+          the achieved shares from the targets, at the returned weights.
         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
           With \code{metric = "l1_weight"} it is the change of the returned sweep and
           equals \code{best_error}. With another metric it is measured over the last

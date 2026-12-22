@@ -126,6 +126,9 @@ int build_cell_table(int n, int K,
         out.M_cell = current_cell + 1;
     }
 
+    out.has_na.assign(K, 0);
+    for (int k = 0; k < K; k++)
+        for (int g : out.g_per_cell[k]) if (g < 0) { out.has_na[k] = 1; break; }
     out.W_input = 0.0;
     out.n_supported_per_cell.assign(out.M_cell, 0);
     for (int i = 0; i < n; i++) {

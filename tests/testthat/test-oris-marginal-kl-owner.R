@@ -1,5 +1,5 @@
 # GH1-T3 (leafblower-5gyp.8): marginal_kl has one owner. The ORIS convergence check,
-# compute_cell_metrics and the R margin_kl helper all use the smoothed per-bin term
+# compute_cell_metrics and result$margin_kl all use the smoothed per-bin term
 # of kl_bin (gh1_kl in helper-gh1-fixtures.R).
 # Before this change oris_solve kept an inline loop that dropped bins with achieved
 # share S <= 1e-300, so a near-empty bin with a positive target contributed nothing.
@@ -37,33 +37,4 @@ test_that("R margin_kl of the returned weights equals the reported marginal_kl (
     # the returned candidate is the best iterate; its summed KL is best_error
     expect_equal(res$margin_kl, res$best_error, tolerance = 1e-8, info = m)
   }
-})
-
-test_that("margin_kl: an absent bin with a positive target counts as zero mass (finite)", {
-  set.seed(5L); n <- 60L
-  df <- data.frame(
-    a = factor(sample(c("x", "y"), n, TRUE), levels = c("x", "y", "z")),
-    b = factor(sample(c("p", "q"), n, TRUE))
-  )
-  tg <- list(a = c(x = 0.4, y = 0.4, z = 0.2), b = c(p = 0.5, q = 0.5))
-  w <- runif(n, 0.5, 2)
-  qm <- leafblower:::compute_quality_metrics(w, tg, df)
-  Wa <- as.vector(tapply(w, df$a, sum)[c("x", "y")]) / sum(w)
-  Wb <- as.vector(tapply(w, df$b, sum)[c("p", "q")]) / sum(w)
-  exp_kl <- gh1_kl(c(0.4, 0.4, 0.2), c(Wa, 0)) + gh1_kl(c(0.5, 0.5), Wb)
-  expect_true(is.finite(qm$margin_kl))
-  expect_equal(qm$margin_kl, exp_kl, tolerance = 1e-12)
-})
-
-test_that("margin_kl: NA rows leave the target a share of the non-NA weight (denominator unchanged)", {
-  set.seed(7L); n <- 300L
-  a <- sample(c("x", "y", "z"), n, TRUE, prob = c(0.5, 0.3, 0.2))
-  a[sample(n, 60L)] <- NA
-  df <- data.frame(a = factor(a))
-  tg <- list(a = c(x = 0.5, y = 0.3, z = 0.2))
-  w <- runif(n, 0.5, 2)
-  qm <- leafblower:::compute_quality_metrics(w, tg, df)
-  ok <- !is.na(a)
-  Wk <- as.vector(tapply(w[ok], droplevels(factor(a[ok])), sum)[c("x", "y", "z")]) / sum(w[ok])
-  expect_equal(qm$margin_kl, gh1_kl(c(0.5, 0.3, 0.2), Wk), tolerance = 1e-12)
 })

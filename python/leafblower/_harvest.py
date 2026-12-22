@@ -7,7 +7,7 @@ from typing import Dict, Optional
 
 from ._leafblower import calibrate
 
-_TARGET_SUM_TOL = 5e-7  # matches R harvest() tolerance for target proportions summing to 1
+_TARGET_SUM_TOL = 1e-6  # the tolerance of the core for targets summing to 1
 
 
 def _validate_pos_scalar(name: str, val: float, *, null_clause: str,
@@ -47,38 +47,60 @@ _METRIC_NAMES = ["max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight",
 _RULE_NAMES   = ["threshold", "improvement", "plateau"]
 
 
-def _compute_sparseness_diag(df, targets, cat_threshold=0.01, obs_threshold=30,
-                             na_injected=None):
-    """Flag categories where T_kj < cat_threshold or n_kj < obs_threshold.
-
-    na_injected: set of variable names that received an 'NA' bin from
-    add_na_proportion=True. For those variables, the 'NA' level is counted
-    via pd.isna() because value_counts(dropna=True) drops NaN/None entirely.
-    """
-    na_injected = na_injected or set()
-    sparse_cats = {}
+def _margin_view(df, targets):
+    """Per target variable: the 0-based category of every row (-1 for a missing value), the
+    levels and the targets. A value without a target is an error."""
+    margins = {}
     for v, tgt in targets.items():
         if v not in df.columns:
-            continue
-        counts = df[v].astype(str).value_counts(dropna=True)
-        for level, T_kj in tgt.items():
-            lv_str = str(level)
-            if lv_str == "NA" and v in na_injected:
-                # NA-bin injected by add_na_proportion: value_counts(dropna=True)
-                # drops NaN/None so they never appear under any string key; count
-                # directly. Conflate true-NA + literal-string-"NA" into the "NA"
-                # level to mirror the solver encoding (_harvest.py group_ids
-                # else-branch: col.astype(str).where(~isna, other="NA")). The added
-                # literal term is 0 when no row holds the string "NA".
-                n_kj = int(pd.isna(df[v]).sum()) + int(
-                    ((~pd.isna(df[v])) & (df[v].astype(str) == "NA")).sum()
-                )
-            else:
-                n_kj = int(counts.get(lv_str, 0))
-            if T_kj < cat_threshold or n_kj < obs_threshold:
-                sparse_cats.setdefault(v, []).append(
-                    {"level": level, "T_kj": T_kj, "n_kj": n_kj}
-                )
+            raise ValueError(f"leafblower: variable(s) not found in data: {v}")
+        t = np.array(list(tgt.values()), dtype=np.float64)
+        na = pd.isna(df[v])
+        text = df[v].astype(str).where(~na, other=np.nan)
+        ids = pd.Categorical(text, categories=[str(lv) for lv in tgt]).codes.astype(np.int32)
+        bad = text[(ids < 0) & ~na.to_numpy()]
+        if len(bad):
+            raise ValueError(f"leafblower: variable '{v}': {len(bad)} row(s) have a value without a target: "
+                             + ", ".join(f"'{x}'" for x in bad.unique()[:5]))
+        if not (np.all(t >= 0) and abs(t.sum() - 1.0) <= _TARGET_SUM_TOL):
+            raise ValueError(f"leafblower: the target of variable '{v}' does not sum to 1 (within 1e-6) "
+                             "or has a negative value")
+        margins[v] = (ids, list(tgt), t)
+    return margins
+
+
+def _pin_missing(margins, w):
+    """add_na_proportion: the missing rows of a margin become one more category. Its target is
+    their share of the design weights w, and the other targets share the rest."""
+    if not np.all((w >= 0) & np.isfinite(w)):
+        return margins  # the core reports these weights
+    total = _pow2_sum(w)
+    pinned = {}
+    for v, (ids, levels, t) in margins.items():
+        miss = ids < 0
+        if miss.any():
+            if not (w[~miss] > 0).any():
+                raise ValueError(f"add_na_proportion: all observations are NA for margin '{v}', "
+                                 "or have a design weight of 0")
+            # Two sums, not 1 - share: a tiny share keeps its digits.
+            t = np.append(t / t.sum() * _pow2_share(_pow2_sum(w[~miss]), total),
+                          _pow2_share(_pow2_sum(w[miss]), total))
+            ids = np.where(miss, len(levels), ids).astype(np.int32)
+            levels = levels + [None]
+        pinned[v] = (ids, levels, t)
+    return pinned
+
+
+def _compute_sparseness_diag(margins, cat_threshold=0.01, obs_threshold=30):
+    """Flag categories where T_kj < cat_threshold or n_kj < obs_threshold."""
+    sparse_cats = {}
+    for v, (ids, levels, t) in margins.items():
+        counts = np.bincount(ids[ids >= 0], minlength=len(t))
+        flagged = [{"level": lv, "T_kj": float(T_kj), "n_kj": int(n_kj)}
+                   for lv, T_kj, n_kj in zip(levels, t, counts)
+                   if T_kj < cat_threshold or n_kj < obs_threshold]
+        if flagged:
+            sparse_cats[v] = flagged
     return sparse_cats
 
 
@@ -221,12 +243,7 @@ def _parse_target(target, target_map=None):
             dups = sorted(sub[lcol][dup_mask].unique(), key=str)
             raise ValueError(
                 f"target for '{v}' has duplicate level(s): {dups}")
-        d = dict(zip(sub[lcol], sub[pcol]))
-        total = sum(d.values())
-        if abs(total - 1.0) > _TARGET_SUM_TOL:
-            raise ValueError(
-                f"target proportions for '{v}' sum to {total:.6f}, not 1.0")
-        result[v] = d
+        result[v] = dict(zip(sub[lcol], sub[pcol]))
     return result
 
 
@@ -269,7 +286,10 @@ def harvest(
     Parameters
     ----------
     data : pd.DataFrame or dict of lists
-    targets : dict of dicts, e.g. {"age": {"18-34": 0.3, "35+": 0.7}}
+    targets : dict of dicts, e.g. {"age": {"18-34": 0.3, "35+": 0.7}}. A target is a share of
+        the weight of the rows without a missing value in that variable. The proportions of a
+        variable must sum to 1 within 1e-6; they are divided by their sum. A value in the data
+        without a target raises ValueError. Use a target of 0 for a level that must get no weight.
     min_weight : float, lower bound on weights (default 0 = no bound). Must be finite
         and >= 0; a negative value raises ValueError for every method.
     max_weight : float, upper bound on weights (default 5)
@@ -322,6 +342,10 @@ def harvest(
                   reach sum to less than n. The same stop applies in cell mode, where a cell whose rows all have design weight 0
                   counts at min_weight, not max_weight. A positive min_weight on such a
                   cell is infeasible.
+    add_na_proportion : bool, default False: the rows with a missing value in a margin keep a
+        weight, and their total share is free. True: their share is held at their share of the
+        design weights, and the targets are met among the other rows. A margin with no row with
+        a value raises ValueError. A level with the name "NA" is an ordinary level.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
         method "raking" or "greenkhorn" (there on the log factors). True with any other method (including
         "oris" and "oris_soft", which have no accelerated path) raises ValueError
@@ -442,6 +466,7 @@ def harvest(
 
     # Convert DataFrame target to dict (mirrors R parse_target())
     targets = _parse_target(targets, target_map)
+    margins = _margin_view(data, targets)
 
     # 81bx: auto_collapse — merge rare categories into __other__.
     # CR-E5 (5ye4.5): runs AFTER dict→DataFrame coercion and _parse_target so
@@ -452,97 +477,17 @@ def harvest(
     if bool(auto_collapse) or (collapse_vars is not None and auto_collapse is not False):
         vars_to_collapse = collapse_vars if collapse_vars is not None else list(targets.keys())
         data = data.copy()  # avoid mutating caller's DataFrame
-        # Deep-copy targets too: targets[v].pop() below permanently corrupts
-        # caller's dict (parity with the data.copy() above).
-        targets = {k: (dict(v) if isinstance(v, dict) else v) for k, v in targets.items()}
         for v in vars_to_collapse:
             if v not in targets:
                 continue
-            # CR-E6 (5ye4.6): hoist the O(n) column scan out of the per-level
-            # loop — one value_counts() per variable, reused across levels,
-            # instead of a full `astype(str) == lv` rescan per level (was
-            # O(n × levels)). Matches the _compute_sparseness_diag pattern.
-            # dropna=True is irrelevant here: astype(str) already turns NaN into
-            # the "nan" string, and "NA" levels are excluded from `rare` below,
-            # so no separate pd.isna() count is needed for rare determination.
-            counts = data[v].astype(str).value_counts(dropna=True)
-            rare = [
-                lv for lv, t_kj in targets[v].items()
-                if (t_kj < 0.01 or int(counts.get(str(lv), 0)) < 30)
-                and str(lv) != "NA"
-            ]
-            if not rare:
+            ids, levels, t = margins[v]
+            rare = (t < 0.01) | (np.bincount(ids[ids >= 0], minlength=len(t)) < 30)
+            if not rare.any():
                 continue
-            other_mass = sum(targets[v].pop(lv) for lv in rare)
-            targets[v]["__other__"] = targets[v].get("__other__", 0.0) + other_mass
-            rare_set = {str(lv) for lv in rare}
-            col = data[v].astype(str)
-            data[v] = col.where(~col.isin(rare_set), other="__other__")
-
-    # yaye: add_na_proportion — renormalize targets and add explicit NA bin
-    _na_vars: set = set()
-    # CR-E7 (5ye4.7): bool() — 0/False/None disable NA-bin injection (was
-    # `is not False`, which treated 0 and None as enabled, the opposite of intent).
-    if bool(add_na_proportion):
-        for v in list(targets.keys()):
-            if v not in data.columns:
-                continue
-            na_frac = float(pd.isna(data[v]).mean())
-            if na_frac == 0.0:
-                continue
-            if na_frac == 1.0:
-                raise ValueError(
-                    f"add_na_proportion: all observations are NA for margin '{v}'"
-                )
-            targets[v] = {k: val * (1.0 - na_frac) for k, val in targets[v].items()}
-            targets[v]["NA"] = na_frac
-            _na_vars.add(v)
-
-    # c8w1: sparseness diagnostic (pre-solve)
-    _sparse_diag = _compute_sparseness_diag(data, targets, cat_threshold=0.01, obs_threshold=30,
-                                             na_injected=_na_vars)
-    if _sparse_diag:
-        n_flagged = sum(len(v) for v in _sparse_diag.values())
-        warnings.warn(
-            f"leafblower: {n_flagged} sparse categories detected "
-            f"(T_kj < 1% or n_kj < 30); see result['diagnostics']['sparseness']",
-            UserWarning, stacklevel=2,
-        )
-
-    # Build group_ids and validate targets
-    K = len(targets)
-    group_ids_list = []
-    cat_counts_list = []
-    targets_list = []
-    var_names = list(targets.keys())
-
-    for varname in var_names:
-        tgt_dict = targets[varname]
-        levels = list(tgt_dict.keys())
-        props = list(tgt_dict.values())
-        if abs(sum(props) - 1.0) > _TARGET_SUM_TOL:
-            raise ValueError(f"targets['{varname}'] does not sum to 1 (sum={sum(props):.8f})")
-
-        col = data[varname]
-        ncat = len(levels)
-
-        # Vectorized encoding via pandas Categorical: O(n) in C, ~6x faster than
-        # a Python for-loop. col.astype(str) handles mixed-type columns; pd.isna
-        # entries map to codes=-1 automatically when observed=False.
-        # yaye: for NA-bin margins, fill NAs with "NA" so they map to the NA bin.
-        if varname in _na_vars:
-            col_enc = col.astype(str).where(~pd.isna(col), other="NA")
-        else:
-            col_enc = col.astype(str).where(~pd.isna(col), other=np.nan)
-        cat = pd.Categorical(col_enc, categories=[str(lv) for lv in levels])
-        gid = cat.codes.astype(np.int32)  # -1 for NA/unknown levels
-
-        if len(gid) != n:
-            raise ValueError(f"group_ids for '{varname}' has wrong length")
-
-        group_ids_list.append(np.ascontiguousarray(gid, dtype=np.int32))
-        cat_counts_list.append(ncat)
-        targets_list.append(np.ascontiguousarray(props, dtype=np.float64))
+            kept = {lv: float(x) for lv, x, r in zip(levels, t, rare) if not r}
+            kept["__other__"] = kept.get("__other__", 0.0) + float(t[rare].sum())
+            data[v] = data[v].astype(object).where((ids < 0) | ~rare[ids], other="__other__")
+            margins.update(_margin_view(data, {v: kept}))
 
     # Build initial weights
     if start_weights is not None:
@@ -561,6 +506,20 @@ def harvest(
             )
     else:
         w = np.ones(n, dtype=np.float64)
+
+    # CR-E7 (5ye4.7): bool() -- 0/False/None disable the pin.
+    if bool(add_na_proportion):
+        margins = _pin_missing(margins, w)
+
+    # c8w1: sparseness diagnostic (pre-solve)
+    _sparse_diag = _compute_sparseness_diag(margins)
+    if _sparse_diag:
+        n_flagged = sum(len(v) for v in _sparse_diag.values())
+        warnings.warn(
+            f"leafblower: {n_flagged} sparse categories detected "
+            f"(T_kj < 1% or n_kj < 30); see result['diagnostics']['sparseness']",
+            UserWarning, stacklevel=2,
+        )
 
     # Positive-finite-scalar validation, per-param to match R exactly.
     # capacity_penalty / alm_penalty are validated only when not None (their
@@ -626,7 +585,8 @@ def harvest(
     log_fn = print if verbose > 0 else None
 
     _, weights_out, result_dict = calibrate(
-        n, K, w, group_ids_list, cat_counts_list, targets_list, params, log_fn
+        n, len(margins), w, [ids for ids, _, _ in margins.values()],
+        [len(t) for _, _, t in margins.values()], [t for _, _, t in margins.values()], params, log_fn
     )
 
     # Build convergence_used nested dict from raw integer fields (WU-G).
@@ -833,10 +793,9 @@ def diagnose_weights(data, targets, weights):
 
     Notes
     -----
-    An "NA" entry in a target is treated as the missing-data bin: a row counts
-    toward it if it is NA or its value is the literal string "NA" (conflation),
-    matching harvest(add_na_proportion=True). A hand-built target naming a real
-    "NA" category therefore also counts genuinely-missing rows in that bin.
+    All proportions of a variable are shares of the rows without a missing value in that
+    variable, as in harvest(). The targets are divided by their sum. A value without a target
+    raises ValueError.
     """
     weights = np.asarray(weights, dtype=float)
     if len(weights) != len(data):
@@ -844,51 +803,13 @@ def diagnose_weights(data, targets, weights):
     if (weights < 0).any():
         raise ValueError("diagnose_weights: weights must be non-negative")
 
-    rows = []
-    for varname, tgt_dict in targets.items():
-        series = data[varname]
-        # Use pd.isna for null detection — avoids coercing actual "nan" strings to NA
-        na_mask = pd.isna(series).values
-        col_str = series.astype(str)  # convert after NA check
-        has_na_bin = "NA" in {str(lv) for lv in tgt_dict}
-        if has_na_bin:
-            # add_na_proportion case: all-obs denominators. NA observations are
-            # counted via the explicit "NA" bin so shares sum to 1 when every obs
-            # falls in a named level or the NA bin (an out-of-vocabulary value
-            # lands in no bin -> sum < 1).
-            w_total = _pow2_sum(weights)
-            n_total = len(series)
-        else:
-            # No "NA" bin (common case): exclude NA observations from BOTH the
-            # level masks and the denominators. harvest drops NA/gid<0 obs from
-            # the marginal constraints (raking.cpp: `if (g>=0)`), so named-level
-            # shares must be measured over non-NA obs only — otherwise they sum
-            # to <1 and produce a spurious error_weighted ~ -na_frac*target on
-            # every level for well-calibrated data.
-            not_na = ~na_mask
-            w_total = _pow2_sum(weights[not_na])
-            n_total = int(not_na.sum())
-        for level, tgt_val in tgt_dict.items():
-            # The injected add_na_proportion bin (literally named "NA") CONFLATES
-            # true-missing rows with rows whose value is the literal string "NA"
-            # (na_mask OR col_str=="NA"), matching the solver encoding
-            # (R harvest.R:130-131,475; _harvest.py:404-413). A literal-"NA" row
-            # falls into the NA bin, not its own level. Supersedes 4ihf.4
-            # (mask-only), which under-reported the NA bin and broke Σshares==1.
-            if str(level) == "NA":
-                mask = na_mask | (col_str.values == "NA")
-            else:
-                mask = (~na_mask) & (col_str.values == str(level))
-            n_lvl = mask.sum()
-            prop_orig = n_lvl / n_total if n_total > 0 else 0.0
-            prop_wtd = _pow2_share(_pow2_sum(weights[mask]), w_total)
-            rows.append({
-                "variable":       varname,
-                "level":          level,
-                "prop_original":  prop_orig,
-                "prop_weighted":  prop_wtd,
-                "target":         tgt_val,
-                "error_original": prop_orig - tgt_val,
-                "error_weighted": prop_wtd - tgt_val,
-            })
-    return pd.DataFrame(rows)
+    frames = []
+    for v, (ids, levels, t) in _margin_view(data, targets).items():
+        t = t / t.sum()
+        total = _pow2_sum(weights[ids >= 0])
+        orig = np.bincount(ids[ids >= 0], minlength=len(t)) / max(int((ids >= 0).sum()), 1)
+        wtd = np.array([_pow2_share(_pow2_sum(weights[ids == j]), total) for j in range(len(t))])
+        frames.append(pd.DataFrame({
+            "variable": v, "level": levels, "prop_original": orig, "prop_weighted": wtd,
+            "target": t, "error_original": orig - t, "error_weighted": wtd - t}))
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()

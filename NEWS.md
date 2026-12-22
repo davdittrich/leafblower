@@ -1,5 +1,20 @@
 # leafblower 0.1.2
 
+* A target is now a share of the weight of the rows with a value in that variable. Before, every
+  method compared the weight of a category with the total weight, so rows with a missing value
+  counted as a category with target 0. The methods shrank the weights of these rows to about 0, or
+  they stopped without a fit. Now these rows keep a weight, their total share is free, and all
+  methods meet targets that can be met. All metrics use the same shares.
+
+  `add_na_proportion = TRUE` holds the share of the missing rows at their share of the design
+  weights. Before, it used their share of the rows. A level with the name `"NA"` is now an ordinary
+  level everywhere, also next to missing values.
+
+  A value in the data without a target is now an error in `harvest()`, `diagnose_weights()` and
+  `get_current_miss()`. Before, `harvest()` gave a warning and the other two gave none. Give a
+  level a target of 0 if it must get no weight. Targets must sum to 1 within 1e-6 and are then
+  divided by their sum. `margin_kl` is now the value that the solver uses.
+
 * `"greg"` now returns the calibrated weights when the targets can be met within the bounds. Before,
   cells could change between their bounds for the whole run, or the run could stop early. On 1,447
   small random problems with a solution, 772 ended with status 0; now all do. A category with a
@@ -31,7 +46,7 @@
   design weight of 1e-12 on a row with target .001, the row now gets its weight of 1.
 
   The default metric is now `marginal_kl`, before `kl`. `best_error` and `best_weights` now describe
-  the returned weights. Rows without a category count in `max_error`, as for the other methods.
+  the returned weights.
   `method = "auto"` keeps its `"newton_kl"` retry more often, because the retry now fits better.
 
 * `harvest()` no longer has the argument `newton_tsvd_ratio`, and the result no longer has
@@ -165,9 +180,7 @@
   were a sum of terms with both signs, so below about 1e-16 the value was rounding noise and
   could be negative. That noise ended runs, chose the best iterate and ranked the two runs of
   `method = "auto"`. The new sum has only terms >= 0. The value moves by at most 2.4e-9 per bin:
-  a missing category with target .1 gives 1.977502121774 for 1.977502119713. Rows with a
-  missing category count as one more bin with target 0, so the value for such data is the old
-  one within the same limit.
+  a missing category with target .1 gives 1.977502121774 for 1.977502119713.
 
   A tolerance below the rounding level of the KL, `K * g^2 / 2` with `g = 8 (n + 4) 2^-53` (`K`
   is 1 for `kl`), ends the run at that level. The status is then 5 (6 for `"oris"` and

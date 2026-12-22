@@ -71,6 +71,14 @@ RakingResult raking_solve(CalibState& st) {
     // cells_per_cat[k][j] = cells where g_per_cell[k][c] == j.
     // Built once: O(M_cell × K). Memory: ~M_cell × K ints.
     auto cells_per_cat = lbw::build_cells_per_cat(ct, st.K, st.cat_counts);
+    // The cells without a category in a margin follow its categories as one more list.
+    std::vector<NamedRange> range(st.K);
+    for (int k = 0; k < st.K; k++) {
+        if (!ct.has_na[k]) continue;
+        cells_per_cat[k].emplace_back();
+        for (int c = 0; c < ct.M_cell; c++) if (ct.g_per_cell[k][c] < 0) cells_per_cat[k].back().push_back(c);
+        range[k] = named_range(st, ct, k, L_cell.data(), U_cell.data(), st.n);
+    }
 
     // Pre-allocated scratch for water-filling inner loop.
     // jy0m.1 (CR-C5b.1) box-feasibility certificate: fold a per-margin infeasibility
@@ -96,10 +104,13 @@ RakingResult raking_solve(CalibState& st) {
             }
             const double target_mass = st.targets[k][j] * static_cast<double>(st.n);
             const double box_eps = 1e-9;
-            if (target_mass < box_lo * (1.0 - box_eps) ||
+            if (ct.has_na[k]) any_box_infeasible |= range[k].empty();
+            else if (target_mass < box_lo * (1.0 - box_eps) ||
                 target_mass > box_hi * (1.0 + box_eps))
                 any_box_infeasible = true;
         }
+    for (int k = 0; k < st.K; k++)
+        if (ct.has_na[k]) wf_max_cat = std::max(wf_max_cat, (int)cells_per_cat[k].back().size());
     std::vector<int> wf_idx(wf_max_cat);
 
     const double hi = hi_eff;
@@ -112,7 +123,7 @@ RakingResult raking_solve(CalibState& st) {
         inv_n_per_cell[c] = 1.0 / static_cast<double>(ct.n_per_cell[c]);
 
     int max_cats = lbw::max_cats_count(st.K, st.cat_counts);
-    std::vector<double> bucket(max_cats);
+    std::vector<double> bucket(max_cats + 1);
 
     // Descent monitor — tracks solver loss function (weight KL for flat loop, errRp for SRAA-m).
     double min_loss_window = std::numeric_limits<double>::infinity();
@@ -157,15 +168,16 @@ RakingResult raking_solve(CalibState& st) {
     // kl_box_project kernel (calib_dispatch.hpp). Cells with Xv = 0 go to L_cell;
     // T_kj = 0 sends every cell to L_cell. wf_idx is reusable index scratch
     // (the kernel reorders it), so cells_per_cat stays untouched.
-    auto project_cat = [&](int k, int j, double T_kj, std::vector<double>& Xv) {
+    auto project_cat = [&](int k, int j, double T_kj, std::vector<double>& Xv, double* mult = nullptr) {
         const auto& cells = cells_per_cat[k][j];
         const int n = static_cast<int>(cells.size());
         if (n == 0) return;
         std::copy(cells.begin(), cells.end(), wf_idx.begin());
         kl_box_project(Xv.data(), wf_idx.data(), n, T_kj,
                        [&](int c) { return L_cell[c]; },
-                       [&](int c) { return U_cell[c]; });
+                       [&](int c) { return U_cell[c]; }, nullptr, mult);
     };
+    std::vector<double> trial(ct.M_cell);
 
     // last_F_metrics: populated by F_eval via compute_cell_metrics; reused in SRAA-m convergence check.
     // Declared here (outer scope) so the [&] lambda capture includes it.
@@ -198,6 +210,7 @@ RakingResult raking_solve(CalibState& st) {
                 if (g >= 0 && g < st.cat_counts[k]) bucket[g] += Xv[c];
             }
 
+            double tot = lbw::margin_total(ct, k, bucket.data(), st.cat_counts[k], W_total);
             // errRp_k for Greedy: pre-water-fill residual (how bad margin is NOW).
             // Must be computed BEFORE water-fill — post-fill residual is always near zero.
             // CR-H13(i): the greedy margin-sort above is the ONLY consumer of
@@ -206,7 +219,7 @@ RakingResult raking_solve(CalibState& st) {
             if (use_greedy_effective && W_total > 0.0) {
                 double ek = 0.0;
                 for (int j = 0; j < st.cat_counts[k]; j++) {
-                    double e = std::fabs(bucket[j] / W_total - st.targets[k][j]);
+                    double e = std::fabs(bucket[j] / tot - st.targets[k][j]);
                     if (e > ek) ek = e;
                 }
                 errRp_k[k] = ek;
@@ -215,9 +228,35 @@ RakingResult raking_solve(CalibState& st) {
             // SOR effective omega (under-relaxation toward current bucket)
             const double eff_omega = sor_active ? sor_omega[k] : 1.0;
 
+            // The missing cells of a margin are one more group: c and W_total - c are the masses of
+            // the KL projection, held inside the box.
+            const int n_groups = static_cast<int>(cells_per_cat[k].size());
+            NamedMass m{};
+            m.c = W_total;
+            if (ct.has_na[k]) {
+                double& na = bucket[st.cat_counts[k]] = 0.0;
+                for (int c : cells_per_cat[k].back()) na += Xv[c];
+                if (!lbw::named_mass(st.targets[k], bucket.data(), st.cat_counts[k], na, W_total, m)) continue;
+                double d = 0.0;
+                const auto odds = [&](double c) { return std::log(c) - std::log(st.n - c); };
+                if (!range[k].empty()) m.odds = named_root(odds(range[k].lo), odds(range[k].hi), m.odds, [&](double u, double& size) {
+                    trial = Xv;
+                    double s = 0.0, g = 1.0;
+                    for (int j = 0; j <= st.cat_counts[k]; j++) {
+                        const double t = j < st.cat_counts[k] ? st.targets[k][j] : -1.0;
+                        project_cat(k, j, t < 0.0 ? W_total * odds_share(-u) : t * (W_total * odds_share(u)), trial, &g);
+                        if (t == 0.0) continue;
+                        s += t * std::log(g);
+                        size += std::fabs(t * std::log(g));
+                    }
+                    return s;
+                }, d);
+                m.c       = W_total * odds_share(m.odds);
+                m.missing = W_total * odds_share(-m.odds);
+            }
             // Apply the exact box projection per category
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                double Tkj = st.targets[k][j] * W_total;
+            for (int j = 0; j < n_groups; j++) {
+                double Tkj = j < st.cat_counts[k] ? st.targets[k][j] * m.c : m.missing;
                 if (eff_omega != 1.0 && bucket[j] > 0.0) {
                     // SOR: under-relax target — equivalent to pow(scale, omega) at cell level
                     const double s0 = Tkj / bucket[j];
@@ -236,8 +275,9 @@ RakingResult raking_solve(CalibState& st) {
             // SOR adaptation: post-water-fill residual for omega adjustment
             if (sor_active && sor_auto && W_total > 0.0) {
                 double ek = 0.0;
+                tot = lbw::margin_total(ct, k, bucket.data(), st.cat_counts[k], W_total);
                 for (int j = 0; j < st.cat_counts[k]; j++) {
-                    double e = std::fabs(bucket[j] / W_total - st.targets[k][j]);
+                    double e = std::fabs(bucket[j] / tot - st.targets[k][j]);
                     max_nan(ek, e);
                 }
                 if (sor_prev_errRp[k] < ek)

@@ -64,9 +64,9 @@ def test_underflowing_design_share_keeps_its_capacity():
     np.testing.assert_allclose(w, [1, 1.5, 1.5, 0], rtol=1e-6)
 
 
-def test_f46_rows_in_no_category_count_in_the_error():
-    w, r = _run({"a": ["x", None]}, {"a": {"x": 1.0}}, mode="cell")
-    assert abs(r["max_error"] - abs(w[0] / w.sum() - 1)) <= 1e-11
+def test_f46_rows_in_no_category_do_not_count_in_the_error():
+    _, r = _run({"a": ["x", None]}, {"a": {"x": 1.0}}, mode="cell")
+    assert r["max_error"] <= 1e-11
     assert r["status"] == 0
 
 

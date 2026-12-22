@@ -98,7 +98,7 @@ test_that("cat_counts <= 0 rejected", {
   data <- data.frame(a = sample(c("x", "y"), n, replace = TRUE))
   tgt <- list(a = setNames(numeric(0), character(0)))
   expect_error(harvest(data, tgt, method = "oris", convergence = list(absolute = 1e-6)),
-               regexp = "cat_counts|empty target|no categories", ignore.case = TRUE)
+               regexp = "value without a target")
 })
 
 test_that("zero-sum input weights rejected", {

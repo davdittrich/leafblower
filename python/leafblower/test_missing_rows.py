@@ -1,0 +1,132 @@
+"""GH1-F8 (leafblower-l73k): a target is a share of the weight of the rows with a value in its
+margin (mirror of tests/testthat/test-missing-rows.R)."""
+
+import os
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
+import json
+import subprocess
+import warnings
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from leafblower import diagnose_weights, harvest
+
+METHODS = ["oris", "oris_soft", "raking", "sinkhorn", "greenkhorn", "newton_kl", "logit", "chebyshev", "greg"]
+
+
+def _fit(df, tg, method="oris", tol=1e-8, **kw):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, tg, method=method, attach_weights=False, max_iterations=5000,
+                      convergence={"metric": "max_err", "absolute": tol}, **kw)
+    return out["weights"], out["result"]
+
+
+def _fixture():
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame({"a": rng.choice(["a1", "a2", "a3"], 400, p=[.5, .3, .2]).astype(object),
+                       "b": rng.choice(["b1", "b2"], 400, p=[.6, .4]).astype(object)})
+    df.loc[rng.choice(400, 40, replace=False), "a"] = None
+    tg = {"a": {"a1": .3, "a2": .3, "a3": .4}, "b": {"b1": .45, "b2": .55}}
+    return df, tg, rng.uniform(.5, 2, 400)
+
+
+@pytest.mark.parametrize("mode", ["cell", "unit"])
+@pytest.mark.parametrize("method", METHODS)
+def test_missing_rows_keep_a_free_share(method, mode):
+    df, tg, dw = _fixture()
+    miss = df["a"].isna().to_numpy()
+    w, r = _fit(df, tg, method, design_weights=dw, bounds_mode=mode)
+    assert r["status"] == 0
+    shares = [w[(df[v] == j).to_numpy()].sum() / w[df[v].notna().to_numpy()].sum() - t
+              for v in tg for j, t in tg[v].items()]
+    assert np.max(np.abs(shares)) <= 1.001e-8
+    assert abs(w[miss].sum() / 400 - dw[miss].sum() / dw.sum()) < .05
+    w, r = _fit(df, tg, method, design_weights=dw, bounds_mode=mode, add_na_proportion=True)
+    assert r["status"] == 0
+    np.testing.assert_allclose(w[miss].sum() / 400, dw[miss].sum() / dw.sum(), rtol=1e-6)
+
+
+def test_a_level_named_na_is_an_ordinary_level():
+    df, tg, dw = _fixture()
+    idx = np.random.default_rng(4).choice(400, 60, replace=False)
+    df.loc[idx[:30], "b"] = "NA"
+    df.loc[idx[30:], "b"] = None
+    tg["b"] = {"b1": .4, "b2": .5, "NA": .1}
+    for pin in (False, True):
+        w, r = _fit(df, tg, design_weights=dw, add_na_proportion=pin)
+        assert r["status"] == 0
+        d = diagnose_weights(df, tg, w)
+        assert d["error_weighted"].abs().max() < 1e-7
+        assert d.loc[d["level"] == "NA", "prop_original"].item() == 30 / 370
+    # auto_collapse merges it like any other rare level, and keeps the missing rows missing.
+    tg["b"] = {"b1": .4, "b2": .595, "NA": .005}
+    w, _ = _fit(df, tg, auto_collapse=True)
+    np.testing.assert_allclose(w[idx[:30]].sum() / np.delete(w, idx[30:]).sum(), .005, rtol=1e-6)
+
+
+def test_a_missing_value_does_not_become_the_text_nan():
+    df = pd.DataFrame({"a": ["x"] * 100 + ["y"] * 100 + ["nan"] * 5 + [np.nan] * 50})
+    out = harvest(df, {"a": {"x": .5, "y": .4, "nan": .1}}, auto_collapse=True)
+    assert out["a"].isna().sum() == 50
+    assert (out["a"] == "__other__").sum() == 5
+    np.testing.assert_allclose(out["weights"][200:205].sum() / out["weights"][:205].sum(), .1, rtol=1e-6)
+
+
+def test_a_value_without_a_target_is_an_error():
+    df, tg, _ = _fixture()
+    df.loc[:19, "a"] = "a9"
+    msg = r"variable 'a': 20 row\(s\) have a value without a target: 'a9'"
+    for d in (df, df.astype("category")):
+        for call in (lambda: harvest(d, tg), lambda: harvest(d, tg, auto_collapse=True),
+                     lambda: diagnose_weights(d, tg, np.ones(400))):
+            with pytest.raises(ValueError, match=msg):
+                call()
+
+
+def test_targets_are_divided_by_their_sum():
+    df, tg, dw = _fixture()
+    tg["a"]["a1"] = .3000009
+    assert _fit(df, tg)[1]["status"] == 0
+    d = diagnose_weights(df, tg, dw)
+    assert abs(d["target"][:3].sum() - 1) < 1e-15
+    miss = df["a"].isna().to_numpy()
+    w, r = _fit(df, tg, design_weights=dw, add_na_proportion=True)
+    assert r["status"] == 0
+    np.testing.assert_allclose(w[miss].sum() / 400, dw[miss].sum() / dw.sum(), rtol=1e-7)
+    tg["a"]["a1"] = .30001
+    for call in (lambda: harvest(df, tg), lambda: diagnose_weights(df, tg, dw)):
+        with pytest.raises(ValueError, match="does not sum to 1"):
+            call()
+
+
+def test_r_python_parity_with_missing_rows(tmp_path):
+    df, tg, dw = _fixture()
+    idx = np.random.default_rng(4).choice(400, 60, replace=False)
+    df.loc[idx[:30], "b"] = "NA"
+    df.loc[idx[30:], "b"] = None
+    tg["b"] = {"b1": .4, "b2": .5, "NA": .1}
+    path = tmp_path / "fx.json"
+    path.write_text(json.dumps({"a": df["a"].fillna("").tolist(), "b": df["b"].fillna("").tolist(),
+                                "tg": tg, "dw": dw.tolist(), "methods": METHODS}))
+    script = f'''f <- jsonlite::fromJSON("{path}"); d <- data.frame(a = f$a, b = f$b); d[d == ""] <- NA
+      tg <- lapply(f$tg, unlist)
+      fit <- function(m, pin) as.numeric(suppressWarnings(leafblower::harvest(d, tg, method = m, design_weights = f$dw,
+        attach_weights = FALSE, max_iterations = 5000, add_na_proportion = pin,
+        convergence = list(metric = "max_err", absolute = 1e-8))))
+      cat(jsonlite::toJSON(list(free = lapply(f$methods, fit, FALSE), pin = lapply(f$methods, fit, TRUE),
+        error = leafblower::diagnose_weights(d, tg, f$dw)$error_weighted), digits = I(17)))'''
+    p = subprocess.run(["Rscript", "-e", script], capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    r = json.loads(p.stdout)
+    for i, m in enumerate(METHODS):
+        for key, pin in (("free", False), ("pin", True)):
+            np.testing.assert_allclose(_fit(df, tg, m, design_weights=dw, add_na_proportion=pin)[0], r[key][i],
+                                       rtol=1e-6, atol=1e-12, err_msg=f"{m} {key}")
+    np.testing.assert_allclose(diagnose_weights(df, tg, dw)["error_weighted"], r["error"], rtol=1e-9, atol=1e-14)

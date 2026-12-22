@@ -10,7 +10,8 @@ namespace lbw {
  * marginal incidence matrix.
  * N is n_cats_total × n_cats_total, stored row-major.
  * K: number of margins (ct has no K field; caller must supply it).
- * Returns RK_OK or RK_ERR_BADARG (if n_cats_total > kNCatsTotalMax).
+ * Returns RK_OK or RK_ERR_BADARG (if n_cats_total > kNCatsTotalMax + 1: the limit of the
+ * categories, and one row for the total).
  */
 int compute_normal_equations(const CellTable& ct,
                               const double* D,
@@ -22,7 +23,7 @@ int compute_normal_equations(const CellTable& ct,
 /**
  * In-place Cholesky (LL^T) factorization of a symmetric positive semidefinite n×n matrix.
  * eps_perturb: minimum diagonal value after factorization (Gill-Murray stability).
- * Returns RK_OK or RK_ERR_BADARG if n > kNCatsTotalMax.
+ * Returns RK_OK or RK_ERR_BADARG if n > kNCatsTotalMax + 1.
  */
 int cholesky_factor_inplace(double* A, size_t n, double eps_perturb);
 

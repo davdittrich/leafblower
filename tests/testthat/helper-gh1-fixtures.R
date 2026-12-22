@@ -23,8 +23,9 @@ gh1_waterfill <- function(w, U, N) { for (i in 1:500) { w <- pmin(w, U); if (abs
 # Solvable capped targets: margins of a known weight vector with max weight `cap`.
 gh1_targets_capped <- function(g, cap = 4) { n <- nrow(g$d); ws <- gh1_waterfill(g$w_tilt / mean(g$w_tilt), cap, n)
   lapply(g$d, function(f) { t <- tapply(ws, f, sum) / n; t[is.na(t)] <- 0; setNames(as.numeric(t), levels(f)) }) }
+# Shares of the weight of the rows without a missing value in the margin.
 gh1_margins <- function(w, d, tg) lapply(names(tg), function(v) { a <- as.numeric(tapply(w, d[[v]], sum))[match(names(tg[[v]]), levels(d[[v]]))]
-  a[is.na(a)] <- 0; list(a = a / sum(w), t = tg[[v]]) })
+  a[is.na(a)] <- 0; list(a = a / sum(w[!is.na(d[[v]])]), t = tg[[v]]) })
 gh1_mkl <- function(w, d, tg) sum(sapply(gh1_margins(w, d, tg), function(m) { i <- m$t > 0; sum(m$t[i] * log(m$t[i] / m$a[i])) }))
 gh1_mxe <- function(w, d, tg) max(sapply(gh1_margins(w, d, tg), function(m) max(abs(m$a - m$t))))
 
@@ -66,18 +67,17 @@ gh1_k5 <- function(seed) withr::with_seed(seed, { n <- 300
   list(d = d, tg = lapply(d, function(f) setNames(c(.7, .075, .075, .075, .075), levels(f)))) })
 
 # KL of one margin in the solver's form (kl_bin, src/calib_dispatch.hpp), the one R copy: targets
-# T, achieved shares S, `other` the share of the mass in no targeted category. A bin with T > 0
+# T, achieved shares S. A bin with T > 0
 # adds t * (x - log(1 + x)), t = T + 1e-10, x = (S - T) / t; a bin with T = 0 adds S. The Taylor
 # series near x = 0 has no cancellation (relative error below 1e-12 at the switch).
-gh1_kl <- function(T, S, other = 0) {
+gh1_kl <- function(T, S) {
   T <- as.numeric(T); S <- as.numeric(S); t <- T + 1e-10; x <- (S - T) / t
   h <- ifelse(abs(x) < 1e-3, x^2 * (1 / 2 - x * (1 / 3 - x * (1 / 4 - x / 5))),
               x - log((S + 1e-10) / t))
-  sum(ifelse(T > 0, t * h, S)) + other
+  sum(ifelse(T > 0, t * h, S))
 }
-# marginal_kl of the solver: rows with a missing or untargeted category are one more bin, target 0.
-gh1_mkl_solver <- function(w, d, tg) sum(mapply(function(m, v)
-  gh1_kl(m$t, m$a, sum(w[!d[[v]] %in% names(tg[[v]])]) / sum(w)), gh1_margins(w, d, tg), names(tg)))
+# marginal_kl of the solver.
+gh1_mkl_solver <- function(w, d, tg) sum(sapply(gh1_margins(w, d, tg), function(m) gh1_kl(m$t, m$a)))
 
 # Rounding bound of "never worse with budget" (leafblower-5gyp.11, section 3): the loop scores
 # cell masses, the exit expands them to n rows; each share moves by at most 8 (n + 4) 2^-53.

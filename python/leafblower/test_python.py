@@ -513,87 +513,19 @@ def test_per_method_default_metric():
         )
 
 
-def test_compute_sparseness_diag_na_bin():
-    """NA-bin level must not be falsely reported as sparse when add_na_proportion=True."""
+def test_sparseness_counts_missing_rows_of_a_pinned_margin():
+    """The category of the missing rows is flagged by its own row count."""
+    import warnings
     import pandas as pd
-    import numpy as np
-    from leafblower._harvest import _compute_sparseness_diag
-
-    n = 200
-    rng = np.random.default_rng(99)
-    # 40% NaN — well above obs_threshold=30
-    mask = rng.random(n) < 0.4
-    strs = rng.choice(["A", "B"], n)
-    v1 = pd.array([None if m else s for m, s in zip(mask, strs)], dtype=object)
-    df = pd.DataFrame({"v1": v1, "v2": rng.choice(["X", "Y"], n)})
-
-    # Simulate what add_na_proportion=True injects
-    na_frac = float(pd.isna(df["v1"]).mean())
-    tgt = {
-        "v1": {"A": (1 - na_frac) * 0.5, "B": (1 - na_frac) * 0.5, "NA": na_frac},
-        "v2": {"X": 0.5, "Y": 0.5},
-    }
-
-    na_count = int(pd.isna(df["v1"]).sum())  # ~80 NaN rows
-    result = _compute_sparseness_diag(df, tgt, cat_threshold=0.01, obs_threshold=30,
-                                      na_injected={"v1"})
-
-    # NA-bin has ~80 obs — must NOT be sparse
-    v1_sparse_levels = [r["level"] for r in result.get("v1", [])]
-    assert "NA" not in v1_sparse_levels, (
-        f"NA-bin falsely flagged sparse: {result.get('v1', [])}"
-    )
-
-    # Validate n_kj: use low threshold to force the NA entry to appear, check count
-    result_strict = _compute_sparseness_diag(df, tgt, cat_threshold=0.99, obs_threshold=1,
-                                             na_injected={"v1"})
-    na_entries = [r for r in result_strict.get("v1", []) if r["level"] == "NA"]
-    assert na_entries, "NA entry should appear under low cat_threshold"
-    assert na_entries[0]["n_kj"] == na_count, (
-        f"n_kj={na_entries[0]['n_kj']} != actual NaN count {na_count}"
-    )
-
-    # Without na_injected, literal "NA" key uses value_counts (returns 0 for NaN column)
-    result_ungated = _compute_sparseness_diag(df, tgt, cat_threshold=0.01, obs_threshold=30)
-    ungated_na = [r for r in result_ungated.get("v1", []) if r["level"] == "NA"]
-    assert ungated_na, "Without na_injected, NA-bin should be flagged sparse (n_kj=0)"
-    assert ungated_na[0]["n_kj"] == 0, "Without na_injected, NA n_kj must be 0 (counts miss NaN)"
-
-
-def test_compute_sparseness_diag_na_bin_conflates_literal():
-    """NA-bin must conflate true-NA + literal-string-'NA' and match the R diagnostic.
-
-    Mirrors tests/testthat/test-sparseness-na-bin.R: same fixture shape
-    (3 true-NA + 2 literal-'NA' + 5 'x' + 1 'y'); the conflated count is 5.
-    Proves R == Python n_kj('NA').
-    """
-    import pandas as pd
-    from leafblower._harvest import _compute_sparseness_diag
-
-    # 3 true-NA (None) + 2 literal-string "NA" + 5 "x" + 1 "y"  (n = 11)
-    g = pd.array(["x", "x", "x", "x", "x", "y", "NA", "NA", None, None, None],
-                 dtype=object)
-    df = pd.DataFrame({"g": g})
-
-    na_frac = float(pd.isna(df["g"]).mean())  # 3/11
-    tgt = {"g": {"x": 0.7 * (1 - na_frac), "y": 0.3 * (1 - na_frac), "NA": na_frac}}
-
-    # Conflated reference: true-NA + literal-"NA".
-    conflated = int(pd.isna(df["g"]).sum()) + int(
-        ((~pd.isna(df["g"])) & (df["g"].astype(str) == "NA")).sum()
-    )
-    assert conflated == 5  # 3 true-NA + 2 literal-"NA"
-
-    # Low obs_threshold so the NA entry is reported regardless of sparsity.
-    result = _compute_sparseness_diag(df, tgt, cat_threshold=0.99, obs_threshold=100,
-                                      na_injected={"g"})
-    na_entries = [r for r in result.get("g", []) if r["level"] == "NA"]
-    assert na_entries, "NA entry should appear under high cat_threshold"
-    assert na_entries[0]["n_kj"] == conflated, (
-        f"n_kj={na_entries[0]['n_kj']} != conflated {conflated}"
-    )
-    # R parity: tests/testthat/test-sparseness-na-bin.R asserts the same value (5).
-    assert na_entries[0]["n_kj"] == 5
+    from leafblower import harvest
+    g = ["x"] * 100 + ["y"] * 100
+    for n_na, flagged in ((40, []), (10, [{"level": None, "T_kj": 10 / 210, "n_kj": 10}])):
+        df = pd.DataFrame({"g": g + [None] * n_na})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            res = harvest(df, {"g": {"x": .5, "y": .5}}, add_na_proportion=True)
+        got = res.attrs["result"]["diagnostics"]["sparseness"]["sparse_categories"].get("g", [])
+        assert got == flagged
 
 
 def test_oris_sor_observability_fields():

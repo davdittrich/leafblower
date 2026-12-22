@@ -24,18 +24,8 @@ test_that("mass outside the positive targets counts once, as its share", {
   t <- .5 + 1e-10; m <- 1e-9; x <- -(m / (2 + 2 * m)) / t
   exact <- 2 * t * (x^2 / 2 - x^3 / 3) + m / (1 + m)
   expect_lte(abs(.kl_probe(c(.5, .5, m), c(.5, .5, 0)) / exact - 1), 1e-14)
-  # The same mass in rows with a missing category (id -1).
-  expect_lte(abs(.kl_probe(c(.5, .5, m), c(.5, .5), c(0L, 1L, -1L)) / exact - 1), 1e-14)
-})
-
-test_that("result$margin_kl uses the same term", {
-  t <- .5 + 1e-10
-  for (p in c(26, 30, 40)) {
-    d <- 2^-p
-    kl <- leafblower:::compute_quality_metrics(c(1 + d, 1 - d), list(a = c(x = .5, y = .5)),
-                                               data.frame(a = factor(c("x", "y"))))$margin_kl
-    expect_lte(abs(kl / (-t * log1p(-(d / 2 / t)^2)) - 1), 1e-14, label = paste("2^-", p))
-  }
+  # The same mass in rows with a missing category (id -1) does not count.
+  expect_identical(.kl_probe(c(.5, .5, m), c(.5, .5), c(0L, 1L, -1L)), 0)
 })
 
 .kl_solve <- function(method, conv, ...) {

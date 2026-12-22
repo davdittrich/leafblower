@@ -40,7 +40,7 @@ int compute_normal_equations(const CellTable& ct,
                               int K,
                               size_t n_cats_total)
 {
-    if (n_cats_total > static_cast<size_t>(kNCatsTotalMax)) return RK_ERR_BADARG;
+    if (n_cats_total > static_cast<size_t>(kNCatsTotalMax) + 1) return RK_ERR_BADARG;
     std::fill(N, N + n_cats_total * n_cats_total, 0.0);
     for (int c = 0; c < ct.M_cell; c++) {
         if (D[c] <= 0.0) continue;
@@ -93,7 +93,7 @@ int compute_normal_equations(const CellTable& ct,
 // ─────────────────────────────────────────────────────────────────────────────
 int cholesky_factor_inplace(double* A, size_t n, double eps_perturb)
 {
-    if (n > static_cast<size_t>(kNCatsTotalMax)) return RK_ERR_BADARG;
+    if (n > static_cast<size_t>(kNCatsTotalMax) + 1) return RK_ERR_BADARG;
     if (n == 0) return RK_OK;
 
     // Gill-Murray-Wright bound parameter (same definition as the C1 fix):

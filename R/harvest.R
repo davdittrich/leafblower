@@ -1,7 +1,11 @@
 #' Generate calibrated weights (drop-in for autumn::harvest)
 #'
 #' @param data A data frame containing columns to calibrate.
-#' @param target A named list of named numeric vectors (variable -> proportions).
+#' @param target A named list of named numeric vectors (variable -> proportions). A target is a
+#'   share of the weight of the rows without a missing value in that variable. The proportions of
+#'   a variable must sum to 1 within 1e-6; they are divided by their sum. Every value in the data
+#'   needs a target: a value without one is an error. Use a target of 0 for a level that must get
+#'   no weight.
 #' @param min_weight Lower bound on weights. Default 0 (no lower bound). Must be finite
 #'   and at least 0; a negative value stops with an error for every method.
 #' @param max_weight Upper bound on weights. Default 5.
@@ -151,15 +155,12 @@
 #' @param ridge_lambda Tikhonov ridge penalty on the dual lambda (default 0.0 = off).
 #'   Only \code{"newton_kl"} reads it: it adds \code{ridge_lambda} to the diagonal of
 #'   the Hessian before factorization. All other methods ignore it.
-#' @param add_na_proportion Logical (default FALSE). When TRUE, NA observations
-#'   in each margin column are encoded as an explicit \code{"NA"} bin: existing
-#'   targets are renormalized by \code{(1 - na_frac)} and an \code{"NA"} target
-#'   equal to \code{na_frac} is injected, so that the NA observations receive
-#'   positive calibration weights rather than being excluded. An error is raised
-#'   if a margin is entirely NA (\code{na_frac == 1}).
-#'   \strong{Known limitation:} a column that simultaneously contains real
-#'   \code{NA} values \emph{and} a literal factor level or character value named
-#'   \code{"NA"} will collide -- both will be mapped to the injected NA bin.
+#' @param add_na_proportion What to do with the rows that have a missing value in a margin.
+#'   \code{FALSE} (default): these rows keep a weight, and their total share is free. The
+#'   targets are met among the rows with a value. \code{TRUE}: their share is held at their
+#'   share of the design weights, and the targets are met among the other rows. An error is
+#'   raised if a margin has no row with a value. A level with the name \code{"NA"} is an
+#'   ordinary level.
 #' @param auto_collapse When \code{TRUE}, automatically merge rare categories
 #'   (target proportion < 0.01 or fewer than 30 observations) into an
 #'   \code{"__other__"} bin across all target variables. Default \code{FALSE}.
@@ -195,7 +196,10 @@
 #'         \item \code{iterations}: number of outer iterations completed.
 #'         \item \code{max_error}: maximum marginal error at the returned weights,
 #'           recomputed from them at exit in both \code{bounds_mode}s, for every method:
-#'           \code{max |achieved / sum(w) - target|}.
+#'           \code{max |achieved / D - target|}, with D the weight of the rows without a
+#'           missing value in the variable.
+#'         \item \code{margin_kl}: sum over the variables of the Kullback-Leibler divergence of
+#'           the achieved shares from the targets, at the returned weights.
 #'         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
 #'           With \code{metric = "l1_weight"} it is the change of the returned sweep and
 #'           equals \code{best_error}. With another metric it is measured over the last
@@ -334,6 +338,12 @@ harvest <- function(
   # Not-in-v1 hard stops
   target  <- parse_target(target, target_map)
 
+  # Validate data: must be a non-empty data.frame
+  if (!is.data.frame(data) || nrow(data) == 0L)
+    stop("leafblower: 'data' must be a non-empty data.frame", call. = FALSE)
+
+  margins <- .margin_view(data, target)
+
   # --- 81bx: auto_collapse -- merge rare categories into __other__ ---
   # CR-F2 (dtkn.2): explicit collapse_vars ALWAYS takes effect. The prior
   # `!isFALSE(auto_collapse)` guard was dead -- auto_collapse defaults FALSE, so
@@ -349,91 +359,18 @@ harvest <- function(
                 paste0("'", unknown_cv, "'", collapse = ", "),
                 "; ignored", call. = FALSE)
     }
-    data_modified    <- FALSE
-    data_local       <- data
     for (v in intersect(vars_to_collapse, names(target))) {
-      # xc1s.13(j): one tabulate(match()) pass for all per-level counts (mirrors
-      # _compute_sparseness_diag) instead of L separate O(n) sum(col == lv) scans.
-      # tabulate ignores NA/out-of-vocab, so cnts_v[[lv]] == old sum(col==lv, na.rm=TRUE).
-      lvs_v  <- names(target[[v]])
-      cnts_v <- tabulate(match(data_local[[v]], lvs_v), nbins = length(lvs_v))
-      names(cnts_v) <- lvs_v
-      rare <- names(which(
-        vapply(lvs_v, function(lv) {
-          target[[v]][[lv]] < 0.01 || cnts_v[[lv]] < 30L
-        }, logical(1))
-      ))
-      rare <- setdiff(rare, "NA")   # never collapse the NA bin
-      if (length(rare) == 0L) next
-      other_mass <- sum(unlist(target[[v]][rare]))
-      target[[v]] <- target[[v]][setdiff(names(target[[v]]), rare)]
-      # target[[v]] is a named numeric vector, not a list: `[[missing]]` errors
-      # (subscript out of bounds) rather than returning NULL, so guard the lookup.
-      existing_other <- if ("__other__" %in% names(target[[v]]))
-                          target[[v]][["__other__"]] else 0
-      target[[v]][["__other__"]] <- existing_other + other_mass
-      # Recode observations: rare values -> "__other__"
-      n0  <- sum(is.na(data_local[[v]]))
-      col <- as.character(data_local[[v]])
-      col[col %in% rare] <- "__other__"
-      data_local[[v]] <- factor(col, levels = names(target[[v]]))
-      n1  <- sum(is.na(data_local[[v]]))
-      if (n1 - n0 > 0L)
-        warning(sprintf(
-          "auto_collapse: %d row(s) of '%s' became NA (value not in collapsed target levels)",
-          n1 - n0, v
-        ), call. = FALSE)
-      data_modified   <- TRUE
+      t <- margins[[v]]$t
+      rare <- t < 0.01 | tabulate(margins[[v]]$ids + 1L, length(t)) < 30L
+      if (!any(rare)) next
+      # An existing level "__other__" takes the rare ones.
+      col <- as.character(data[[v]])
+      col[col %in% names(t)[rare]] <- "__other__"
+      other <- names(t) == "__other__"
+      target[[v]] <- c(t[!rare & !other], "__other__" = sum(t[rare | other]))
+      data[[v]]    <- factor(col, levels = names(target[[v]]))
+      margins[v]   <- .margin_view(data, target[v])
     }
-    if (data_modified) data <- data_local
-  }
-
-  # --- yaye: add_na_proportion -- encode NA observations as explicit "NA" bin ---
-  # Tracks which margins received a NA bin so group_ids encoding can use the
-  # character path with explicit NA->"NA" fill (as.character(NA) produces
-  # NA_character_, NOT the string "NA"; the fill is applied in the else-branch
-  # below) rather than the factor path which maps NA codes to -1L.
-  .na_margins <- character(0)
-  if (isTRUE(add_na_proportion)) {
-    n_local <- nrow(data)
-    data_names <- names(data)
-    for (v in names(target)) {
-      if (!v %in% data_names) next
-      na_frac <- mean(is.na(data[[v]]))
-      if (na_frac == 0) next
-      if (na_frac == 1)
-        stop(sprintf(
-          "add_na_proportion: all observations are NA for margin '%s'", v),
-          call. = FALSE)
-      # RVAL.1: validate target sums to 1 before rescaling
-      s <- sum(unlist(target[[v]]))
-      if (abs(s - 1) >= 1e-6)
-        stop(sprintf(
-          "add_na_proportion: target for variable '%s' must sum to 1 before rescaling (observed sum = %.8g)",
-          v, s), call. = FALSE)
-      # Renormalize existing targets by (1 - na_frac) then add NA bin.
-      # CR-F1 (dtkn.1): must stay a named NUMERIC vector -- the old
-      # c(lapply(...), list("NA"=)) built a LIST, so downstream margin_kl_one
-      # arithmetic hit "non-numeric argument to binary operator", was swallowed
-      # by tryCatch, and every add_na_proportion=TRUE run reported margin_kl=NA.
-      # unlist() preserves the level names for both list- and vector-typed targets.
-      target[[v]] <- c(
-        unlist(target[[v]]) * (1 - na_frac),
-        "NA" = na_frac
-      )
-      .na_margins <- c(.na_margins, v)
-    }
-  }
-
-  # --- c8w1: sparseness diagnostic (pre-solve) ---
-  sparse_diag <- compute_sparseness_diag(target, data,
-                                         cat_threshold = 0.01, obs_threshold = 30L,
-                                         na_margins = .na_margins)
-  if (length(sparse_diag) > 0) {
-    n_flagged <- sum(vapply(sparse_diag, length, FUN.VALUE = integer(1)))
-    warning(sprintf(
-      "leafblower: %d sparse categories detected (T_kj < 1%% or n_kj < 30); see result$diagnostics$sparseness",
-      n_flagged), call. = FALSE)
   }
 
   method  <- map_method(method, verbose)
@@ -519,10 +456,6 @@ harvest <- function(
   # accelerate = TRUE for a method without acceleration is rejected by the C++ validator.
   accelerate_bool <- isTRUE(accelerate)
 
-  # Validate data: must be a non-empty data.frame
-  if (!is.data.frame(data) || nrow(data) == 0L)
-    stop("leafblower: 'data' must be a non-empty data.frame", call. = FALSE)
-
   # design_weights: used as start_weights when supplied (any positive scale; dispatch_solver scales to sum n)
   if (!is.null(design_weights)) {
     if (!is.null(start_weights))
@@ -531,6 +464,16 @@ harvest <- function(
       start_weights <- design_weights
   }
   sw_vec  <- as_start_weights(start_weights, nrow(data))
+  if (isTRUE(add_na_proportion)) margins <- .pin_missing(margins, sw_vec)
+
+  # --- c8w1: sparseness diagnostic (pre-solve) ---
+  sparse_diag <- compute_sparseness_diag(margins)
+  if (length(sparse_diag) > 0) {
+    n_flagged <- sum(vapply(sparse_diag, length, FUN.VALUE = integer(1)))
+    warning(sprintf(
+      "leafblower: %d sparse categories detected (T_kj < 1%% or n_kj < 30); see result$diagnostics$sparseness",
+      n_flagged), call. = FALSE)
+  }
 
   # parse_bounds_mode() is match.arg-based over c("cell","unit"), so it either
   # returns one of those or errors -- bounds_mode_int can never be NA (CR-H13(d):
@@ -560,63 +503,15 @@ harvest <- function(
   rule_int      <- c(threshold = 0L, improvement = 1L, plateau = 2L)
   stop_when_int <- c(any = 0L, all = 1L)
 
-  # Validate all target variables exist in data
-  missing_vars <- setdiff(names(target), names(data))
-  if (length(missing_vars) > 0L)
-    stop("leafblower: variable(s) not found in data: ",
-         paste(missing_vars, collapse = ", "), call. = FALSE)
-
-  margins      <- names(target)
-  # Encode each margin column to 0-indexed integer (NA/-1 for OOV/NA).
-  # Factor path: map factor integer codes via a precomputed level->target-index
-  # table (O(nlevels) string ops once, then O(n) int array indexing -- no
-  # as.character() allocation). ~5x faster than the character path on large n.
-  # Character path: fallback for non-factor columns via match().
-  group_ids_r  <- lapply(margins, function(v) {
-    col <- data[[v]]
-    # yaye: if this margin has a NA bin, always use character path so that
-    # NA observations can be explicitly filled to "NA" (as.character(NA) yields
-    # NA_character_, not the string "NA"; the fill happens in the else-branch).
-    if (is.factor(col) && !v %in% .na_margins) {
-      lvl_map              <- match(levels(col), names(target[[v]])) - 1L
-      lvl_map[is.na(lvl_map)] <- -1L          # OOV levels -> -1
-      codes                <- as.integer(col)  # 1-indexed; NA -> NA_integer_
-      gids                 <- lvl_map[codes]   # NA index -> NA result
-      gids[is.na(gids)]    <- -1L
-      gids
-    } else {
-      key <- as.character(col)
-      if (v %in% .na_margins) key[is.na(key)] <- "NA"
-      idx              <- match(key, names(target[[v]]))
-      idx[is.na(idx)]  <- 0L
-      idx - 1L
-    }
-  })
-  # RVAL.3: warn on genuine OOV observations (gid == -1, not NA-on-NA-margin)
-  for (i in seq_along(margins)) {
-    v    <- margins[[i]]
-    gids <- group_ids_r[[i]]
-    # CR-F6 (dtkn.6): plain NAs fold to gid==-1 too (as.integer(factor) -> NA -> -1L,
-    # match(NA) -> 0 -> -1L). When add_na_proportion=FALSE these are ORDINARY missing
-    # data, not a vocabulary problem -- exclude them so the OOV warning counts only
-    # GENUINE out-of-vocabulary values (present in data, absent from the target).
-    n_oov <- sum(gids == -1L & !is.na(data[[v]]))
-    if (n_oov > 0L)
-      warning(sprintf(
-        "harvest: %d out-of-vocabulary observation(s) for variable '%s' -- these levels are absent from target and will not contribute to calibration",
-        n_oov, v), call. = FALSE)
-  }
-  cat_counts_r <- vapply(target, length, integer(1L))
-  targets_r    <- lapply(target, function(t) as.double(unname(t)))
   n_obs        <- nrow(data)
 
   # xc1s.13(b): registered-symbol form (matches design_effect.R's .Call(C_rk_design_effect,
   # ...)); NAMESPACE useDynLib(.registration = TRUE) binds C_rk_calibrate as a symbol object,
   # so the string lookup + PACKAGE= are unnecessary.
   raw <- .Call(C_rk_calibrate,
-               group_ids_r,
-               cat_counts_r,
-               targets_r,
+               lapply(margins, `[[`, "ids"),
+               vapply(margins, function(m) length(m$t), integer(1L)),
+               lapply(margins, function(m) unname(m$t)),
                as.integer(n_obs),
                as.double(min_weight),
                as.double(max_weight),
@@ -837,9 +732,9 @@ harvest <- function(
   alg_used <- calib_result$algorithm_used
 
   # Tier-1/2 calibration quality metrics.
-  # Computed post-solver at O(nK) cost via helper: margin_kl (Tier 1),
-  # weight_kl / design_effect / effective_observations (Tier 2).
-  qm <- compute_quality_metrics(weights, target, data, na_margins = .na_margins)
+  # margin_kl (Tier 1) comes from the core; weight_kl / design_effect /
+  # effective_observations (Tier 2) from this helper.
+  qm <- compute_quality_metrics(weights)
   calib_result[names(qm)] <- qm
 
   # --- c8w1: attach sparseness diagnostics to result ---
@@ -870,40 +765,59 @@ harvest <- function(
 
 # --- Helpers (each <= 15 lines, independently testable) ---
 
-compute_sparseness_diag <- function(target, data, cat_threshold = 0.01, obs_threshold = 30L,
-                                    na_margins = character(0)) {
-  # Pre-hoist: extract data column names once; avoids repeated names(data) in loop.
-  data_names  <- names(data)
-  sparse_cats <- list()
-  for (v in names(target)) {
-    if (!v %in% data_names) next
-    tv   <- target[[v]]           # hoist target[[v]] -- one string lookup per margin
-    col  <- data[[v]]             # hoist data[[v]]   -- one string lookup per margin
-    lvs  <- names(tv)             # hoist names() -- reused for tabulate and inner loop
-    # tabulate(match()) replaces table(): avoids factor()+unique() passes over col,
-    # cutting 70% of per-call cost (profile: factor+unique.default = 66% self-time).
-    if (v %in% na_margins) {
-      # yaye: this margin has an injected "NA" bin. Mirror the solver encoding
-      # (group_ids_r else-branch :475-477): conflate true-NA + literal-string-"NA"
-      # into the "NA" level. match(NA, lvs) returns NA_integer_ and is dropped by
-      # tabulate, so without the as.character()+fill the true-NA bin counts 0
-      # (true-NA-blind) and is mis-flagged sparse on every add_na_proportion run.
-      key  <- as.character(col)
-      key[is.na(key)] <- "NA"
-      cnts <- tabulate(match(key, lvs), nbins = length(lvs))
-    } else {
-      cnts <- tabulate(match(col, lvs), nbins = length(lvs))
-    }
-    names(cnts) <- lvs
-    for (lv in lvs) {
-      T_kj <- tv[[lv]]
-      n_kj  <- cnts[[lv]]         # integer (tabulate output); 0 for absent levels
-      if (T_kj < cat_threshold || n_kj < obs_threshold) {
-        sparse_cats[[v]] <- c(sparse_cats[[v]], list(list(level = lv, T_kj = T_kj, n_kj = n_kj)))
-      }
-    }
-  }
-  sparse_cats
+# One entry per target variable: its name, the 0-based category of every row (-1 for a missing value) and the
+# targets by level name. A value without a target is an error.
+.margin_view <- function(data, target) {
+  absent <- setdiff(names(target), names(data))
+  if (length(absent) > 0L)
+    stop("leafblower: variable(s) not found in data: ", paste(absent, collapse = ", "), call. = FALSE)
+  lapply(stats::setNames(nm = names(target)), function(v) {
+    col <- data[[v]]
+    t   <- unlist(target[[v]])
+    # A factor needs one match per level, not one per row.
+    ids <- if (is.factor(col)) match(levels(col), names(t))[as.integer(col)]
+           else match(as.character(col), names(t))
+    bad <- col[is.na(ids)]
+    bad <- as.character(bad[!is.na(bad)])
+    bad <- bad[!is.na(bad)]  # NA as a factor level
+    if (length(bad) > 0L)
+      stop(sprintf("leafblower: variable '%s': %d row(s) have a value without a target: %s", v, length(bad),
+                   paste0("'", utils::head(unique(bad), 5L), "'", collapse = ", ")), call. = FALSE)
+    if (!(is.numeric(t) && all(t >= 0) && abs(sum(t) - 1) <= 1e-6))
+      stop(sprintf("leafblower: the target of variable '%s' does not sum to 1 (within 1e-6) or has a negative value", v),
+           call. = FALSE)
+    ids[is.na(ids)] <- 0L
+    list(name = v, ids = ids - 1L, t = stats::setNames(as.double(t), names(t)))
+  })
+}
+
+# add_na_proportion: the missing rows of a margin become one more category. Its target is their share
+# of the design weight w (NULL: 1 per row), and the other targets share the rest.
+.pin_missing <- function(margins, w) {
+  if (is.null(w)) w <- rep(1, length(margins[[1L]]$ids))
+  if (!isTRUE(all(w >= 0 & w < Inf))) return(margins)  # the core reports these weights
+  total <- .pow2_sum(w)
+  lapply(margins, function(m) {
+    miss <- m$ids < 0L
+    if (!any(miss)) return(m)
+    if (!any(w[!miss] > 0))
+      stop(sprintf("add_na_proportion: all observations are NA for margin '%s', or have a design weight of 0",
+                   m$name), call. = FALSE)
+    # Two sums, not 1 - share: a tiny share keeps its digits.
+    m$t <- c(m$t / sum(m$t) * .pow2_share(.pow2_sum(w[!miss]), total),
+             stats::setNames(.pow2_share(.pow2_sum(w[miss]), total), NA))
+    m$ids[miss] <- length(m$t) - 1L
+    m
+  })
+}
+
+compute_sparseness_diag <- function(margins, cat_threshold = 0.01, obs_threshold = 30L) {
+  sparse <- lapply(margins, function(m) {
+    n_kj <- tabulate(m$ids + 1L, length(m$t))
+    lapply(which(m$t < cat_threshold | n_kj < obs_threshold),
+           function(j) list(level = names(m$t)[j], T_kj = m$t[[j]], n_kj = n_kj[j]))
+  })
+  lapply(sparse[lengths(sparse) > 0L], unname)
 }
 
 parse_target <- function(target, target_map) {
@@ -1108,14 +1022,10 @@ as_start_weights <- function(start_weights, n) {
   sw
 }
 
-compute_quality_metrics <- function(weights, target_list, df, na_margins = character(0)) {
-  # Compute Tier-1/2 calibration quality metrics.
-  # Returns list: design_effect, effective_observations, weight_kl, margin_kl.
-  # Called post-solver at O(nK) cost from main harvest() body.
-  if (!(length(weights) > 0L && length(target_list) > 0L &&
-        is.finite(sum(weights)) && sum(weights) > 0)) {
-    return(list(design_effect = NA_real_, effective_observations = NA_real_,
-                weight_kl = NA_real_, margin_kl = NA_real_))
+compute_quality_metrics <- function(weights) {
+  # Tier-2 quality metrics of the returned weights.
+  if (!(length(weights) > 0L && is.finite(sum(weights)) && sum(weights) > 0)) {
+    return(list(design_effect = NA_real_, effective_observations = NA_real_, weight_kl = NA_real_))
   }
   Z  <- sum(weights)
   n  <- length(weights)
@@ -1124,113 +1034,9 @@ compute_quality_metrics <- function(weights, target_list, df, na_margins = chara
   # (cheap observation-level path). H&V 2015 4-arg deff_H lives in design_effect(w, y, data, target).
   deff <- n * sum(weights^2) / Z^2
 
-  # KL of one margin from the C++ owner of the term (kl_bin, src/calib_dispatch.hpp).
-  # Inputs: T_k (named target probs), M_k (named masses), Z_k (their total). A targeted
-  # level without a mass counts as 0; the mass of levels without a target is one more bin
-  # with target 0.
-  margin_kl_one <- function(T_k, M_k, Z_k) {
-    S <- as.vector(M_k[names(T_k)])
-    S[is.na(S)] <- 0
-    other <- sum(M_k[!names(M_k) %in% names(T_k)])
-    .Call(C_lbw_margin_kl, c(S, other), Z_k, c(as.numeric(T_k), 0))
-  }
-
-  # B2 dispatch: single-pass cell-key aggregation when no NA in margin cols
-  # AND K >= 3 (paste/rowsum overhead unprofitable for K < 3) AND all margin
-  # cols are factors (precondition for integer-radix key encoding).
-  margin_cols <- names(target_list)
-  col_nlevels <- vapply(margin_cols, function(k) nlevels(df[[k]]), integer(1))
-  use_single_pass <- length(target_list) >= 3L &&
-    !anyNA(df[margin_cols]) &&
-    all(vapply(margin_cols, function(k) is.factor(df[[k]]), logical(1)))
-
-  # Guard: radix key must stay within 2^53 double-precision mantissa.
-  # With K>=10 margins x ~50 levels, prod(nlevels) can exceed 2^53,
-  # causing integer-key collisions and silent KL corruption.
-  if (use_single_pass) {
-    max_cells <- prod(col_nlevels)
-    if (max_cells > 2^53) {
-      use_single_pass <- FALSE
-    }
-  }
-
-  margin_kl_value <- tryCatch({
-    if (use_single_pass) {
-      # Build integer cell-key by mixed-radix encoding of factor codes.
-      # Faster than paste() for many-K, large-n: avoids string allocation.
-      # rowsum() then aggregates weights to unique cells in one pass.
-      key <- numeric(n)
-      multiplier <- 1
-      for (k in margin_cols) {
-        key <- key + (as.integer(df[[k]]) - 1L) * multiplier
-        multiplier <- multiplier * col_nlevels[[k]]
-      }
-      w_cell <- withCallingHandlers(
-        rowsum(weights, key, na.action = NULL, reorder = TRUE),
-        warning = function(w) {
-          if (grepl("missing values", conditionMessage(w))) invokeRestart("muffleWarning")
-        }
-      )
-      # Map each unique cell back to a representative row (for level lookup).
-      cell_to_row <- match(as.numeric(rownames(w_cell)), key)
-      vec_w_cell  <- as.vector(w_cell)
-      sum(vapply(margin_cols, function(k) {
-        T_k <- target_list[[k]]
-        # Aggregate cell-level weights to margin-k levels.
-        cell_levels_k <- df[[k]][cell_to_row]
-        W_k <- tapply(vec_w_cell, cell_levels_k, sum)
-        # tapply over a factor emits NA for a level with zero observations; drop it
-        # so the level reads as "absent" (matching the K-pass droplevels() path),
-        # letting margin_kl_one treat a zero-obs level uniformly across both paths
-        # (dtkn.11: was NA here vs Inf in K-pass for a zero-obs/zero-target level).
-        W_k <- W_k[!is.na(W_k)]
-        margin_kl_one(T_k, W_k, Z)
-      }, numeric(1)))
-    } else {
-      # K-pass fallback: handles NA in margin cols (per-margin valid mask) and
-      # K < 3 (where single-pass overhead is unprofitable).
-      sum(sapply(margin_cols, function(k) {
-        T_k   <- target_list[[k]]
-        obs_k <- df[[k]]
-        # CR-F1b (dtkn.12): under add_na_proportion=TRUE the target gains an "NA"
-        # level (na_frac>0) and the solver encodes NA obs AS the "NA" level (the
-        # NA->"NA" recode at ~line 507-516). Mirror that here: recode NA -> "NA"
-        # and normalize over ALL obs, so W_k gains an "NA" mass matching the target
-        # (else margin_kl_one sees a positive target "NA" with no W_k "NA" -> Inf).
-        # SIGNAL = actual injection (k %in% na_margins), NOT the target level name.
-        # dtkn.13: keying on "NA" %in% names(T_k) mis-fired for a HAND-BUILT "NA"
-        # target level (add_na_proportion=FALSE) -- the solver maps real NAs to gid
-        # -1 (excluded), so counting them into an "NA" bin reported a KL for an
-        # encoding the solver never used. na_margins carries exactly the variables
-        # the solver recoded (harvest.R:352/554), so the metric now matches it: only
-        # injected margins recode; a hand-built "NA" target falls through to the
-        # valid-mask path below (NA excluded), where an unmatched "NA" target
-        # surfaces as Inf -- the honest signal that the solver did not fit it.
-        if (k %in% na_margins) {
-          obs_chr <- as.character(obs_k)
-          obs_chr[is.na(obs_k)] <- "NA"
-          Z_k <- sum(weights)
-          if (Z_k == 0) return(NA_real_)
-          W_k <- tapply(weights, obs_chr, sum)
-          return(margin_kl_one(T_k, W_k, Z_k))
-        }
-        valid <- !is.na(obs_k)                  # exclude NA-coded observations
-        w_v   <- weights[valid]
-        Z_k   <- sum(w_v)
-        if (Z_k == 0) return(NA_real_)
-        obs_kv <- obs_k[valid]
-        # droplevels() has no character method -- guard to factor; tapply coerces char/numeric/logical itself [mb06]
-        grp    <- if (is.factor(obs_kv)) droplevels(obs_kv) else obs_kv
-        W_k    <- tapply(w_v, grp, sum)
-        margin_kl_one(T_k, W_k, Z_k)
-      }), na.rm = FALSE)
-    }
-  }, error = function(e) { warning("margin_kl: ", conditionMessage(e), call. = FALSE); NA_real_ })
-
   list(
     design_effect = deff,
     effective_observations = if (is.finite(deff) && deff > 0) n / deff else NA_real_,
-    weight_kl = sum(wn * log(pmax(wn, 1e-15))) / n,
-    margin_kl = margin_kl_value
+    weight_kl = sum(wn * log(pmax(wn, 1e-15))) / n
   )
 }
