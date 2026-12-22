@@ -150,7 +150,8 @@ the core scales them to sum n.}
   for this method.}
 
 \item{sor}{Named list for SOR adaptive under-relaxation (ORIS and raking).
-Default \code{NULL} disables SOR. Keys:
+Default \code{NULL} disables SOR, as do \code{list()} and \code{FALSE}.
+\code{"raking"} applies \code{sor} only when a weight bound is active. Keys:
 \itemize{
   \item \code{auto}: logical, default \code{TRUE}.
   \item \code{omega_min}: lower bound on relaxation factor, default \code{0.3}.

@@ -136,10 +136,9 @@ RakingResult raking_solve(CalibState& st) {
     // Apply only when bounds are active (oscillation risk).
     const bool sor_active  = st.sor_cfg.enabled &&
                               (st.min_weight > 0.0 || hi < kUnboundedSentinel);
-    const bool sor_auto    = st.sor_cfg.auto_adapt;
+    const bool sor_auto    = st.sor_cfg.adaptive();
     const double omega_min = st.sor_cfg.omega_min;    // default 0.3
-    const double omega_init = st.sor_cfg.omega_init;  // default 1.0
-    std::vector<double> sor_omega(st.K, omega_init);
+    std::vector<double> sor_omega(st.K, st.sor_cfg.start_omega());
     std::vector<double> sor_prev_errRp(st.K, std::numeric_limits<double>::infinity());
 
     // Greedy scheduler: per-margin residuals + sort order.

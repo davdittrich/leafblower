@@ -71,6 +71,10 @@ struct CalibSorCfg {
     // omega_mode_id: 0=heuristic (0.7 damp/1.05 grow), 1=fixed (omega_max),
     //                2=iterate-change (free-coord ||dX_free||^2 estimator, default; e18t.9 SHIP)
     int    omega_mode_id = 2;
+
+    // GH1-F71: the one precedence rule. A given omega is fixed and disables auto.
+    bool   adaptive()    const { return auto_adapt && !(omega_fixed > 0.0); }
+    double start_omega() const { return omega_fixed > 0.0 ? omega_fixed : omega_init; }
 };
 
 struct ALMConfig {

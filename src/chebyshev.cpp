@@ -21,7 +21,7 @@ ChebyshevResult chebyshev_ipm(
     static constexpr double kEps       = 1e-14;  // strict interior buffer
     static constexpr double kEpsCholesky   = 1e-10;  // LDLT perturbation
     static constexpr double kStepScale = 0.99;   // line search safety factor
-    static constexpr int    kInfeasPersistence = 5;  // consecutive negative-slack iters before INFEAS
+    static constexpr int    kNegSlackPersistence = 5;  // consecutive negative-slack steps before the IPM stops
     static constexpr double kWarmStartRelEps       = 1e-8;   // fractional shift off bound for strict-interior warm start
     static constexpr double kWarmStartAbsEps        = 1e-10; // absolute floor when gap is tiny
     static constexpr double kPrimalMachinePrecConv  = 1e-8;  // Mehrotra: accept when best errRp at machine precision
@@ -638,7 +638,7 @@ ChebyshevResult chebyshev_ipm(
                 if (!std::isfinite(W_upd)) {
                     res.base.status = RK_ERR_NOCONV;
                     std::snprintf(res.message, sizeof(res.message),
-                                  "%s at step %d, stopped", kNonFiniteIterateTag, step);
+                                  "%s, non-finite iterate at step %d", kIpmFailTag, step);
                     break;
                 }
                 int viol_this_iter = 0;
@@ -651,11 +651,13 @@ ChebyshevResult chebyshev_ipm(
                 }
                 if (viol_this_iter > 0) {
                     slack_violations++;
-                    if (slack_violations > kInfeasPersistence) {
+                    // Numerical failure, not infeasibility: a large enough delta meets every
+                    // margin row, so the minimax problem has a solution in the cell box.
+                    if (slack_violations > kNegSlackPersistence) {
                         std::snprintf(res.message, sizeof(res.message),
-                                      "chebyshev: %d consecutive iters with negative slacks — INFEAS",
-                                      slack_violations);
-                        res.base.status = RK_ERR_INFEAS;
+                                      "%s, %d consecutive steps with negative slacks",
+                                      kIpmFailTag, slack_violations);
+                        res.base.status = RK_ERR_NOCONV;
                         break;
                     }
                 } else {

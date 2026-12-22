@@ -178,7 +178,7 @@ def test_t12_the_retry_of_auto_after_a_last_sweep_stall_is_never_worse(B):
 
 def test_a_non_finite_chebyshev_iterate_is_status_1_and_names_its_cause():
     df, target, d = _p()
-    with pytest.warns(UserWarning, match="chebyshev: non-finite iterate at step"):
+    with pytest.warns(UserWarning, match="chebyshev: numerical failure, non-finite iterate at step"):
         out = harvest(df, target, method="chebyshev", max_iterations=100, max_weight=1.5,
                       min_weight=0., design_weights=d, convergence={"absolute": 1e-9},
                       attach_weights=False)

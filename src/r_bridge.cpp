@@ -740,10 +740,11 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // structural-INFEAS margin name, a specific BADARG reason) when it set one — instead
     // of the generic 'alg: N iters, max_error' summary that discarded it. Empty-message
     // error paths (sinkhorn/greg INFEAS/BADARG) and non-error statuses keep the summary.
-    // GH1-F6, T4b: a status-1 message that names its cause passes through as well.
+    // GH1-F6, T4b, F65: a status-0 or status-1 message that names its cause passes through too.
     if (((res_status == RK_ERR_INFEAS || res_status == RK_ERR_BADARG)
          && res_solver_message[0] != '\0')
-        || (res_status == RK_ERR_NOCONV && lbw::names_noconv_cause(res_solver_message))) {
+        || ((res_status == RK_OK || res_status == RK_ERR_NOCONV)
+            && lbw::names_noconv_cause(res_solver_message))) {
         std::snprintf(res_message, 256, "%s", res_solver_message);
     } else {
         std::snprintf(res_message, 256, "%s: %d iters, max_error=%.2e",
