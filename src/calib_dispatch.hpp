@@ -1218,7 +1218,6 @@ struct DispatchResult {
     /* SUPERSET-ONLY: status 1, 4 or 6 before the returned-total check (auto_retry_newton_kl). */
     bool            auto_retry                   = false;
     /* SUPERSET-ONLY (no rk_result_t field, Task 1 inventory): newton_kl diagnostics. */
-    int             n_projected_dims             = 0;
     double          lm_mu_final                  = 0.0;
     /* SUPERSET-ONLY: raking SRAA scheduler-demotion flag (ORIS has no SRAA path). */
     bool            sraa_demoted                 = false;

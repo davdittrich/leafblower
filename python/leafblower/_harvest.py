@@ -10,24 +10,20 @@ from ._leafblower import calibrate
 _TARGET_SUM_TOL = 5e-7  # matches R harvest() tolerance for target proportions summing to 1
 
 
-def _validate_pos_scalar(name: str, val: float, *, null_clause: str = "",
-                         warn_suffix: str = None, check_upper: bool = True) -> None:
-    """Mirror R harvest.R positive-finite-scalar validation, per-param (R has 3
-    distinct rules — capacity_penalty:378-393, alm_penalty:395-405,
-    newton_tsvd_ratio:406-411).
+def _validate_pos_scalar(name: str, val: float, *, null_clause: str,
+                         warn_suffix: str) -> None:
+    """Mirror the checks of capacity_penalty and alm_penalty in R harvest.R.
 
-    - Raises ValueError on non-finite / <=0 (all three); and on >1e15 when
-      check_upper (capacity/alm only — newton_tsvd_ratio has no upper bound in R).
+    - Raises ValueError on non-finite, <=0 and >1e15.
     - null_clause is R's per-param stop-message prefix: "NULL (auto) or " for
-      capacity, "NULL (disabled) or " for alm, "" for newton_tsvd_ratio.
-    - warn_suffix (when not None) mirrors R's per-param warning() for 0<val<1e-15;
-      newton_tsvd_ratio has no such warning in R, so it passes warn_suffix=None.
+      capacity, "NULL (disabled) or " for alm.
+    - warn_suffix mirrors R's per-param warning() for 0<val<1e-15.
     """
-    if not math.isfinite(val) or val <= 0 or (check_upper and val > 1e15):
+    if not math.isfinite(val) or val <= 0 or val > 1e15:
         raise ValueError(
             f"{name} must be {null_clause}a positive finite scalar; got: {val!r}"
         )
-    if warn_suffix is not None and val < 1e-15:
+    if val < 1e-15:
         warnings.warn(
             f"{name}={val} is below recommended range; {warn_suffix}",
             UserWarning, stacklevel=2)
@@ -257,7 +253,6 @@ def harvest(
     eta_end: float = 1.0,
     eta_schedule_power: float = 0.5,
     capacity_penalty: Optional[float] = None,
-    newton_tsvd_ratio: float = 1e-8,
     accelerate: bool = False,
     alm_penalty: Optional[float] = None,
     add_na_proportion: bool = False,
@@ -573,9 +568,8 @@ def harvest(
     # Positive-finite-scalar validation, per-param to match R exactly.
     # capacity_penalty / alm_penalty are validated only when not None (their
     # disable path); an explicit -1.0 is rejected (<=0) just like R. Each mirrors
-    # R's distinct message/rules: capacity (harvest.R:378-393, "NULL (auto)"),
-    # alm (395-405, "NULL (disabled)", "objective penalty"), newton_tsvd_ratio
-    # (406-411, unconditional, NOT nullable, no upper bound, no small-value warn).
+    # R's distinct message: capacity ("NULL (auto)"), alm ("NULL (disabled)",
+    # "objective penalty").
     if capacity_penalty is not None:
         _validate_pos_scalar("capacity_penalty", capacity_penalty,
                              null_clause="NULL (auto) or ",
@@ -584,8 +578,6 @@ def harvest(
         _validate_pos_scalar("alm_penalty", alm_penalty,
                              null_clause="NULL (disabled) or ",
                              warn_suffix="objective penalty may be ineffective")
-    _validate_pos_scalar("newton_tsvd_ratio", newton_tsvd_ratio,
-                         null_clause="", warn_suffix=None, check_upper=False)
 
     params = {
         "min_weight":     min_weight,
@@ -622,8 +614,6 @@ def harvest(
         "eta_start":             eta_start,
         "eta_end":               eta_end,
         "eta_schedule_power":    eta_schedule_power,
-        # Method-specific (PY-1)
-        "newton_tsvd_ratio":     newton_tsvd_ratio,
         # SRAA / ALM (PY-2)
         "accelerate":            int(accelerate),
         "ridge_lambda":          ridge_lambda,

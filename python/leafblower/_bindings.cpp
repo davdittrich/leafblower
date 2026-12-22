@@ -160,8 +160,6 @@ PYBIND11_MODULE(_leafblower, m) {
             // Method-specific (PY-1)
             if (params_dict.contains("capacity_penalty"))
                 p.capacity_penalty = params_dict["capacity_penalty"].cast<double>();
-            if (params_dict.contains("newton_tsvd_ratio"))
-                p.newton_tsvd_ratio = params_dict["newton_tsvd_ratio"].cast<double>();
             // SRAA / ALM (PY-2)
             if (params_dict.contains("accelerate"))
                 p.accelerate = params_dict["accelerate"].cast<int>();

@@ -37,7 +37,6 @@ eta_start       <- 1.0
 eta_end         <- 1.0
 eta_schedule_power <- 0.5
 accelerate      <- FALSE
-newton_tsvd_ratio <- 1e-8
 ridge_lambda    <- 0.0
 sor             <- NULL   # R default: sor=NULL → disabled (parse_sor returns enabled=0)
 
@@ -119,7 +118,6 @@ args_list <- list(
   sor_burnin           = as.integer(sor_cfg$burnin),
   # SRAA
   accelerate           = as.integer(accelerate_bool),
-  newton_tsvd_ratio    = as.double(newton_tsvd_ratio),
   ridge_lambda         = as.double(ridge_lambda)
 )
 

@@ -144,10 +144,6 @@
 #' @param eta_start Starting ALM penalty multiplier (default 1.0).
 #' @param eta_end Ending ALM penalty multiplier (default 1.0).
 #' @param eta_schedule_power Power for Tang-eta schedule interpolation (default 0.5).
-#' @param newton_tsvd_ratio Positive finite scalar (default \code{1e-8}); the
-#'   truncated-SVD singular-value cutoff ratio for the \code{method="newton_kl"}
-#'   Newton solve -- singular values below this fraction of the largest are dropped
-#'   for pseudo-inverse regularization. Ignored by all other methods.
 #' @param accelerate Logical. Enable Safeguarded Regularized Anderson Acceleration
 #'   (SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.
 #'   Default \code{FALSE}. Setting \code{accelerate = TRUE} for any other method
@@ -321,7 +317,6 @@ harvest <- function(
   collapse_vars    = NULL,
   target_map       = NULL,
   design_weights   = NULL,
-  newton_tsvd_ratio = 1e-8,
   ridge_lambda = 0.0,
   ...
 ) {
@@ -523,13 +518,6 @@ harvest <- function(
     }
   }
 
-  # Epic-H WH-e: newton_tsvd_ratio validation (newton_kl only; ignored elsewhere by C side).
-  if (!is.numeric(newton_tsvd_ratio) || length(newton_tsvd_ratio) != 1L ||
-      !is.finite(newton_tsvd_ratio) || newton_tsvd_ratio <= 0) {
-    stop("newton_tsvd_ratio must be a positive finite scalar; got: ",
-         deparse(newton_tsvd_ratio), call. = FALSE)
-  }
-
   sor_cfg <- parse_sor(sor)
   # accelerate = TRUE for a method without acceleration is rejected by the C++ validator.
   accelerate_bool <- isTRUE(accelerate)
@@ -668,8 +656,6 @@ harvest <- function(
                as.integer(sor_cfg$omega_mode_id),
                ## SRAA-m accelerate flag
                as.integer(accelerate_bool),
-               ## Epic-H WH-e: newton_kl TSVD truncation ratio (default 1e-8)
-               as.double(newton_tsvd_ratio),
                ## Tikhonov ridge on dual lambda (default 0.0 = off)
                as.double(ridge_lambda))
 

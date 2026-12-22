@@ -34,7 +34,6 @@ harvest(
   collapse_vars = NULL,
   target_map = NULL,
   design_weights = NULL,
-  newton_tsvd_ratio = 1e-08,
   ridge_lambda = 0,
   ...
 )
@@ -240,11 +239,6 @@ those variables are merged into \code{"__other__"}), independent of
 \item{design_weights}{Optional design weights vector. When non-NULL and
 \code{start_weights} is NULL, used as starting weights. Any positive
 scale: the core scales them to sum n. Length must equal \code{nrow(data)}.}
-
-\item{newton_tsvd_ratio}{Positive finite scalar (default \code{1e-8}); the
-truncated-SVD singular-value cutoff ratio for the \code{method="newton_kl"}
-Newton solve -- singular values below this fraction of the largest are dropped
-for pseudo-inverse regularization. Ignored by all other methods.}
 
 \item{ridge_lambda}{Tikhonov ridge penalty on the dual lambda (default 0.0 = off).
 Adds \code{ridge_lambda} to the diagonal of the Hessian (newton_kl) or

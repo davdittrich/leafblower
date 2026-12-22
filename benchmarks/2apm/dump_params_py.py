@@ -47,7 +47,6 @@ eta_start      = 1.0
 eta_end        = 1.0
 eta_schedule_power = 0.5
 accelerate     = False
-newton_tsvd_ratio = 1e-8
 ridge_lambda   = 0.0
 sor            = None   # Python default: sor=None → _resolve_sor(None) → {} → _parse_sor({}) → disabled
 
@@ -123,7 +122,6 @@ params = {
     "eta_end":               eta_end,
     "eta_schedule_power":    eta_schedule_power,
     # Method-specific (PY-1)
-    "newton_tsvd_ratio":     newton_tsvd_ratio,
     # SRAA / ALM (PY-2)
     "accelerate":            int(accelerate),
     "ridge_lambda":          ridge_lambda,
@@ -167,7 +165,6 @@ CPP_DEFAULTS = {
     "eta_start":             ("IN_DICT",  eta_start),
     "eta_end":               ("IN_DICT",  eta_end),
     "eta_schedule_power":    ("IN_DICT",  eta_schedule_power),
-    "newton_tsvd_ratio":     ("IN_DICT",  newton_tsvd_ratio),
     "accelerate":            ("IN_DICT",  int(accelerate)),
     "ridge_lambda":          ("IN_DICT",  ridge_lambda),
     "capacity_penalty":      ("OMITTED_CPP_DEFAULT", 0.0),  # c_api.cpp:memset→0.0; chebyshev ALM gated

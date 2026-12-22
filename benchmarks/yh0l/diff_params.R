@@ -74,7 +74,7 @@ PARAM_MAP <- data.frame(
                       "homotopy.n_levels","homotopy.start_factor","homotopy.end_factor","homotopy.budget_split_p",
                       "scheduler","eta_mode","eta_start","eta_end","eta_schedule_power",
                       "capacity_penalty","alm_penalty",
-                      "accelerate","newton_tsvd_ratio","ridge_lambda"),
+                      "accelerate","ridge_lambda"),
   r_slot_name    = c("min_weight","max_weight","max_iterations","tol_abs",
                       "verbose","method","method","bounds_mode",
                       "pct_tol","absolute_tol","metric","rule","stop_when",
@@ -82,7 +82,7 @@ PARAM_MAP <- data.frame(
                       "homotopy_levels","homotopy_start_factor","homotopy_end_factor","homotopy_budget_p",
                       "scheduler","eta_schedule","eta_start","eta_end","eta_schedule_power",
                       "capacity_penalty","alm_penalty",
-                      "accelerate","newton_tsvd_ratio","ridge_lambda"),
+                      "accelerate","ridge_lambda"),
   py_dict_key    = c("min_weight","max_weight","inner_max_iter","tol_abs",
                       "verbose","algorithm","epsilon","bounds_mode",
                       "pct_tol","absolute_tol","metric","rule","stop_when",
@@ -90,7 +90,7 @@ PARAM_MAP <- data.frame(
                       "homotopy_levels","homotopy_start_factor","homotopy_end_factor","homotopy_budget_p",
                       "scheduler","eta_mode","eta_start","eta_end","eta_schedule_power",
                       "capacity_penalty","alm_penalty",
-                      "accelerate","newton_tsvd_ratio","ridge_lambda"),
+                      "accelerate","ridge_lambda"),
   stringsAsFactors = FALSE
 )
 
@@ -134,7 +134,6 @@ R_VALS <- list(
   capacity_penalty    = -1.0,    # NULL → sentinel -1.0; C bridge → auto (M_cell/n)
   alm_penalty         = -1.0,    # NULL → sentinel -1.0; C bridge → 0.0 (inactive)
   accelerate          = 0L,
-  newton_tsvd_ratio   = 1e-8,
   ridge_lambda        = 0.0
 )
 
@@ -180,7 +179,6 @@ PY_VALS <- list(
   # alm_penalty OMITTED from dict → C++ binding skips; field left at memset=0.0 (inactive)
   alm_penalty         = "OMITTED: C++ default 0.0 (_bindings.cpp:136, c_api.cpp:memset)",
   accelerate          = 0L,      # int(False) = 0
-  newton_tsvd_ratio   = 1e-8,
   ridge_lambda        = 0.0
 )
 
@@ -190,7 +188,7 @@ CONVERGENCE_INIT_PARAMS <- c(
   "metric", "rule", "stop_when", "sor_enabled", "sor_auto",
   "sor_omega_init", "sor_omega_min", "sor_omega_fixed", "sor_burnin",
   "scheduler", "eta_mode", "eta_start", "eta_end", "eta_schedule_power",
-  "homotopy_n_levels", "accelerate", "newton_tsvd_ratio"
+  "homotopy_n_levels", "accelerate"
 )
 
 # Build TOON rows
@@ -211,7 +209,7 @@ params_in_order <- c(
   "scheduler","eta_mode","eta_start","eta_end","eta_schedule_power",
   "pct_tol","absolute_tol","metric","rule","stop_when",
   "sor_enabled","sor_auto","sor_omega_init","sor_omega_min","sor_omega_fixed","sor_burnin",
-  "accelerate","newton_tsvd_ratio","ridge_lambda"
+  "accelerate","ridge_lambda"
 )
 
 cat(sprintf("Total params enumerated: %d\n", length(params_in_order)))
