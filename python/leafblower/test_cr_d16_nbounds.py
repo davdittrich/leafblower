@@ -1,6 +1,6 @@
 """CR-D16 (leafblower-j7x8.16): chebyshev/greenkhorn/logit now surface the real
-n_bounds_violated count through the c_api has_n_bounds_c trait (previously dropped
-into a local -> Python saw a stale 0)."""
+n_bounds_violated count through the c_api (previously dropped into a local ->
+Python saw a stale 0)."""
 
 import os
 

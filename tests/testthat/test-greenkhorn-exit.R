@@ -7,7 +7,7 @@
 #   • kxna.1: W is maintained purely incrementally (W += delta), never rescaled at
 #     exit, so Σw != n whenever max_weight clamps bind.
 #   • kxna.2: res.base.kl/chi2/mean_error/grake_norm were never assigned → default
-#     0.0 ("perfect fit") even on a poor solve, via pack_solver_result.
+#     0.0 ("perfect fit") even on a poor solve.
 #   • kxna.3: res.base.max_error = best.best_metric, which for metric=chi2 (etc.) is
 #     on a different scale than the marginal-residual reporting r_bridge expects.
 # Fix: recompute CellMetrics on the best-iterate masses (honest diagnostics +
