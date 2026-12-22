@@ -38,7 +38,7 @@ def _z1(m, mode, lo, hi=1.2):
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("method", METHODS)
 def test_z1_stops_at_entry_with_capacity_error(method, mode):
-    with pytest.raises(RuntimeError, match=r"sum\(U_c\)=3.6 < n=4"):
+    with pytest.raises(RuntimeError, match=r"sum\(U_c\)=3\.5999999999999996 < n=4"):
         _z1(method, mode, 0.0)
 
 

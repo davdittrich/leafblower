@@ -312,11 +312,12 @@ def harvest(
     bounds_mode : str, "cell" (default) or "unit". "cell": per-cell aggregate bounds —
                   the mean weight of every cell stays within [min_weight, max_weight]
                   and sum(weights) = n (a cell outside its bounds moves to the bound and
-                  the other cells take up the difference; if min_weight > 1 or
-                  max_weight < 1 the bounds win over sum n); individual weights may fall
+                  the other cells take up the difference); individual weights may fall
                   outside the bounds when base weights are skewed within a cell.
                   "unit": per-observation strict bounds
-                  via intra-cell water-filling redistribution. A row with design
+                  via intra-cell water-filling redistribution, and
+                  sum(weights) = n. Bounds whose cell box cannot hold a total of n stop
+                  at entry with an infeasible status. A row with design
                   weight 0 stays at min_weight, so only rows with design weight above 0
                   count at max_weight in the cell box. "newton_kl" checks the box at
                   entry and returns design-weight-0 rows at 0. In unit mode a problem
@@ -748,7 +749,7 @@ def harvest(
             UserWarning, stacklevel=2)
 
     # Solver returns sum(weights) = n (enforced at exit by
-    # lbw::finalize_weights / lbw::finalize_weights_buf in src/calib_dispatch.hpp).
+    # lbw::finalize_weights_buf and checked by lbw::dispatch_solver, status 2 otherwise).
     # No wrapper-level
     # normalization — removing it preserves the bounds_mode="unit" strict-bounds
     # guarantee (oris's water-fill clamps are final; not re-pushed by post-scale).

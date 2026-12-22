@@ -1,5 +1,17 @@
 # leafblower 0.1.2
 
+* Every method now returns weights that sum to n in both `bounds_mode` values, up to rounding.
+  Before, cells at their caps could lose mass, and a run could report status 0 with a wrong
+  total. Three rows (x, z, z) with targets 1 / 0 and `max_weight = 2` gave `(2, 0, 0)`; now
+  `(2, .5, .5)`. A feasible 2x2 table in unit mode gave sum 3 for n = 4 in `"oris"`. Design
+  weights `c(2.55, .05, 1.35, .05)` with bounds .3 and 1.1 gave sum 3.45; now
+  `(1.1, .7, 1.1, 1.1)`. A row with target 0 now sits at `min_weight`, not below it.
+
+  Bounds that cannot hold a total of n stop at entry with rounding as the only slack, before
+  1e-6: `max_weight = .9999999` on three rows now stops. The message prints the capacity in
+  full. A returned total that is not n gives status 2 and a message with the total. This
+  replaces the unit-mode rule "the bounds win" described below.
+
 * `"chebyshev"` no longer stops with an "infeasible" error when its interior-point steps break
   down. It returns the best weights it reached with status 1, and the warning names the cause.
 

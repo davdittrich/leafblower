@@ -59,7 +59,7 @@ int calib_validate_preentry(const CellTable& ct,
         if (L_c > U_c + 1e-12) {
             char msg[256];
             std::snprintf(msg, sizeof(msg),
-                "cell %d: L_c=%.4g > U_c=%.4g (min_weight > max_weight)", c, L_c, U_c);
+                "cell %d: L_c=%.17g > U_c=%.17g (min_weight > max_weight)", c, L_c, U_c);
             return fail(RK_ERR_BADARG, msg);
         }
 
@@ -112,16 +112,17 @@ int calib_validate_preentry(const CellTable& ct,
 
     // 4. Total capacity vs target mass n
     const double n = static_cast<double>(st.n);
-    if (sum_L > n + 1e-6) {
+    const double slack = sum_n_slack(st.n);  // every term is >= 0, so the sums do not cancel
+    if (sum_L - n > slack) {
         char msg[256];
         std::snprintf(msg, sizeof(msg),
-            "sum(L_c)=%.4g > n=%.4g: lower bounds exceed total target mass", sum_L, n);
+            "sum(L_c)=%.17g > n=%.17g: lower bounds exceed total target mass", sum_L, n);
         return fail(RK_ERR_INFEAS, msg);
     }
-    if (sum_U < n - 1e-6) {
+    if (n - sum_U > slack) {
         char msg[256];
         std::snprintf(msg, sizeof(msg),
-            "sum(U_c)=%.4g < n=%.4g: upper bounds cannot contain total target mass", sum_U, n);
+            "sum(U_c)=%.17g < n=%.17g: upper bounds cannot contain total target mass", sum_U, n);
         return fail(RK_ERR_INFEAS, msg);
     }
 

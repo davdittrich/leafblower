@@ -149,12 +149,13 @@ test_that("a non-finite chebyshev iterate is status 1, names its cause and keeps
 test_that("negative chebyshev slacks are a numerical failure with weights, not an infeasible error", {
   skip_on_cran()  # the breakdown comes from rounding at a tiny barrier parameter
   f <- .f14_R20()
+  f$tg$a[] <- c(.4, rep(.15, 4))
   expect_warning(
-    w <- harvest(f$df, f$tg, method = "chebyshev", max_weight = 2, min_weight = 0,
+    w <- harvest(f$df, f$tg, method = "chebyshev", max_weight = 1.5, min_weight = 0,
                  bounds_mode = "unit", convergence = list(absolute = 1e-12),
                  attach_weights = FALSE),
     "chebyshev: numerical failure, 6 consecutive steps with negative slacks")
   expect_identical(attr(w, "result")$status, 1L)
-  expect_true(all(is.finite(w)))
-  expect_lte(max(w), 2)
+  .expect_total_n(w, 20)
+  expect_lte(max(w), 1.5)
 })

@@ -616,7 +616,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         // CR-D5: the retry's ORIS-only fields keep the DispatchResult defaults, which are the
         // documented non-ORIS values.
         lbw::DispatchResult dres_fb;
-        if (lbw::auto_retry_newton_kl(st, route.algorithm, dres.status, weights_backup, dres_fb))
+        if (lbw::auto_retry_newton_kl(st, route.algorithm, dres.auto_retry, weights_backup, dres_fb))
             dres = std::move(dres_fb);
     } else {
         // Any explicit method (never AUTO-selected): types.hpp's
@@ -1066,7 +1066,7 @@ extern "C" SEXP C_lbw_expand_obs(SEXP d, SEXP cell, SEXP X, SEXP D) {
 
 // test-only: the metric and status chain of an exit on given weights. metrics =
 // compute_cell_metrics at total W; max_error and status_regated = report_returned_metrics
-// and regate_status at abs_tol; status and message after check_returned_weights.
+// and regate_status at abs_tol; status, message and auto_retry after check_returned_weights.
 extern "C" SEXP C_lbw_metric_probe(SEXP alg, SEXP group_ids, SEXP targets, SEXP w, SEXP W,
                                    SEXP status_in, SEXP abs_tol, SEXP best_w) {
     const int n = Rf_length(w), a = scalar_int(alg, "alg"), s_in = scalar_int(status_in, "status_in");
@@ -1076,6 +1076,7 @@ extern "C" SEXP C_lbw_metric_probe(SEXP alg, SEXP group_ids, SEXP targets, SEXP 
     hook_check_margins(group_ids, targets, n);
     double m_out[7] = {}, max_error = 0.0;
     int rc = 0, status_regated = s_in, status = s_in;
+    bool auto_retry = false;
     char message[256] = {};
     {
         HookState h(group_ids, targets, w);
@@ -1100,11 +1101,12 @@ extern "C" SEXP C_lbw_metric_probe(SEXP alg, SEXP group_ids, SEXP targets, SEXP 
             out.best_weights.assign(REAL(best_w), REAL(best_w) + Rf_length(best_w));
             lbw::check_returned_weights(static_cast<rk_algorithm_t>(a), h.st, out);
             status = out.status;
+            auto_retry = out.auto_retry;
             std::snprintf(message, sizeof(message), "%s", out.solver_message);
         }
     }
     if (rc != 0) Rf_error("build_cell_table failed (rc=%d)", rc);
-    const char* names[] = {"metrics", "max_error", "status_regated", "status", "message", ""};
+    const char* names[] = {"metrics", "max_error", "status_regated", "status", "message", "auto_retry", ""};
     SEXP ret = PROTECT(Rf_mkNamed(VECSXP, names));
     const char* m_names[] = {"errRp", "mean_err", "kl", "chi2", "grake_norm", "l1", "marginal_kl", ""};
     SEXP met = PROTECT(Rf_mkNamed(REALSXP, m_names));
@@ -1114,6 +1116,7 @@ extern "C" SEXP C_lbw_metric_probe(SEXP alg, SEXP group_ids, SEXP targets, SEXP 
     SET_VECTOR_ELT(ret, 2, Rf_ScalarInteger(status_regated));
     SET_VECTOR_ELT(ret, 3, Rf_ScalarInteger(status));
     SET_VECTOR_ELT(ret, 4, Rf_mkString(message));
+    SET_VECTOR_ELT(ret, 5, Rf_ScalarLogical(auto_retry));
     UNPROTECT(2);
     return ret;
 }

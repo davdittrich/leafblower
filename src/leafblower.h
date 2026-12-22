@@ -208,7 +208,9 @@ void rk_result_init(rk_result_t* r);
  *                weight returns RK_ERR_BADARG naming the first such row). Any
  *                positive scale is valid: the solve scales them to sum n at entry;
  *                a return before the solve leaves the buffer as passed.
- *                on output = calibrated weights
+ *                on output = calibrated weights. They sum to n within rounding
+ *                (n * gamma_{4n+17}, gamma_k = k u / (1 - k u), u = 2^-53) for every
+ *                status except RK_ERR_INFEAS, RK_ERR_BADARG and non-finite weights
  *   group_ids  : [K] array of pointers; group_ids[k][i] in {-1, 0..cat_counts[k]-1}
  *   cat_counts : [K] number of categories per margin
  *   targets    : [K] array of pointers; targets[k][j] = target proportion for cat j
@@ -218,8 +220,9 @@ void rk_result_init(rk_result_t* r);
  * RK_ERR_BUDGET (max_iterations spent before the criterion was met), RK_ERR_STALL
  * (stopped early without progress) or RK_ERR_BEST_REACHED (oris and oris_soft:
  * stopped before the budget; the best candidate is returned and misses the
- * tolerance). The solver's status is propagated
- * verbatim (c_api.cpp returns it unchanged).
+ * tolerance). The solver's status is returned unchanged, except that the shared exit
+ * check returns RK_ERR_NOCONV for non-finite weights and RK_ERR_INFEAS for a returned or
+ * best-iterate total that is not n.
  *
  * C++17 note: [[nodiscard]] (LBW_NODISCARD) is applied to the rk_calibrate
  * DEFINITION in c_api.cpp, not to this header declaration. It is therefore

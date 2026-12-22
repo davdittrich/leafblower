@@ -121,9 +121,9 @@
 #'   \code{[min_weight, max_weight]} and \code{sum(weights) = n}: a cell outside its
 #'   bounds moves to the bound and the other cells take up the difference. The weights
 #'   in a cell keep their ratios, so a single weight can fall outside the bounds when
-#'   design weights differ within its cell. If \code{min_weight > 1} or
-#'   \code{max_weight < 1}, the bounds win over \code{sum(weights) = n}. \code{"unit"}
-#'   keeps every single weight within the bounds. In unit mode a row with design
+#'   design weights differ within its cell. \code{"unit"} keeps every single weight
+#'   within the bounds and \code{sum(weights) = n}. Bounds whose cell box cannot hold a
+#'   total of n stop at entry with an infeasible status. In unit mode a row with design
 #'   weight 0 stays at \code{min_weight}, so only rows with design weight above 0 count
 #'   at \code{max_weight} in the cell box. \code{"newton_kl"} checks the box at entry
 #'   and returns design-weight-0 rows at 0. In unit mode a problem stops with an
@@ -759,7 +759,8 @@ harvest <- function(
   if (!is.null(calib_result$status) && calib_result$status == 3L)
     stop("leafblower: invalid arguments \u2014 ", calib_result$message)
 
-  # Solver returns sum(weights) = n (enforced in src/oris.cpp, src/raking.cpp).
+  # Solver returns sum(weights) = n (enforced at exit by
+  # lbw::finalize_weights_buf and checked by lbw::dispatch_solver, status 2 otherwise).
   # No wrapper-level
   # normalization -- removing it preserves the bounds_mode="unit" strict-bounds
   # guarantee (oris's water-fill clamps are final; not re-pushed by post-scale).

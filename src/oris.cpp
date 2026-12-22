@@ -379,27 +379,14 @@ ORISResult oris_solve(CalibState& st) {
     int    sor_n_monotone_cd = 0;  // gate-10 cooldown count
 
     // GH #1 S2b, T4b: every sweep scores the weights the exit would return for the live
-    // X (oris_exit_cells into X_score). Unit mode closes the per-cell fill with the
-    // reachable total ranges of the design weights, the same kl_box_range_add
-    // accumulation the exit's kl_box_project runs; cell mode (T4a) bounds the cell
-    // masses with the cell bounds of finalize_weights_buf. L_exit/U_exit is the ONE exit
+    // X (oris_exit_cells into X_score). Both modes bound the cell masses with the cell box
+    // of finalize_weights_buf (GH1-F20). L_exit/U_exit is the ONE exit
     // box (max_weight, never a homotopy level's wider box), fixed for the whole solve.
     std::vector<double> X_score(ct.M_cell);
     std::vector<int> score_idx(ct.M_cell);
     double g_alm = 1.0, g_box = 1.0;  // oris_exit_cells: multipliers of the last score
-    std::vector<double> L_exit, U_exit, unit_lo, unit_hi;
+    std::vector<double> L_exit, U_exit;
     compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L_exit, U_exit);
-    const bool unit_mode = (st.bounds_mode == RK_BOUNDS_UNIT);
-    if (unit_mode) {
-        unit_lo.assign(ct.M_cell, 0.0);
-        unit_hi.assign(ct.M_cell, 0.0);
-        for (int i = 0; i < st.n; i++) {
-            const int c = ct.cell_of[i];
-            kl_box_range_add(st.weights[i], st.min_weight, st.max_weight, unit_lo[c], unit_hi[c]);
-        }
-    }
-    const std::vector<double>& exit_lo = unit_mode ? unit_lo : L_exit;
-    const std::vector<double>& exit_hi = unit_mode ? unit_hi : U_exit;
 
     const CalibMetric metric = st.convergence_cfg.metric;
     const bool l1_metric = (metric == CalibMetric::L1_WEIGHT);
@@ -408,7 +395,7 @@ ORISResult oris_solve(CalibState& st) {
     // cell sums). A total <= 0 has no shares: the metrics stay 0 and the caller tests W.
     auto score_exit = [&](const std::vector<double>& Z, CellMetrics& cm) -> double {
         const double W = oris_exit_cells(st, ct, Z, X_init, L_exit, U_exit, alm_active,
-                                         exit_lo, exit_hi, X_score, score_idx, g_alm, g_box);
+                                         X_score, score_idx, g_alm, g_box);
         if (!(W <= 0.0)) cm = compute_cell_metrics(st, ct, X_score, W, S_lin, score_extra);
         return W;
     };

@@ -211,10 +211,10 @@ static int validate_inputs(int n, int K,
 }
 
 
-// Return contract: on RK_OK or RK_ERR_NOCONV, the output weight vector
-// satisfies Σ weights[i] = n (where n = number of observations). Solvers
-// enforce this invariant internally at exit (see src/oris.cpp,
-// src/raking.cpp post-exit normalize blocks).
+// Return contract: on every status except RK_ERR_INFEAS and RK_ERR_BADARG, a finite
+// output weight vector satisfies Σ weights[i] = n (n = number of observations) within
+// lbw::sum_n_slack(n). finalize_weights_buf enforces it and dispatch_solver checks it
+// (check_returned_weights). Non-finite weights give RK_ERR_NOCONV.
 // Third-party callers should NOT apply their own sum/mean normalization —
 // doing so silently invalidates bounds_mode="unit" strict-bounds guarantees,
 // because oris's water-fill clamps would be re-pushed above max_weight.
@@ -352,6 +352,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     int iterations;
     double max_error;
     rk_algorithm_t used;
+    bool auto_retry = false;  // set on the arms AUTO reaches: raking and oris
 
     if (alg == RK_ALG_RAKING) {
         // SC1 (leafblower-rywn): routed through the shared dispatch table
@@ -363,6 +364,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         lbw::dispatch_solver(alg, st, dres_rk);
         pack_dispatch_result_c(result, dres_rk);
         status = dres_rk.status;
+        auto_retry = dres_rk.auto_retry;
         iterations = dres_rk.iterations;
         max_error = dres_rk.max_error;
         used = RK_ALG_RAKING;
@@ -492,6 +494,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
             lbw::DispatchResult dres_or;
             lbw::dispatch_solver(RK_ALG_ORIS, st, dres_or);
             status = dres_or.status;
+            auto_retry = dres_or.auto_retry;
             iterations = dres_or.iterations;
             max_error = dres_or.max_error;
             used = RK_ALG_ORIS;
@@ -507,7 +510,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     // non-ORIS values, so packing the retry resets them.
     if (p->algorithm == RK_ALG_AUTO) {
         lbw::DispatchResult dres_fb;
-        if (lbw::auto_retry_newton_kl(st, alg, status, weights_backup, dres_fb)) {
+        if (lbw::auto_retry_newton_kl(st, alg, auto_retry, weights_backup, dres_fb)) {
             status     = dres_fb.status;
             iterations = dres_fb.iterations;
             max_error  = dres_fb.max_error;
