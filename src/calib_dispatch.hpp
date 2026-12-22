@@ -317,16 +317,25 @@ inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
             std::fill(bucket, bucket + nj[t], 0.0);
             bucket += nj[t];
         }
-        auto pass = [&](int width) {
+        auto pass = [&](auto width) {  // a constant width, so the compiler unrolls the inner loop
             for (int c = 0; c < M; c++) {
                 const double x = X[c];
-                for (int t = 0; t < width; t++) {
+                for (int t = 0; t < width(); t++) {
                     const unsigned j = static_cast<unsigned>(g[t][c]);  // NA (-1) is above nj
                     if (j < nj[t]) b[t][j] += x;
                 }
             }
         };
-        if (m == B) pass(B); else pass(m);
+        switch (m) {
+            case 1: pass(std::integral_constant<int, 1>{}); break;
+            case 2: pass(std::integral_constant<int, 2>{}); break;
+            case 3: pass(std::integral_constant<int, 3>{}); break;
+            case 4: pass(std::integral_constant<int, 4>{}); break;
+            case 5: pass(std::integral_constant<int, 5>{}); break;
+            case 6: pass(std::integral_constant<int, 6>{}); break;
+            case 7: pass(std::integral_constant<int, 7>{}); break;
+            default: pass(std::integral_constant<int, B>{});
+        }
     }
 }
 
@@ -620,12 +629,53 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
     return n_clamp;
 }
 
+/// kl_box_project over a whole array, in vector passes: semismooth Newton on
+/// phi(g) = sum clamp(g v, lo, hi) = S from g = 1. A pass sorts every entry by its trial g v
+/// and solves the linear piece for the next g. phi is nondecreasing, and a pass that returns
+/// its own g (up to rounding) solves phi(g) = S on that piece, so g is the projection's
+/// multiplier. An entry v <= 0 goes to lo, or keeps v when keep_zero.
+/// No fixed point (S outside the range, a non-finite entry, a cycle) goes to kl_box_project,
+/// which always ends (idx: m scratch).
+template <bool keep_zero>
+inline void kl_box_project_all(double* x, int* idx, int m, double S,
+                               const double* lo, const double* hi) noexcept {
+    double g = 1.0;
+    bool solved = false;
+    for (int pass = 0; pass < 12 && !solved; ++pass) {
+        double C = 0.0, sv = 0.0;
+#pragma omp simd reduction(+:C, sv)
+        for (int i = 0; i < m; ++i) {
+            const double v = x[i], l = lo[i], h = hi[i], t = g * v;
+            const bool pos = v > 0.0, over = pos && t > h, under = pos && t < l;
+            C  += over ? h : (under ? l : (pos ? 0.0 : (keep_zero ? v : l)));
+            sv += (pos && !over && !under) ? v : 0.0;
+        }
+        const double next = (S - C) / sv;
+        if (!(sv > 0.0 && next > 0.0 && next <= DBL_MAX)) break;
+        solved = std::fabs(next - g) <= 4.0 * DBL_EPSILON * g;  // an entry on its bound can flip
+        g = next;
+    }
+    if (!solved) {
+        std::iota(idx, idx + m, 0);
+        kl_box_project(x, idx, m, S,
+                       [=](int i) { return (keep_zero && !(x[i] > 0.0)) ? x[i] : lo[i]; },
+                       [=](int i) { return hi[i]; });
+        return;
+    }
+#pragma omp simd
+    for (int i = 0; i < m; ++i) {
+        const double v = x[i], l = lo[i], h = hi[i], t = g * v;
+        const double y = t > h ? h : (t < l ? l : t);
+        x[i] = v > 0.0 ? y : (keep_zero ? v : l);
+    }
+}
+
 /// GH #1 T4a: the ONE owner of the cell-mode bounds rule. T holds cell masses that the
 /// caller has already scaled to sum n (normalize, then bounds); L and U hold the cell
 /// bounds n_c * min_weight and n_c * max_weight. If every cell with positive mass is
 /// inside [L_c, U_c], T stays unchanged and the return is false: the normalize output
 /// stands, byte for byte. Else T becomes the exact KL box projection of T onto sum n
-/// (kl_box_project) and the return is true; if the bounds cannot hold sum n, the bounds
+/// (kl_box_project_all) and the return is true; if the bounds cannot hold sum n, the bounds
 /// win. A cell without positive mass keeps its mass (its lower bound is its mass): the
 /// expansion shares a cell's mass out by design weight, which cannot lift a zero cell.
 /// idx: M scratch.
@@ -638,10 +688,7 @@ inline bool bound_cell_mass(std::vector<double>& T, std::vector<int>& idx,
     for (int c = 0; c < M && inside; c++)
         inside = !(x[c] > 0.0 && (x[c] < lo[c] || x[c] > hi[c]));
     if (inside) return false;
-    std::iota(idx.begin(), idx.end(), 0);
-    kl_box_project(T.data(), idx.data(), M, n,
-                   [x, lo](int c) { return x[c] > 0.0 ? lo[c] : x[c]; },
-                   [hi](int c) { return hi[c]; });
+    kl_box_project_all</*keep_zero=*/true>(T.data(), idx.data(), M, n, lo, hi);
     return true;
 }
 

@@ -298,7 +298,9 @@ ORISResult oris_solve(CalibState& st) {
     int max_cat = 0;
     for (int k = 0; k < st.K; k++) if (st.cat_counts[k] > max_cat) max_cat = st.cat_counts[k];
     std::vector<double> S_lin(max_cat, 0.0);
-    std::vector<double> rescale_lin(max_cat, 1.0);
+    // Per category: X_cur factor and cell_lf step of one margin update; slot nj is "no category".
+    std::vector<double> rescale_lin(max_cat + 1, 1.0);
+    std::vector<double> delta_lin(max_cat + 1, 0.0);
     std::vector<double> inv_f_old_lin(max_cat, 1.0);
 
     // Trajectory probe state (internal-only; driven by LBW_TRAJECTORY_AT env var).
@@ -536,16 +538,18 @@ ORISResult oris_solve(CalibState& st) {
             const int nj = st.cat_counts[k];
             const int off = cat_offset[k];
             std::fill(S_lin.begin(), S_lin.begin() + nj, 0.0);
+            std::fill(delta_lin.begin(), delta_lin.begin() + nj + 1, 0.0);
+            rescale_lin[nj] = 1.0;
             // f_lin == 0 marks a zeroed category whose cells are already 0: a 0
             // reciprocal keeps its S_lin at 0 (empty) without forming 1/0 or 0 * Inf.
             for (int j = 0; j < nj; j++)
                 inv_f_old_lin[j] = (f_lin[off + j] > 0.0) ? 1.0 / f_lin[off + j] : 0.0;
             const int* gk = ct.g_per_cell[k].data();
+            const double *x0 = X_init.data(), *lx0 = log_X_init.data(), *inv = inv_f_old_lin.data();
+            double *x = X_cur.data(), *sum = S_lin.data();
             for (int c = 0; c < ct.M_cell; c++) {
-                int j = gk[c];
-                if (j < 0 || j >= nj) continue;
-                if (X_init[c] <= 0.0) continue;
-                S_lin[j] += X_cur[c] * inv_f_old_lin[j];
+                const int j = gk[c];
+                if (j >= 0 && j < nj && x0[c] > 0.0) sum[j] += x[c] * inv[j];
             }
             // effective omega for this margin.
             // sor_active==false → eff_omega=1.0 (fast path, no pow()).
@@ -617,33 +621,27 @@ ORISResult oris_solve(CalibState& st) {
                 double lf_new = std::log(new_f);
                 double delta = lf_new - lf[off + j];
                 lf[off + j] = lf_new;
-                if (std::fabs(delta) > 1e-12) {
-                    if (delta > 0.0) {
-                        // Positive delta: update cell_lf and high-water mark together.
-                        for (int c : cells_by_margin_cat[off + j]) {
-                            cell_lf[c] += delta;
-                            double val = cell_lf[c] + log_X_init[c];
-                            if (std::isfinite(val) && val > cell_lf_hwm)
-                                cell_lf_hwm = val;
-                        }
-                    } else {
-                        for (int c : cells_by_margin_cat[off + j])
-                            cell_lf[c] += delta;
-                    }
-                }
+                if (std::fabs(delta) > 1e-12) delta_lin[j] = delta;
             }
             // X_cur scatter-multiply: contiguous write, gather read — SIMD-safe.
             // Guards converted to blend to avoid branch in vectorized loop.
             // Raw pointers: a vector index with -D_GLIBCXX_ASSERTIONS (a distribution default)
             // keeps this loop scalar, 20% of a solve.
-            const double *x0 = X_init.data(), *rescale = rescale_lin.data();
-            double* x = X_cur.data();
-#pragma omp simd
+            // The same pass adds the category's log step to cell_lf and tracks the high-water
+            // mark of the cells whose factor grew.
+            const double *rescale = rescale_lin.data(), *step = delta_lin.data();
+            double* clf = cell_lf.data();
+            double hwm = cell_lf_hwm;
+#pragma omp simd reduction(max:hwm)
             for (int c = 0; c < ct.M_cell; c++) {
-                const int j = gk[c];
-                if (j >= 0 && j < nj && x0[c] > 0.0)
-                    x[c] *= rescale[j];
+                const int j = (gk[c] >= 0 && gk[c] < nj) ? gk[c] : nj;  // nj: factor 1, step 0
+                const double d = step[j], f = rescale[j];
+                x[c] = (x0[c] > 0.0) ? x[c] * f : x[c];
+                clf[c] += d;
+                const double val = clf[c] + lx0[c];
+                hwm = std::max(hwm, (d > 0.0 && val <= DBL_MAX) ? val : hwm);
             }
+            cell_lf_hwm = hwm;
             return false;
         };
 
@@ -868,9 +866,10 @@ ORISResult oris_solve(CalibState& st) {
                 // included (above), so every cell_lf[c] and log X_cur[c] moves by
                 // K * lf_correction.
                 const double cell_corr = static_cast<double>(st.K) * lf_correction;
+                const double cell_fac  = std::exp(cell_corr);
                 for (int c = 0; c < ct.M_cell; c++) {
                     cell_lf[c] += cell_corr;
-                    X_cur[c]   *= std::exp(cell_corr);
+                    X_cur[c]   *= cell_fac;
                 }
                 // Reset to lowest so hwm repopulates honestly from next positive delta,
                 // avoiding spurious re-trigger when true max is exactly at threshold.
@@ -943,73 +942,77 @@ ORISResult oris_solve(CalibState& st) {
 
         if (use_linear) {
             // P1.1 fused block: X_tilde derived inline as X_cur / W; capacity + X_cur rebuild fused.
-            bool overflow_detected = false;
             // CR-B8 (y2ks.8): reset per flat-BCD iteration so the field reports a true
             // per-iteration write count (its name/oris.hpp semantics), not a cumulative
             // ~iters·M total. This block runs once per iteration on the linear path; the
             // counter increments once per X_cur write in the cell loop below. (The
-            // overflow-reset at the mid-loop break is a separate, still-needed reset.)
-            res.n_xcur_writes_per_iter_last = 0;
-            int n_cap = 0;
-            for (int c = 0; c < ct.M_cell; c++) {
-                if (X_init[c] <= 0.0 || W[c] <= 0.0) {
-                    X[c] = 0.0;
-                    X_cur[c] = 0.0;
-                    W[c] = 1.0;
-                    continue;
-                }
-                double X_tilde_c = X_cur[c] / W[c];
-                if (!std::isfinite(X_tilde_c) || X_tilde_c > kLinearOverflowTrip) {
-                    overflow_detected = true;
-                    break;
-                }
-                if (X_tilde_c <= 0.0) {
-                    X[c] = 0.0;
-                    X_cur[c] = 0.0;
-                    W[c] = 1.0;
-                    continue;
-                }
-                if (alm_active && X_tilde_c > 0.0) {
-                    // ALM: linearized Newton step, rho = mu*X_tilde balances KL Hessian.
-                    // X = X_tilde * (1 - lambda + mu*z) / (1 + rho); lambda += mu*(X-z).
-                    //
-                    // Derivation (ORIS uses the UN-normalized KL / I-divergence
-                    // D = X*log(X/X_tilde) - X + X_tilde, so dD/dX = log(X/X_tilde),
-                    // NOT log(X/X_tilde)+1). Stationarity of
-                    //   D + lambda*X + (mu/2)(X-z)^2  is  log(X/X_tilde)+lambda+mu(X-z)=0.
-                    // Linearize log(X/X_tilde) ~= X/X_tilde - 1:
-                    //   (X/X_tilde - 1) + lambda + mu(X-z) = 0
-                    //   X(1 + mu*X_tilde) = X_tilde*(1 - lambda + mu*z)
-                    //   X = X_tilde*(1 - lambda + mu*z)/(1 + rho).
-                    // This is exactly the line below. leafblower-7emq proposed an
-                    // extra "-rho" in the numerator, but that derives from the
-                    // NORMALIZED KL (dD/dX = log+1), which is not ORIS's generator.
-                    // Verified: both forms share the fixed point X=clamp(X_tilde,L,U)
-                    // and convergence rate is a wash (2-cell scipy-style sim). Do NOT
-                    // add -rho here.
-                    const double z   = std::clamp(X_tilde_c, L_cell[c], U_cell[c]);
-                    const double rho = st.alm.capacity_mu * X_tilde_c;
-                    double X_alm = X_tilde_c * (1.0 - lambda_cell[c] + st.alm.capacity_mu * z) / (1.0 + rho);
-                    if (!std::isfinite(X_alm) || X_alm <= 0.0) X_alm = z;  // NaN guard
-                    X[c] = X_alm; W[c] = X_alm / X_tilde_c; X_cur[c] = X_alm;
+            // overflow reset below is a separate, still-needed reset.)
+            // One vector pass per cell rule: every cell stands alone, so the pass can finish after
+            // an overflow (the reset below rewrites all of it). Raw pointers: see the scatter loop.
+            int n_cap = 0, n_live = 0, n_bad = 0;
+            const double *x0 = X_init.data(), *lo = L_cell.data(), *hi = U_cell.data();
+            double *x = X.data(), *xcur = X_cur.data(), *w = W.data();
+            if (alm_active) {
+                // ALM: linearized Newton step, rho = mu*X_tilde balances KL Hessian.
+                // X = X_tilde * (1 - lambda + mu*z) / (1 + rho); lambda += mu*(X-z).
+                //
+                // Derivation (ORIS uses the UN-normalized KL / I-divergence
+                // D = X*log(X/X_tilde) - X + X_tilde, so dD/dX = log(X/X_tilde),
+                // NOT log(X/X_tilde)+1). Stationarity of
+                //   D + lambda*X + (mu/2)(X-z)^2  is  log(X/X_tilde)+lambda+mu(X-z)=0.
+                // Linearize log(X/X_tilde) ~= X/X_tilde - 1:
+                //   (X/X_tilde - 1) + lambda + mu(X-z) = 0
+                //   X(1 + mu*X_tilde) = X_tilde*(1 - lambda + mu*z)
+                //   X = X_tilde*(1 - lambda + mu*z)/(1 + rho).
+                // This is exactly the line below. leafblower-7emq proposed an
+                // extra "-rho" in the numerator, but that derives from the
+                // NORMALIZED KL (dD/dX = log+1), which is not ORIS's generator.
+                // Verified: both forms share the fixed point X=clamp(X_tilde,L,U)
+                // and convergence rate is a wash (2-cell scipy-style sim). Do NOT
+                // add -rho here.
+                const double mu = st.alm.capacity_mu;
+                double* lam = lambda_cell.data();
+#pragma omp simd reduction(+:n_cap, n_live, n_bad)
+                for (int c = 0; c < ct.M_cell; c++) {
+                    const double xt = (x0[c] > 0.0 && w[c] > 0.0) ? xcur[c] / w[c] : 0.0;
+                    const bool live = xt > 0.0;
+                    const double z  = std::min(std::max(xt, lo[c]), hi[c]);
+                    double xa = xt * (1.0 - lam[c] + mu * z) / (1.0 + mu * xt);
+                    xa = (xa > 0.0 && xa <= DBL_MAX) ? xa : z;  // NaN guard
                     // Dual step = lambda <- (lambda + rho*lambda*)/(1+rho), lambda* = 1 - z/X_tilde < 1:
                     // no clamp; a capped cell needs the full lambda* to meet the margins (GH #1 T2).
-                    lambda_cell[c] += st.alm.capacity_mu * (X_alm - z);
-                } else {
-                    // Hard clamp (oris default or X_tilde_c <= 0).
-                    double xc = std::clamp(X_tilde_c, L_cell[c], U_cell[c]);
-                    X[c] = xc; W[c] = xc / X_tilde_c; X_cur[c] = xc;
-                    // e18t.3: record active-set membership for free-subspace θ₂.
-                    is_pinned[c] = static_cast<char>(
-                        (xc >= U_cell[c] * (1.0 - kPinTol)) ||
-                        (xc <= L_cell[c] * (1.0 + kPinTol)) ? 1 : 0);
+                    lam[c] += live ? mu * (xa - z) : 0.0;
+                    x[c] = xcur[c] = live ? xa : 0.0;
+                    w[c] = live ? xa / xt : 1.0;
+                    n_bad  += !(xt <= kLinearOverflowTrip);
+                    n_live += live;
+                    n_cap  += live && xa != xt;
                 }
-                res.n_xcur_writes_per_iter_last++;
-                if (X[c] != X_tilde_c) n_cap++;
+            } else {
+#pragma omp simd reduction(+:n_cap, n_live, n_bad)
+                for (int c = 0; c < ct.M_cell; c++) {
+                    const double xt = (x0[c] > 0.0 && w[c] > 0.0) ? xcur[c] / w[c] : 0.0;
+                    const bool live = xt > 0.0;
+                    const double xc = std::min(std::max(xt, lo[c]), hi[c]);
+                    x[c] = xcur[c] = live ? xc : 0.0;
+                    w[c] = live ? xc / xt : 1.0;
+                    n_bad  += !(xt <= kLinearOverflowTrip);
+                    n_live += live;
+                    n_cap  += live && xc != xt;
+                }
+                // e18t.3: record active-set membership for free-subspace θ₂ (mode 2 only).
+                if (sor_active && sor_auto_v && omega_mode_v == 2)
+                    for (int c = 0; c < ct.M_cell; c++)
+                        if (x[c] > 0.0)
+                            is_pinned[c] = static_cast<char>(
+                                (x[c] >= hi[c] * (1.0 - kPinTol)) ||
+                                (x[c] <= lo[c] * (1.0 + kPinTol)) ? 1 : 0);
             }
+            const bool overflow_detected = n_bad > 0;
+            res.n_xcur_writes_per_iter_last = n_live;
             res.n_cap_active = n_cap;
             if (overflow_detected) {
-                // Full state reset on mid-loop break; partial writes to W/X/X_cur undone.
+                // Full state reset; the writes to W/X/X_cur are undone.
                 std::fill(X_cur.begin(),   X_cur.end(),   0.0);
                 std::fill(W.begin(),       W.end(),       1.0);
                 std::fill(log_W.begin(),   log_W.end(),   0.0);
@@ -1120,9 +1123,11 @@ ORISResult oris_solve(CalibState& st) {
             const double tol_primal      = 0.01 * st.max_weight * mean_n_per_cell;
 
             double max_violation = 0.0;
+            const double *x = X.data(), *lo = L_cell.data(), *hi = U_cell.data();
+#pragma omp simd reduction(max:max_violation)
             for (int c = 0; c < ct.M_cell; c++) {
-                const double v = std::max(X[c] - U_cell[c], L_cell[c] - X[c]);
-                if (std::isfinite(v)) max_violation = std::max(max_violation, v);
+                const double v = std::max(x[c] - hi[c], lo[c] - x[c]);
+                max_violation = std::max(max_violation, v <= DBL_MAX ? v : 0.0);  // finite only
             }
 
             if (max_violation > tol_primal) {

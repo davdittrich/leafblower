@@ -19,14 +19,12 @@
 namespace lbw {
 
 // oris_soft (ALM) exit projection: exact KL box projection of the cell masses X
-// onto sum X = n within [L_cell, U_cell] (kl_box_project). idx: M_cell scratch.
+// onto sum X = n within [L_cell, U_cell] (kl_box_project_all). idx: M_cell scratch.
 inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
                              const std::vector<double>& L_cell,
                              const std::vector<double>& U_cell, int n) {
-    std::iota(idx.begin(), idx.end(), 0);
-    kl_box_project(X.data(), idx.data(), static_cast<int>(X.size()), static_cast<double>(n),
-                   [lo = L_cell.data()](int c) { return lo[c]; },
-                   [hi = U_cell.data()](int c) { return hi[c]; });
+    kl_box_project_all</*keep_zero=*/false>(X.data(), idx.data(), static_cast<int>(X.size()),
+                                            static_cast<double>(n), L_cell.data(), U_cell.data());
 }
 
 // GH #1 S2b: cell sums of the weights oris_exit (oris_finalize.cpp) returns for
@@ -55,18 +53,17 @@ inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
     const std::vector<double>& src = alm_active ? Y : X;
     const bool scaled = scale_cell_masses(src.data(), X_init.data(), M, st.n, Y.data());
     const bool unit = (st.bounds_mode == RK_BOUNDS_UNIT);
-    double W = 0.0;
     double* y = Y.data();
     const double *lo = exit_lo.data(), *hi = exit_hi.data();
-    for (int c = 0; c < M; c++) {
-        if (unit) y[c] = kl_box_total(y[c], lo[c], hi[c]);
-        W += y[c];
-    }
-    if (!unit && scaled && bound_cell_mass(Y, idx, exit_lo, exit_hi, static_cast<double>(st.n))) {
-        W = 0.0;
-        for (int c = 0; c < M; c++) W += y[c];
-    }
-    return W;
+    if (unit) for (int c = 0; c < M; c++) y[c] = kl_box_total(y[c], lo[c], hi[c]);
+    auto total = [y, M] {
+        double s = 0.0;
+#pragma omp simd reduction(+:s)
+        for (int c = 0; c < M; c++) s += y[c];
+        return s;
+    };
+    if (!unit && scaled) bound_cell_mass(Y, idx, exit_lo, exit_hi, static_cast<double>(st.n));
+    return total();
 }
 
 // Trajectory diagnostics (driven by LBW_TRAJECTORY_AT / LBW_TRAJECTORY_OUT env
