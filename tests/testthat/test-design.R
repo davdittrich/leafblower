@@ -66,7 +66,7 @@ test_that("design_effect 4-arg empty target -> deff_K (degenerate)", {
 
 test_that("design_effect 4-arg 3-level perfect-fit -> deff_H = 0", {
   # K=1, 3 levels (A/B/C, 20 obs each), uniform w=1, y = group mean (perfect fit).
-  # X = [1, ind_B, ind_C] (constant column + drop-first encoding, leafblower-xfz4).
+  # The margin indicators span the constant (leafblower-xfz4), so they equal X = [1, ind_B, ind_C].
   # beta_hat = [10, 10, 20] (intercept=10, B-slope=10, C-slope=20); with the constant in
   # the column space the calibration model reproduces every group mean exactly, so all
   # residuals u are 0 (verified: max|u| ~3.5e-15, floating-point zero).
@@ -81,7 +81,7 @@ test_that("design_effect 4-arg 3-level perfect-fit -> deff_H = 0", {
   expect_lt(abs(d), 1e-12)
 })
 
-test_that("H&V Eq 3.5 invariant: deff_H <= deff_K (leafblower-xfz4)", {
+test_that("least-squares nesting: deff_H <= deff_K (leafblower-xfz4)", {
   # With the constant vector in the calibration column space, the intercept-only model
   # is nested in the calibration model, so weighted SSE(u) <= weighted SST(y), hence
   # sigma^2_u <= sigma^2_y and deff_H = deff_K * sigma^2_u / sigma^2_y <= deff_K. This is
@@ -90,7 +90,7 @@ test_that("H&V Eq 3.5 invariant: deff_H <= deff_K (leafblower-xfz4)", {
   check_invariant <- function(w, y, data, target) {
     deff_K <- design_effect(w)
     deff_H <- design_effect(w, outcome = y, data = data, target = target)
-    expect_lt(deff_H, deff_K * (1 + 1e-12))
+    expect_lte(deff_H, deff_K)
   }
 
   # Parity fixture (same as tests/testthat/test-design-pratools-parity.R).
