@@ -84,8 +84,9 @@ KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>
         r.steps++;
         for (int c = 0; c < M; c++) step[c] = -eta * s[c];
         bulk_exp_clipped(step.data(), y.data(), M, 600.0);
-        // The floor lets a cell at 0 come back before the projection.
-        for (int c = 0; c < M; c++) y[c] *= be.D[c] > 0.0 ? std::max({r.X[c], 1e-20 * be.D[c], DBL_MIN}) : 0.0;
+        // The floor lets a cell at 0 come back. The KL does not show the growth of a cell below the rounding of
+        // n, so with a smaller floor such a step would count as a failure.
+        for (int c = 0; c < M; c++) y[c] *= be.D[c] > 0.0 ? std::max(r.X[c], DBL_EPSILON * n) : 0.0;
         moved = be.score(y) && be.W > 0.0 && be.cm.marginal_kl < r.kl;
         eta *= moved ? kGrow : kShrink;
         if (moved) { x0 = r.X; r.X = be.exit_cells(); r.kl = be.cm.marginal_kl; }

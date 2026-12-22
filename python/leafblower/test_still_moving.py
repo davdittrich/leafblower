@@ -59,8 +59,8 @@ def test_f38_factors_move_while_the_cells_sit_at_the_cap(method, e):
 def test_f38_slow_growth_needs_its_budget(method):
     for e in (1e-300, 1e-310):
         _solves(_run(method, RS, RS_T, [e, e, 3, 1], 20, 3000), [2, .5, 1, .5])
-    assert _run(method, RS, RS_T, [1e-300, 1e-300, 3, 1], 20)[1]["status"] == 4
-
+    # Within 500 sweeps only the refinement of oris meets the tolerance.
+    assert _run(method, RS, RS_T, [1e-300, 1e-300, 3, 1], 20)[1]["status"] == (0 if method == "oris" else 4)
 
 
 def test_f38_sinkhorn_skips_a_category_only_at_mass_0():
@@ -210,3 +210,27 @@ def test_f106_factor_of_a_subnormal_mass_is_finite():
     w, r = _run("oris", df, tg, np.where(df["p"] == "a", 1e-310, 1.0))
     assert r["status"] == 0
     np.testing.assert_allclose(w, 8 * df["p"].map(tg["p"]) * df["q"].map(tg["q"]) * df["r"].map(tg["r"]), atol=1e-9)
+
+
+GX_T = {"a": {"1": .6, "2": .4}, "b": {"1": .5, "2": .5}}
+
+
+def test_f103_refinement_lets_an_empty_cell_come_back():
+    """Fixture KLZ: the slope of the margin KL is 0 at a share of .05 for row 1."""
+    df = pd.DataFrame({"g": ["a", "b", "b", "b"], "h": ["h1", "h2", "h2", "h2"]})
+    w, r = _run("oris", df, {"g": {"a": .1, "b": .9}, "h": {"h1": 1e-300, "h2": 1}}, [1e-100, 4 / 3, 4 / 3, 4 / 3])
+    assert r["status"] == 6
+    np.testing.assert_allclose(w, [.2, 3.8 / 3, 3.8 / 3, 3.8 / 3], atol=1e-5)
+
+
+def test_f103_sweeps_go_on_to_the_closest_weights():
+    w, r = _run("oris", DF, GX_T, [1e-40, 4 / 3, 4 / 3, 4 / 3], 1.3)
+    assert r["status"] == 0
+    np.testing.assert_allclose(w, [1.1, 1.3, .9, .7], atol=1e-9)
+
+
+def test_f103_status_0_needs_the_selected_rule():
+    d, kl = [2, 2**-1074, 1, 1], "marginal_kl"
+    assert _run("oris", DF, GX_T, d, 1.5)[1]["status"] == 0
+    both = {"metric": kl, "rule": "improvement", "tol": 1e-3, "absolute": 1e-6, "stop_when": "all"}
+    assert _run("oris", DF, GX_T, d, 1.5, convergence=both)[1]["status"] == 4

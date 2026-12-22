@@ -73,13 +73,14 @@ Each step is an entropic mirror-descent step on the margin KL itself:
 X ← project( X · exp(−η·s) )        s[c] = Σ_k ∂KL_k/∂X[c] · n
 ```
 
-`project` is the exit projection: total `n`, every cell in its box. A step is kept only when the margin KL falls, so the refinement never returns a worse fit than its start. `η` is a Barzilai–Borwein step size, times .3 after a rejected step.
+`project` is the exit projection: total `n`, every cell in its box. A step is kept only when the margin KL falls, so the refinement never returns a worse fit than its start. `η` is a Barzilai–Borwein step size, times .3 after a rejected step. An empty cell restarts at `DBL_EPSILON · n`. Below that, its growth changes no digit of the KL, and the step would be rejected.
 
 **Proof.** The margin KL is convex when no row has a missing value. Its tangent then gives a lower bound for all weights in the box. When the gap to that bound is at most .1% of the margin KL, the refinement stops. If the bound still lies at or above the tolerance, no weights within the caps meet the targets, and the sweeps stop too (status 6). Else the sweeps continue.
 
 - *Missing rows:* the margin KL is not convex. The tangent of a convex form of it (`D(y)/D · KL_k(y)`) proves that the targets cannot be met, but not that the returned margin KL is the lowest one.
 - *Zero targets:* a cell of a category with target 0 that lies at `min_weight` stays there, as in the sweeps. The bound covers the weights that do the same. A lower margin KL that gives weight to such a category can exist; ORIS does not return it.
-- *Sweeps win:* when the sweeps meet the tolerance, their weights are returned, because they are the closest to the design weights.
+- *Sweeps win:* when the sweeps meet the tolerance, their weights are returned, because they are the closest to the design weights. So the sweeps go on after the refined weights meet the tolerance, as long as they still move cells. The refined weights are the fallback.
+- *Status:* refined weights that meet the tolerance give status 0 only when the convergence rule accepts them. With `improvement` or `plateau` as the only criterion, the rule must have fired in or after the check in which the refinement started. With `stop_when = "all"`, the sweeps themselves must meet the tolerance.
 - *Budget:* the sweeps and the refinement each count from the sweep where the refinement starts; `iterations` is the larger count. If no proof ends the sweeps, both can use the rest of `max_iterations`.
 - *Larger budget:* the proof can end a run at a margin KL up to about .1% above the one that more sweeps would reach.
 

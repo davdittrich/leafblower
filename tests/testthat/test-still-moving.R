@@ -33,7 +33,9 @@ test_that("F38: a cell that grows by a factor 2 per sweep needs about 1000 sweep
   tg <- list(p = c(a = .75, b = .25), q = c(x = .5, y = .375, z = .125))
   for (e in c(1e-300, 1e-310)) for (m in .f38_sweeps)
     .f38_solves(.f38(m, df, tg, c(e, e, 3, 1), 20, 3000L), c(2, .5, 1, .5), paste(m, e))
-  for (m in .f38_sweeps) expect_identical(.f38(m, df, tg, c(1e-300, 1e-300, 3, 1), 20)$r$status, 4L, label = m)
+  # Within 500 sweeps only the refinement of oris meets the tolerance.
+  for (m in .f38_sweeps)
+    expect_identical(.f38(m, df, tg, c(1e-300, 1e-300, 3, 1), 20)$r$status, if (m == "oris") 0L else 4L, label = m)
 })
 
 test_that("F38: sinkhorn skips a category only at mass 0 (OV)", {
@@ -126,4 +128,32 @@ test_that("F106: a mass that rounds to 0 within a sweep comes back", {
   o  <- .f38("oris", df, list(g = c(a = .5, b = .5), h = c(x = .375, y = .625)), c(2^-1074, 16 / 3, 1, 1))
   expect_identical(o$r$status, 0L)
   expect_lt(max(abs(o$w - c(1.5, .5, 1, 1))), 1e-9)
+})
+
+test_that("F103: the refinement lets an empty cell with a tiny design weight come back (KLZ)", {
+  df <- data.frame(g = c("a", "b", "b", "b"), h = c("h1", "h2", "h2", "h2"))
+  o  <- .f38("oris", df, list(g = c(a = .1, b = .9), h = c(h1 = 1e-300, h2 = 1)), c(1e-100, 4 / 3, 4 / 3, 4 / 3))
+  expect_identical(o$r$status, 6L)
+  expect_lt(max(abs(o$w - c(.2, 3.8 / 3, 3.8 / 3, 3.8 / 3))), 1e-5)  # share .05: the zero of the slope of the KL
+  expect_equal(o$r$margin_kl, .1 * log(.1 / .05) + .9 * log(.9 / .95) - log(.95), tolerance = 1e-6)
+})
+
+.f103_gx <- list(a = c("1" = .6, "2" = .4), b = c("1" = .5, "2" = .5))
+test_that("F103: the sweeps go on to the closest weights after the refinement meets the tolerance", {
+  o <- .f38("oris", .f38_2x2, .f103_gx, c(1e-40, 4 / 3, 4 / 3, 4 / 3), 1.3)
+  expect_identical(o$r$status, 0L)
+  expect_lt(max(abs(o$w - c(1.1, 1.3, .9, .7))), 1e-9)
+  .f38_solves(.f38("oris", .f38_2x2, .f103_gx, c(2, 1e-100, 1, 1), 1.5), c(1.5, .9, .5, 1.1), "GX at 1e-100")
+})
+
+test_that("F103: refined weights give status 0 only when the selected rule accepts them (GX)", {
+  gx  <- function(...) .f38("oris", .f38_2x2, .f103_gx, c(2, 2^-1074, 1, 1), 1.5, convergence = list(...))$r
+  tol <- 1e-6
+  r   <- gx()
+  expect_identical(r$status, 0L)
+  expect_lt(r$margin_kl, tol)
+  # "all" also needs the sweeps to meet the tolerance, and they need 1750.
+  r <- gx(metric = "marginal_kl", rule = "improvement", tol = 1e-3, absolute = tol, stop_when = "all")
+  expect_lt(r$margin_kl, tol)
+  expect_identical(r$status, 4L)
 })
