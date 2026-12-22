@@ -43,18 +43,22 @@ flowchart TD
     D --> E[normal equations N, defect b]
     E --> F[LDLT solve δλ]
     F --> G[Armijo line search + norm guard]
-    G --> H{count residual within tolerance?}
-    H -- no, steps left --> D
-    H -- yes, or step limit reached --> I[finalize_weights_buf]
+    G --> H{selected metric below tolerance?}
+    H -- yes --> I[return_best]
+    H -- no --> J{flat step and proof that the targets are out of reach?}
+    J -- no, steps left --> D
+    J -- yes, or step limit reached --> I
 ```
 
 - **Exits** (`src/logit_calib.cpp`):
   - Status 3 (bad argument): `max_weight` is not finite and positive, `min_weight >= max_weight`, the iteration limit is below 1, or the shared setup rejects the input (for example, too many categories).
-  - Status 2 (infeasible), before the first step: the pre-entry check finds the problem infeasible (for example, cell capacity is below `n`), or one margin category cannot reach its target within the cell bounds.
-  - Status 2 (infeasible), during a step: the normal equations cannot be built or factorised.
-  - Status 0: only if every margin count residual, divided by `n`, is within tolerance, also on the returned weights. The tolerance is the stricter of `tol_abs` and the configured one.
+  - Status 2 (infeasible): the pre-entry check finds the problem infeasible (for example, cell capacity is below `n`).
+  - Status 1: a step fails numerically. The message starts with `logit: numerical failure`. The best weights reached before it are returned.
+  - Status 0: the selected metric of the returned weights is below its tolerance. This is the only success test.
   - Status 4 (budget): `max_iterations` Newton steps are spent and the tolerance is not met.
-  - Status 5 (stall): a step before the last allowed one met the count residual, but the returned weights miss the tolerance.
+  - Status 5 (stall): the targets are out of reach of every capped weighting with total `n`, and the last step did not improve the fit. The best weights reached are returned. A run also ends with status 5 when a candidate met a tolerance below the rounding error of the metric and the returned weights miss it.
+- **Proof that the targets are out of reach** (`proven_out_of_reach`): let `r` be the margin residuals in counts, `T` the targets times `n`, `g_c = Σ_k r[k, g_ck]`, and `ν` any number. Each weighting `u` with `L ≤ u ≤ U` and `Σu = n` that meets the targets has `r'T = g'u ≤ ν·n + Σ_c max((g_c − ν)·L_c, (g_c − ν)·U_c)`. When `r'T` is larger by more than the rounding bound, no such weighting exists. The test needs the residual only, not the tolerance and not `max_iterations`.
+- **Flat step**: no tested step length lowers the squared residual by one part in 10⁶. This alone is no reason to stop: solvable problems can stay flat for hundreds of steps. The proof alone is no reason either, because the fit still improves after it holds.
 - **D_eff cache**: `w` and `D_eff` recomputed post-step so the convergence check sees post-step weights.
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start point and every Newton step. Each is scored on the weights the exit would return for it.
 
@@ -68,7 +72,7 @@ flowchart TD
 ## Drawbacks
 
 - **Saturation pathology**: as cells approach a bound, `σ(1−σ)→0`, `D_eff→0`, and Newton steps explode. The solver needs the floor and the norm guard.
-- On infeasible / near-infeasible tight-bound configs it can hit the iteration ceiling regardless of tuning (source profiling note).
+- Near the limit of what the bounds can hold, a solvable problem can need hundreds of steps, and a run can spend `max_iterations`.
 - Requires forming/factorising normal equations each iteration — O(K²·M)-ish.
 - Convergence basin sensitivity → needs the Layer-2 warm start to behave.
 
@@ -79,7 +83,7 @@ flowchart TD
 | Logit distance yields bounded calibration weights with the stated form | **Strong** | Deville & Särndal (1992), *JASA*; the logit `G`-function is one of their canonical distances. |
 | Weights stay in `[L,U]` for all iterates | **Strong** | Algebraic: `σ∈(0,1) ⇒ w∈(L,U)` identically (verified in update rule). |
 | Newton + Armijo converges | **Moderate** | A step that passes the Armijo test lowers the residual enough. If every halving fails, the solver still takes the best tested step, which can fail that test (`src/logit_calib.cpp`). This repository has no global convergence proof. |
-| Convergence on infeasible tight-bound problems | **Weak** | Explicitly not guaranteed — hits iteration ceiling (source comment); feasibility is a precondition. |
+| Stop on targets that no capped weighting can meet | **Strong** for the proof, **Weak** for the fit | The proof is Farkas' lemma with a rounding bound (`proven_out_of_reach`). The returned weights are the best ones reached; nothing proves that they are the best possible. |
 | Step-explosion control at saturation | **Moderate** | Floor + norm guard are tuned engineering safeguards (profiled across seeds), not a proof. |
 
 **Appraisal: Strong for the estimator and bound-feasibility; Moderate for convergence.** The Deville–Särndal logit method is a rigorously-established calibration estimator and the box-feasibility is algebraically guaranteed. The practical risk is the saturation regime, mitigated by guards rather than theorems.
@@ -143,7 +147,7 @@ Logit calibration (or bounded variants) is used wherever a practitioner needs a 
 The Newton step scales with the inverse of the logistic derivative σ(1−σ). As a cell weight approaches L or U, σ → 0 or 1 and σ(1−σ) → 0, making the effective Hessian singular and the step size diverge. Deville and Särndal (1992) acknowledge this as a structural limitation: the logit barrier function is asymptotically repulsive but gradient-based methods approaching it lose second-order information. The literature (Devaud & Tillé 2019 [devaudtille2019]; Espuny-Pujol et al. 2018 [espunypujol2018]) treats this as a known numerical pathology requiring safeguards.
 
 **2. Infeasibility with tight bounds.**  
-If the interval [L, U] is too narrow relative to the spread required by the margin constraints, no λ satisfying all constraints exists. Devaud and Tillé (2019) provide a rigorous discussion of existence conditions. The practical symptom is algorithm failure before convergence; the `survey::calibrate` documentation states this explicitly. The logit distance acts as a barrier only within the feasible region — if the feasible region is empty, the barrier has no effect and the algorithm diverges.
+If the interval [L, U] is too narrow relative to the spread required by the margin constraints, no λ satisfying all constraints exists. Devaud and Tillé (2019) provide a rigorous discussion of existence conditions. The practical symptom is algorithm failure before convergence; the `survey::calibrate` documentation states this explicitly. The logit distance acts as a barrier only within the feasible region — if the feasible region is empty, the barrier has no effect and the algorithm diverges. Leafblower stops such a run when it can prove that the region is empty, and returns the best weights reached (status 5).
 
 **3. Choice of L and U.**  
 No principled closed-form criterion exists; practitioners use heuristics. The most common approach (documented in Sautory's CALMAR manual and confirmed by the statistical computing literature): (a) first run an unbounded linear calibration to observe the natural g-weight spread; (b) use that spread as a lower bound on what [L, U] must accommodate; (c) then tighten iteratively from a wide starting interval. Automated bound-search (SAS %SurveyCalibrate) minimises U and maximises L algorithmically. The choice is ultimately a policy decision balancing representativeness against weight extreme-value tolerance; no universally optimal selection rule is known.

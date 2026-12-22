@@ -194,27 +194,91 @@ def test_logit_collinear_feasible_converges_ok_eb79_22():
     assert result["iterations"] < 50, "must converge before the iteration cap"
 
 
-def test_logit_infeasible_reports_margin_message_eb79_23():
-    """eb79.23: structurally-infeasible logit raises with the margin-named message (not BUDGET,
-    not the sinkhorn-hardcoded status==2 string). margin y unreachable (Sigma U_cell < target).
-    Verifies WU1a (C++ pre-check) + WU1b (_harvest.py surfaces result_dict['message'])."""
+# GH1-F34 (leafblower-5gyp.36, .48): mirror of the F34 blocks of tests/testthat/test-logit.R.
+def _f34_logit(cols, tg, **kw):
+    import warnings
     import pandas as pd
-    import numpy as np
-    import pytest
     from leafblower import harvest
-    rng = np.random.RandomState(41)
-    n = 400
-    a = np.where(rng.rand(n) < 0.8, "x", "y")
-    b = np.where(rng.rand(n) < 0.75, "p", "q")
-    df = pd.DataFrame({"a1": a, "a2": a, "a3": a, "a4": a, "b": b})
-    tg = {"a1": {"x": 0.4, "y": 0.6}, "a2": {"x": 0.4, "y": 0.6},
-          "a3": {"x": 0.4, "y": 0.6}, "a4": {"x": 0.4, "y": 0.6}, "b": {"p": 0.5, "q": 0.5}}
-    with pytest.raises(Exception) as ei:
-        harvest(df, tg, method="logit", min_weight=0.1, max_weight=1.5, max_iterations=50)
-    msg = str(ei.value)
-    assert "infeasible" in msg and "margin" in msg, (
-        f"expected the logit margin-named INFEAS message, got: {msg!r}")
-    assert "persistent empty cell" not in msg, "must NOT be the hardcoded sinkhorn string"
+    df = pd.DataFrame({k: pd.Categorical([str(x) for x in v]) for k, v in cols.items()})
+    with warnings.catch_warnings(record=True) as log:
+        warnings.simplefilter("always")
+        out = harvest(df, tg, method="logit", attach_weights=False, **kw)
+    return np.asarray(out["weights"]), out["result"], [str(x.message) for x in log]
+
+
+@pytest.mark.parametrize("cols,tg,err", [
+    ({"a": "xzz"}, {"a": {"x": 1., "z": 0.}}, 1 / 3),
+    ({"a": "xzz", "b": "stt"}, {"a": {"x": 1., "z": 0.}, "b": {"s": .5, "t": .5}}, 1 / 3),
+    ({"a": "xzz"}, {"a": {"x": .9, "z": .1}}, .9 - 2 / 3)])
+def test_f34_logit_category_above_its_capacity(cols, tg, err):
+    w, r, _ = _f34_logit(cols, tg, max_weight=2., min_weight=0.)
+    assert r["status"] == 5
+    np.testing.assert_allclose(w, [2, .5, .5], rtol=1e-3)
+    assert r["max_error"] == pytest.approx(err, rel=1e-3)
+    assert w.max() <= 2 + 1e-9
+
+
+_F34_JOINT = ({"a": ["1"] * 90 + ["2"] * 10, "b": ["x"] * 85 + ["y"] * 5 + ["x"] * 5 + ["y"] * 5},
+              {"a": {"1": .5, "2": .5}, "b": {"x": .9, "y": .1}})
+
+
+def test_f34_logit_joint_conflict_stops():
+    w, r, _ = _f34_logit(*_F34_JOINT, max_weight=6., min_weight=.2)
+    assert r["status"] == 5
+    assert r["max_error"] <= .05503
+    assert r["iterations"] < 100
+    w4, r4, _ = _f34_logit(*_F34_JOINT, max_weight=6., min_weight=.2, max_iterations=r["iterations"])
+    assert r4["status"] == 4
+    np.testing.assert_array_equal(w4, w)
+    r300 = _f34_logit(*_F34_JOINT, max_weight=6., min_weight=.2, convergence={"absolute": 1e-300})[1]
+    assert r300["iterations"] == r["iterations"]
+
+
+def test_f34_logit_status_0_needs_the_selected_metric():
+    i = np.arange(400)
+    cols = {"a": np.array(list("abc"))[(i % 10 >= 6) * 1 + (i % 10 >= 9)],
+            "b": np.array(list("ABCD"))[(i % 7 >= 4) * 1 + (i % 7 >= 5) + (i % 7 >= 6)]}
+    tg = {"a": {"a": .3, "b": .4, "c": .3}, "b": dict.fromkeys("ABCD", .25)}
+    _, r, _ = _f34_logit(cols, tg, max_weight=8.,
+                         convergence={"metric": "chi2", "rule": "threshold", "absolute": .01})
+    assert r["status"] == 0
+    assert r["chi2"] < .01
+    used = r["convergence_used"]
+    assert (used["metric"], used["rule"], used["tol"]) == ("chi2", "threshold", .01)
+
+
+def test_f34_logit_long_flat_phase():
+    cols = {"v1": "002022202002211200020220020220", "v2": "001100201100110000010001000210",
+            "v3": "100010001000000010010000100100", "v4": "111100111111110111010100111101"}
+    dw = np.array([
+        0.43542736875290183, 0.0020708162868155805, 0, 0.010045049594735688, 0.024784026767412662,
+        0.0065881698799337063, 4.8394771173468225, 0.77015783846511776, 0.35689523594777856,
+        0.048183267588361126, 7.0580280948987708, 0.1188036586659926, 0, 2.7696137841073698,
+        0.15344616112450057, 0.99694364728894458, 0.080077848722104827, 0.75520074600844189, 0,
+        0.13781618233083393, 0.0065892482917510294, 0.039278790729078979, 0.74437993907222122,
+        0.61405640614738077, 0.2690638676678675, 1.6578562100478447, 2.889627690618922,
+        0.31770733234181125, 4.7912620794454472, 0.10661942186083086])
+    tg = {"v1": {"0": 0.66505603033145222, "1": 6.0654442027389141e-07, "2": 0.33494336312412742},
+          "v2": {"0": 0.66523670937573276, "1": 0.0014274422118976081, "2": 0.33333584841236963},
+          "v3": {"0": 4.9478652920886466e-06, "1": 0.99999505213470785},
+          "v4": {"0": 0.00017995201854910413, "1": 0.99982004798145097}}
+    kw = dict(design_weights=dw, max_weight=10., min_weight=0.,
+              convergence={"metric": "chi2", "rule": "threshold", "absolute": 1e-6})
+    _, r, _ = _f34_logit(cols, tg, **kw)
+    assert r["status"] == 0
+    assert r["chi2"] < 1e-6
+    # max_iterations is the only step cap.
+    _, r, _ = _f34_logit(cols, tg, max_iterations=60, **kw)
+    assert (r["status"], r["iterations"]) == (4, 60)
+
+
+def test_f34_logit_numerical_failure_returns_the_best_weights():
+    w, r, log = _f34_logit(*_F34_JOINT, max_weight=1e308, min_weight=.2)
+    assert r["status"] == 1
+    assert r["message"].startswith("logit: numerical failure")
+    assert any("logit: numerical failure" in m for m in log)
+    assert np.isfinite(w).all()
+    assert w.sum() == pytest.approx(100, rel=1e-9)
 
 
 def test_logit_l1_and_objective_populated_eb79_20():

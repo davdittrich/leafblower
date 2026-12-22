@@ -78,8 +78,8 @@ def test_t1_one_step_is_one_step_and_status_4(method, mode):
     assert r["convergence_used"]["convergence_reason"] == "budget"
 
 
+# logit stops before 60 steps here: test_python.py has its case (test_f34_logit_long_flat_phase).
 @pytest.mark.parametrize("method,B,cap,mode", [
-    ("logit", 60, 4., "cell"),
     ("greg", 1, 2., "cell"), ("greg", 60, 2., "cell"),
     ("greg", 1, 2., "unit"), ("greg", 60, 2., "unit"),
     ("newton_kl", 2, 4., "cell"), ("newton_kl", 3, 4., "cell")])

@@ -30,6 +30,59 @@ extern "C" {
 
 namespace lbw {
 
+// GH1-F34: true only when no cell masses u with L <= u <= U and total n meet every margin target
+// T = targets * n. For any finite r and nu, with g_c = sum_k r[k, g_ck] (a missing value adds no
+// term), such a u has
+//   r'T = sum_c g_c u_c <= nu n + sum_c max((g_c - nu) L_c, (g_c - nu) U_c),
+// so a larger r'T is a proof (Farkas). nu is the g of the cell where a fill from L toward U in
+// descending g reaches n: it makes the right side smallest.
+// Rounding, with u = eps / 2 and G_c = sum_k |r[k, g_ck]|: r'T has nct products and sums of terms
+// whose T carries one rounding and up to nct more from targets that sum to 1 only after rounding:
+// (2 nct + 1) u sum |r| T. The K-term sum g_c and the subtraction of nu err by K u (G_c + |nu|);
+// the maximum changes by at most U_c times that (0 <= L <= U). The product, the rounding of U_c
+// and the M-term sum add (M + 2) u (G_c + |nu|) U_c; nu n and that sum add (M + 3) u |nu| n.
+// The factor (M + nct + K + 4) eps is at least the total in every term, and the factor 2 in
+// eps = 2 u covers the second-order terms and the rounding of the bound itself. U = Inf or an
+// overflow makes the bound Inf or NaN: no proof.
+static bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
+                                const std::vector<int>& cat_offset, const std::vector<double>& r,
+                                const std::vector<double>& L, const std::vector<double>& U) {
+    const int M = ct.M_cell;
+    const double n = static_cast<double>(st.n);
+    std::vector<double> g(M, 0.0), G(M, 0.0);
+    double rT = 0.0, size = 0.0;
+    for (int k = 0; k < st.K; k++) {
+        const double* rk = r.data() + cat_offset[k];
+        for (int j = 0; j < st.cat_counts[k]; j++) {
+            const double t = rk[j] * (st.targets[k][j] * n);
+            rT += t;
+            size += std::fabs(t);
+        }
+        for (int c = 0; c < M; c++) {
+            const int j = ct.g_per_cell[k][c];
+            if (j >= 0 && j < st.cat_counts[k]) { g[c] += rk[j]; G[c] += std::fabs(rk[j]); }
+        }
+    }
+    if (!std::isfinite(size)) return false;  // also keeps NaN out of the sort
+
+    std::vector<int> order(M);
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return g[a] > g[b]; });
+    double room = n, nu = g[order.back()];
+    for (int c = 0; c < M; c++) room -= L[c];
+    for (int c : order) if ((room -= U[c] - L[c]) <= 0.0) { nu = g[c]; break; }
+
+    double support = nu * n;
+    size += std::fabs(support);
+    for (int c = 0; c < M; c++) {
+        const double f = g[c] - nu;
+        support += f * (f > 0.0 ? U[c] : L[c]);
+        size += (G[c] + std::fabs(nu)) * U[c];
+    }
+    return rT - support > (static_cast<double>(M) + r.size() + st.K + 4.0) *
+                              std::numeric_limits<double>::epsilon() * size;
+}
+
 LogitCalibResult logit_calibrate(CalibState& st) {
     LogitCalibResult res;
     // Logit defaults differ from CalibResult — override here to preserve existing behavior.
@@ -37,7 +90,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     res.base.convergence_metric           = static_cast<int>(CalibMetric::CHI2);
     res.base.convergence_rule             = 0;
     res.base.convergence_tol             = 0.0;
-    res.base.convergence_iter             = 1;
+    res.base.convergence_iter             = -1;
     res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::CHI2);
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
     res.base.best_iter                    = 1;
@@ -73,38 +126,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     // cells_per_cat[k][j] = list of cell indices in bucket (k,j)
     auto cells_per_cat = lbw::build_cells_per_cat(ct, K, st.cat_counts);
 
-    // eb79.23: structural feasibility pre-check. Each margin bucket (k,j) can hold at most
-    // Σ U_cell and at least Σ L_cell (cells are independently box-clampable), so its achievable
-    // mass is exactly [Σ L_cell, Σ U_cell]. If the target count st.targets[k][j]*n lies STRICTLY
-    // outside that interval, NO weighting can meet that margin — report INFEAS (relax bounds)
-    // instead of iterating to the cap and mis-reporting BUDGET ("increase iterations", futile).
-    // NECESSARY but not SUFFICIENT: a jointly-infeasible problem where every margin is
-    // individually reachable is NOT caught here and correctly falls through to the Newton loop's
-    // BUDGET/STALL (full joint feasibility is an LP, out of scope). Matches the
-    // preentry structural-zero convention. One-shot O(M·K).
-    {
-        constexpr double kFeasEps = 1e-9;  // relative FP margin: exact-corner is NOT flagged
-        for (int k = 0; k < K; k++) {
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                double min_mass = 0.0, max_mass = 0.0;
-                for (int c : cells_per_cat[k][j]) { min_mass += L_cell[c]; max_mass += U_cell[c]; }
-                const double target_count = st.targets[k][j] * static_cast<double>(st.n);
-                const bool infeasible =
-                    (target_count > max_mass * (1.0 + kFeasEps)) ||
-                    (target_count < min_mass * (1.0 - kFeasEps)) ||
-                    (cells_per_cat[k][j].empty() && target_count > 0.0);
-                if (infeasible) {
-                    res.base.status = RK_ERR_INFEAS;
-                    std::snprintf(res.message, sizeof(res.message),
-                        "logit: infeasible — margin %d category %d: target %.6g outside "
-                        "achievable [%.6g, %.6g] (relax min_weight/max_weight)",
-                        k, j, target_count, min_mass, max_mass);
-                    return res;
-                }
-            }
-        }
-    }
-
     // Newton state
     std::vector<double> lambda(nct, 0.0);   // dual variables; initialized below from design-weight logit-inverse
     std::vector<double> w(M, 0.0);          // calibrated cell masses
@@ -113,9 +134,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     std::vector<double> b(nct, 0.0);        // residuals / Newton RHS
     BestExit be(st, ct, X_init);  // the start point and every Newton iterate are candidates
 
-    const CalibConvergenceCfg& cfg = st.convergence_cfg;
-    // GH1-F13: the stricter of the legacy tol_abs and the configured tolerance.
-    const double tol_eff = std::min(st.tol_abs, lbw::convergence_abs_tol(cfg, st.tol_abs));
+    const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
+    const char* failed = nullptr;  // the part of a step that failed numerically
 
     constexpr double kDeffFloor = 1e-6;  // floor prevents D_eff→0 when sig saturates (sig→0 or 1)
     // Rationale: D_eff[c] = max(kDeffFloor*range, range*sig*(1-sig)).
@@ -303,9 +323,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         if (compute_normal_equations(ct, D_eff.data(), N.data(),
                                       cat_offset.data(), K,
                                       static_cast<size_t>(nct)) != RK_OK) {
-            res.base.status = RK_ERR_INFEAS;
-            std::snprintf(res.message, sizeof(res.message),
-                "logit: singular normal equations (degenerate bounds - L=U cells)");
+            failed = "normal equations";
             break;
         }
         // Adaptive eps: bound null-space amplification from rank-deficient AA^T*D
@@ -314,9 +332,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // remain O(kMaxDeltaZ), keeping alpha_max bounded away from zero.
         double eps_ldlt = std::max(1e-10, max_b_mag / kMaxDeltaZ);
         if (cholesky_factor_inplace(N.data(), static_cast<size_t>(nct), eps_ldlt) != RK_OK) {
-            res.base.status = RK_ERR_INFEAS;
-            std::snprintf(res.message, sizeof(res.message),
-                "logit: LDLT factorization failed (degenerate bounds)");
+            failed = "Cholesky factorization";
             break;
         }
         cholesky_solve(N.data(), static_cast<size_t>(nct), b.data());  // b = delta_lambda
@@ -423,82 +439,36 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         wDeff_cache_valid = true;
         be.offer(w, iter + 1);
 
-        // (5) Convergence check: gate on the ABSOLUTE-count residual (the quantity Newton
-        // minimizes), recomputed FRESH from the post-step w[] (b was overwritten by
-        // cholesky_solve into delta_lambda).
-        double max_abs_resid = 0.0;
-        for (int k = 0; k < K; k++) {
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                double target = st.targets[k][j] * static_cast<double>(st.n);
-                double S_kj = 0.0;
-                for (int c : cells_per_cat[k][j]) S_kj += w[c];
-                max_nan(max_abs_resid, std::fabs(target - S_kj));
-            }
-        }
-        // eb79.22: absolute feasibility is SUFFICIENT for OK-convergence — margins met in
-        // absolute-count space ⇒ solved. The prior gate ALSO AND-required the improvement/
-        // plateau rule, which never fires while the residual is still monotonically shrinking;
-        // cleanly-converging problems (esp. rank-deficient / collinear ones, which shrink to
-        // machine-zero without plateauing) therefore reached the optimum yet ran to the
-        // iteration cap and mis-reported BUDGET. eb79.16's scale-blind guard is PRESERVED: OK
-        // still REQUIRES the absolute-count residual to be met, so a proportion-only match
-        // under scale drift cannot certify success (the proportion metric — compute_cell_metrics
-        // normalized by the current total W — is exactly what would falsely certify a stall as
-        // max_error=0, so it must NOT gate OK). A run that ends without feasibility gets its
-        // status from the post-loop block below.
-        bool converged = (max_abs_resid <= tol_eff * static_cast<double>(st.n));
-        if (converged) {
-            lbw::mark_converged(res, cfg, iter + 1, tol_eff * static_cast<double>(st.n));  // CR-C10b: governing threshold is tol_eff*n
-            break;
-        }
+        // (5) Stop on success (the test below the loop), or on a flat step (no tested length lowers
+        // the squared residual by 1e-6 of it) together with the proof that the targets are out of
+        // reach. A flat step alone is no reason: a reachable problem can stay flat for hundreds of
+        // steps. The proof alone is none either: the fit still improves. b_trial is the residual
+        // of the last tested trial; the proof takes any vector.
+        if (be.best.best_metric < tol) break;
+        if (!(best_trial_resid_sq < resid_sq_0 * (1.0 - 1e-6)) &&
+            proven_out_of_reach(st, ct, cat_offset, b_trial, L_cell, U_cell)) break;
     }
 
-    if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter) {
-        res.base.status = RK_ERR_BUDGET;
+    if (be.best.best_metric < tol) {
+        res.base.status           = RK_OK;
+        res.base.convergence_rule = static_cast<int>(CalibRule::THRESHOLD);
+        res.base.convergence_tol  = tol;
+        res.base.convergence_iter = res.base.iterations;
+    } else if (failed) {
+        std::snprintf(res.message, sizeof(res.message), "%s, %s at step %d", kLogitFailTag, failed,
+                      res.base.iterations);
+    } else {
+        res.base.status = unmet_status(res.base.iterations, st);
         std::snprintf(res.message, sizeof(res.message),
-            "logit: budget exhausted after %d Newton steps", res.base.iterations);
+            "logit: stopped after %d Newton steps, tolerance not met", res.base.iterations);
     }
 
     // return_best overwrites the design weights; l1_weight_change below needs them.
     const std::vector<double> d(st.weights, st.weights + st.n);
-    lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
+    const double returned = lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
 
-    // The fields below are computed from the RETURNED weights (remassed to cells), so
-    // returned≡reported (mxcl.5) on every exit.
-    std::vector<double> w_ret(M, 0.0);
+    std::vector<double> w_ret(M, 0.0);  // cell masses of the returned weights
     for (int i = 0; i < st.n; i++) w_ret[ct.cell_of[i]] += st.weights[i];
-    // eb79.16: recompute the RESIDUAL-class reported fields in ABSOLUTE-count space
-    // (pop = targets[k][j]*n, NOT *W). compute_cell_metrics normalizes by the current
-    // total W, so on a rank-deficient stall it reports max_error=0 despite a large true
-    // margin violation. Mirror EXACTLY the per-metric aggregation compute_cell_metrics
-    // uses, only against the true target total n:
-    //   errRp     -> MAX over all (k,j) of r_kj                       (max_error)
-    //   mean_err  -> MEAN over K margins of (MAX over j within margin) of r_kj
-    //   grake     -> MAX over all (k,j) of r_kj / (1 + targets*n)
-    // where r_kj = |targets[k][j]*n - Σ_{c in bucket} w_ret[c]| (RETURNED cell masses).
-    // kl and chi2 are proportion-space divergence metrics (compare probability mass) —
-    // legitimately scale-relative — so they are LEFT UNCHANGED from return_best.
-    const double n_d = static_cast<double>(st.n);
-    double abs_max      = 0.0;   // errRp analogue: global MAX of r_kj
-    double abs_mean_sum = 0.0;   // mean_err analogue: sum over margins of per-margin MAX
-    double abs_grake    = 0.0;   // grake_norm analogue: global MAX of normalized r_kj
-    for (int k = 0; k < K; k++) {
-        double max_k = 0.0;      // per-margin MAX over categories (mirror compute_cell_metrics)
-        for (int j = 0; j < st.cat_counts[k]; j++) {
-            double pop = st.targets[k][j] * n_d;
-            double S_kj = 0.0;
-            for (int c : cells_per_cat[k][j]) S_kj += w_ret[c];
-            double r_kj = std::fabs(pop - S_kj);
-            max_nan(max_k, r_kj);
-            max_nan(abs_max, r_kj);
-            double nm = r_kj / (1.0 + std::fabs(pop));
-            max_nan(abs_grake, nm);
-        }
-        abs_mean_sum += max_k;
-    }
-    res.base.max_error  = abs_max / n_d;
-    res.base.mean_error = (K > 0) ? (abs_mean_sum / static_cast<double>(K)) / n_d : 0.0;
-    res.base.grake_norm = abs_grake;
 
     // eb79.20: convergence_solver_objective = Σ_c D_L(w_ret[c]), the midpoint-referenced
     // Fermi-Dirac logit distance the solver minimizes, evaluated on the RETURNED cell
@@ -528,12 +498,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         l1_wc += std::fabs(st.weights[i] - d[i]);
     res.base.l1_weight_change = l1_wc / static_cast<double>(st.n);
 
-    // kxna.20 (CR-C7c), GH #1 S2c: re-gate RK_OK on the RETURNED margin error
-    // (abs/n_d, proportion, post-finalize at L553) in either bounds_mode; the
-    // tolerance is the stricter of the legacy tol_abs and the configured one.
-    lbw::regate_status(res.base, res.base.max_error, tol_eff,
-                       lbw::unmet_status(res.base.iterations, st));
-
+    regate_on_selected_metric(res.base, st, returned, res.base.iterations);
     return res;
 }
 

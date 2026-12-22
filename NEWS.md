@@ -1,5 +1,20 @@
 # leafblower 0.1.2
 
+* `"logit"` now returns its best capped weights with status 5 when no capped weighting can meet
+  the targets. Before, a category above its capacity was an error, and targets that conflict only
+  together spent all of `max_iterations`. Three rows (x, z, z) with targets 1 / 0 and
+  `max_weight = 2` stopped with an error; now `(2, .5, .5)` with `max_error` 1/3. On the stepstone
+  data (9 margins) at `max_weight = 5` the error is now a fit with `max_error` .00119 and a
+  `margin_kl` of .0063 after 129 steps. The solver stops early only when a step no longer improves
+  the fit and it can prove that the targets are out of reach. A solvable problem can still spend
+  `max_iterations` (status 4).
+
+  Status 0 now means that the metric you select meets its tolerance. Before, `"logit"` tested the
+  margin counts whatever the metric: with `metric = "chi2"` and a tolerance of .01 it returned
+  status 0 at a chi2 of .28. A run can now take more or fewer steps than before, so converged
+  weights can change. `convergence_used` reports the rule `"threshold"` and the tolerance used.
+  A numerical failure inside a step now gives status 1 and the best weights reached, not an error.
+
 * `"sinkhorn"` now empties a category with target 0. Before, such a category kept its rows' mass.
   On 300 rows with targets .6 / .4 / 0, the third category kept a share of .002 at status 4;
   now 0 at status 0. On 200,000 rows with 8 margins and `max_weight = 4`, a solvable problem
@@ -248,7 +263,7 @@
   `"newton_kl"` does not track a weight change. It evaluates `"l1_weight"` as `"max_err"`, and
   `convergence_used$metric` now reports `"max_err"`. Before, it reported `"l1_weight"`.
 
-  `"logit"` now also meets the tolerance you configure, not only `tol_abs`. With
+  `"logit"` now meets the tolerance you configure. With
   `convergence = list(rule = "threshold", pct = 1e-6, absolute = 1e-3, stop_when = "all")`
   it returned status 0 at `max_error` 3.3e-05; it now iterates to 1.7e-08.
 
@@ -282,17 +297,14 @@
   1e-6, and the zero rows stay at 0. `"cell"` mode and input with all design weights
   above 0 return the same weights bit for bit.
 
-  Two verdicts change in unit mode. First, a problem whose reachable capacity is below n
+  One verdict changes in unit mode. A problem whose reachable capacity is below n
   now stops at entry with an infeasible status, for all nine methods. Design weights
   `(1, 0, 1, 0)` on margin `x x y y`, `max_weight = 1.5`: `"raking"` returned
   `(1.5, 0, 1.5, 0)` with status 0 and sum 3; now `sum(U_c)=3 < n=4`. This includes
   `"newton_kl"`, which had no such check. With one category, design weights
   `(2, 0, 1 x 18)` and `max_weight = 1.02`, `"newton_kl"` returned status 0 with a weight of 2
-  (above the cap); it now stops with `sum(U_c)=19.38 < n=20`. Second, `"logit"` stops with its margin
-  certificate where a single margin cannot reach its target. For `(2, 0, 1, 1)` on
-  `x x y y` with `max_weight = 1.5`, `x` can hold 1.5 of the 2 it needs.
-  The other solvers report their own best result for that case, with status 5 or 1, and
-  no longer share one value. `"newton_kl"` still returns design-weight-0 rows at 0
+  (above the cap); it now stops with `sum(U_c)=19.38 < n=20`.
+  `"newton_kl"` still returns design-weight-0 rows at 0
   instead of `min_weight`.
 
 * `"greg"`, `"logit"` and `"chebyshev"` no longer read or write outside their buffers
