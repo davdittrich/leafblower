@@ -318,7 +318,7 @@ ORISResult oris_solve(CalibState& st) {
 
     // WU-E / G8b: best-iterate tracking via BestIterTracker (replaces ad-hoc vars).
     // GH #1 S2b: best.best_weights stores the exit INPUT (cell masses X) of the best
-    // check and best.best_metric its score; oris_finalize runs oris_exit on it once.
+    // sweep and best.best_metric its score; oris_finalize runs oris_exit on it once.
     BestIterTracker best;
 
     // SOR adaptive under-relaxation state (ORIS-only).
@@ -379,28 +379,55 @@ ORISResult oris_solve(CalibState& st) {
     int    sor_n_resid_grew = 0;   // gate-6 fallback count
     int    sor_n_monotone_cd = 0;  // gate-10 cooldown count
 
-    // Scratch buffers for compute_weight_kl.
-    std::vector<double> kl_ratio_buf(ct.M_cell);
-    std::vector<double> kl_weight_buf(ct.M_cell);
-
-    // GH #1 S2b: every check scores the weights the exit would return for the live
+    // GH #1 S2b, T4b: every sweep scores the weights the exit would return for the live
     // X (oris_exit_cells into X_score). Unit mode closes the per-cell fill with the
     // reachable total ranges of the design weights, the same kl_box_range_add
     // accumulation the exit's kl_box_project runs; cell mode (T4a) bounds the cell
-    // masses with the cell bounds of finalize_weights_buf (fixed for the whole solve).
+    // masses with the cell bounds of finalize_weights_buf. L_exit/U_exit is the ONE exit
+    // box (max_weight, never a homotopy level's wider box), fixed for the whole solve.
     std::vector<double> X_score(ct.M_cell);
     std::vector<int> score_idx(ct.M_cell);
-    std::vector<double> exit_lo, exit_hi;
-    if (st.bounds_mode == RK_BOUNDS_UNIT) {
-        exit_lo.assign(ct.M_cell, 0.0);
-        exit_hi.assign(ct.M_cell, 0.0);
+    std::vector<double> L_exit, U_exit, unit_lo, unit_hi;
+    compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L_exit, U_exit);
+    const bool unit_mode = (st.bounds_mode == RK_BOUNDS_UNIT);
+    if (unit_mode) {
+        unit_lo.assign(ct.M_cell, 0.0);
+        unit_hi.assign(ct.M_cell, 0.0);
         for (int i = 0; i < st.n; i++) {
             const int c = ct.cell_of[i];
-            kl_box_range_add(st.weights[i], st.min_weight, st.max_weight, exit_lo[c], exit_hi[c]);
+            kl_box_range_add(st.weights[i], st.min_weight, st.max_weight, unit_lo[c], unit_hi[c]);
         }
-    } else {
-        compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, exit_lo, exit_hi);
     }
+    const std::vector<double>& exit_lo = unit_mode ? unit_lo : L_exit;
+    const std::vector<double>& exit_hi = unit_mode ? unit_hi : U_exit;
+
+    const CalibMetric metric = st.convergence_cfg.metric;
+    const bool l1_metric = (metric == CalibMetric::L1_WEIGHT);
+    const bool score_extra = (metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM);
+    // Total and metrics of the weights the exit returns for cell masses Z (X_score holds the
+    // cell sums). A total <= 0 has no shares: the metrics stay 0 and the caller tests W.
+    auto score_exit = [&](const std::vector<double>& Z, CellMetrics& cm) -> double {
+        const double W = oris_exit_cells(st, ct, Z, X_init, L_exit, U_exit, alm_active,
+                                         exit_lo, exit_hi, X_score, score_idx);
+        if (!(W <= 0.0)) cm = compute_cell_metrics(st, ct, X_score, W, S_lin, score_extra);
+        return W;
+    };
+    // GH #1 T4b: the start is a candidate at every budget, and a restart never drops it, so a
+    // larger budget only adds candidates. For l1_weight it scores +Inf: the start has no sweep
+    // change to measure, so any scored sweep beats it. Zero-target cells sit at their lower
+    // bound here too, as in every sweep.
+    {
+        std::vector<double> X_start = X_init;
+        for (int c = 0; c < ct.M_cell; c++) if (zc[c]) X_start[c] = L_exit[c];
+        CellMetrics cm;
+        const double W = score_exit(X_start, cm);
+        const double v = l1_metric ? std::numeric_limits<double>::infinity() : select_metric(metric, cm);
+        best.best_iter    = 0;
+        best.best_weights = std::move(X_start);
+        if (W > 0.0 && std::isfinite(v)) best.best_metric = v;
+    }
+    std::vector<double> X_prev_sweep;  // l1_weight only: X one sweep ago
+    if (l1_metric) X_prev_sweep = X_init;
 
     // ── Homotopy outer driver ──
     // N=1 (default) degenerates to single level at max_weight — bit-identical to
@@ -415,6 +442,9 @@ ORISResult oris_solve(CalibState& st) {
     const bool tang_active = (st.eta_schedule.mode == EtaScheduleMode::TANG_DYNAMIC && N_levels > 1);
     const double k_start  = st.homotopy.start_factor;
     const double p_budget = st.homotopy.budget_split_p;
+    // GH #1 T4b: every level and the linear-to-log restart share the one max_iterations
+    // allowance. The early levels keep the shares they get at the default max_iterations, so
+    // a larger budget extends the run and never changes its first sweeps.
     double budget_weight_sum = 0.0;
     for (int lvl = 0; lvl < N_levels; lvl++) {
         budget_weight_sum += std::pow(lvl + 1.0, p_budget);
@@ -423,6 +453,7 @@ ORISResult oris_solve(CalibState& st) {
     int total_iters = 0;
     bool homotopy_break = false;
     bool absolute_tol_fired = false;  // set when absolute_tol triggers convergence
+    bool log_overflow = false;        // a log-space overflow ended the run
     // R3: kEmptyBucketThreshold and ct.W_input are loop-invariant; hoist products once.
     const double empty_threshold_abs  = kEmptyBucketThreshold * ct.W_input;
     const double log_empty_threshold  = std::log(empty_threshold_abs);
@@ -433,10 +464,12 @@ ORISResult oris_solve(CalibState& st) {
         const double factor = (lvl == N_levels - 1) ? 1.0
             : k_start * std::pow(1.0 / k_start, frac);
         const double current_max_weight = st.max_weight * factor;
-        const int budget_lvl = (N_levels == 1) ? st.inner_max_iter
-            : std::max(1, static_cast<int>(std::round(
-                static_cast<double>(st.inner_max_iter) *
-                std::pow(lvl + 1.0, p_budget) / budget_weight_sum)));
+        const int remaining = st.inner_max_iter - total_iters;
+        if (remaining <= 0) break;
+        const int budget_lvl = (lvl == N_levels - 1) ? remaining
+            : std::min(remaining, std::max(1, static_cast<int>(std::round(
+                static_cast<double>(kDefaultMaxIter) *
+                std::pow(lvl + 1.0, p_budget) / budget_weight_sum))));
         // Loose intermediate tol until final level (enables warm-jump mid-level exit).
         const double tol_lvl = (lvl == N_levels - 1) ? st.tol_abs : kHomotopyIntermediateTol;
 
@@ -632,25 +665,31 @@ ORISResult oris_solve(CalibState& st) {
                     record_empty(k, j);
                     continue;
                 }
-                lv.assign(cells.size(), -std::numeric_limits<double>::infinity());
-                double lv_max = -std::numeric_limits<double>::infinity();
-                for (size_t r = 0; r < cells.size(); r++) {
-                    int c = cells[r];
-                    if (X_init[c] <= 0.0) continue;
-                    // pdzx: O(K) inner loop replaced by cell_lf shadow + 1 subtraction.
-                    // cell_lf[c] = Σ_m lf[cat_offset[m] + g_per_cell[m][c]] (g>=0 only).
-                    // We need Σ_{m!=k} that sum, so subtract margin-k's contribution
-                    // iff g_k(c) >= 0 (mirrors cell_lf accumulation guard).
-                    double s = log_X_init[c] + log_W[c] + cell_lf[c];
-                    int gk = ct.g_per_cell[k][c];
-                    if (gk >= 0) s -= lf[cat_offset[k] + gk];
-                    lv[r] = s;
-                    if (s > lv_max) lv_max = s;
+                constexpr double kNegInf = -std::numeric_limits<double>::infinity();
+                const int m = static_cast<int>(cells.size());
+                if (lv.size() < cells.size()) lv.resize(cells.size());
+                // pdzx: O(K) inner loop replaced by cell_lf shadow + 1 subtraction.
+                // cell_lf[c] = Σ_m lf[cat_offset[m] + g_per_cell[m][c]] (g>=0 only). We need
+                // Σ_{m!=k} that sum, so subtract margin k's own factor: every c in cells has
+                // g_k(c) == j. Raw pointers: a vector index with -D_GLIBCXX_ASSERTIONS (a
+                // distribution default) keeps this loop scalar.
+                const double lf_kj = lf[cat_offset[k] + j];
+                const int* cell = cells.data();
+                const double *x0 = X_init.data(), *lx0 = log_X_init.data(),
+                             *lw = log_W.data(), *clf = cell_lf.data();
+                double* v = lv.data();
+                double lv_max = kNegInf;
+#pragma omp simd reduction(max:lv_max)
+                for (int r = 0; r < m; r++) {
+                    const int c = cell[r];
+                    const double s = (x0[c] > 0.0) ? lx0[c] + lw[c] + clf[c] - lf_kj : kNegInf;
+                    v[r] = s;
+                    lv_max = std::max(lv_max, s);
                 }
                 if (!std::isfinite(lv_max)) { record_empty(k, j); continue; }
                 double sum = 0.0;
-                for (size_t r = 0; r < lv.size(); r++) {
-                    if (std::isfinite(lv[r])) sum += std::exp(lv[r] - lv_max);
+                for (int r = 0; r < m; r++) {
+                    if (std::isfinite(v[r])) sum += std::exp(v[r] - lv_max);
                 }
                 double log_S_kj = lv_max + std::log(sum);
                 if (!std::isfinite(log_S_kj) || log_S_kj < log_empty_threshold) {
@@ -681,8 +720,7 @@ ORISResult oris_solve(CalibState& st) {
         };
 
         // One-shot linear→log fallback reset: resets all solver state to a clean
-        // log-space start from X_init. The loop-restart (iter counter reset +
-        // `continue`) stays at the call site.
+        // log-space start from X_init. The loop `continue` stays at the call site.
         auto apply_linear_fallback = [&]() {
             linear_fallback_used = true;
             use_linear = false;
@@ -703,8 +741,7 @@ ORISResult oris_solve(CalibState& st) {
             std::fill(infeas_streak.begin(), infeas_streak.end(), 0);
             // reset X_prev after fallback — X semantics changed (log-path).
             for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-            // Reset best-iterate: pre-fallback snapshot is degenerate linear-space.
-            best.reset();
+            if (l1_metric) X_prev_sweep = X;
             if (st.verbose >= 1)
                 st.log("ORIS: linear-space overflow trip; fallback to log-space.");
         };
@@ -852,13 +889,9 @@ ORISResult oris_solve(CalibState& st) {
             }
 
             if (overflow_trip && !linear_fallback_used) {
-                // One-shot fallback: shared state reset (apply_linear_fallback), then
-                // restart the flat loop from iter 0 in log space.
+                // One-shot fallback: shared state reset (apply_linear_fallback), then go on
+                // from X_init in log space. The tripped sweep counts once.
                 apply_linear_fallback();
-                // Reset iter_in_lvl: for-loop increment makes iter_in_lvl=1 next round
-                // (preserves prior iter=0 semantics; global iter counter may regress
-                // by one level's worth of iters but that matches pre-refactor behaviour).
-                iter_in_lvl = 0;
                 continue;  // skip the post-sweep X_tilde / capacity / errRp blocks this round
             }
         } else {
@@ -993,6 +1026,7 @@ ORISResult oris_solve(CalibState& st) {
                 linear_fallback_used = true;
                 // reset X_prev after fallback — X semantics changed (log-path).
                 for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
+                if (l1_metric) X_prev_sweep = X;
                 if (st.verbose >= 1) st.log("ORIS: linear-space overflow trip; fallback to log-space.");
                 continue;
             }
@@ -1018,14 +1052,17 @@ ORISResult oris_solve(CalibState& st) {
             for (int c = 0; c < ct.M_cell; c++)
                 if (X_init[c] <= 0.0 || zc[c]) X_tilde[c] = 0.0;
             if (overflow_detected) {
-                res.base.status = RK_ERR_NOCONV;
-                res.base.max_error = std::numeric_limits<double>::infinity();
+                log_overflow = true;
+                res.base.max_error = std::numeric_limits<double>::infinity();  // stops the level loop
+                // harvest() turns this message into the status-1 warning (kLogOverflowTag).
+                std::snprintf(res.message, sizeof(res.message),
+                              "%s an unbounded cell mass left the log-space range "
+                              "(max log mass %.1f > 700); the best weights reached before that are returned",
+                              kLogOverflowTag, max_log_X_tilde);
                 if (st.verbose >= 2) {
-                    char msg[256];
+                    char msg[128];
                     std::snprintf(msg, sizeof(msg),
-                                  "ORIS: log-factor overflow (max_log_X_tilde=%.1f > 700) "
-                                  "indicates ill-conditioning; try looser max_weight or "
-                                  "tighter tol_abs, or method=raking.", max_log_X_tilde);
+                                  "ORIS: log-factor overflow (max_log_X_tilde=%.1f > 700)", max_log_X_tilde);
                     st.log(msg);
                 }
                 break;
@@ -1106,26 +1143,25 @@ ORISResult oris_solve(CalibState& st) {
             }
         }
 
+        // GH #1 T4b: score every sweep, on the weights the exit returns for this X (S2b: the
+        // oris_soft ALM iterate is unprojected). A cadence that depends on the budget would
+        // make the candidate set depend on it too. The check below reads the same score.
+        CellMetrics cm;
+        const double W_score = score_exit(X, cm);
+        {
+            double v = 0.0;
+            if (l1_metric) {
+                for (int c = 0; c < ct.M_cell; c++) v += std::fabs(X[c] - X_prev_sweep[c]);
+                if (ct.W_input > 0.0) v /= ct.W_input;
+                X_prev_sweep = X;
+            } else {
+                v = select_metric(metric, cm);
+            }
+            if (W_score > 0.0 && std::isfinite(v)) best.update(v, v, iter, X);  // oris_finalize sets the objective
+        }
+
         // Convergence check.
         if (iter == 1 || iter % kErrCheckInterval == 0 || iter_in_lvl == budget_lvl) {
-            // GH #1 S2b: score the weights the exit returns for this X, not the live
-            // iterate (the oris_soft ALM iterate is unprojected). Every metric below,
-            // the best iterate and the stopping test read X_score / W_score.
-            const double W_score = oris_exit_cells(st, ct, X, X_init, L_cell, U_cell,
-                                                   alm_active, exit_lo, exit_hi,
-                                                   X_score, score_idx);
-            // One aggregation per check (compute_cell_metrics, the single owner of errRp
-            // and marginal_kl). The extra metrics (chi2, grake_norm) are skipped unless
-            // the active criterion or the final check needs them.
-            const lbw::CalibMetric metric = st.convergence_cfg.metric;
-            const bool need_extra_metrics =
-                (metric == lbw::CalibMetric::MEAN_ERR    ||
-                 metric == lbw::CalibMetric::KL          ||
-                 metric == lbw::CalibMetric::CHI2        ||
-                 metric == lbw::CalibMetric::GRAKE_NORM  ||
-                 metric == lbw::CalibMetric::MARGINAL_KL ||
-                 metric == lbw::CalibMetric::L1_WEIGHT   ||
-                 iter_in_lvl == budget_lvl);
             // A non-positive total mass has no shares to score: infeasible.
             if (W_score <= 0.0) {
                 res.base.status = RK_ERR_INFEAS;
@@ -1133,55 +1169,9 @@ ORISResult oris_solve(CalibState& st) {
                 if (st.verbose >= 1) st.log("ORIS: non-positive total mass");
                 break;
             }
-            // S_lin is sized to max_cat (bucket >= max(cat_counts[k])). X_score: cell
-            // sums of the exit's weights (GH #1 S2b), both paths.
-            const lbw::CellMetrics cm =
-                lbw::compute_cell_metrics(st, ct, X_score, W_score, S_lin, need_extra_metrics);
             const double errRp   = cm.errRp;
-            const double marg_kl = cm.marginal_kl;
-            res.marginal_kl_at_iter = marg_kl;
+            res.marginal_kl_at_iter = cm.marginal_kl;
             res.base.max_error = errRp;
-
-            // WU-E / g4oj: BLOCK 1 — MAX_ERR best-iterate (errRp always valid here,
-            // outside need_extra_metrics gate). Tracks min errRp when MAX_ERR is active.
-            if (st.convergence_cfg.metric == lbw::CalibMetric::MAX_ERR) {
-                // CR-B7 (y2ks.7): trajectory bookkeeping was missing on this default
-                // MAX_ERR path — metric_first_check/metric_prev_check/prev_check_iter
-                // exported their Inf/-1 sentinels via c_api for the most common config.
-                // Same idiom as BLOCK 1b (below) and BLOCK 2; errRp is the MAX_ERR
-                // metric. The nat_*_nonavec / prev-check fields are shared, but the
-                // metric branches are mutually exclusive so only one writes per solve.
-                if (iter == 1 && res.base.metric_first_check == std::numeric_limits<double>::infinity())
-                    res.base.metric_first_check = errRp;
-                if (std::isfinite(nat_metric_prev_nonavec)) {
-                    res.base.metric_prev_check = nat_metric_prev_nonavec;
-                    res.base.prev_check_iter   = nat_iter_prev_nonavec;
-                }
-                nat_metric_prev_nonavec = errRp;
-                nat_iter_prev_nonavec   = iter;
-                if (errRp < best.best_metric) {
-                    best.update(errRp,
-                                lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_buf.data(), kl_weight_buf.data()),
-                                iter, X);
-                }
-            }
-            // BLOCK 1b — MARGINAL_KL best-iterate (marg_kl always valid alongside errRp).
-            // Tracks min marginal KL when MARGINAL_KL is active.
-            if (st.convergence_cfg.metric == lbw::CalibMetric::MARGINAL_KL) {
-                if (iter == 1 && res.base.metric_first_check == std::numeric_limits<double>::infinity())
-                    res.base.metric_first_check = res.marginal_kl_at_iter;
-                if (std::isfinite(nat_metric_prev_nonavec)) {
-                    res.base.metric_prev_check = nat_metric_prev_nonavec;
-                    res.base.prev_check_iter   = nat_iter_prev_nonavec;
-                }
-                nat_metric_prev_nonavec = res.marginal_kl_at_iter;
-                nat_iter_prev_nonavec   = iter;
-                if (res.marginal_kl_at_iter < best.best_metric) {
-                    best.update(res.marginal_kl_at_iter,
-                                lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_buf.data(), kl_weight_buf.data()),
-                                iter, X);
-                }
-            }
 
             // Omega adaptation (auto mode only; suppressed during burnin).
             // modes 0 and 1: per-margin, based on per-margin errRp.
@@ -1373,56 +1363,8 @@ ORISResult oris_solve(CalibState& st) {
                 l1_weight += std::fabs(X[c] - X_prev[c]);
             if (ct.W_input > 0.0) l1_weight /= ct.W_input;
 
-            // Extra metrics gate (need_extra_metrics, set at the check above): the
-            // result struct is fully populated on the final iteration; intermediate
-            // checks store 0 for the gated fields. grake_norm stays gated (an
-            // unconditional pass caused a 9x slowdown on K=20/M_cell=1M with the
-            // MAX_ERR+IMPROVEMENT default).
-            const auto& cfg_m = st.convergence_cfg;
-            double grake_norm = 0.0;
-
-            double mean_err_sum = 0.0;
-            double kl_max       = 0.0;
-            double chi2_total   = 0.0;
-            if (need_extra_metrics) {
-                mean_err_sum = cm.mean_err * static_cast<double>(st.K);
-                kl_max       = cm.kl;
-                chi2_total   = cm.chi2;
-                grake_norm   = cm.grake_norm;
-                // WU-E / g4oj: BLOCK 2 — best-iterate for non-MAX_ERR, non-MARGINAL_KL metrics.
-                // All metric values (mean_err_sum, kl_max, chi2_total) are valid here.
-                // MARGINAL_KL is handled by BLOCK 1b (marg_kl from the one compute_cell_metrics call).
-                if (st.convergence_cfg.metric != lbw::CalibMetric::MAX_ERR &&
-                    st.convergence_cfg.metric != lbw::CalibMetric::MARGINAL_KL) {
-                    const double mean_err_blk2 = (st.K > 0)
-                        ? (mean_err_sum / static_cast<double>(st.K)) : 0.0;
-                    const double curr_best = lbw::select_metric(
-                        st.convergence_cfg.metric,
-                        errRp, mean_err_blk2, kl_max, chi2_total, grake_norm, l1_weight);
-                    if (iter == 1 && res.base.metric_first_check == std::numeric_limits<double>::infinity())
-                        res.base.metric_first_check = curr_best;
-                    if (std::isfinite(nat_metric_prev_nonavec)) {
-                        res.base.metric_prev_check = nat_metric_prev_nonavec;
-                        res.base.prev_check_iter   = nat_iter_prev_nonavec;
-                    }
-                    nat_metric_prev_nonavec = curr_best;
-                    nat_iter_prev_nonavec   = iter;
-                    if (std::isfinite(curr_best) && curr_best < best.best_metric) {
-                        best.update(curr_best,
-                                    lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_buf.data(), kl_weight_buf.data()),
-                                    iter, X);
-                    }
-                }
-            }
-            double mean_err = (st.K > 0) ? (mean_err_sum / static_cast<double>(st.K)) : 0.0;
-
-            // Store metrics in result struct (unconditional — intermediate checks
-            // store 0 for gated metrics; final iter always populates all fields).
+            // oris_finalize reports the other metrics from the returned weights.
             res.base.l1_weight_change = l1_weight;    // real Σ|ΔX|/W_input
-            res.base.grake_norm       = grake_norm;   // max_kj normalized margin residual
-            res.base.mean_error       = mean_err;
-            res.base.kl               = kl_max;
-            res.base.chi2             = chi2_total;
 
             // Update X_prev AFTER computing l1_weight.
             for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
@@ -1479,12 +1421,16 @@ ORISResult oris_solve(CalibState& st) {
             {
                 const auto& cfg = st.convergence_cfg;
 
-                // Step 1: select active metric value (shared helper).
-                // marg_kl is passed as the 7th arg (marginal_kl slot); valid for all metrics
-                // because compute_cell_metrics produces it at every check.
-                const double curr_metric = lbw::select_metric(
-                    cfg.metric, errRp, mean_err, kl_max, chi2_total, grake_norm, l1_weight,
-                    marg_kl);
+                // Step 1: active metric value of this check.
+                const double curr_metric = l1_metric ? l1_weight : lbw::select_metric(metric, cm);
+                if (res.base.metric_first_check == std::numeric_limits<double>::infinity())
+                    res.base.metric_first_check = curr_metric;
+                if (std::isfinite(nat_metric_prev_nonavec)) {
+                    res.base.metric_prev_check = nat_metric_prev_nonavec;
+                    res.base.prev_check_iter   = nat_iter_prev_nonavec;
+                }
+                nat_metric_prev_nonavec = curr_metric;
+                nat_iter_prev_nonavec   = iter;
 
                 // Step 2: apply stopping rule. apply_rule(prev&) updates prev_metric_for_rule
                 // in-place (sets prev=curr). This is the ONLY update inside the loop body.
@@ -1528,8 +1474,8 @@ ORISResult oris_solve(CalibState& st) {
         }
         res.final_alpha = alpha;
     }  // end for (iter_in_lvl)
-        // Log-space overflow: oris inner loop sets res.base.status = RK_ERR_NOCONV
-        // and res.base.max_error = +inf via `break`. Must not proceed to next level.
+        // Log-space overflow: the inner loop sets log_overflow and res.base.max_error = +inf
+        // via `break`. Must not proceed to next level.
         if (!std::isfinite(res.base.max_error)) {
             homotopy_break = true;
         }
@@ -1540,9 +1486,9 @@ ORISResult oris_solve(CalibState& st) {
     }  // end homotopy level loop
 
     // ════════════════════ Post-loop: ALM projection + obs expansion + bounds ════════════════════
-    oris_finalize(st, res, ct, X, X_init, L_cell, U_cell,
+    oris_finalize(st, res, ct, X_init, L_exit, U_exit,
                    alm_active, capacity_mu_adaptive, lambda_cell,
-                   best, absolute_tol_fired,
+                   best, absolute_tol_fired, log_overflow,
                    sor_min_omega, sor_n_damped,
                    (sor_omega_n > 0) ? sor_omega_sum / sor_omega_n : 1.0,
                    sor_any_latched ? 1 : 0,

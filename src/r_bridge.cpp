@@ -595,8 +595,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // resolution) — C_rk_calibrate now dispatches purely off that resolved
     // enum, the same shape c_api.cpp's rk_calibrate() already used, instead
     // of re-deriving it via a strcmp(method_str, ...) chain. AUTO gets
-    // lbw::route_auto() plus up to two lbw::dispatch_solver() calls (primary
-    // + fallback); every explicit method gets exactly one.
+    // lbw::route_auto() plus lbw::dispatch_solver() and
+    // lbw::auto_retry_newton_kl(); every explicit method gets exactly one.
     const rk_algorithm_t alg = p.algorithm;
     if (alg == RK_ALG_GREENKHORN && st.min_weight >= st.max_weight && st.max_weight > 0.0)
         throw std::runtime_error("greenkhorn requires min_weight < max_weight");
@@ -605,13 +605,12 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         // AUTO routing (Epic-H WH-g): the routing DECISION now lives in the
         // single lbw::route_auto() (calib_dispatch.hpp, SC1 plan 07), shared
         // with c_api.cpp's algorithm-resolution switch. This branch calls
-        // it, dispatches once through the shared table, and (on NOCONV/
-        // BUDGET) dispatches a SECOND time as the newton_kl fallback — the
-        // fallback is now a second dispatch_solver call, not nested routing.
+        // it, dispatches once through the shared table, and lets
+        // lbw::auto_retry_newton_kl() decide on a newton_kl retry.
         //   K<5 OR M_cell/n ≤ 0.9 → raking / ORIS (compression-based, unchanged)
         //   K≥5, M_cell/n > 0.9, target_skew ≤ 5 → newton_kl  (moderate skew)
         //   K≥5, M_cell/n > 0.9, target_skew  > 5 → oris (severe skew)
-        // Save for auto-fallback: only st.weights is mutated by solvers in-place.
+        // Design weights for the AUTO retry: only st.weights is mutated by solvers in-place.
         const std::vector<double> weights_backup(weights);
         // eb79.15: reuse the site-A m_cell_est_cache when it already ran; route_auto
         // computes fresh (and stores back into the cache) otherwise.
@@ -623,115 +622,11 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         // pick — see leafblower-* filed alongside this migration).
         st.oris_auto_selected = (route.algorithm == RK_ALG_ORIS);
         lbw::dispatch_solver(route.algorithm, st, dres);
-        res_status             = dres.status;
-        res_iterations         = dres.iterations;
-        res_max_error          = dres.max_error;
-        res_alg_used           = static_cast<int>(dres.alg_used);
-        res_mean_error         = dres.mean_error;
-        res_kl                 = dres.kl;
-        res_chi2               = dres.chi2;
-        res_l1_weight_change   = dres.l1_weight_change;
-        res_grake_norm         = dres.grake_norm;
-        res_conv_metric        = dres.convergence_metric;
-        res_conv_rule          = dres.convergence_rule;
-        res_conv_tol           = dres.convergence_tol;
-        res_conv_iter          = dres.convergence_iter;
-        res_conv_objective     = dres.convergence_solver_objective;
-        res_conv_minimized_metric = dres.convergence_minimized_metric;
-        res_best_error         = dres.best_error;
-        res_best_iter          = dres.best_iter;
-        res_metric_first_check = dres.metric_first_check;
-        res_metric_prev_check  = dres.metric_prev_check;
-        res_prev_check_iter    = dres.prev_check_iter;
-        res_stall_kind         = dres.stall_kind;
-        res_n_bounds_violated  = dres.n_bounds_violated;
-        res_n_bounds_clamped   = dres.n_bounds_clamped;
-        std::snprintf(res_solver_message, sizeof(res_solver_message), "%s", dres.solver_message);
-        res_n_xcur_writes         = dres.n_xcur_writes_per_iter_last;
-        res_min_alpha              = dres.min_alpha_seen;
-        res_final_alpha            = dres.final_alpha;
-        res_homotopy_levels_used   = dres.homotopy_levels_used;
-        res_homotopy_final_factor  = dres.homotopy_final_factor;
-        res_greedy_sweeps_taken    = dres.greedy_sweeps_taken;
-        res_eta_final              = dres.eta_final;
-        res_sor_min_omega      = dres.sor_min_omega;
-        res_sor_n_damped       = dres.sor_n_damped;
-        res_sor_omega_mean     = dres.sor_omega_mean;
-        res_sor_any_latched    = dres.sor_any_latched;
-        res_sor_n_pinned_fb    = dres.sor_n_pinned_fb;
-        res_sor_n_warmup_fb    = dres.sor_n_warmup_fb;
-        res_sor_n_conv_fb      = dres.sor_n_conv_fb;
-        res_sor_n_resid_grew   = dres.sor_n_resid_grew;
-        res_sor_n_monotone_cd  = dres.sor_n_monotone_cd;
-        res_aa_accepted_count  = dres.aa_accepted_count;
-        res_sraa_demoted       = dres.sraa_demoted ? 1 : 0;
-        res_n_projected_dims   = dres.n_projected_dims;
-        res_lm_mu_final        = dres.lm_mu_final;
-        res_best_weights       = std::move(dres.best_weights);
-
-        // Auto-fallback: if primary solver NOCONVs or exhausts budget (still
-        // improving), retry with newton_kl.  STALL(5) is excluded: the solver
-        // is at the constrained optimum and fallback cannot improve it.
-        if (res_status == RK_ERR_NOCONV || res_status == RK_ERR_BUDGET) {
-            if (st.verbose >= 1)
-                st.log("auto: primary solver NOCONV/BUDGET; retrying with newton_kl");
-            // Restore original weights (only mutated field in CalibState)
-            std::copy(weights_backup.begin(), weights_backup.end(), weights.begin());
-            st.oris_auto_selected = false;
-            lbw::dispatch_solver(RK_ALG_NEWTON_KL, st, dres);
-            res_status             = dres.status;
-            res_iterations         = dres.iterations;
-            res_max_error          = dres.max_error;
-            res_alg_used           = static_cast<int>(dres.alg_used);
-            res_mean_error         = dres.mean_error;
-            res_kl                 = dres.kl;
-            res_chi2               = dres.chi2;
-            res_l1_weight_change   = dres.l1_weight_change;
-            res_grake_norm         = dres.grake_norm;
-            res_conv_metric        = dres.convergence_metric;
-            res_conv_rule          = dres.convergence_rule;
-            res_conv_tol           = dres.convergence_tol;
-            res_conv_iter          = dres.convergence_iter;
-            res_conv_objective     = dres.convergence_solver_objective;
-            res_conv_minimized_metric = dres.convergence_minimized_metric;
-            res_best_error         = dres.best_error;
-            res_best_iter          = dres.best_iter;
-            res_metric_first_check = dres.metric_first_check;
-            res_metric_prev_check  = dres.metric_prev_check;
-            res_prev_check_iter    = dres.prev_check_iter;
-            res_stall_kind         = dres.stall_kind;
-            res_n_bounds_violated  = dres.n_bounds_violated;
-            res_n_bounds_clamped   = dres.n_bounds_clamped;
-            std::snprintf(res_solver_message, sizeof(res_solver_message), "%s", dres.solver_message);
-            res_n_projected_dims   = dres.n_projected_dims;
-            res_lm_mu_final        = dres.lm_mu_final;
-            // CR-D5 (j7x8.5): when the abandoned primary was ORIS, dres still
-            // carries its ORIS-only diagnostics (dispatch_solver's NEWTON_KL
-            // arm does not touch them); newton owns none of them. Reset to
-            // their documented non-ORIS defaults (leafblower.h) so the
-            // exported result reflects the winning solver, not stale ORIS
-            // state. (n_bounds_violated/clamped ARE reset above — newton's
-            // own real values, already copied from the fresh dres.)
-            res_n_xcur_writes         = 0;
-            res_min_alpha             = 1.0;
-            res_final_alpha           = 1.0;
-            res_homotopy_levels_used  = 0;
-            res_homotopy_final_factor = 1.0;
-            res_greedy_sweeps_taken   = 0;
-            res_eta_final             = 0.0;
-            res_sor_min_omega     = 1.0;
-            res_sor_n_damped      = 0;
-            res_sor_omega_mean    = 1.0;
-            res_sor_any_latched   = 0;
-            res_sor_n_pinned_fb   = 0;
-            res_sor_n_warmup_fb   = 0;
-            res_sor_n_conv_fb     = 0;
-            res_sor_n_resid_grew  = 0;
-            res_sor_n_monotone_cd = 0;
-            res_aa_accepted_count = 0;
-            res_sraa_demoted      = 0;
-            res_best_weights      = std::move(dres.best_weights);
-        }
+        // CR-D5: the retry's ORIS-only fields keep the DispatchResult defaults, which are the
+        // documented non-ORIS values.
+        lbw::DispatchResult dres_fb;
+        if (lbw::auto_retry_newton_kl(st, route.algorithm, dres.status, weights_backup, dres_fb))
+            dres = std::move(dres_fb);
     } else {
         // Any explicit method (never AUTO-selected): types.hpp's
         // oris_auto_selected contract ("true iff AUTO routing selected
@@ -740,6 +635,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         // 07 Task 3) — no per-method assignment needed on this side.
         st.oris_auto_selected = false;
         lbw::dispatch_solver(alg, st, dres);
+    }
+    {  // one result copy for AUTO and every explicit method
         res_status             = dres.status;
         res_iterations         = dres.iterations;
         res_max_error          = dres.max_error;
@@ -852,11 +749,10 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // structural-INFEAS margin name, a specific BADARG reason) when it set one — instead
     // of the generic 'alg: N iters, max_error' summary that discarded it. Empty-message
     // error paths (sinkhorn/greg INFEAS/BADARG) and non-error statuses keep the summary.
-    // GH1-F6: the status-1 message that names non-finite weights passes through as well.
+    // GH1-F6, T4b: a status-1 message that names its cause passes through as well.
     if (((res_status == RK_ERR_INFEAS || res_status == RK_ERR_BADARG)
          && res_solver_message[0] != '\0')
-        || (res_status == RK_ERR_NOCONV
-            && std::string_view(res_solver_message).rfind(lbw::kNonFiniteWeightsTag, 0) == 0)) {
+        || (res_status == RK_ERR_NOCONV && lbw::names_noconv_cause(res_solver_message))) {
         std::snprintf(res_message, 256, "%s", res_solver_message);
     } else {
         std::snprintf(res_message, 256, "%s: %d iters, max_error=%.2e",

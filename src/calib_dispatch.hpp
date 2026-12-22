@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include "cell_table.hpp"
 #include "calib_validate.hpp"
 #include <vector>
@@ -196,14 +197,6 @@ struct BestIterTracker {
         return false;
     }
 
-    /// Reset after a path restart (oris calls this on its linear-to-log fallback).
-    void reset() {
-        best_metric    = std::numeric_limits<double>::infinity();
-        best_objective = std::numeric_limits<double>::infinity();
-        best_iter      = -1;
-        best_weights.clear();
-    }
-
     bool has_best() const { return best_iter >= 0; }
 };
 
@@ -304,13 +297,46 @@ inline void aggregate_to_margin(
     }
 }
 
+/// aggregate_to_margin for all K margins in one read of X: bucket receives the margins one
+/// after the other. Each sum adds the same terms in the same order, so it has the same bits.
+/// Eight margins per pass keep eight sums in flight; one margin alone waits on its own last
+/// addition. Raw pointers: -D_GLIBCXX_ASSERTIONS checks every vector index.
+inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
+                                  const double* X, double* bucket) noexcept {
+    constexpr int B = 8;
+    const int M = ct.M_cell;
+    for (int k0 = 0; k0 < st.K; k0 += B) {
+        const int m = std::min(B, st.K - k0);
+        const int* g[B];
+        unsigned nj[B];
+        double* b[B];
+        for (int t = 0; t < m; t++) {
+            g[t]  = ct.g_per_cell[k0 + t].data();
+            nj[t] = static_cast<unsigned>(st.cat_counts[k0 + t]);
+            b[t]  = bucket;
+            std::fill(bucket, bucket + nj[t], 0.0);
+            bucket += nj[t];
+        }
+        auto pass = [&](int width) {
+            for (int c = 0; c < M; c++) {
+                const double x = X[c];
+                for (int t = 0; t < width; t++) {
+                    const unsigned j = static_cast<unsigned>(g[t][c]);  // NA (-1) is above nj
+                    if (j < nj[t]) b[t][j] += x;
+                }
+            }
+        };
+        if (m == B) pass(B); else pass(m);
+    }
+}
+
 /// NaN-sticky maximum: once m is NaN it stays NaN, so a non-finite residual is never
 /// hidden behind a finite one.
 inline void max_nan(double& m, double v) noexcept { if (v > m || std::isnan(v)) m = v; }
 
 // Compute 5 calibration metrics over all K margins from cell-level weight vector X.
 // W = sum(X) — passed in to avoid recomputation.
-// bucket: pre-allocated scratch of size >= max(st.cat_counts[k]).
+// bucket: scratch, grown here to the total number of categories on the first call.
 // The ONE owner of marginal_kl: per bin T * log((T + e) / (S + e)) over bins with T > 0
 // (a ratio, so no cancellation; S = 0 stays finite). The R margin_kl helper uses the same
 // term (R/harvest.R margin_kl_one). extra=false skips chi2 and grake_norm and leaves them
@@ -320,31 +346,35 @@ inline void max_nan(double& m, double v) noexcept { if (v > m || std::isnan(v)) 
 inline CellMetrics compute_cell_metrics(
     const CalibState& st, const CellTable& ct,
     const std::vector<double>& X, double W,
-    std::vector<double>& bucket, bool extra = true) noexcept
+    std::vector<double>& bucket, bool extra = true)
 {
     constexpr double kMetricEps = 1e-10;
     CellMetrics m;
     bool finite = std::isfinite(W) && W > 0.0;
-    for (int c = 0; c < ct.M_cell; c++) finite &= std::isfinite(X[c]);
+    const double* x = X.data();
+    for (int c = 0; c < ct.M_cell; c++) finite &= std::isfinite(x[c]);
     if (!finite) {
         m.errRp = m.mean_err = m.kl = m.marginal_kl = m.chi2 = m.grake_norm =
             std::numeric_limits<double>::quiet_NaN();
         return m;
     }
+    std::size_t n_bins = 0;
+    for (int k = 0; k < st.K; k++) n_bins += static_cast<std::size_t>(st.cat_counts[k]);
+    if (bucket.size() < n_bins) bucket.resize(n_bins);
+    aggregate_all_margins(st, ct, x, bucket.data());
     double mean_sum = 0.0;
-    for (int k = 0; k < st.K; k++) {
+    const double* S = bucket.data();
+    for (int k = 0; k < st.K; S += st.cat_counts[k], k++) {
         const int nj = st.cat_counts[k];
-        assert(static_cast<int>(bucket.size()) >= nj);
-        aggregate_to_margin(ct, X, k, nj, bucket.data());
         double max_k = 0.0, kl_k = 0.0;
         for (int j = 0; j < nj; j++) {
-            double S_p = bucket[j] / W, T = st.targets[k][j];
+            double S_p = S[j] / W, T = st.targets[k][j];
             double err = std::fabs(S_p - T);
             if (err > max_k)        max_k = err;
             if (err > m.errRp)      m.errRp = err;
             if (T > 0.0)            kl_k += T * std::log((T + kMetricEps) / (S_p + kMetricEps));
             if (!extra) continue;
-            double obs = bucket[j], pop = T * W;
+            double obs = S[j], pop = T * W;
             // Pearson chi2: (obs - pop)^2 / pop. Skip bins with pop <= kMetricEps:
             // T_j = 0 means the bin is not part of the test (no expected count), and the
             // chi2 contribution is undefined under standard Pearson semantics. Prior
@@ -449,6 +479,9 @@ inline void expand_obs(const CellTable& ct, const double* X, const double* D,
 /// rtol=1e-6 vs prior literal-1e300 build is the gate.
 inline constexpr double kUnboundedSentinel = 1e300;
 
+/// Default of rk_params_t::inner_max_iter. ORIS sizes its early homotopy levels from it.
+inline constexpr int kDefaultMaxIter = 500;
+
 /// Minimum total weight for which the Σw=n renormalization (norm = n/total_w) is
 /// applied. Below this, total_w is treated as degenerate-zero: weights are left
 /// unchanged rather than scaled by an enormous norm (a subnormal total_w ~1e-310
@@ -532,9 +565,13 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
         }
         return n_clamp;
     }
+    // sum v over the free set. A kept entry stays at its place t, so adding it here gives the
+    // prefix order of a separate loop, and the same bits.
+    double ssum = 0.0;
     int nf = m;
     for (int t = 0; t < nf; ) {
-        if (x[idx[t]] > 0.0) { ++t; continue; }
+        const double v = x[idx[t]];
+        if (v > 0.0) { ssum += v; ++t; continue; }
         pin(t, lo(idx[t]));
         std::swap(idx[t], idx[--nf]);
     }
@@ -544,8 +581,6 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
         // Fast path: g = (S - C) / sum v, trial g * v (multiply only). With a
         // finite sum and finite g, v <= sum v bounds g * v by |S - C| (no
         // overflow). Otherwise rescale by vmax (vs = 1 / vmax; v * vs <= 1).
-        double ssum = 0.0;
-        for (int t = 0; t < nf; ++t) ssum += x[idx[t]];
         double mp = (S - C) / ssum;
         double vs = 1.0;
         if (!std::isfinite(ssum) || !std::isfinite(mp)) {
@@ -573,12 +608,13 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
             break;
         }
         const bool fix_up = (up >= dn), fix_lo = (dn >= up);
+        ssum = 0.0;
         for (int t = 0; t < nf; ) {
             const int i = idx[t];
-            const double tr = trial(x[i]);
+            const double v = x[i], tr = trial(v);
             if (fix_up && tr > hi(i))      { pin(t, hi(i)); std::swap(idx[t], idx[--nf]); }
             else if (fix_lo && tr < lo(i)) { pin(t, lo(i)); std::swap(idx[t], idx[--nf]); }
-            else ++t;
+            else { ssum += v; ++t; }
         }
     }
     return n_clamp;
@@ -597,14 +633,15 @@ inline bool bound_cell_mass(std::vector<double>& T, std::vector<int>& idx,
                             const std::vector<double>& L, const std::vector<double>& U,
                             double n) noexcept {
     const int M = static_cast<int>(T.size());
+    const double *x = T.data(), *lo = L.data(), *hi = U.data();  // unchecked index: hot in oris
     bool inside = true;
     for (int c = 0; c < M && inside; c++)
-        inside = !(T[c] > 0.0 && (T[c] < L[c] || T[c] > U[c]));
+        inside = !(x[c] > 0.0 && (x[c] < lo[c] || x[c] > hi[c]));
     if (inside) return false;
-    for (int c = 0; c < M; c++) idx[c] = c;
+    std::iota(idx.begin(), idx.end(), 0);
     kl_box_project(T.data(), idx.data(), M, n,
-                   [&](int c) { return T[c] > 0.0 ? L[c] : T[c]; },
-                   [&](int c) { return U[c]; });
+                   [x, lo](int c) { return x[c] > 0.0 ? lo[c] : x[c]; },
+                   [hi](int c) { return hi[c]; });
     return true;
 }
 
@@ -767,7 +804,7 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
 /// the tolerance (owner decision 2026-12-21: status 0 only when the run's selected
 /// metric, computed on the returned weights, meets its tolerance). RK_OK ->
 /// RK_ERR_STALL (best-effort valid weights; NOT hard INFEAS — matches jy0m.1/.2 +
-/// harvest.R STALL vocabulary; ORIS gets its own status at GH1-T4b). Works in either
+/// harvest.R STALL vocabulary; ORIS classifies its own status in oris_finalize). Works in either
 /// bounds_mode: the unit water-fill can leave a fully-pinned cell off-target, the
 /// cell-mode pre-bounds scale can push a cell mean past the cap, and a relative
 /// stopping rule can fire while the margins still miss the tolerance.
@@ -779,7 +816,7 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
 inline void regate_status(CalibResult& base, double returned_metric, double tol) noexcept {
     if (base.status == RK_OK && !(returned_metric < tol)) {
         base.status           = RK_ERR_STALL;
-        base.stall_kind       = 2;   // at a bounds-constrained optimum (harvest: "stall_kl")
+        base.stall_kind       = 2;   // stopped without progress (harvest: "stall_kl")
         base.convergence_iter = -1;  // no valid convergence — matches other non-OK exits
     }
 }
@@ -1025,9 +1062,15 @@ struct DispatchResult {
     std::vector<double> best_weights;
 };
 
-/// Prefix of the validator's message; the R bridge surfaces a status-1 message that starts
-/// with it, and harvest() (R and Python) turns it into the warning.
+/// Prefixes of the status-1 messages that name their cause: the validator's, and ORIS's log
+/// overflow. The R bridge surfaces a status-1 message that starts with one of them, and
+/// harvest() (R and Python) turns it into the warning.
 inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
+inline constexpr char kLogOverflowTag[]      = "log-factor overflow:";
+inline bool names_noconv_cause(const char* msg) noexcept {
+    return std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0 ||
+           std::strncmp(msg, kLogOverflowTag, sizeof(kLogOverflowTag) - 1) == 0;
+}
 
 struct BufScan { int nonfinite = 0; bool all_zero = true; };
 
@@ -1538,7 +1581,7 @@ inline AutoRouteResult route_auto(int n, int K,
         if (target_skew > 5.0) {
             // Epic-H WH-g: kk1204 K=20 evidence -- Newton-KL stalls at
             // gap~=6.24e-2 on severe-skew dual landscape; ORIS is tried first
-            // (plain; a NOCONV/BUDGET exit retries newton_kl).
+            // (auto_retry_newton_kl may retry newton_kl).
             out.algorithm = RK_ALG_ORIS;
         } else {
             out.algorithm = RK_ALG_NEWTON_KL;  // moderate skew
@@ -1549,6 +1592,73 @@ inline AutoRouteResult route_auto(int n, int K,
         out.algorithm = RK_ALG_ORIS;    // compressed regime, any K
     }
     return out;
+}
+
+/// True when w is a usable result: finite, positive total, inside the bounds of st.bounds_mode
+/// (relative slack 1e-9; unit: each row; cell: each cell mass).
+inline bool weights_usable(const CalibState& st, const CellTable& ct, const double* w) {
+    std::vector<double> X(ct.M_cell, 0.0);
+    double total = 0.0;
+    for (int i = 0; i < st.n; i++) {
+        if (!std::isfinite(w[i])) return false;
+        X[ct.cell_of[i]] += w[i];
+        total += w[i];
+    }
+    if (!(std::isfinite(total) && total > 0.0)) return false;
+    constexpr double kSlack = 1e-9;
+    auto inside = [](double v, double lo, double hi) {
+        return v >= lo * (1.0 - kSlack) && v <= hi * (1.0 + kSlack);
+    };
+    if (st.bounds_mode == RK_BOUNDS_UNIT) {
+        for (int i = 0; i < st.n; i++)
+            if (!inside(w[i], st.min_weight, resolve_hi(st))) return false;
+        return true;
+    }
+    std::vector<double> L, U;
+    compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
+    for (int c = 0; c < ct.M_cell; c++)
+        if (!inside(X[c], L[c], U[c])) return false;
+    return true;
+}
+
+/// GH #1 T4b: the ONE newton_kl retry of AUTO, for both bridges. st.weights holds the result of
+/// `primary` (status `status`), `design` the design weights. The retry runs when the primary
+/// ended with 1, 4 or 6, on the primary's allowance. It is kept (returns true, st.weights and
+/// `out` hold it) only when it is usable and the primary is not, or when its selected metric is
+/// strictly lower. l1_weight does not measure fit, so marginal_kl ranks those runs. Otherwise
+/// st.weights is restored and `out` must be dropped.
+inline bool auto_retry_newton_kl(CalibState& st, rk_algorithm_t primary, int status,
+                                 const std::vector<double>& design, DispatchResult& out) {
+    if (primary == RK_ALG_NEWTON_KL ||
+        (status != RK_ERR_NOCONV && status != RK_ERR_BUDGET && status != RK_ERR_BEST_REACHED))
+        return false;
+    if (st.verbose >= 1) st.log("auto: primary did not meet its criterion; retrying with newton_kl");
+    // Read before the dispatch: newton_kl overwrites an l1_weight metric with max_err.
+    const CalibMetric requested = st.convergence_cfg.metric;
+    const std::vector<double> w_primary(st.weights, st.weights + st.n);
+    std::copy(design.begin(), design.end(), st.weights);
+    st.oris_auto_selected = false;
+    st.outer_max_iter     = st.inner_max_iter;
+    dispatch_solver(RK_ALG_NEWTON_KL, st, out);
+
+    CellTable ct;
+    bool keep = (out.status == RK_OK || out.status == RK_ERR_BUDGET || out.status == RK_ERR_STALL) &&
+                build_cell_table(st.n, st.K, st.group_ids, st.cat_counts, design.data(), ct) == 0 &&
+                weights_usable(st, ct, st.weights);
+    if (keep && weights_usable(st, ct, w_primary.data())) {
+        CalibState rank = st;
+        rank.convergence_cfg.metric =
+            (requested == CalibMetric::L1_WEIGHT) ? CalibMetric::MARGINAL_KL : requested;
+        CalibResult unused;
+        keep = report_returned_metrics(rank, ct, st.weights, unused) <
+               report_returned_metrics(rank, ct, w_primary.data(), unused);
+    }
+    if (!keep) {
+        std::copy(w_primary.begin(), w_primary.end(), st.weights);
+        if (st.verbose >= 1)
+            st.log("auto: newton_kl retry not kept (not usable, outside the bounds, or not better)");
+    }
+    return keep;
 }
 
 } // namespace lbw

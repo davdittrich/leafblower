@@ -518,7 +518,7 @@ def test_oris_mode2_r_python_parity():
 
     Both R and Python invoke the same compiled C++ oris solver via the C ABI;
     weight agreement is structural.  This test verifies the Python mode-2 path
-    converges to a sensible solution independently (status 0|5, weights sum to n,
+    converges to a sensible solution independently (status 0|6, weights sum to n,
     max marginal error < 1e-3) on the same synthetic fixture used by the R ship gate.
     """
     from leafblower import harvest
@@ -543,12 +543,12 @@ def test_oris_mode2_r_python_parity():
     r = res.attrs.get("result", {})
     w = res["weights"].to_numpy()
 
-    assert r.get("status") in (0, 5), f"mode-2 did not converge: status={r.get('status')}"
+    assert r.get("status") in (0, 6), f"mode-2 did not converge: status={r.get('status')}"
     # weights sum to n (calibration identity) — structural R↔Python parity via shared C ABI
     np.testing.assert_allclose(w.sum(), n, rtol=1e-6,
                                err_msg=f"weights sum={w.sum():.6f} != n={n}")
     # ORIS convergence criterion is relative marginal_kl improvement < tol=0.001 (not absolute).
-    # status=0|5 + weights-sum=n is the correct convergence proof; no absolute threshold to check.
+    # status=0|6 + weights-sum=n is the correct convergence proof; no absolute threshold to check.
     assert r.get("iterations", 2001) < 2000, \
         f"mode-2 used all budget (iters={r.get('iterations')}): iterate-change estimator not converging"
 
@@ -732,12 +732,12 @@ def test_harvest_rejects_nan_bounds():
         harvest(df, tg, min_weight=float("nan"))
 
 
-def test_stall_advice_names_only_valid_methods():
-    # CR-F3b (dtkn.14): the stall/BUDGET advice must not suggest
-    # method='oris+accel', which _harvest's method validation rejects.
-    # Mirror of R dtkn.3 (harvest.R).
+def test_warnings_advise_no_method():
+    # GH #1 T4b: the status 4, 5 and 6 warnings state facts and name no other method.
+    # CR-F3b (dtkn.14): the text once suggested method='oris+accel', which harvest() rejects.
+    # Mirror of R dtkn.3 (test-budget-advice.R).
     import inspect
     import leafblower._harvest as H
     src = inspect.getsource(H)
     assert "oris+accel" not in src
-    assert "Try: method='newton_kl'." in src
+    assert "Try: method=" not in src

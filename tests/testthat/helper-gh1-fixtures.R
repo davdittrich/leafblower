@@ -42,3 +42,33 @@ gh1_mxe <- function(w, d, tg) max(sapply(gh1_margins(w, d, tg), function(m) max(
 .expect_resid <- function(reported, recomputed, label = NULL) {
   expect_lte(abs(reported - recomputed), 1e-11, label = label)
 }
+
+# GH1-T4b: shrunken gh1_gen(3) (runs in well under 2 s; no capped solution at cap 4).
+gh1_gen_small <- function(n = 20000, R = 8, seed = 1003, sk = 1.5, pz = 0.10) withr::with_seed(seed, {
+  J <- expand.grid(reg = seq_len(R), wt = 1:3, age = 1:6, gen = 1:2, edu = 1:5)
+  pop <- exp(rnorm(nrow(J), 0, 0.8)) * (1 + J$reg / R)
+  k4 <- paste(J$reg, J$wt, J$age, J$gen); u4 <- unique(k4)
+  pop[k4 %in% sample(u4, round(pz * length(u4)))] <- 0; pop <- pop / sum(pop)
+  q <- exp(rnorm(nrow(J), 0, sk)) * (pop + 0.3 / nrow(J)); q <- q / sum(q)
+  idx <- sample.int(nrow(J), n, TRUE, prob = q)
+  add <- function(x, f = identity) { x[] <- lapply(x, f)
+    x$m_rwag <- interaction(x$reg, x$wt, x$age, x$gen, sep = "_")
+    x$m_reg_edu_gen <- interaction(x$reg, x$edu, x$gen, sep = "_")
+    x$m_age_edu <- interaction(x$age, x$edu, sep = "_"); x }
+  d <- droplevels(add(J[idx, ], factor)); JJ <- add(J, factor); rownames(d) <- NULL
+  tg <- lapply(setNames(names(d), names(d)), function(v) { t <- tapply(pop, JJ[[v]], sum); t[is.na(t)] <- 0
+    t <- t[levels(d[[v]])]; setNames(as.numeric(t), levels(d[[v]])) })
+  list(d = d, tg = tg) })
+
+# GH1-T4b: five 5-level margins with one large target each (AUTO takes the severe-skew route).
+gh1_k5 <- function(seed) withr::with_seed(seed, { n <- 300
+  d <- as.data.frame(setNames(lapply(1:5, function(k) factor(sample(letters[1:5], n, TRUE))), paste0("m", 1:5)))
+  list(d = d, tg = lapply(d, function(f) setNames(c(.7, .075, .075, .075, .075), levels(f)))) })
+
+# marginal_kl in the solver's form (src/calib_dispatch.hpp, compute_cell_metrics).
+gh1_mkl_solver <- function(w, d, tg) sum(sapply(gh1_margins(w, d, tg), function(m) { i <- m$t > 0
+  sum(m$t[i] * log((m$t[i] + 1e-10) / (m$a[i] + 1e-10))) }))
+
+# Rounding bound of "never worse with budget" (leafblower-5gyp.11, section 3): the loop scores
+# cell masses, the exit expands them to n rows; each share moves by at most 8 (n + 4) 2^-53.
+gh1_slack <- function(n, K) 8 * K * (n + 4) * 2^-53

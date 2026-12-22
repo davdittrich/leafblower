@@ -75,7 +75,7 @@ def main():
             return
 
         status_map = {0: "converged", 1: "no_conv", 2: "infeasible",
-                      3: "bad_arg",   4: "budget",   5: "stall"}
+                      3: "bad_arg",   4: "budget",   5: "stall", 6: "best_reached"}
         # attach_weights=False → {"weights": arr, "result": result_dict}
         rd          = res.get("result", res) if isinstance(res, dict) else {}
         st          = rd.get("status", -1)

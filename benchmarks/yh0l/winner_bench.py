@@ -50,7 +50,7 @@ DGPS = {
 }
 
 _STATUS = {0: "converged", 1: "no_conv", 2: "infeasible",
-           3: "bad_arg", 4: "budget", 5: "stall"}
+           3: "bad_arg", 4: "budget", 5: "stall", 6: "best_reached"}
 
 
 def compute_metrics(w_arr, df, tgt):

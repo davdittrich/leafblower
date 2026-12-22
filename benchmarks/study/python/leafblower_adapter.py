@@ -74,10 +74,11 @@ LBW_METHODS = [
 ]
 
 # RK_* status code (leafblower.h) -> harmonized enum. Direct 1:1 map for the
-# codes harvest() RETURNS normally (0,1,4,5). Codes 2 (infeasible) and 3
+# codes harvest() RETURNS normally (0,1,4,5,6). 6 (best reached) is a stall: stopped
+# early, valid weights, tolerance missed. Codes 2 (infeasible) and 3
 # (bad_arg) are ONLY ever raised (RuntimeError / ValueError respectively,
 # python/leafblower/_harvest.py:658-668) -- they never reach this map.
-_LBW_STATUS_MAP = {0: "converged", 1: "no_conv", 4: "budget", 5: "stall"}
+_LBW_STATUS_MAP = {0: "converged", 1: "no_conv", 4: "budget", 5: "stall", 6: "stall"}
 
 
 def _peak_rss_bytes() -> int:

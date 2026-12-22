@@ -328,7 +328,17 @@ def harvest(
         naming the supported methods.
     Returns
     -------
-    pd.DataFrame (if attach_weights=True) or np.ndarray
+    pd.DataFrame (if attach_weights=True, diagnostics in .attrs) or a dict with
+    "weights" (np.ndarray) and "result". result["status"]:
+        0 = the convergence criterion is met on the returned weights;
+        1 = numerical failure or no convergence (a log-space overflow of "oris" or
+            "oris_soft" returns the best weights reached before it);
+        4 = max_iterations spent before the criterion was met;
+        5 = stopped early without progress, the metric misses its tolerance;
+        6 = best reached ("oris" and "oris_soft"): stopped before max_iterations, the
+            best weights reached miss the tolerance.
+    Status 2 (infeasible) raises RuntimeError and 3 (bad argument) raises ValueError.
+    result["convergence_used"]["convergence_reason"] names the status in words.
     """
     # Removed autumn legacy params — raise TypeError with migration hint
     _REMOVED_PARAMS = {
@@ -640,12 +650,18 @@ def harvest(
         "fired_at_iter": result_dict.get("convergence_iter", -1),
         "objective":         result_dict.get("convergence_solver_objective", float("inf")),
         "minimized_metric":  _safe_metric_name(result_dict.get("convergence_minimized_metric", 0)),
+        # Status 5: the C result has no stall kind; 3 = RK_ALG_RAKING, the one SRAA stall.
+        "convergence_reason": {
+            0: "criterion", 1: "legacy", 2: "infeasible", 3: "error", 4: "budget",
+            5: "stall_wchange" if accelerate and result_dict["algorithm_used"] == 3 else "stall_kl",
+            6: "best_reached",
+        }.get(result_dict["status"]),
     }
 
     if result_dict["status"] == 1:
         native = result_dict.get("message", "")
         warnings.warn(
-            f"leafblower: {native}" if native.startswith("non-finite weights:") else
+            f"leafblower: {native}" if native.startswith(("non-finite weights:", "log-factor overflow:")) else
             f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",
             UserWarning, stacklevel=2
         )
@@ -670,75 +686,62 @@ def harvest(
         )
     elif result_dict["status"] == 3:
         raise ValueError(f"leafblower: invalid arguments — {result_dict['message']}")
+    e_final = result_dict.get("best_error", float("nan"))
+    b_iter  = result_dict.get("best_iter", 0)
+    iters   = result_dict.get("iterations", 0)
+    mstr    = result_dict["convergence_used"]["metric"]
     if result_dict["status"] == 4:  # RK_ERR_BUDGET
-        e_final   = result_dict.get("best_error", float("nan"))
-        b_iter    = result_dict.get("best_iter", 0)
-        iters     = result_dict.get("iterations", 0)
-        mstr      = result_dict.get("convergence_used", {}).get("metric", "metric")
         tol_used  = absolute_tol if absolute_tol > 0.0 else pct_tol
 
-        stall_ratio = (b_iter / iters) if iters > 0 else 1.0
-        if stall_ratio < 0.5 and math.isfinite(e_final):
-            warnings.warn(
-                f"leafblower: fixed point at {mstr}={e_final:.2e} "
-                f"(best at iter {b_iter} of {iters}, ratio={stall_ratio:.2f}). "
-                f"More iterations will not improve calibration. "
-                f"Try: method='newton_kl'.",
-                UserWarning, stacklevel=2)
-        else:
-            e_prev    = result_dict.get("metric_prev_check", float("inf"))
-            prev_iter = result_dict.get("prev_check_iter", -1)
-            interval  = b_iter - prev_iter
-            # Geometric-rate extrapolation r_est=(e_final/e_prev)^(1/interval)
-            # models linear convergence (e_k ~ C*r^k) — valid only for
-            # geometrically-convergent solvers (raking/sinkhorn/greenkhorn). NOT
-            # valid for oris: under active box constraints its convergence is
-            # piecewise-linear / slow-rate O(t^-1/2), so a geometric "iterations
-            # needed" projection is meaningless. This also avoids the y2ks.13
-            # clamp-state split (post-clamp best_error vs pre-clamp
-            # metric_prev_check). Keyed on resolved algorithm_used (int):
-            # 1 = RK_ALG_ORIS, 8 = RK_ALG_ORIS_SOFT (c_api.cpp static_assert).
-            is_oris   = result_dict.get("algorithm_used") in (1, 8)
-            has_prev  = (not is_oris and
-                         math.isfinite(e_prev) and math.isfinite(e_final) and
-                         e_prev > e_final > 0 and
-                         interval > 0 and
-                         math.isfinite(tol_used) and tol_used > 0)
-            if has_prev:
-                r_est = (e_final / e_prev) ** (1.0 / interval)
-                if 0 < r_est < 1:
-                    n_more  = math.ceil(math.log(tol_used / e_final) / math.log(r_est))
-                    n_total = b_iter + n_more
-                    warnings.warn(
-                        f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                        f"at {iters} iters. Asymptotic rate r={r_est:.4f} "
-                        f"(last {interval} iters): ~{n_total:.0f} total iterations needed.",
-                        UserWarning, stacklevel=2)
-                else:
-                    warnings.warn(
-                        f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                        f"at {iters} iters. Increase max_iterations.",
-                        UserWarning, stacklevel=2)
+        e_prev    = result_dict.get("metric_prev_check", float("inf"))
+        prev_iter = result_dict.get("prev_check_iter", -1)
+        interval  = b_iter - prev_iter
+        # Geometric-rate extrapolation r_est=(e_final/e_prev)^(1/interval)
+        # models linear convergence (e_k ~ C*r^k) — valid only for
+        # geometrically-convergent solvers (raking/sinkhorn/greenkhorn). NOT
+        # valid for oris: under active box constraints its convergence is
+        # piecewise-linear / slow-rate O(t^-1/2), so a geometric "iterations
+        # needed" projection is meaningless. This also avoids the y2ks.13
+        # clamp-state split (post-clamp best_error vs pre-clamp
+        # metric_prev_check). Keyed on resolved algorithm_used (int):
+        # 1 = RK_ALG_ORIS, 8 = RK_ALG_ORIS_SOFT (c_api.cpp static_assert).
+        is_oris   = result_dict.get("algorithm_used") in (1, 8)
+        has_prev  = (not is_oris and
+                     math.isfinite(e_prev) and math.isfinite(e_final) and
+                     e_prev > e_final > 0 and
+                     interval > 0 and
+                     math.isfinite(tol_used) and tol_used > 0)
+        if has_prev:
+            r_est = (e_final / e_prev) ** (1.0 / interval)
+            if 0 < r_est < 1:
+                n_more  = math.ceil(math.log(tol_used / e_final) / math.log(r_est))
+                n_total = b_iter + n_more
+                warnings.warn(
+                    f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
+                    f"at {iters} iters. Asymptotic rate r={r_est:.4f} "
+                    f"(last {interval} iters): ~{n_total:.0f} total iterations needed.",
+                    UserWarning, stacklevel=2)
             else:
                 warnings.warn(
                     f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                    f"at {iters} iters. Increase max_iterations.",
+                    f"at {iters} iters; the convergence criterion is not met.",
                     UserWarning, stacklevel=2)
-    if result_dict["status"] == 5:  # RK_ERR_STALL
-        # CR-E3 (5ye4.3): surface STALL (was silent — only statuses 1-4 branched).
-        # Mirrors R harvest.R:729-734: constrained-optimum plateau; weights valid.
-        # accelerate=True → SRAA-m weight-change plateau variant; else loss-function
-        # plateau variant. (R checks the same `accelerate` flag.)
-        if accelerate:
-            warnings.warn(
-                "leafblower: SRAA-m weight-change plateau — at constrained optimum; "
-                "weights are valid; no further improvement is achievable",
-                UserWarning, stacklevel=2)
         else:
             warnings.warn(
-                "leafblower: loss function plateau — at constrained optimum given bounds; "
-                "weights are valid; no further improvement is achievable",
+                f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
+                f"at {iters} iters; the convergence criterion is not met.",
                 UserWarning, stacklevel=2)
+    if result_dict["status"] == 5:  # RK_ERR_STALL
+        warnings.warn(
+            f"leafblower: stopped without progress at {iters} iterations; "
+            f"{mstr}={e_final:.2e} misses the tolerance",
+            UserWarning, stacklevel=2)
+    if result_dict["status"] == 6:  # RK_ERR_BEST_REACHED (oris, oris_soft)
+        warnings.warn(
+            f"leafblower: {'oris' if result_dict['algorithm_used'] == 1 else 'oris_soft'} "
+            f"best reached in {iters} iterations "
+            f"(best at iteration {b_iter}); {mstr}={e_final:.2e} misses the tolerance",
+            UserWarning, stacklevel=2)
 
     # Solver returns sum(weights) = n (enforced at exit by
     # lbw::finalize_weights / lbw::finalize_weights_buf in src/calib_dispatch.hpp).

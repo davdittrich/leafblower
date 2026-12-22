@@ -48,7 +48,7 @@ test_that("oris log path produces valid weights on stepstone_small", {
               label = "stepstone log path: finite max_error")
   expect_equal(sum(r$weights), nrow(ss), tolerance = 1e-6,
                label = "stepstone log path: sum == n")
-  expect_true(res$status %in% c(0L, 1L, 4L, 5L),
+  expect_true(res$status %in% c(0L, 4L, 6L),
               label = sprintf("valid status %d", res$status))
 })
 

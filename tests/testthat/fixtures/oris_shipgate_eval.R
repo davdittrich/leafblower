@@ -133,7 +133,7 @@ run_spectral <- function(df, tgt, extra = list()) {
   }
 }
 
-converged_status <- function(s) s %in% c(0L, 5L)
+converged_status <- function(s) s %in% c(0L, 5L, 6L)
 noconv_status    <- function(s) s == 1L
 
 # Regenerate fixtures (same seeds as oris_baseline_snapshot.R)

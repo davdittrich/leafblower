@@ -25,8 +25,8 @@ inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
                              const std::vector<double>& U_cell, int n) {
     std::iota(idx.begin(), idx.end(), 0);
     kl_box_project(X.data(), idx.data(), static_cast<int>(X.size()), static_cast<double>(n),
-                   [&](int c) { return L_cell[c]; },
-                   [&](int c) { return U_cell[c]; });
+                   [lo = L_cell.data()](int c) { return lo[c]; },
+                   [hi = U_cell.data()](int c) { return hi[c]; });
 }
 
 // GH #1 S2b: cell sums of the weights oris_exit (oris_finalize.cpp) returns for
@@ -56,13 +56,15 @@ inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
     const bool scaled = scale_cell_masses(src.data(), X_init.data(), M, st.n, Y.data());
     const bool unit = (st.bounds_mode == RK_BOUNDS_UNIT);
     double W = 0.0;
+    double* y = Y.data();
+    const double *lo = exit_lo.data(), *hi = exit_hi.data();
     for (int c = 0; c < M; c++) {
-        if (unit) Y[c] = kl_box_total(Y[c], exit_lo[c], exit_hi[c]);
-        W += Y[c];
+        if (unit) y[c] = kl_box_total(y[c], lo[c], hi[c]);
+        W += y[c];
     }
     if (!unit && scaled && bound_cell_mass(Y, idx, exit_lo, exit_hi, static_cast<double>(st.n))) {
         W = 0.0;
-        for (int c = 0; c < M; c++) W += Y[c];
+        for (int c = 0; c < M; c++) W += y[c];
     }
     return W;
 }
@@ -72,22 +74,22 @@ inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
 std::vector<int> parse_trajectory_iters();
 void write_trajectory_csv(const std::vector<std::pair<int, double>>& samples);
 
-// Post-loop finalization — obs expansion, bounds enforcement, best-iterate
-// fallback. Called once per oris_solve() after the homotopy loop exits.
+// Post-loop finalization — returns the best candidate (moved out of `best`): obs expansion,
+// bounds enforcement, status classification. Called once per oris_solve() after the homotopy loop exits.
 // Definition in oris_finalize.cpp (uu8r.2).
 void oris_finalize(
     CalibState&                               st,
     ORISResult&                               res,
     const CellTable&                          ct,
-    std::vector<double>&                      X,
     const std::vector<double>&                X_init,
-    const std::vector<double>&                L_cell,
-    const std::vector<double>&                U_cell,
+    const std::vector<double>&                L_exit,
+    const std::vector<double>&                U_exit,
     bool                                      alm_active,
     double                                    capacity_mu_adaptive,
     const std::vector<double>&                lambda_cell,
-    const BestIterTracker&                    best,
+    BestIterTracker&                          best,
     bool                                      absolute_tol_fired,
+    bool                                      log_overflow,
     double                                    sor_min_omega,
     int                                       sor_n_damped,
     double                                    sor_omega_mean,

@@ -1,5 +1,35 @@
 # leafblower 0.1.2
 
+* `"oris"` and `"oris_soft"` now return the best weights they reached, not the last ones. They
+  score the start weights and every sweep on the weights they would return, by the metric that
+  the run selects (`marginal_kl` by default). A larger `max_iterations` never returns a worse
+  value of that metric. Before, a run on infeasible caps could drift: `marginal_kl` .0176 after
+  1,000 sweeps and .0182 after 2,000. `best_weights` now equals the returned weights, and
+  `best_iter` 0 means the start weights.
+
+  All homotopy levels and the restart in log space share one `max_iterations`. The early levels
+  keep the sweeps they get at the default 500, and the last level gets the rest. Before, five
+  levels ran 5 sweeps at `max_iterations = 1`, and a restart set the counter back.
+
+  Status 6 is new, `"best_reached"`: the run stopped before `max_iterations`, and the best
+  weights miss the tolerance. `"oris"` and `"oris_soft"` return it where they returned 5.
+  Status 0 needs the metric under its tolerance and the `convergence` rule. A run that meets
+  only an `absolute` tolerance under `stop_when = "all"` now returns 0, before 4. A log-space
+  overflow returns the best weights reached before it with status 1, and the warning names it.
+
+  With `metric = "l1_weight"`, a run is scored on the weight change of each single sweep and
+  returns the weights with the smallest one. Before, one check could add up to nine sweeps.
+
+* `method = "auto"` keeps its `"newton_kl"` retry only when the retry is finite, inside the
+  bounds and better by the selected metric (by `marginal_kl` for `"l1_weight"`). Before, the
+  retry always replaced the first result: one run returned `marginal_kl` .996 for .057, another
+  a weight of 121 over `max_weight = 10`. The retry also runs after status 6, and never takes
+  more steps than `max_iterations`.
+
+* Warnings for status 4, 5 and 6 state what happened and give no advice. They no longer say
+  "constrained optimum" or "fixed point". In Python, `convergence_used` has the new key
+  `convergence_reason`, as in R.
+
 * Tiny design weights, down to the smallest double (2^-1074), now give finite weights that
   carry the solved cell totals. All methods share one expansion from cell totals to rows,
   and it has no absolute cutoff. Before, a cell with a design total below 1e-10 kept its
@@ -198,7 +228,7 @@
 
 * Every method now returns `status = 0` only when the run's selected convergence metric
   (`convergence$metric`), computed on the returned weights, meets its tolerance. Otherwise
-  the status is 5 (`STALL`, weights valid, best reached). The tolerance is the one the
+  the status is 5 (`STALL`, weights valid), or 6 for `"oris"` and `"oris_soft"`. The tolerance is the one the
   stop test uses (`absolute`, or `pct` under `rule = "threshold"`, else `tol_abs`); a
   relative-change rule has no absolute part and is judged on `tol_abs`. Before, only
   `greenkhorn`, `logit` and `oris` (unit mode) re-checked, so `raking`, `sinkhorn`,
@@ -259,8 +289,8 @@
 
 * AUTO routing for severe-skew margins (K >= 5, zero compression, target skew > 5)
   still tries ORIS first, but no longer forces acceleration. Plain ORIS can exhaust
-  its budget there, and AUTO then retries with `"newton_kl"` as before, so the result
-  can now come from `"newton_kl"` where the accelerated ORIS used to return.
+  its budget there, and AUTO then retries with `"newton_kl"` (see above for when it keeps
+  the retry).
 
 * `"oris"` and `"oris_soft"` now report `max_error`, `mean_error`, `kl`, `chi2` and
   `grake_norm` computed once from the weights they return. Before, `"oris_soft"`
@@ -277,8 +307,6 @@
   goes through the same exit as the returned weights, so in `"oris_soft"` it stays
   within the caps, and `best_error` is its error. Before, `best_error` could differ
   from it by 13% to 100% in `bounds_mode = "unit"`.
-
-* The fixed-point warning now advises `Try: method='newton_kl'.` in R and Python.
 
 * fix(calibration): a category with a positive target and no positive start weight (for example `design_weights = c(0, 4/3, 4/3, 4/3)`, `min_weight = 0`, target `x = .1, y = .9`) now returns structural infeasibility, and `harvest()` raises an error. Before, every method except `chebyshev`, `raking` and `newton_kl` returned status 0 with the start weights unchanged and `max_error` 0.1. The check runs once in the shared pre-entry validation, so all methods follow it. The error text names the margin and category ("structural zero"), for every method including `oris`, `oris_soft`, `auto` and `raking`. (GH #1, leafblower-5gyp.2)
 

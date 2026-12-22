@@ -29,6 +29,7 @@ sys.path.insert(0, str(_STUDY_DIR / "common"))
 from leafblower_adapter import (  # noqa: E402
     LBW_METHODS,
     LEAFBLOWER_PY_ADAPTERS,
+    _LBW_STATUS_MAP,
     _REPO_ROOT,
     run_leafblower,
 )
@@ -45,6 +46,10 @@ STATUS_ENUM = {
     "converged", "no_conv", "infeasible", "bound_violation", "bad_arg",
     "budget", "stall", "error",
 }
+
+
+def test_status_6_best_reached_maps_to_stall():
+    assert _LBW_STATUS_MAP[6] == "stall"
 
 
 @pytest.fixture(scope="module")

@@ -183,11 +183,18 @@
 #'       \itemize{
 #'         \item \code{status}: integer status code. 0=converged (RK_OK): the run's
 #'           selected convergence metric, computed on the returned weights, meets its
-#'           tolerance (otherwise 5, never 0);
-#'           1=did not converge (RK_ERR_NOCONV); 2=infeasible (RK_ERR_INFEAS);
-#'           3=bad argument (RK_ERR_BADARG); 4=budget exhausted -- loss still
-#'           decreasing, increase \code{max_iterations} (RK_ERR_BUDGET);
-#'           5=loss plateau at constrained optimum, weights are valid (RK_ERR_STALL).
+#'           tolerance, and the \code{convergence} rule is met;
+#'           1=numerical failure or no convergence (RK_ERR_NOCONV). When a log-space
+#'           overflow stops \code{"oris"} or \code{"oris_soft"}, the best weights
+#'           reached before it are returned;
+#'           2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
+#'           4=\code{max_iterations} spent before the convergence criterion was met
+#'           (RK_ERR_BUDGET);
+#'           5=stopped early without progress, the selected metric misses its tolerance
+#'           (RK_ERR_STALL, not \code{"oris"} or \code{"oris_soft"});
+#'           6=best reached, \code{"oris"} and \code{"oris_soft"} only
+#'           (RK_ERR_BEST_REACHED): the run stopped before \code{max_iterations}, and
+#'           the best weights it reached miss the tolerance.
 #'         \item \code{iterations}: number of outer iterations completed.
 #'         \item \code{max_error}: maximum marginal error at the returned weights,
 #'           recomputed from them at exit in both \code{bounds_mode}s, by each
@@ -210,27 +217,31 @@
 #'           \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
 #'         \item \code{best_error}: the convergence-metric value (the
 #'           \code{convergence_used$metric} family) at the best convergence check.
-#'           \code{"oris"} and \code{"oris_soft"} score each check on the weights they
-#'           would return at that point (the \code{"oris_soft"} projection, then
-#'           \code{sum(w)=n} and the bounds step), so for them \code{best_error} is the
-#'           metric of \code{best_weights}, and their stopping test reads the same
-#'           score. For \code{"l1_weight"} it is the weight change at the best check,
-#'           not a property of \code{best_weights}. For \code{"greg"} it is the
+#'           \code{"oris"} and \code{"oris_soft"} score the start weights and every sweep
+#'           on the weights they would return at that point (the \code{"oris_soft"}
+#'           projection, then \code{sum(w)=n} and the bounds step) and return the best
+#'           one, so for them \code{best_error} is the metric of the returned weights,
+#'           \code{best_iter} is its sweep (0 = the start weights), and a larger
+#'           \code{max_iterations} never returns a worse value. For \code{"l1_weight"}
+#'           it is the smallest weight change of one sweep, not a property of
+#'           \code{best_weights}. For \code{"greg"} it is the
 #'           chi-square objective. For \code{"logit"}, status 0 needs the count residual
 #'           under both \code{tol_abs} and the configured tolerance (the stricter wins).
-#'           Surfaced verbatim in the budget/stall warning.
+#'           Surfaced verbatim in the warning for status 4, 5 and 6.
 #'         \item \code{best_weights}: numeric vector (length \code{n}) at the best iterate
 #'           the solver tracked, finalized through the same \code{sum(w)=n} + bounds
-#'           contract as the returned weights. It can be a DIFFERENT solution from the
-#'           returned weights (the final iterate). It is all-zero when
+#'           contract as the returned weights. For \code{"oris"} and \code{"oris_soft"} it
+#'           equals the returned weights. For the other methods it can be a DIFFERENT
+#'           solution from the returned weights (the final iterate). It is all-zero when
 #'           the solver recorded no best iterate (exited before the first convergence
 #'           check); guard with \code{if (sum(attr(r, "result")$best_weights) > 0)}
 #'           before use.
 #'         \item \code{convergence_used$convergence_reason}: Character.
-#'           Why the solver exited: \code{"criterion"} (improvement criterion satisfied),
-#'           \code{"budget"} (budget exhausted -- increase max_iterations),
-#'           \code{"stall_kl"} (weight KL plateau -- at constrained KL minimum),
-#'           \code{"stall_wchange"} (SRAA-m weight-change plateau -- at constrained optimum),
+#'           Why the solver exited: \code{"criterion"} (convergence criterion met),
+#'           \code{"budget"} (\code{max_iterations} spent before the criterion was met),
+#'           \code{"best_reached"} (status 6),
+#'           \code{"stall_kl"} (stopped without progress: metric plateau),
+#'           \code{"stall_wchange"} (stopped without progress: SRAA-m weight-change plateau),
 #'           \code{"infeasible"}, \code{"error"}, or \code{"legacy"}.
 #'         \item \code{alm_capacity_mu_final}: final ALM penalty after adaptive scaling (\code{0} if not \code{oris_soft}).
 #'         \item \code{alm_n_growth_events}: adaptive penalty growth fire count.
@@ -707,14 +718,15 @@ harvest <- function(
       else switch(as.character(s),
         "0" = "criterion",
         "4" = "budget",
+        "6" = "best_reached",
         "3" = "error",
         "2" = "infeasible",
         "1" = "legacy",
         # leafblower-8eod: use solver-emitted convergence_stall_kind (set at RK_ERR_STALL
         # emission site) instead of the user-input accelerate_bool heuristic.
         # raking's flat (!st.accelerate) branch emits stall_kind=2, its SRAA
-        # (accelerate=TRUE) branch emits stall_kind=1. ORIS has no SRAA path and
-        # always emits stall_kind=2. stall_kind=0 -> NA (no stall).
+        # (accelerate=TRUE) branch emits stall_kind=1. ORIS never emits status 5.
+        # stall_kind=0 -> NA (no stall).
         "5" = {
           sk <- calib_result$convergence_stall_kind
           if (is.null(sk) || is.na(sk)) sk <- 0L
@@ -757,78 +769,69 @@ harvest <- function(
   # is the invariant that preserves calibration. See
   # tests/testthat/test-oris-nonuniform-d.R.
 
+  e_final  <- calib_result$best_error
+  b_iter   <- calib_result$best_iter
+  iters    <- calib_result$iterations
+  mstr     <- calib_result$convergence_used$metric
+  if (is.na(mstr)) mstr <- "<metric>"
   if (!is.null(calib_result$status) && calib_result$status == 4L) {
-    e_final  <- calib_result$best_error
-    b_iter   <- calib_result$best_iter
-    iters    <- calib_result$iterations
-    mstr     <- calib_result$convergence_used$metric
-    if (is.na(mstr)) mstr <- "<metric>"
     tol_used <- if (conv$absolute_tol > 0) conv$absolute_tol else conv$pct_tol
 
-    # Stall detection: if best was found much earlier than budget, solver is at a fixed point
-    stall_ratio <- if (iters > 0L) b_iter / iters else 1.0
-    if (is.numeric(stall_ratio) && stall_ratio < 0.5 &&
-        is.numeric(e_final) && is.finite(e_final)) {
-      warning(sprintf(
-        "leafblower: fixed point at %s=%.2e (best at iter %d of %d, ratio=%.2f). More iterations will not improve calibration. Try: method='newton_kl'.",
-        mstr, e_final, b_iter, iters, stall_ratio),
-        call. = FALSE)
-    } else {
-      # True budget: solver still converging when iterations ran out.
-      # Use asymptotic rate from last check interval if available.
-      e_prev    <- calib_result$metric_prev_check
-      prev_iter <- calib_result$prev_check_iter
-      interval  <- b_iter - prev_iter
-      # The geometric-rate extrapolation r_est = (e_final/e_prev)^(1/interval)
-      # models linear convergence (e_k ~ C*r^k) and is valid only for
-      # geometrically-convergent solvers (raking/sinkhorn/greenkhorn = linearly
-      # convergent IPF/Sinkhorn). It is NOT valid for oris: under active box
-      # constraints oris converges piecewise-linearly / slow-rate (O(t^-1/2)),
-      # so a geometric projection of "iterations needed" is meaningless. This
-      # also avoids the y2ks.13 clamp-state split for oris (post-clamp best_error
-      # vs pre-clamp metric_prev_check) -- the ratio must never mix clamp states.
-      # Keyed on the RESOLVED algorithm_used so method="auto" -> oris is covered.
-      is_oris <- calib_result$algorithm_used %in% c("oris", "oris_soft")
-      has_prev  <- !is_oris &&
-                   is.numeric(e_prev) && is.finite(e_prev) &&
-                   is.numeric(e_final) && is.finite(e_final) &&
-                   e_prev > e_final && e_final > 0 &&
-                   interval > 0L && is.numeric(tol_used) && tol_used > 0
+    # Use the asymptotic rate from last check interval if available.
+    e_prev    <- calib_result$metric_prev_check
+    prev_iter <- calib_result$prev_check_iter
+    interval  <- b_iter - prev_iter
+    # The geometric-rate extrapolation r_est = (e_final/e_prev)^(1/interval)
+    # models linear convergence (e_k ~ C*r^k) and is valid only for
+    # geometrically-convergent solvers (raking/sinkhorn/greenkhorn = linearly
+    # convergent IPF/Sinkhorn). It is NOT valid for oris: under active box
+    # constraints oris converges piecewise-linearly / slow-rate (O(t^-1/2)),
+    # so a geometric projection of "iterations needed" is meaningless. This
+    # also avoids the y2ks.13 clamp-state split for oris (post-clamp best_error
+    # vs pre-clamp metric_prev_check) -- the ratio must never mix clamp states.
+    # Keyed on the RESOLVED algorithm_used so method="auto" -> oris is covered.
+    is_oris <- calib_result$algorithm_used %in% c("oris", "oris_soft")
+    has_prev  <- !is_oris &&
+                 is.numeric(e_prev) && is.finite(e_prev) &&
+                 is.numeric(e_final) && is.finite(e_final) &&
+                 e_prev > e_final && e_final > 0 &&
+                 interval > 0L && is.numeric(tol_used) && tol_used > 0
 
-      if (has_prev) {
-        r_est  <- (e_final / e_prev)^(1 / interval)
-        if (is.finite(r_est) && r_est > 0 && r_est < 1) {
-          n_more  <- ceiling(log(tol_used / e_final) / log(r_est))
-          n_total <- b_iter + n_more
-          warning(sprintf(
-            "leafblower: budget exhausted -- %s=%.2e at %d iters. Asymptotic rate r=%.4f (last %d iters): ~%.0f total iterations needed.",
-            mstr, e_final, iters, r_est, interval, n_total),
-            call. = FALSE)
-        } else {
-          warning(sprintf(
-            "leafblower: budget exhausted -- %s=%.2e at %d iters. Increase max_iterations.",
-            mstr, e_final, iters),
-            call. = FALSE)
-        }
+    if (has_prev) {
+      r_est  <- (e_final / e_prev)^(1 / interval)
+      if (is.finite(r_est) && r_est > 0 && r_est < 1) {
+        n_more  <- ceiling(log(tol_used / e_final) / log(r_est))
+        n_total <- b_iter + n_more
+        warning(sprintf(
+          "leafblower: budget exhausted -- %s=%.2e at %d iters. Asymptotic rate r=%.4f (last %d iters): ~%.0f total iterations needed.",
+          mstr, e_final, iters, r_est, interval, n_total),
+          call. = FALSE)
       } else {
         warning(sprintf(
-          "leafblower: budget exhausted -- %s=%.2e at %d iters. Increase max_iterations.",
+          "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
           mstr, e_final, iters),
           call. = FALSE)
       }
+    } else {
+      warning(sprintf(
+        "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
+        mstr, e_final, iters),
+        call. = FALSE)
     }
   }
   # dtkn.15: guard the bare status-equality branches (NULL == 5L -> logical(0), which
   # errors in `if`), matching the 2L/3L/4L guards (dtkn.10). Defensive-parity only --
   # the C layer always returns a status.
-  if (!is.null(calib_result$status) && calib_result$status == 5L && isTRUE(accelerate_bool))
-    warning("leafblower: SRAA-m weight-change plateau -- at constrained optimum; ",
-            "weights are valid; no further improvement is achievable")
-  if (!is.null(calib_result$status) && calib_result$status == 5L && !isTRUE(accelerate_bool))
-    warning("leafblower: loss function plateau -- at constrained optimum given bounds; ",
-            "weights are valid; no further improvement is achievable")
+  if (!is.null(calib_result$status) && calib_result$status == 5L)
+    warning(sprintf(
+      "leafblower: stopped without progress at %d iterations; %s=%.2e misses the tolerance",
+      iters, mstr, e_final), call. = FALSE)
+  if (!is.null(calib_result$status) && calib_result$status == 6L)
+    warning(sprintf(
+      "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
+      calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
   if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(startsWith(calib_result$message, "non-finite weights:")))
+    if (isTRUE(grepl("^(non-finite weights|log-factor overflow):", calib_result$message)))
       warning("leafblower: ", calib_result$message)
     else
       warning("leafblower: did not converge (legacy status code from solver not yet updated)")

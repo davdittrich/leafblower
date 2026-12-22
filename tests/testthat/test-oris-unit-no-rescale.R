@@ -19,7 +19,7 @@ test_that("unit mode, no room: bounds win and sum w is not rescaled to n", {
   # No rescale follows: sum w = 1.25 + 2.2 = 3.45.
   expect_equal(res$weights, c(.95, .3, 1.1, 1.1), tolerance = 1e-10)
   expect_equal(sum(res$weights), 3.45, tolerance = 1e-10)
-  expect_equal(attr(res, "result")$status, 5L)  # unit regate: returned error .11
+  expect_equal(attr(res, "result")$status, 4L)  # returned error .11 at the full budget
 })
 
 test_that("unit mode, with room: sum w = n and every weight in bounds", {

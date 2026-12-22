@@ -256,11 +256,18 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
       \itemize{
         \item \code{status}: integer status code. 0=converged (RK_OK): the run's
           selected convergence metric, computed on the returned weights, meets its
-          tolerance (otherwise 5, never 0);
-          1=did not converge (RK_ERR_NOCONV); 2=infeasible (RK_ERR_INFEAS);
-          3=bad argument (RK_ERR_BADARG); 4=budget exhausted -- loss still
-          decreasing, increase \code{max_iterations} (RK_ERR_BUDGET);
-          5=loss plateau at constrained optimum, weights are valid (RK_ERR_STALL).
+          tolerance, and the \code{convergence} rule is met;
+          1=numerical failure or no convergence (RK_ERR_NOCONV). When a log-space
+          overflow stops \code{"oris"} or \code{"oris_soft"}, the best weights
+          reached before it are returned;
+          2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
+          4=\code{max_iterations} spent before the convergence criterion was met
+          (RK_ERR_BUDGET);
+          5=stopped early without progress, the selected metric misses its tolerance
+          (RK_ERR_STALL, not \code{"oris"} or \code{"oris_soft"});
+          6=best reached, \code{"oris"} and \code{"oris_soft"} only
+          (RK_ERR_BEST_REACHED): the run stopped before \code{max_iterations}, and
+          the best weights it reached miss the tolerance.
         \item \code{iterations}: number of outer iterations completed.
         \item \code{max_error}: maximum marginal error at the returned weights,
           recomputed from them at exit in both \code{bounds_mode}s, by each
@@ -283,27 +290,31 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
         \item \code{best_error}: the convergence-metric value (the
           \code{convergence_used$metric} family) at the best convergence check.
-          \code{"oris"} and \code{"oris_soft"} score each check on the weights they
-          would return at that point (the \code{"oris_soft"} projection, then
-          \code{sum(w)=n} and the bounds step), so for them \code{best_error} is the
-          metric of \code{best_weights}, and their stopping test reads the same
-          score. For \code{"l1_weight"} it is the weight change at the best check,
-          not a property of \code{best_weights}. For \code{"greg"} it is the
+          \code{"oris"} and \code{"oris_soft"} score the start weights and every sweep
+          on the weights they would return at that point (the \code{"oris_soft"}
+          projection, then \code{sum(w)=n} and the bounds step) and return the best
+          one, so for them \code{best_error} is the metric of the returned weights,
+          \code{best_iter} is its sweep (0 = the start weights), and a larger
+          \code{max_iterations} never returns a worse value. For \code{"l1_weight"}
+          it is the smallest weight change of one sweep, not a property of
+          \code{best_weights}. For \code{"greg"} it is the
           chi-square objective. For \code{"logit"}, status 0 needs the count residual
           under both \code{tol_abs} and the configured tolerance (the stricter wins).
-          Surfaced verbatim in the budget/stall warning.
+          Surfaced verbatim in the warning for status 4, 5 and 6.
         \item \code{best_weights}: numeric vector (length \code{n}) at the best iterate
           the solver tracked, finalized through the same \code{sum(w)=n} + bounds
-          contract as the returned weights. It can be a DIFFERENT solution from the
-          returned weights (the final iterate). It is all-zero when
+          contract as the returned weights. For \code{"oris"} and \code{"oris_soft"} it
+          equals the returned weights. For the other methods it can be a DIFFERENT
+          solution from the returned weights (the final iterate). It is all-zero when
           the solver recorded no best iterate (exited before the first convergence
           check); guard with \code{if (sum(attr(r, "result")$best_weights) > 0)}
           before use.
         \item \code{convergence_used$convergence_reason}: Character.
-          Why the solver exited: \code{"criterion"} (improvement criterion satisfied),
-          \code{"budget"} (budget exhausted -- increase max_iterations),
-          \code{"stall_kl"} (weight KL plateau -- at constrained KL minimum),
-          \code{"stall_wchange"} (SRAA-m weight-change plateau -- at constrained optimum),
+          Why the solver exited: \code{"criterion"} (convergence criterion met),
+          \code{"budget"} (\code{max_iterations} spent before the criterion was met),
+          \code{"best_reached"} (status 6),
+          \code{"stall_kl"} (stopped without progress: metric plateau),
+          \code{"stall_wchange"} (stopped without progress: SRAA-m weight-change plateau),
           \code{"infeasible"}, \code{"error"}, or \code{"legacy"}.
         \item \code{alm_capacity_mu_final}: final ALM penalty after adaptive scaling (\code{0} if not \code{oris_soft}).
         \item \code{alm_n_growth_events}: adaptive penalty growth fire count.
