@@ -18,17 +18,6 @@
 
 namespace lbw {
 
-// oris_soft (ALM) exit projection: X becomes the exact KL box projection of the cell masses X
-// onto sum X = n within [L_cell, U_cell] (kl_box_project_all).
-inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
-                             const std::vector<double>& L_cell,
-                             const std::vector<double>& U_cell, int n) {
-    const std::vector<double> V = X;
-    double g = 1.0;
-    kl_box_project_all(V.data(), 1.0, X.data(), idx.data(), static_cast<int>(X.size()),
-                       static_cast<double>(n), L_cell.data(), U_cell.data(), g);
-}
-
 // The best cell masses of kl_refine (total n, inside the exit box), their margin KL, its tangent
 // bound, and the trials taken. out_of_reach: proven that no weights within the caps meet the targets.
 struct KlRefined { std::vector<double> X; double kl = 0.0, gap = 0.0; int steps = 0; bool out_of_reach = false; };
@@ -46,9 +35,6 @@ void oris_finalize(
     CalibState&                               st,
     ORISResult&                               res,
     const CellTable&                          ct,
-    bool                                      alm_active,
-    double                                    capacity_mu_adaptive,
-    const std::vector<double>&                lambda_cell,
     BestExit&                                 be,
     bool                                      absolute_tol_fired,
     bool                                      log_overflow,

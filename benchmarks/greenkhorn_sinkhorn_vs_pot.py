@@ -38,7 +38,7 @@ import os
 # --- Determinism guard (CLAUDE.md single-thread BLAS protocol, ENFORCED) ---
 # Must run BEFORE any numpy/scipy-backed import: numpy/scipy read BLAS-thread
 # env vars at first use, and `import ot` transitively imports numpy. Mirrors
-# benchmarks/oris_soft_vs_competitors.R's require_single_thread_blas() guard:
+# benchmarks/oris_vs_competitors.R's require_single_thread_blas() guard:
 # refuse to run rather than silently measure under multi-thread BLAS. Does
 # NOT call os.environ[...] = "1" itself -- the guard only has teeth if the
 # caller's environment is what is checked.
@@ -65,7 +65,7 @@ from leafblower import harvest  # noqa: E402
 # --- Fixture: K=2-margin, n=10000, 4 levels per margin ---
 # Skewed, non-uniform per-margin target (both columns) -- an exactly-uniform
 # target would make both sides converge trivially and prove nothing,
-# mirroring oris_soft_vs_competitors.R's own documented reasoning for why
+# mirroring oris_vs_competitors.R's own documented reasoning for why
 # its medium fixture uses a skewed target rather than uniform.
 SEED = 307
 N = 10_000
@@ -116,7 +116,7 @@ if empty_rows or empty_cols:
 
 # a, b: both scaled to the SAME total mass N as the observed data, matching
 # leafblower's own T_kj = target_proportion * n convention (read from
-# benchmarks/oris_soft_vs_competitors.R).
+# benchmarks/oris_vs_competitors.R).
 a = tgt_m1.to_numpy(dtype=np.float64) * N
 b = tgt_m2.to_numpy(dtype=np.float64) * N
 
@@ -164,7 +164,7 @@ def timed_median(fn, iterations=2):
 def margin_max_error_2d(X_cell, tgt_m1_v, tgt_m2_v):
     """Shared, arm-independent accuracy metric applied identically to both
     engines' recovered 4x4 cell-mass table. Never reads a package's
-    self-reported convergence status (mirrors oris_soft_vs_competitors.R's
+    self-reported convergence status (mirrors oris_vs_competitors.R's
     margin_max_error())."""
     total = X_cell.sum()
     row_props = X_cell.sum(axis=1) / total
@@ -266,7 +266,7 @@ os.makedirs("benchmarks/results", exist_ok=True)
 results.to_csv("benchmarks/results/greenkhorn_sinkhorn_vs_pot.csv", index=False)
 print("\nWrote benchmarks/results/greenkhorn_sinkhorn_vs_pot.csv")
 
-# --- Machine and provenance capture (mirrors oris_soft_vs_competitors.R) ---
+# --- Machine and provenance capture (mirrors oris_vs_competitors.R) ---
 def _cpu_model():
     try:
         if os.path.exists("/proc/cpuinfo"):

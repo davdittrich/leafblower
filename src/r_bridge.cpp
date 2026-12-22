@@ -78,7 +78,6 @@ static inline int scalar_int(SEXP x, const char* name, std::string& pre_error) {
 namespace {
 const std::unordered_map<std::string_view, rk_algorithm_t> kAlgMap = {
     {"oris",       RK_ALG_ORIS},
-    {"oris_soft",  RK_ALG_ORIS_SOFT},
     {"raking",     RK_ALG_RAKING},
     {"greg",       RK_ALG_GREG},
     {"chebyshev",  RK_ALG_CHEBYSHEV},
@@ -97,7 +96,7 @@ SEXP C_logit_Hprime_check(SEXP, SEXP, SEXP);
 SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
-                    SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+                    SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 SEXP C_kl_box_project_probe(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
@@ -170,7 +169,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_logit_F_at_zero",    (DL_FUNC)&C_logit_F_at_zero,    2},
         {"C_logit_range_check",  (DL_FUNC)&C_logit_range_check,  3},
         {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
-        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       37},
+        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       35},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
@@ -229,7 +228,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
                     SEXP min_weight_sexp, SEXP max_weight_sexp,
                     SEXP method_sexp, SEXP verbose_sexp,
                     SEXP inner_max_iter_sexp, SEXP start_weights_sexp,
-                    SEXP capacity_penalty_sexp, SEXP alm_penalty_sexp,
                     SEXP tol_abs_sexp, SEXP bounds_mode_sexp,
                     SEXP homotopy_levels_sexp, SEXP homotopy_start_factor_sexp,
                     SEXP homotopy_budget_p_sexp,
@@ -448,51 +446,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // Tikhonov ridge on dual λ; 0.0 = off.
     st.ridge_lambda = scalar_real(ridge_lambda_sexp, "ridge_lambda", pre_error);
     st.oris_auto_selected          = false;  // R bridge always resolves method explicitly
-    st.alm.lambda = 0.0;
-    st.alm.mu     = 0.0;
     st.accelerate = (p.accelerate != 0);
-
-    // Resolve capacity_mu for oris_soft: harmonized to estimate_M_cell path matching c_api.cpp.
-    // leafblower-yh0l.4: T3 benchmark identified Py as winner on fulldata; differentiator was
-    // R using exact M_cell/n via build_cell_table (~0.073 at K=9), Py using estimate_M_cell
-    // which caps at n for K>8 (capacity_mu=1.0). ~14x scaling difference drove iter-0 divergence.
-    // capacity_penalty <= 0.0 (or NULL) selects auto via estimate_M_cell (matches c_api.cpp:380);
-    // positive value is used directly. ALM block is gated by st.use_admm_capacity,
-    // so st.alm.capacity_mu is harmless for non-oris_soft callers.
-    // eb79.15/SC1 (plan 07): lazy cache for lbw::resolve_m_cell_est (which
-    // itself wraps estimate_M_cell, O(n·K)). This site (A) and route_auto's
-    // AUTO-routing site below (B) share this ONE cache; on the method="auto"
-    // + capacity_penalty≤0 path both blocks run, but the underlying estimate
-    // computes once. Sentinel -1 = uncomputed; whichever site runs first
-    // stores its result, the other reuses it. A's CXX.1 length-validity skip
-    // is NOT hoisted into resolve_m_cell_est, so B still computes fresh when
-    // A's branch was skipped.
-    int m_cell_est_cache = -1;
-    {
-        const double cp_val = Rf_isNull(capacity_penalty_sexp)
-            ? -1.0
-            : (TYPEOF(capacity_penalty_sexp) == REALSXP && LENGTH(capacity_penalty_sexp) == 1 ? REAL(capacity_penalty_sexp)[0] : -1.0);
-        if (cp_val > 0.0) {
-            st.alm.capacity_mu = cp_val;
-        } else if (pre_error.empty()) {
-            // CXX.1: estimate_M_cell dereferences group_ids/cat_counts; skip when a
-            // length-validation error is already pending (the throw at the deferred
-            // check below converts pre_error into a graceful R error). Filling these
-            // with malformed input would OOB-read.
-            const int m_cell_est = lbw::resolve_m_cell_est(n, K,
-                const_cast<const int32_t**>(group_ids.data()),
-                cat_counts.data(), m_cell_est_cache);
-            st.alm.capacity_mu = (n > 0) ? static_cast<double>(m_cell_est) / n : 1.0;
-        }
-    }
-
-    // alm_penalty: objective ALM penalty coefficient (st.alm.mu). Positive value activates.
-    {
-        const double alm_penalty_val = Rf_isNull(alm_penalty_sexp)
-            ? -1.0
-            : (TYPEOF(alm_penalty_sexp) == REALSXP && LENGTH(alm_penalty_sexp) == 1 ? REAL(alm_penalty_sexp)[0] : -1.0);
-        st.alm.mu = (alm_penalty_val > 0.0) ? alm_penalty_val : 0.0;
-    }
 
     // Scalar fields mirrored from rk_result_t for compatibility with downstream assembly.
     int    res_status     = RK_ERR_NOCONV;
@@ -533,11 +487,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     int    res_sor_n_monotone_cd = 0;
     double res_conv_objective          = 0.0;
     int    res_conv_minimized_metric   = 0;
-    /* ALM diagnostics (populated only in oris_soft dispatch; zero elsewhere) */
-    double res_alm_capacity_mu_final   = 0.0;
-    int    res_alm_n_growth_events     = 0;
-    double res_alm_max_dual_norm       = 0.0;
-    double res_alm_sum_drift           = 0.0;
     /* SRAA scheduler-demotion flag (raking only; FALSE elsewhere).
        TRUE iff accelerate=TRUE AND greedy scheduler was demoted to round_robin. */
     int    res_sraa_demoted            = 0;
@@ -598,10 +547,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         //   K≥5, M_cell/n > 0.9, target_skew  > 5 → oris (severe skew)
         // Design weights for the AUTO retry: only st.weights is mutated by solvers in-place.
         const std::vector<double> weights_backup(weights);
-        // eb79.15: reuse the site-A m_cell_est_cache when it already ran; route_auto
-        // computes fresh (and stores back into the cache) otherwise.
         lbw::AutoRouteResult route = lbw::route_auto(
-            st.n, st.K, st.group_ids, st.cat_counts, st.targets, m_cell_est_cache);
+            st.n, st.K, st.group_ids, st.cat_counts, st.targets);
         // types.hpp: "true iff AUTO routing selected ORIS" — precise per-algorithm
         // semantics (R's pre-existing, fixture-pinned behavior; adopted by c_api.cpp
         // too in this plan, which previously set this unconditionally for any AUTO
@@ -616,9 +563,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     } else {
         // Any explicit method (never AUTO-selected): types.hpp's
         // oris_auto_selected contract ("true iff AUTO routing selected
-        // ORIS") is always false here. use_admm_capacity is set inside
-        // dispatch_solver's RK_ALG_ORIS_SOFT arm (calib_dispatch.hpp, plan
-        // 07 Task 3) — no per-method assignment needed on this side.
+        // ORIS") is always false here.
         st.oris_auto_selected = false;
         lbw::dispatch_solver(alg, st, dres);
     }
@@ -648,10 +593,10 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_n_bounds_clamped   = dres.n_bounds_clamped;
         // eb79.25/CR-D11: dres.solver_message is already correctly populated
         // (or cleared — RakingResult/ORISResult carry no message field, and
-        // dispatch_solver's RAKING/ORIS/ORIS_SOFT arms clear it there) per
+        // dispatch_solver's RAKING arm clears it there) per
         // algorithm by dispatch_solver itself; one snprintf covers every arm.
         std::snprintf(res_solver_message, sizeof(res_solver_message), "%s", dres.solver_message);
-        // ORIS/ORIS_SOFT-only diagnostics (n_xcur_writes .. sor_n_monotone_cd):
+        // ORIS-only diagnostics (n_xcur_writes .. sor_n_monotone_cd):
         // dispatch_solver leaves them at DispatchResult's default-constructed
         // values for every OTHER algorithm — identical to the res_* locals'
         // own top-of-function defaults (documented on the struct itself) —
@@ -675,11 +620,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_sraa_demoted       = dres.sraa_demoted ? 1 : 0;
         // newton_kl-only diagnostic: same no-op-elsewhere argument.
         res_lm_mu_final        = dres.lm_mu_final;
-        // oris_soft-only ALM diagnostics: same no-op-elsewhere argument.
-        res_alm_capacity_mu_final = dres.alm_capacity_mu_final;
-        res_alm_n_growth_events   = dres.alm_n_growth_events;
-        res_alm_max_dual_norm     = dres.alm_max_dual_norm;
-        res_alm_sum_drift         = dres.alm_sum_drift;
         // best_weights: dispatch_solver's CHEBYSHEV arm already
         // applies its own empty-check + zero-fill sentinel internally;
         // sinkhorn.cpp/raking.cpp guarantee a length-st.n vector via their
@@ -758,7 +698,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     std::vector<const double*>().swap(targets);
     std::vector<double>().swap(dres.best_weights);  // SC1: DispatchResult is dead past this point
 
-    // Build return list: list(weights=numeric[n], result=list(47 fields))
+    // Build return list: list(weights=numeric[n], result=list(43 fields))
     // PROTECT out first so wts/res_list/res_names sit above it on the stack;
     // each is UNPROTECTed immediately after adoption, in LIFO order.
     SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));  // owns wts + res_list below
@@ -766,8 +706,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 47;
-    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 4 ALM diagnostics + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
+    constexpr int N_RESULT_FIELDS = 43;
+    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
     SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
     SET_STRING_ELT(res_names, 1, Rf_mkChar("iterations"));
@@ -857,30 +797,21 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_STRING_ELT(res_names, 36, Rf_mkChar("convergence_minimized_metric"));
     SET_VECTOR_ELT(res_list,  35, Rf_ScalarReal(res_conv_objective));
     SET_VECTOR_ELT(res_list,  36, Rf_ScalarInteger(res_conv_minimized_metric));
-    /* Elements 37-40: ALM diagnostics (non-zero only for oris_soft) */
-    SET_STRING_ELT(res_names, 37, Rf_mkChar("alm_capacity_mu_final"));
-    SET_STRING_ELT(res_names, 38, Rf_mkChar("alm_n_growth_events"));
-    SET_STRING_ELT(res_names, 39, Rf_mkChar("alm_max_dual_norm"));
-    SET_STRING_ELT(res_names, 40, Rf_mkChar("alm_sum_drift"));
-    SET_VECTOR_ELT(res_list,  37, Rf_ScalarReal(res_alm_capacity_mu_final));
-    SET_VECTOR_ELT(res_list,  38, Rf_ScalarInteger(res_alm_n_growth_events));
-    SET_VECTOR_ELT(res_list,  39, Rf_ScalarReal(res_alm_max_dual_norm));
-    SET_VECTOR_ELT(res_list,  40, Rf_ScalarReal(res_alm_sum_drift));
-    /* Element 41: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
-    SET_STRING_ELT(res_names, 41, Rf_mkChar("sraa_demoted"));
-    SET_VECTOR_ELT(res_list,  41, Rf_ScalarLogical(res_sraa_demoted));
-    /* Element 42: Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
-    SET_STRING_ELT(res_names, 42, Rf_mkChar("lm_mu_final"));
-    SET_VECTOR_ELT(res_list,  42, Rf_ScalarReal(res_lm_mu_final));
-    /* Element 43: first-check metric value (oris only; Inf elsewhere) */
-    SET_STRING_ELT(res_names, 43, Rf_mkChar("metric_first_check"));
-    SET_VECTOR_ELT(res_list,  43, Rf_ScalarReal(res_metric_first_check));
-    SET_STRING_ELT(res_names, 44, Rf_mkChar("metric_prev_check"));
-    SET_VECTOR_ELT(res_list,  44, Rf_ScalarReal(res_metric_prev_check));
-    SET_STRING_ELT(res_names, 45, Rf_mkChar("prev_check_iter"));
-    SET_VECTOR_ELT(res_list,  45, Rf_ScalarInteger(res_prev_check_iter));
-    SET_STRING_ELT(res_names, 46, Rf_mkChar("margin_kl"));
-    SET_VECTOR_ELT(res_list,  46, Rf_ScalarReal(res_margin_kl));
+    /* Element 37: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
+    SET_STRING_ELT(res_names, 37, Rf_mkChar("sraa_demoted"));
+    SET_VECTOR_ELT(res_list,  37, Rf_ScalarLogical(res_sraa_demoted));
+    /* Element 38: Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
+    SET_STRING_ELT(res_names, 38, Rf_mkChar("lm_mu_final"));
+    SET_VECTOR_ELT(res_list,  38, Rf_ScalarReal(res_lm_mu_final));
+    /* Element 39: first-check metric value (oris only; Inf elsewhere) */
+    SET_STRING_ELT(res_names, 39, Rf_mkChar("metric_first_check"));
+    SET_VECTOR_ELT(res_list,  39, Rf_ScalarReal(res_metric_first_check));
+    SET_STRING_ELT(res_names, 40, Rf_mkChar("metric_prev_check"));
+    SET_VECTOR_ELT(res_list,  40, Rf_ScalarReal(res_metric_prev_check));
+    SET_STRING_ELT(res_names, 41, Rf_mkChar("prev_check_iter"));
+    SET_VECTOR_ELT(res_list,  41, Rf_ScalarInteger(res_prev_check_iter));
+    SET_STRING_ELT(res_names, 42, Rf_mkChar("margin_kl"));
+    SET_VECTOR_ELT(res_list,  42, Rf_ScalarReal(res_margin_kl));
     Rf_setAttrib(res_list, R_NamesSymbol, res_names);
     UNPROTECT(1);  // res_names adopted by res_list
 

@@ -15,7 +15,7 @@ import pytest
 
 from leafblower import harvest
 
-METHODS = ["oris", "oris_soft", "raking", "greenkhorn", "sinkhorn", "chebyshev", "greg",
+METHODS = ["oris", "raking", "greenkhorn", "sinkhorn", "chebyshev", "greg",
            "logit", "newton_kl"]
 pytestmark = pytest.mark.parametrize("mode", ["cell", "unit"])
 

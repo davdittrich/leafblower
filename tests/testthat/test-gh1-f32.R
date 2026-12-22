@@ -2,7 +2,7 @@
 # reachable capacity in cell mode too (cell_box), and preentry check 3b is strict.
 
 .f32_methods <- c("raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-                  "greg", "oris", "oris_soft")
+                  "greg", "oris")
 
 # Z1: 2x2, one row per cell, the row of cell (y, q) has design weight 0.
 .z1 <- function() {

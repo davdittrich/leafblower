@@ -87,7 +87,7 @@ def _tiny_target():  # GH1-F6: the factor of category 0 is subnormal, so 1 / f o
 
 
 FIXTURES = {"d2p": _d2p, "control": _control, "z0": _z0, "underflow": _underflow}
-ALGS = [1, 8]  # oris, oris_soft
+ALGS = [1]  # oris
 
 
 @pytest.mark.parametrize("alg", ALGS)

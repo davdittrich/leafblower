@@ -86,7 +86,6 @@ run <- function(label, conv, ...) {
 cfg <- list(
   list("oris",                  DEF, method="oris"),
   list("oris + greedy",         DEF, method="oris",      scheduler="greedy"),
-  list("oris_soft (auto cp)",   DEF, method="oris_soft"),
   list("raking",                 DEF, method="raking"),
   list("greenkhorn",             DEF, method="greenkhorn"),
   list("greenkhorn + greedy",    DEF, method="greenkhorn", scheduler="greedy"),

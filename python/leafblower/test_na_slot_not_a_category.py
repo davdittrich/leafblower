@@ -20,7 +20,7 @@ import pytest
 from leafblower import harvest
 
 METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "newton_kl",
-           "oris", "oris_soft", "greg", "logit"]
+           "oris", "greg", "logit"]
 ORDERS = ["first", "middle", "last"]
 
 

@@ -17,7 +17,7 @@ from leafblower._leafblower import _design_effect, calibrate
 
 RK_BADARG = 3
 N = 100
-ALGORITHMS = [0, 1, 3, 4, 5, 6, 8, 9, 10, 11]
+ALGORITHMS = [0, 1, 3, 4, 5, 6, 9, 10, 11]
 
 
 def _raw(alg, w):

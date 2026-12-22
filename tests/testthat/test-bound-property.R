@@ -104,7 +104,7 @@ test_that("bound invariant holds end to end: one dataset, one solver (KPI-02 tra
 }
 
 # All nine solvers (D-01).
-.bp_solvers <- c("oris", "raking", "sinkhorn", "chebyshev", "greg", "oris_soft",
+.bp_solvers <- c("oris", "raking", "sinkhorn", "chebyshev", "greg",
                   "greenkhorn", "logit", "newton_kl")
 .bp_min_weight <- 0.2
 .bp_max_weight <- 5
@@ -216,7 +216,7 @@ test_that("bound invariant holds across 50 fixed stratified datasets and 9 solve
 
 # logit rejects an infinite cap, so its reference is the sentinel itself.
 test_that("a cap of 1e308 gives the result of an unbounded cap (GH1-F85)", {
-  for (m in c("logit", "oris", "oris_soft", "raking", "sinkhorn", "chebyshev", "greg",
+  for (m in c("logit", "oris", "raking", "sinkhorn", "chebyshev", "greg",
               "greenkhorn", "newton_kl")) {
     for (mode in c("cell", "unit")) {
       big <- .f85_run(m, 1e308, mode)

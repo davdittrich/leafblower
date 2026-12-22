@@ -23,7 +23,7 @@ time1 <- function(label, method, ...) {
 }
 
 cfgs <- list(
-  c("oris","oris"), c("oris_soft","oris_soft"),
+  c("oris","oris"),
   c("raking","raking"), c("sinkhorn","sinkhorn"),
   c("greenkhorn","greenkhorn"), c("logit","logit"),
   c("greg","greg"), c("chebyshev","chebyshev"))

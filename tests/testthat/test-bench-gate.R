@@ -20,13 +20,13 @@ test_that("stepstone-fulldata rate slope <= -0.75 (beats O(t^-0.5) baseline)", {
   expect_lte(res$slope, -0.75)
 })
 
-test_that("honest gate: leafblower_oris_soft medium_100k_5margins bound/accuracy", {
+test_that("honest gate: leafblower_oris medium_100k_5margins bound/accuracy", {
   skip_on_cran()
   skip_if(Sys.getenv("LBW_BENCH_GATE") == "")
-  csv_path <- bench_path("results", "oris_soft_vs_competitors.csv")
+  csv_path <- bench_path("results", "oris_vs_competitors.csv")
   d <- read.csv(csv_path)
-  r <- d[d$arm == "leafblower_oris_soft" & d$input_class == "medium_100k_5margins", ]
-  expect_equal(nrow(r), 1L, label = "exactly one leafblower_oris_soft/medium_100k_5margins row")
+  r <- d[d$arm == "leafblower_oris" & d$input_class == "medium_100k_5margins", ]
+  expect_equal(nrow(r), 1L, label = "exactly one leafblower_oris/medium_100k_5margins row")
   expect_lte(r$max_w, r$max_weight + 1e-10, label = "max_w: per-observation bound honoured")
   expect_gte(r$min_w, -1e-10, label = "min_w: no negative weight produced")
   expect_lte(r$max_error, 1e-3, label = "max_error: survey-adequate accuracy floor")
@@ -34,28 +34,26 @@ test_that("honest gate: leafblower_oris_soft medium_100k_5margins bound/accuracy
   # Paired headline claim (D-06 read with D-10, developer-selected
   # 2026-08-15): speed is never asserted without accuracy/bound/n_eff
   # alongside it. Both ceilings below apply to
-  # leafblower_oris_soft/medium_100k_5margins.
+  # leafblower_oris/medium_100k_5margins.
   #
-  # wall_s <= 0.5s: derived as half of the slowest doc-named competitor's
-  # measured time on this class (ReGenesees_e_calibrate, 0.9051s, from
-  # benchmarks/results/oris_soft_vs_competitors.csv), giving ~11.7x
-  # headroom over the measured 0.0427s while staying meaningfully faster
-  # than every competitor even under adverse host conditions. Machine:
-  # AMD Ryzen 9 9950X3D 16-Core Processor, R 4.6.1 (2026-06-24),
+  # wall_s <= 0.5s: set in 2026-08 as half of the slowest doc-named competitor's
+  # time on this class (ReGenesees_e_calibrate, then 0.9051s). Measured 2026-12-22
+  # (benchmarks/results/oris_vs_competitors.csv): 0.0246s, ~20x headroom. Machine:
+  # AMD Ryzen 9 9950X3D 16-Core Processor, R 4.6.2 (2026-10-29),
   # single-thread BLAS/LAPACK (see
-  # benchmarks/results/oris_soft_vs_competitors_env.txt). Wall time is the
+  # benchmarks/results/oris_vs_competitors_env.txt). Wall time is the
   # most machine-sensitive column in this table, so the ceiling is set with
   # deliberate headroom rather than at the measured value -- a gate pinned
   # to the measurement would fail on a busier host and get disabled.
   expect_lte(r$wall_s, 0.5,
-             label = "wall_s: <=0.5s ceiling on leafblower_oris_soft/medium_100k_5margins")
-  # n_eff >= 60000: measured n_eff=67489.4 on this row (same CSV), ~11%
+             label = "wall_s: <=0.5s ceiling on leafblower_oris/medium_100k_5margins")
+  # n_eff >= 60000: measured n_eff=67478.2 on this row (same CSV), ~11%
   # headroom below the measurement -- the same margin the pre-existing
-  # max_error<=1e-3 floor keeps below its own measured 3.35e-05. A floor
+  # max_error<=1e-3 floor keeps below its own measured 7.59e-11. A floor
   # clearly cleared today, sized to catch a real accuracy/deff regression
   # rather than host noise.
   expect_gte(r$n_eff, 60000,
-             label = "n_eff: >=60000 floor on leafblower_oris_soft/medium_100k_5margins")
+             label = "n_eff: >=60000 floor on leafblower_oris/medium_100k_5margins")
   cat(sprintf("honest gate: wall_s=%.4f max_error=%.3e max_w=%.4f n_eff=%.1f\n",
               r$wall_s, r$max_error, r$max_w, r$n_eff))
 })

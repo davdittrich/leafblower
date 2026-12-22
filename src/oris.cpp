@@ -149,15 +149,6 @@ ORISResult oris_solve(CalibState& st) {
     // threshold was corrected at the end of its own sweep.
     double x_tilde_peak = 0.0;
 
-    // ALM persistent state (oris_soft only). N_levels-dependent vars set below.
-    const bool alm_active = st.use_admm_capacity && st.alm.capacity_mu > 0.0;
-    const double capacity_mu_base    = st.alm.capacity_mu;
-    double capacity_mu_adaptive      = capacity_mu_base;
-    double eta_i_current             = 1.0;
-    int    alm_violation_streak      = 0;
-    std::vector<double> lambda_cell;
-    if (alm_active) lambda_cell.assign(ct.M_cell, 0.0);
-
     // Scratch for margin sweep.
     std::vector<std::vector<int>> cells_by_margin_cat(total_cats);
     for (int k = 0; k < st.K; k++) {
@@ -395,7 +386,6 @@ ORISResult oris_solve(CalibState& st) {
     // if callers query enabled independently, e.g. eta_schedule N>1 branch).
     const int    N_levels = (st.homotopy.n_levels > 1)
                             ? st.homotopy.n_levels : 1;
-    const bool tang_active = (st.eta_schedule.mode == EtaScheduleMode::TANG_DYNAMIC && N_levels > 1);
     const double k_start  = st.homotopy.start_factor;
     const double p_budget = st.homotopy.budget_split_p;
     // GH #1 T4b: every level and the linear-to-log restart share the one max_iterations
@@ -405,7 +395,6 @@ ORISResult oris_solve(CalibState& st) {
     for (int lvl = 0; lvl < N_levels; lvl++) {
         budget_weight_sum += std::pow(lvl + 1.0, p_budget);
     }
-    const double alm_mu_base = st.alm.mu;
     int total_iters = 0;
     bool homotopy_break = false;
     bool absolute_tol_fired = false;  // set when absolute_tol triggers convergence
@@ -440,34 +429,14 @@ ORISResult oris_solve(CalibState& st) {
         // Tang 2024 (arxiv:2403.05054 §4) dynamic-eta schedule.
         // Geometric interpolation: eta_i = eta_start * (eta_end/eta_start)^(frac^power).
         // frac=0 at lvl=0 → eta_i=eta_start; frac=1 at lvl=N-1 → eta_i=eta_end.
-        // alm_mu>0: scale ALM penalty. alm_mu=0 (default): scale damping β instead,
-        // so early levels apply stronger per-step smoothing and final level uses β=0.5.
+        // It scales the damping β, so early levels apply stronger per-step smoothing and the
+        // final level uses β=0.5.
         if (st.eta_schedule.mode == EtaScheduleMode::TANG_DYNAMIC && N_levels > 1) {
             const double scaled_frac = std::pow(frac, st.eta_schedule.schedule_power);
             const double eta_i = st.eta_schedule.eta_start *
                 std::pow(st.eta_schedule.eta_end / st.eta_schedule.eta_start, scaled_frac);
             res.eta_final = eta_i;
-            if (alm_mu_base > 0.0) {
-                st.alm.mu = eta_i * alm_mu_base;
-            } else {
-                beta = 0.5 * eta_i;
-            }
-        }
-
-        // ALM (oris_soft) per-level state: scale capacity_mu, reset duals.
-        if (alm_active) {
-            if (tang_active) {
-                const double scaled_frac = std::pow(frac, st.eta_schedule.schedule_power);
-                eta_i_current = st.eta_schedule.eta_start *
-                    std::pow(st.eta_schedule.eta_end / st.eta_schedule.eta_start, scaled_frac);
-                res.eta_final = eta_i_current;
-                st.alm.capacity_mu = eta_i_current * capacity_mu_adaptive;
-            } else {
-                eta_i_current = 1.0;
-                st.alm.capacity_mu = capacity_mu_adaptive;
-            }
-            alm_violation_streak = 0;
-            std::fill(lambda_cell.begin(), lambda_cell.end(), 0.0);
+            beta = 0.5 * eta_i;
         }
 
         // Recompute U_cell for this level's current_max_weight.
@@ -721,7 +690,6 @@ ORISResult oris_solve(CalibState& st) {
             use_linear = false;
             std::fill(lf.begin(), lf.end(), 0.0);
             std::fill(cell_lf.begin(), cell_lf.end(), 0.0);
-            if (alm_active) std::fill(lambda_cell.begin(), lambda_cell.end(), 0.0);
             std::fill(f_lin.begin(), f_lin.end(), 1.0);
             std::fill(X_cur.begin(), X_cur.end(), 0.0);
             std::fill(W.begin(), W.end(), 1.0);
@@ -864,7 +832,6 @@ ORISResult oris_solve(CalibState& st) {
                 for (int k = 0; k < st.K && !overflow_trip; k++)
                     for (int i = cat_offset[k]; i < cat_offset[k] + st.cat_counts[k]; i++)
                         if (!zt[i] && !lin_ok(f_lin[i])) { overflow_trip = true; break; }
-                if (alm_active) std::fill(lambda_cell.begin(), lambda_cell.end(), 0.0);
                 if (st.verbose >= 2) {
                     char msg[128];
                     std::snprintf(msg, sizeof(msg), "ORIS T1.B renorm shift=%.2e", shift);
@@ -937,62 +904,24 @@ ORISResult oris_solve(CalibState& st) {
             int n_cap = 0, n_live = 0, n_bad = 0;
             const double *x0 = X_init.data(), *lo = L_cell.data(), *hi = U_cell.data();
             double *x = X.data(), *xcur = X_cur.data(), *w = W.data();
-            if (alm_active) {
-                // ALM: linearized Newton step, rho = mu*X_tilde balances KL Hessian.
-                // X = X_tilde * (1 - lambda + mu*z) / (1 + rho); lambda += mu*(X-z).
-                //
-                // Derivation (ORIS uses the UN-normalized KL / I-divergence
-                // D = X*log(X/X_tilde) - X + X_tilde, so dD/dX = log(X/X_tilde),
-                // NOT log(X/X_tilde)+1). Stationarity of
-                //   D + lambda*X + (mu/2)(X-z)^2  is  log(X/X_tilde)+lambda+mu(X-z)=0.
-                // Linearize log(X/X_tilde) ~= X/X_tilde - 1:
-                //   (X/X_tilde - 1) + lambda + mu(X-z) = 0
-                //   X(1 + mu*X_tilde) = X_tilde*(1 - lambda + mu*z)
-                //   X = X_tilde*(1 - lambda + mu*z)/(1 + rho).
-                // This is exactly the line below. leafblower-7emq proposed an
-                // extra "-rho" in the numerator, but that derives from the
-                // NORMALIZED KL (dD/dX = log+1), which is not ORIS's generator.
-                // Verified: both forms share the fixed point X=clamp(X_tilde,L,U)
-                // and convergence rate is a wash (2-cell scipy-style sim). Do NOT
-                // add -rho here.
-                const double mu = st.alm.capacity_mu;
-                double* lam = lambda_cell.data();
 #pragma omp simd reduction(+:n_cap, n_live, n_bad)
-                for (int c = 0; c < ct.M_cell; c++) {
-                    const double xt = (x0[c] > 0.0 && w[c] > 0.0) ? xcur[c] / w[c] : 0.0;
-                    const bool live = xt > 0.0;
-                    const double z  = std::min(std::max(xt, lo[c]), hi[c]);
-                    double xa = xt * (1.0 - lam[c] + mu * z) / (1.0 + mu * xt);
-                    xa = (xa > 0.0 && xa <= DBL_MAX) ? xa : z;  // NaN guard
-                    // Dual step = lambda <- (lambda + rho*lambda*)/(1+rho), lambda* = 1 - z/X_tilde < 1:
-                    // no clamp; a capped cell needs the full lambda* to meet the margins (GH #1 T2).
-                    lam[c] += live ? mu * (xa - z) : 0.0;
-                    x[c] = xcur[c] = live ? xa : 0.0;
-                    w[c] = live ? xa / xt : 1.0;
-                    n_bad  += !(xt <= kLinearOverflowTrip);
-                    n_live += live;
-                    n_cap  += live && xa != xt;
-                }
-            } else {
-#pragma omp simd reduction(+:n_cap, n_live, n_bad)
-                for (int c = 0; c < ct.M_cell; c++) {
-                    const double xt = (x0[c] > 0.0 && w[c] > 0.0) ? xcur[c] / w[c] : 0.0;
-                    const bool live = xt > 0.0;
-                    const double xc = std::min(std::max(xt, lo[c]), hi[c]);
-                    x[c] = xcur[c] = live ? xc : 0.0;
-                    w[c] = live ? xc / xt : 1.0;
-                    n_bad  += !(xt <= kLinearOverflowTrip);
-                    n_live += live;
-                    n_cap  += live && xc != xt;
-                }
-                // e18t.3: record active-set membership for free-subspace θ₂ (mode 2 only).
-                if (sor_active && sor_auto_v && omega_mode_v == 2)
-                    for (int c = 0; c < ct.M_cell; c++)
-                        if (x[c] > 0.0)
-                            is_pinned[c] = static_cast<char>(
-                                (x[c] >= hi[c] * (1.0 - kPinTol)) ||
-                                (x[c] <= lo[c] * (1.0 + kPinTol)) ? 1 : 0);
+            for (int c = 0; c < ct.M_cell; c++) {
+                const double xt = (x0[c] > 0.0 && w[c] > 0.0) ? xcur[c] / w[c] : 0.0;
+                const bool live = xt > 0.0;
+                const double xc = std::min(std::max(xt, lo[c]), hi[c]);
+                x[c] = xcur[c] = live ? xc : 0.0;
+                w[c] = live ? xc / xt : 1.0;
+                n_bad  += !(xt <= kLinearOverflowTrip);
+                n_live += live;
+                n_cap  += live && xc != xt;
             }
+            // e18t.3: record active-set membership for free-subspace θ₂ (mode 2 only).
+            if (sor_active && sor_auto_v && omega_mode_v == 2)
+                for (int c = 0; c < ct.M_cell; c++)
+                    if (x[c] > 0.0)
+                        is_pinned[c] = static_cast<char>(
+                            (x[c] >= hi[c] * (1.0 - kPinTol)) ||
+                            (x[c] <= lo[c] * (1.0 + kPinTol)) ? 1 : 0);
             const bool overflow_detected = n_bad > 0;
             res.n_xcur_writes_per_iter_last = n_live;
             res.n_cap_active = n_cap;
@@ -1007,7 +936,6 @@ ORISResult oris_solve(CalibState& st) {
                 std::fill(cell_lf.begin(), cell_lf.end(), 0.0);
                 std::fill(f_lin.begin(),   f_lin.end(),   1.0);
                 std::fill(infeas_streak.begin(), infeas_streak.end(), 0);
-                if (alm_active) std::fill(lambda_cell.begin(), lambda_cell.end(), 0.0);
                 res.n_xcur_writes_per_iter_last = 0;
                 use_linear = false;
                 linear_fallback_used = true;
@@ -1057,27 +985,17 @@ ORISResult oris_solve(CalibState& st) {
             // Capacity block: X[c] = clamp(X_tilde[c], L_c, U_c); W[c] updated for next iter.
             int n_cap = 0;
             for (int c = 0; c < ct.M_cell; c++) {
-                if (alm_active && X_tilde[c] > 0.0) {
-                    const double z   = std::clamp(X_tilde[c], L_cell[c], U_cell[c]);
-                    const double rho = st.alm.capacity_mu * X_tilde[c];
-                    double X_alm = X_tilde[c] * (1.0 - lambda_cell[c] + st.alm.capacity_mu * z) / (1.0 + rho);
-                    if (!std::isfinite(X_alm) || X_alm <= 0.0) X_alm = z;
-                    X[c] = X_alm;
-                    W[c] = X_alm / X_tilde[c];
-                    lambda_cell[c] += st.alm.capacity_mu * (X_alm - z);  // no clamp: see linear path
+                double xc = std::clamp(X_tilde[c], L_cell[c], U_cell[c]);
+                X[c] = xc;
+                if (X_tilde[c] > 0.0) {
+                    W[c] = xc / X_tilde[c];
                 } else {
-                    double xc = std::clamp(X_tilde[c], L_cell[c], U_cell[c]);
-                    X[c] = xc;
-                    if (X_tilde[c] > 0.0) {
-                        W[c] = xc / X_tilde[c];
-                    } else {
-                        W[c] = 1.0;
-                    }
-                    // e18t.3: record active-set membership for free-subspace θ₂.
-                    is_pinned[c] = static_cast<char>(
-                        (xc >= U_cell[c] * (1.0 - kPinTol)) ||
-                        (xc <= L_cell[c] * (1.0 + kPinTol)) ? 1 : 0);
+                    W[c] = 1.0;
                 }
+                // e18t.3: record active-set membership for free-subspace θ₂.
+                is_pinned[c] = static_cast<char>(
+                    (xc >= U_cell[c] * (1.0 - kPinTol)) ||
+                    (xc <= L_cell[c] * (1.0 + kPinTol)) ? 1 : 0);
                 if (W[c] != 1.0) n_cap++;
             }
             res.n_cap_active = n_cap;
@@ -1096,53 +1014,10 @@ ORISResult oris_solve(CalibState& st) {
             }
         }
 
-        // ALM adaptive mu growth: if max bound violation persists above tolerance,
-        // grow mu geometrically (capped). Triggered after kAlmPersistenceThreshold
-        // consecutive iterations with violation > tol_primal.
-        if (alm_active) {
-            constexpr int    kAlmPersistenceThreshold = 5;
-            constexpr double kAlmGrowthFactor         = 2.0;
-            constexpr double kAlmMaxScale             = 1000.0;
-            const double mean_n_per_cell = static_cast<double>(st.n) / std::max(1, ct.M_cell);
-            const double tol_primal      = 0.01 * st.max_weight * mean_n_per_cell;
-
-            double max_violation = 0.0;
-            const double *x = X.data(), *lo = L_cell.data(), *hi = U_cell.data();
-#pragma omp simd reduction(max:max_violation)
-            for (int c = 0; c < ct.M_cell; c++) {
-                const double v = std::max(x[c] - hi[c], lo[c] - x[c]);
-                max_violation = std::max(max_violation, v <= DBL_MAX ? v : 0.0);  // finite only
-            }
-
-            if (max_violation > tol_primal) {
-                if (++alm_violation_streak >= kAlmPersistenceThreshold &&
-                    capacity_mu_adaptive < capacity_mu_base * kAlmMaxScale) {
-                    capacity_mu_adaptive *= kAlmGrowthFactor;
-                    st.alm.capacity_mu = eta_i_current * capacity_mu_adaptive;
-                    res.alm_n_growth_events++;
-                    alm_violation_streak = 0;
-                    if (st.verbose >= 2) {
-                        char msg[128];
-                        std::snprintf(msg, sizeof(msg), "[oris_soft] mu growth: %.4e", capacity_mu_adaptive);
-                        st.log(msg);
-                    }
-                }
-            } else {
-                alm_violation_streak = 0;
-            }
-        }
-
-        // GH #1 T4b: score every sweep, on the weights the exit returns for this X (S2b: the
-        // oris_soft ALM iterate is unprojected). A cadence that depends on the budget would
-        // make the candidate set depend on it too. The check below reads the same score.
-        // Only a degenerate total needs the oris_soft projection first: bound_cell_mass does the
-        // same projection for every other one.
-        if (!be.score(X) && alm_active) {
-            std::vector<double> P = X;
-            std::vector<int> idx(ct.M_cell);
-            oris_alm_project(P, idx, be.L, be.U, st.n);
-            be.score(P);
-        }
+        // GH #1 T4b: score every sweep, on the weights the exit returns for this X. A cadence that
+        // depends on the budget would make the candidate set depend on it too. The check below reads
+        // the same score.
+        be.score(X);
         be.keep(X, iter);
         const CellMetrics& cm = be.cm;
 
@@ -1494,9 +1369,8 @@ ORISResult oris_solve(CalibState& st) {
         be.offer(ref.X, mark + ref.steps);
     }
 
-    // ════════════════════ Post-loop: ALM projection + obs expansion + bounds ════════════════════
+    // ════════════════════ Post-loop: obs expansion + bounds ════════════════════
     oris_finalize(st, res, ct,
-                   alm_active, capacity_mu_adaptive, lambda_cell,
                    be, absolute_tol_fired, log_overflow,
                    sor_min_omega, sor_n_damped,
                    (sor_omega_n > 0) ? sor_omega_sum / sor_omega_n : 1.0,

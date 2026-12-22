@@ -1,6 +1,6 @@
 # ORIS — Over-Relaxed Iterative Scaling
 
-> Enum: `RK_ALG_ORIS = 1` (+ variant `RK_ALG_ORIS_SOFT = 8`)
+> Enum: `RK_ALG_ORIS = 1`
 > Source: `src/oris.cpp`, `src/oris_internal.hpp`, `src/oris_finalize.cpp`, `src/oris_trajectory.cpp`
 
 ## Overview
@@ -55,10 +55,6 @@ log:     lf_new = (1−α·ω)·lf_old + α·ω·(log T_kj·W − log S_kj)
 - `β` is **only** the constant inside that damping map (the η-schedule scales it per homotopy level, `β = 0.5·η`). It is **not** a proximal/entropic term — the core update carries no proximal term.
 - The net exponent on the Sinkhorn ratio is `α·ω`; margins are swept **Gauss–Seidel (BCD-style)**.
 - `ω = 1, α = 1` ⇒ exact Sinkhorn–Knopp.
-
-### ORIS_SOFT variant (enum 8)
-
-Adds an **augmented-Lagrangian / ADMM** soft-capacity term: per-cell capacity bounds are not hard-clamped each sweep but enforced through a penalty `μ` driven up across outer iterations, with the KL Newton step `X̃(1−λ+μz)/(1+ρ)` for the un-normalized-KL generator. (Do **not** "correct" this formula — it is right for this generator; see `CLAUDE.md`.)
 
 ### Refinement (`kl_refine`, metric `marginal_kl` only)
 
@@ -115,7 +111,7 @@ flowchart TD
 
 - **Core loop**: `oris_solve` in `src/oris.cpp` (kept in one TU — it is the hot path; cold code lives in `oris_finalize.cpp` / `oris_trajectory.cpp`, see no-LTO note in `CLAUDE.md`).
 - **Scheduler**: round-robin or greedy (largest per-margin residual first).
-- **Acceleration**: none. ORIS carries `W` (and λ in ORIS_SOFT) besides the log factors, so SRAA-m (Anderson) does not apply; `accelerate = TRUE` is an error.
+- **Acceleration**: none. ORIS carries `W` besides the log factors, so SRAA-m (Anderson) does not apply; `accelerate = TRUE` is an error.
 - **Homotopy**: optional multi-level cascade over `max_weight` multipliers (`rk_homotopy_cfg_t`); the outer driver iterates these levels. The last level always solves at `max_weight` (the option `homotopy_end_factor` was removed).
 - **Finalize**: `finalize_weights_buf` (`calib_dispatch.hpp`) enforces Σw = n, then keeps the cell masses in the cell box `[L_c, U_c]` at total n in both modes (`bound_cell_mass`), then expands (cell = one factor per cell; unit = per-cell water-fill onto the bounded mass; the unit box `U_c` counts only rows with design weight above 0 at `max_weight`, a design-weight-0 row sits at `min_weight`).
 
@@ -126,7 +122,7 @@ Both solve the **same KL/IPF fixed point on the margins** — at `α = ω = 1` t
 | Axis | ORIS (this method) | Sinkhorn (`sinkhorn.md`) |
 |------|---------------------|--------------------------|
 | **Box constraint `[L_c,U_c]`** | Each sweep ends with a clamp of every cell to its box; the factor of the clamp stays in `W`. The total can differ from `n` until the exit. | Enforced **jointly each iteration** by **Dykstra** correction vectors `q[c]` + `kl_box_project_all`, the exact projection onto the capacity box in KL geometry. |
-| **State carried between iterations** | The Sinkhorn log-factors `lf`, the capacity multipliers `W` and (ORIS_SOFT) the ALM multipliers λ ⇒ **not a pure fixed-point map of `lf`, no SRAA-m**. | The Dykstra correction `a[c]` is iterate-history ⇒ **stateful, not SRAA-able**. |
+| **State carried between iterations** | The Sinkhorn log-factors `lf` and the capacity multipliers `W` ⇒ **not a pure fixed-point map of `lf`, no SRAA-m**. | The Dykstra correction `a[c]` is iterate-history ⇒ **stateful, not SRAA-able**. |
 | **Step control** | SOR over-relaxation `ω` + infeasibility damping `α = 1/(1+β·stress)` (net exponent `α·ω`); homotopy on bounds. **No proximal term.** | Plain Sinkhorn step + Dykstra; no over-relaxation. |
 | **Mass `Σw`** | Re-scaled to `n` at finalize (normalize→bounds order). | `Σ = n` after each capacity step (projection onto total `n`). |
 | **No capped solution** | A refinement lowers the margin KL after the stall and proves that no solution exists. | See [sinkhorn.md](sinkhorn.md). |

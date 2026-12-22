@@ -35,9 +35,9 @@ STATUS_ENUM <- c("converged", "no_conv", "infeasible", "bound_violation",
                   "bad_arg", "budget", "stall", "error")
 
 ## ---------------------------------------------------------------------------
-## Contract-shape checks (all 9 methods)
+## Contract-shape checks (all 8 methods)
 ## ---------------------------------------------------------------------------
-cat("== contract-shape (all 9 methods) ==\n")
+cat("== contract-shape (all 8 methods) ==\n")
 for (m in .LBW_METHODS) {
   res <- run_leafblower(toy, m, BUILD)
   check(sprintf("%s: return has exactly the 7 contract keys", m),
@@ -59,10 +59,10 @@ for (m in .LBW_METHODS) {
 check("status 6 (best reached) maps to stall", identical(.LBW_STATUS_MAP[["6"]], "stall"))
 
 ## ---------------------------------------------------------------------------
-## LEAFBLOWER_R_ADAPTERS registry: 9 entries, leafblower_<method>_r keys
+## LEAFBLOWER_R_ADAPTERS registry: 8 entries, leafblower_<method>_r keys
 ## ---------------------------------------------------------------------------
 cat("\n== registry ==\n")
-check("registry has 9 entries", length(LEAFBLOWER_R_ADAPTERS) == 9L)
+check("registry has 8 entries", length(LEAFBLOWER_R_ADAPTERS) == 8L)
 check("registry keys are leafblower_<method>_r",
       identical(sort(names(LEAFBLOWER_R_ADAPTERS)), sort(paste0("leafblower_", .LBW_METHODS, "_r"))))
 reg_res <- LEAFBLOWER_R_ADAPTERS[["leafblower_raking_r"]](toy, BUILD)
@@ -85,7 +85,7 @@ check("registry entry is callable and contract-shaped",
 ## d_group_sum). Here scale_A = 2 / (1+1) = 1, scale_B = 2 / (2+2) = 0.5, so
 ##   w = (1*1, 1*1, 2*0.5, 2*0.5) = (1, 1, 1, 1) EXACTLY.
 ## This closed form holds for every solver in KL_NATIVE_FAMILIES
-## (metrics.R): oris, oris_soft, raking, sinkhorn, greenkhorn, newton_kl.
+## (metrics.R): oris, raking, sinkhorn, greenkhorn, newton_kl.
 ## logit/chebyshev/greg use a different divergence with no assumed common
 ## closed form here, so they get a looser (but still fully derived) check:
 ## convergence achieved, Sigma(w)=n, bounds respected.

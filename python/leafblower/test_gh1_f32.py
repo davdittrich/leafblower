@@ -17,7 +17,7 @@ import pytest
 from leafblower import harvest
 
 METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-           "greg", "oris", "oris_soft"]
+           "greg", "oris"]
 MODES = ["cell", "unit"]
 
 

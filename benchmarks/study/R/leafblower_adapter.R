@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
 # benchmarks/study/R/leafblower_adapter.R -- WU-7 (leafblower-2ouc.8).
 #
-# Uniform-contract R adapters wrapping leafblower's OWN 9 solver methods
-# (oris, oris_soft, raking, sinkhorn, greenkhorn, chebyshev, greg, logit,
+# Uniform-contract R adapters wrapping leafblower's OWN 8 solver methods
+# (oris, raking, sinkhorn, greenkhorn, chebyshev, greg, logit,
 # newton_kl), timed under TWO build variants (portable / native).
 #
 # STRICT SEPARATION (user constraint, 2026-07-08): this file calls leafblower
@@ -45,7 +45,7 @@ WEIGHTS_DIR <- file.path(.REPO_ROOT, "weights")
 
 .STATUS_ENUM <- jsonlite::fromJSON(file.path(.STUDY_DIR, "spec", "status_enum.json"))[["$defs"]][["StatusEnum"]][["enum"]]
 
-.LBW_METHODS <- c("oris", "oris_soft", "raking", "sinkhorn", "greenkhorn",
+.LBW_METHODS <- c("oris", "raking", "sinkhorn", "greenkhorn",
                    "chebyshev", "greg", "logit", "newton_kl")
 
 # RK_* status code (leafblower.h) -> harmonized enum. This is a DIRECT 1:1

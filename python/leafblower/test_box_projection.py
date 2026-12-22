@@ -43,7 +43,7 @@ def test_unit_tiny_next_to_large_no_overflow(method):
     np.testing.assert_allclose(w, [1.5, .5, 1, 1], rtol=1e-10)
 
 
-_SOFT_A = (
+_CAP_A = (
     "aaacabcbbaaabababcabcabaaaaabaaaaabbbababbbaabaabbabaaaaaabacaaabaabababaaa"
     "bbabcabaababaaaaabbbbaabbbaacbaaacacbaaaabaabcaaabaaaaaaaabcaaacabbaabaabab"
     "baaaaaaaaaababbaaababbbaabbbbcaabababbcabaacaaababaaaaaaaaabcabcbabccaaaaac"
@@ -53,7 +53,7 @@ _SOFT_A = (
     "caaaabacbaaaaaacbaabacbaaabaabbabcaaaabaacaaaaaabaabbbacabbabaabbabaabbbaaa"
     "cbbccbaaaaaaaabacbaaacaabbaacbaaabbbaabcbabacaaaabababbacbaaaaacbaabbbbaaaa"
 )
-_SOFT_B = (
+_CAP_B = (
     "aacbaaccacacbbbcccbcacbccbcbcaaccaccccbbacacbccababaccbccbbacbcbcbaccbbbabb"
     "cccccbbcbbbcccacbabcbbcacaabbbccbabbccbcccccbcbabcacbccbbbcbccacccbbccccacb"
     "cabcccccacbcacccbbabcacabccbcaabbcacbcccccacbbcbacacabcbcacccccacbaacbcbbaa"
@@ -65,13 +65,13 @@ _SOFT_B = (
 )
 
 
-def test_oris_soft_exit_cell_mass_within_cap():
+def test_oris_exit_cell_mass_within_cap():
     # Mirror of the R test: the exact exit projection keeps every cell mass <= U_cell.
-    df = pd.DataFrame({"a": list(_SOFT_A), "b": list(_SOFT_B)})
+    df = pd.DataFrame({"a": list(_CAP_A), "b": list(_CAP_B)})
     tg = {"a": {"a": .3, "b": .3, "c": .4}, "b": {"a": .5, "b": .3, "c": .2}}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        w = np.asarray(harvest(df, tg, method="oris_soft", max_weight=2.0,
+        w = np.asarray(harvest(df, tg, method="oris", max_weight=2.0,
                                min_weight=0.0, max_iterations=300,
                                attach_weights=False)["weights"])
     g = df.groupby(["a", "b"]).indices

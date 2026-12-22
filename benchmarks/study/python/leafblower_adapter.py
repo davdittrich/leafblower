@@ -1,7 +1,7 @@
 """benchmarks/study/python/leafblower_adapter.py -- WU-7 (leafblower-2ouc.8).
 
-Uniform-contract Python adapters wrapping leafblower's OWN 9 solver methods
-(oris, oris_soft, raking, sinkhorn, greenkhorn, chebyshev, greg, logit,
+Uniform-contract Python adapters wrapping leafblower's OWN 8 solver methods
+(oris, raking, sinkhorn, greenkhorn, chebyshev, greg, logit,
 newton_kl), timed under TWO build variants (portable / native).
 
 STRICT SEPARATION (user constraint, 2026-07-08): this file calls leafblower
@@ -69,7 +69,7 @@ with open(_STUDY_DIR / "spec" / "status_enum.json") as _f:
     _STATUS_ENUM = set(json.load(_f)["$defs"]["StatusEnum"]["enum"])
 
 LBW_METHODS = [
-    "oris", "oris_soft", "raking", "sinkhorn", "greenkhorn",
+    "oris", "raking", "sinkhorn", "greenkhorn",
     "chebyshev", "greg", "logit", "newton_kl",
 ]
 

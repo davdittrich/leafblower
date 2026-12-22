@@ -3,7 +3,7 @@
 # python/leafblower/test_budget_status_per_solver.py.
 
 .f14_methods <- c("raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-                  "greg", "oris", "oris_soft")
+                  "greg", "oris")
 
 # Infeasible: category t of b occurs only with p.
 .f14_P <- function() {

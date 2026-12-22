@@ -4,9 +4,9 @@
 # Answers are exact: they follow from the targets, the bounds and proportionality to the design.
 
 U0 <- 2^-1074
-F6_METHODS <- c("oris", "oris_soft", "raking", "sinkhorn", "greg", "newton_kl", "greenkhorn",
+F6_METHODS <- c("oris", "raking", "sinkhorn", "greg", "newton_kl", "greenkhorn",
                 "chebyshev", "logit", "auto")
-F6_FINALIZING <- c("oris", "oris_soft", "raking", "sinkhorn", "chebyshev", "greenkhorn", "greg", "logit")
+F6_FINALIZING <- c("oris", "raking", "sinkhorn", "chebyshev", "greenkhorn", "greg", "logit")
 
 f6_two <- function(a, b, d, tg, ...)
   list(df = data.frame(a = factor(a), b = factor(b)), d = d, tg = tg, args = list(...))
@@ -85,11 +85,12 @@ test_that("no method returns a non-finite weight or best weight on tiny and subn
 
 test_that("oris keeps mass on a subnormal cell with a positive floor (F)", {
   y <- .a400 == "y"
-  for (m in c("oris", "oris_soft", "auto")) for (bm in F6_BM) {
+  for (m in c("oris", "auto")) for (bm in F6_BM) {
     r <- f6_run(f6_fx$F, m, bounds_mode = bm)
     expect_true(all(is.finite(r$w)) && all(r$w[y] > 0), label = f6_env(m, bm))
   }
-  for (m in c("oris", "oris_soft")) for (bm in F6_BM) {
+  m <- "oris"
+  for (bm in F6_BM) {
     r <- f6_run(f6_fx$F, m, bounds_mode = bm, convergence = list(rule = "threshold", absolute = .6))
     expect_true(r$status != 0L || all(is.finite(r$w)), label = f6_env(m, bm, "status 0 with finite weights"))
   }
@@ -127,9 +128,9 @@ test_that("the log sweep reads the true multiplier of a capped cell (L, V)", {
   for (i in names(runs)) expect_identical(runs[[i]]$min_alpha_seen, 1, label = i)
 })
 
-test_that("a capped cell of design mass 1e-310 leaves finite oris_soft weights (S5)", {
+test_that("a capped cell of design mass 1e-310 leaves finite oris weights (S5)", {
   # The status and the target fit of S5 belong to GH1-F10 (leafblower-aa17).
-  r <- f6_run(f6_fx$S5, "oris_soft")
+  r <- f6_run(f6_fx$S5, "oris")
   expect_identical(nonfin(r$w), 0L)
   expect_equal(sum(r$w), 4, tolerance = 1e-12)
 })
@@ -173,7 +174,8 @@ test_that("cells of design mass 2^-1074 reach their targets (M, E)", {
 
 test_that("oris holds a zero-target category at the lower bound on every path (Z, Z0, ZB)", {
   x <- .a400 == "x"; p <- .b400 == "p"
-  for (m in c("oris", "oris_soft")) for (path in c(NA, "linear", "log")) for (s in c("round_robin", "greedy")) {
+  m <- "oris"
+  for (path in c(NA, "linear", "log")) for (s in c("round_robin", "greedy")) {
     lab <- paste(m, path, s)
     r <- f6_run(f6_fx$Z, m, path = path, scheduler = s)
     expect_lte(max(abs(r$w[x] - .1)), 1e-12, label = paste("Z", lab))
@@ -189,20 +191,19 @@ test_that("oris holds a zero-target category at the lower bound on every path (Z
 test_that("a subnormal linear factor moves oris to the log path (T, R28)", {
   # max_err: the two paths are compared on their sweeps alone (GH1-F64).
   cv <- list(metric = "max_err")
-  for (m in c("oris", "oris_soft")) {
-    r <- f6_run(f6_fx$T, m, convergence = cv)
-    expect_identical(r$min_alpha_seen, 1, label = m)
-    expect_lte(abs(r$max_error - .25), 1e-12, label = m)
-    expect_lte(max(abs(r$w - c(.5, 1.5))), 1e-12, label = m)
-    for (s in c("round_robin", "greedy")) {
-      r <- f6_run(f6_fx$R28, m, scheduler = s, convergence = cv)
-      log_run <- f6_run(f6_fx$R28, m, scheduler = s, path = "log", convergence = cv)
-      expect_identical(r$min_alpha_seen, 1, label = paste("R28", m, s))
-      # The first linear sweep and the log sweeps fit equally well, and the first one stays the
-      # best. Its c00 weight is exact; the log path clips log masses at -700 (3.7e-304, 1.6e-300).
-      expect_lte(max(abs(r$w - log_run$w)), 1e-12, label = paste("R28", m, s))
-      expect_lte(r$best_error, log_run$best_error, label = paste("R28", m, s))
-    }
+  m <- "oris"
+  r <- f6_run(f6_fx$T, m, convergence = cv)
+  expect_identical(r$min_alpha_seen, 1, label = m)
+  expect_lte(abs(r$max_error - .25), 1e-12, label = m)
+  expect_lte(max(abs(r$w - c(.5, 1.5))), 1e-12, label = m)
+  for (s in c("round_robin", "greedy")) {
+    r <- f6_run(f6_fx$R28, m, scheduler = s, convergence = cv)
+    log_run <- f6_run(f6_fx$R28, m, scheduler = s, path = "log", convergence = cv)
+    expect_identical(r$min_alpha_seen, 1, label = paste("R28", m, s))
+    # The first linear sweep and the log sweeps fit equally well, and the first one stays the
+    # best. Its c00 weight is exact; the log path clips log masses at -700 (3.7e-304, 1.6e-300).
+    expect_lte(max(abs(r$w - log_run$w)), 1e-12, label = paste("R28", m, s))
+    expect_lte(r$best_error, log_run$best_error, label = paste("R28", m, s))
   }
 })
 
@@ -211,7 +212,8 @@ test_that("a zero-target category with min_weight 0 stays on the linear path (D2
   fx <- f6_two(i %% 3L, i %% 2L, .2 + (37 * i) %% 11,
                list(a = c("0" = .6, "1" = .4, "2" = 0), b = c("0" = .5, "1" = .5)),
                min_weight = 0, max_weight = 50)
-  for (m in c("oris", "oris_soft")) for (s in c("round_robin", "greedy")) {
+  m <- "oris"
+  for (s in c("round_robin", "greedy")) {
     # max_err: a max_error of 1e-11 changes marginal_kl by about 1e-22, which cannot rank sweeps.
     r <- f6_run(fx, m, path = "linear", scheduler = s, convergence = list(metric = "max_err"))
     expect_identical(r$status, 0L, label = paste(m, s))

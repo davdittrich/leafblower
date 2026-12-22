@@ -5,7 +5,7 @@ library(leafblower)
 # return status 0 with the start weights unchanged.
 zs_df <- data.frame(x = factor(c("x", "y", "y", "y")))
 zs_tg <- list(x = c(x = 0.1, y = 0.9))
-zs_methods <- c("oris", "oris_soft", "auto", "raking", "sinkhorn", "greg",
+zs_methods <- c("oris", "auto", "raking", "sinkhorn", "greg",
                 "chebyshev", "greenkhorn", "logit", "newton_kl")
 
 test_that("zero-start category with positive target errors on every method (S1b)", {

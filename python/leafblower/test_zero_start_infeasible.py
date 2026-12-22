@@ -5,7 +5,7 @@ import pytest
 
 from leafblower import harvest
 
-METHODS = ["oris", "oris_soft", "raking", "sinkhorn", "greg",
+METHODS = ["oris", "raking", "sinkhorn", "greg",
            "chebyshev", "greenkhorn", "logit", "newton_kl"]
 DF = pd.DataFrame({"x": ["x", "y", "y", "y"]})
 TG = {"x": {"x": 0.1, "y": 0.9}}

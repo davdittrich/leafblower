@@ -18,10 +18,10 @@ from leafblower import harvest
 from leafblower._leafblower import calibrate
 
 METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl", "greg",
-           "oris", "oris_soft"]
+           "oris"]
 # RK_ALG_*: auto and the nine methods.
 ALG = {"auto": 0, "oris": 1, "raking": 3, "sinkhorn": 4, "chebyshev": 5, "greg": 6,
-       "oris_soft": 8, "greenkhorn": 9, "logit": 10, "newton_kl": 11}
+       "greenkhorn": 9, "logit": 10, "newton_kl": 11}
 ABS12 = {"absolute": 1e-12}
 
 

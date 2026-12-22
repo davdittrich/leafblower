@@ -110,7 +110,7 @@
       },
       "convergence_bounds_quantity": "tols=0 => EXACT balance (weighted mean within 0 of target per covariate); min.w=1e-8 weight floor. Solver-level convergence handed to the QP/conic backend (OSQP defaults).",
       "citation": "https://cran.r-project.org/web/packages/optweight/optweight.pdf and vignette https://cran.r-project.org/web/packages/optweight/vignettes/optweight.html (optweight(..., tols=0, norm='l2', min.w=1e-08, ...); norm='entropy' = relative-entropy objective).",
-      "note": "norm set to 'entropy' for the ORIS_soft family. tols=0 = documented default (exact balance)."
+      "note": "norm set to 'entropy' for the KL family. tols=0 = documented default (exact balance)."
     },
     "optweight_linf": {
       "package": "optweight", "version": "2.0.1", "arm": "R",

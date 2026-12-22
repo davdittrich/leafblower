@@ -27,7 +27,7 @@
 # (tight); chi2 is W-scaled (looser). The epic's bugs were 0.037–0.26 — every
 # tolerance below leaves ≥1e3× margin, so the gate never false-fails yet catches
 # any regression of this class. Observed |Δ| in the sweep:
-#   raking/sinkhorn/greg/chebyshev/oris/oris_soft/auto : ~1e-16 (FP reassociation)
+#   raking/sinkhorn/greg/chebyshev/oris/auto : ~1e-16 (FP reassociation)
 #   newton_kl : Δkl 3.9e-14, Δchi2 4.7e-11 (BLAS reassociation)
 #   greenkhorn: Δmaxerr 8e-9 (entropic, report-vs-final iterate drift; Σw≠n)
 #   logit     : Δmaxerr 2.7e-7 (best-iterate/final-Newton drift; see CR-C7/CR-C8)
@@ -73,7 +73,6 @@ test_that("returned weights realize the reported max_error/kl/chi2 for every sol
     chebyshev  = c(1e-8, 1e-8, 1e-5),   # CR-A2 landed → GREEN
     newton_kl  = c(1e-8, 1e-8, 1e-5),   # BLAS reassociation
     oris       = c(1e-8, 1e-8, 1e-5),
-    oris_soft  = c(1e-8, 1e-8, 1e-5),
     auto       = c(1e-8, 1e-8, 1e-5)
   )
 

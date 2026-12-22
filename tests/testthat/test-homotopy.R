@@ -63,22 +63,19 @@ test_that("P-A homotopy reduces the returned errRp vs baseline (tight-clamp synt
 
 test_that("F18 capacity below n at max_weight stops at preentry under homotopy", {
   d <- .f18_data()
-  for (m in c("oris", "oris_soft")) {
-    expect_error(
-      suppressWarnings(harvest(d$df, d$tg, method = m, max_weight = 0.8,
-        homotopy_levels = 3L, homotopy_start_factor = 2, attach_weights = FALSE)),
-      "sum\\(U_c\\)=240 < n=300")
-  }
+  m <- "oris"
+  expect_error(
+    suppressWarnings(harvest(d$df, d$tg, method = m, max_weight = 0.8,
+      homotopy_levels = 3L, homotopy_start_factor = 2, attach_weights = FALSE)),
+    "sum\\(U_c\\)=240 < n=300")
   set.seed(5); n <- 2000L
   df <- data.frame(a = factor(sample(c("p", "q", "r"), n, TRUE, prob = c(.5, .4, .1))))
   tg <- list(a = c(p = 1/3, q = 1/3, r = 1/3))
-  for (m in c("oris", "oris_soft")) {
-    expect_error(
-      suppressWarnings(harvest(df, tg, method = m, max_weight = 0.6, min_weight = 0.1,
-        homotopy_levels = 4L, homotopy_start_factor = 2, max_iterations = 300L,
-        attach_weights = FALSE)),
-      "sum\\(U_c\\)=1199\\.9999999999998 < n=2000")
-  }
+  expect_error(
+    suppressWarnings(harvest(df, tg, method = m, max_weight = 0.6, min_weight = 0.1,
+      homotopy_levels = 4L, homotopy_start_factor = 2, max_iterations = 300L,
+      attach_weights = FALSE)),
+    "sum\\(U_c\\)=1199\\.9999999999998 < n=2000")
   # feasible control: capacity 1.2 n at max_weight runs
   r <- attr(suppressWarnings(harvest(d$df, d$tg, method = "oris", max_weight = 1.2,
         homotopy_levels = 3L, homotopy_start_factor = 2, attach_weights = FALSE)), "result")

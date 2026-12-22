@@ -29,7 +29,7 @@ cap_fixtures <- function() {
   )
 }
 
-cap_methods <- c("raking", "greg", "sinkhorn", "oris", "oris_soft", "chebyshev", "greenkhorn",
+cap_methods <- c("raking", "greg", "sinkhorn", "oris", "chebyshev", "greenkhorn",
                  "newton_kl")
 
 test_that("cell mode returns weights within the bounds and sum n for every solver", {
@@ -47,17 +47,16 @@ test_that("cell mode returns weights within the bounds and sum n for every solve
   }
 })
 
-test_that("GH #1 T4 small case: oris and oris_soft return the best capped fit, not success", {
+test_that("GH #1 T4 small case: oris returns the best capped fit, not success", {
   f <- cap_fixtures()$small
-  for (m in c("oris", "oris_soft")) {
-    r <- suppressWarnings(harvest(f$d, f$tg, method = m, max_weight = 2))
-    a <- attr(r, "result")
-    # Best reachable within the cap: X = (4, 6), so x rows at 2 and y rows at .75.
-    expect_true(all(r$weights <= 2), label = m)
-    expect_equal(r$weights, rep(c(2, .75), c(2, 8)), tolerance = 1e-12, label = m)
-    expect_equal(a$max_error, .1, tolerance = 1e-12, label = m)
-    expect_false(a$status == 0L, label = m)
-  }
+  m <- "oris"
+  r <- suppressWarnings(harvest(f$d, f$tg, method = m, max_weight = 2))
+  a <- attr(r, "result")
+  # Best reachable within the cap: X = (4, 6), so x rows at 2 and y rows at .75.
+  expect_true(all(r$weights <= 2), label = m)
+  expect_equal(r$weights, rep(c(2, .75), c(2, 8)), tolerance = 1e-12, label = m)
+  expect_equal(a$max_error, .1, tolerance = 1e-12, label = m)
+  expect_false(a$status == 0L, label = m)
 })
 
 test_that("in-bounds weights leave the cell bounds step byte for byte (cell = unit mode)", {

@@ -9,6 +9,11 @@
   higher, because the run stops at the proof. `"auto"` uses `"oris"` for some problems and gets the
   better fit too.
 
+  The method `"oris_soft"` is gone, with its arguments `capacity_penalty` and `alm_penalty` and the
+  four `alm_*` result fields. Use `"oris"`, which now fits better under a cap. There is no alias. In
+  R, the arguments after `max_weight` move two places forward, so give them by name. The C structs
+  keep reserved slots, and algorithm number 8 is an error.
+
 * A target is now a share of the weight of the rows with a value in that variable. Before, every
   method compared the weight of a category with the total weight, so rows with a missing value
   counted as a category with target 0. The methods shrank the weights of these rows to about 0, or
