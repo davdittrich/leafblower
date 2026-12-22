@@ -1,0 +1,83 @@
+# GH1-F38: a history rule ends no run of oris, raking, sinkhorn or greenkhorn that misses its tolerance
+# while its log factors still move the cells toward a solution (mirror: test_still_moving.py).
+
+.f38 <- function(method, df, targets, w = NULL, cap = Inf, it = 500L, ...) {
+  z <- suppressWarnings(harvest(df, targets, method = method, min_weight = 0, max_weight = cap,
+                                design_weights = w, max_iterations = it, attach_weights = FALSE, ...))
+  list(w = as.numeric(z), r = attr(z, "result"))
+}
+.f38_solves <- function(o, answer, label) {
+  expect_identical(o$r$status, 0L, label = label)
+  expect_lt(max(abs(o$w - answer)), 1e-4, label = label)
+  expect_equal(sum(o$w), length(o$w), tolerance = 1e-12)
+}
+.f38_sweeps <- c("oris", "raking", "sinkhorn", "greenkhorn")
+.f38_2x2 <- data.frame(a = c("1", "1", "2", "2"), b = c("1", "2", "1", "2"))
+
+test_that("F38: a tiny cell grows until it holds its target (N22)", {
+  tg <- list(a = c("1" = .75, "2" = .25), b = c("1" = .25, "2" = .75))
+  w  <- c(1, 1e-20, 1e-20, 1)
+  for (m in .f38_sweeps) .f38_solves(.f38(m, .f38_2x2, tg, w), c(1, 2, 0, 1), m)
+  for (m in c("raking", "greenkhorn"))
+    .f38_solves(.f38(m, .f38_2x2, tg, w, accelerate = TRUE), c(1, 2, 0, 1), paste(m, "accelerated"))
+})
+
+test_that("F38: the factors move while every cell sits at its cap (S5)", {
+  tg <- list(a = c("1" = .6, "2" = .4), b = c("1" = .5, "2" = .5))
+  for (e in c(1e-40, 1e-300)) for (m in c("oris", "sinkhorn"))
+    .f38_solves(.f38(m, .f38_2x2, tg, c(e, 4 / 3, 4 / 3, 4 / 3), 1.3), c(1.1, 1.3, .9, .7), paste(m, e))
+})
+
+test_that("F38: a cell that grows by a factor 2 per sweep needs about 1000 sweeps (RS)", {
+  df <- data.frame(p = c("a", "b", "a", "b"), q = c("x", "y", "y", "z"))
+  tg <- list(p = c(a = .75, b = .25), q = c(x = .5, y = .375, z = .125))
+  for (e in c(1e-300, 1e-310)) for (m in .f38_sweeps)
+    .f38_solves(.f38(m, df, tg, c(e, e, 3, 1), 20, 3000L), c(2, .5, 1, .5), paste(m, e))
+  for (m in .f38_sweeps) expect_identical(.f38(m, df, tg, c(1e-300, 1e-300, 3, 1), 20)$r$status, 4L, label = m)
+})
+
+test_that("F38: sinkhorn skips a category only at mass 0 (OV)", {
+  df <- data.frame(g = c("a", "b", "b", "b"))
+  .f38_solves(.f38("sinkhorn", df, list(g = c(a = .5, b = .5)), c(1, 1e-310, 1e-310, 1e-310)),
+              c(2, 2 / 3, 2 / 3, 2 / 3), "OV")
+})
+
+test_that("F38: a problem without a solution still ends early", {
+  set.seed(90063)
+  n  <- 300
+  df <- data.frame(a = factor(sample(3, n, TRUE)), b = factor(sample(4, n, TRUE)), c = factor(sample(3, n, TRUE)))
+  df <- df[!(df$a == 1 & df$b == 1), ]
+  tg <- list(a = c("1" = .6, "2" = .2, "3" = .2), b = c("1" = .6, "2" = .2, "3" = .1, "4" = .1),
+             c = c("1" = .3, "2" = .3, "3" = .4))
+  most <- list("Inf" = c(oris = 44, raking = 60, sinkhorn = 20, greenkhorn = 30),
+               "2"   = c(oris = 18, raking = 60, sinkhorn = 30, greenkhorn = 20))
+  for (cap in c(Inf, 2)) for (m in .f38_sweeps) {
+    r <- .f38(m, df, tg, NULL, cap)$r
+    expect_true(r$status %in% 5:6, label = paste(m, cap))
+    expect_lte(r$iterations, most[[as.character(cap)]][[m]], label = paste(m, cap))
+  }
+})
+
+test_that("F38: a run that only empties the named rows into the missing row ends early", {
+  # Every sweep moves mass from the rows (1, 1) and (2, 2) to the missing row. No weights with mass in a
+  # category meet the targets.
+  df <- data.frame(a = c("1", "2", NA), b = c("1", "2", NA))
+  tg <- list(a = c("1" = .75, "2" = .25), b = c("1" = .25, "2" = .75))
+  for (cap in c(Inf, 2.5)) for (m in .f38_sweeps) {
+    r <- .f38(m, df, tg, NULL, cap)$r
+    expect_true(r$status %in% 5:6, label = paste(m, cap))
+    expect_lte(r$iterations, 50, label = paste(m, cap))
+  }
+  for (m in c("raking", "greenkhorn"))
+    expect_identical(.f38(m, df, tg, accelerate = TRUE)$r$status, 5L, label = m)
+})
+
+test_that("F38: accelerated raking goes on with plain sweeps when its reverts repeat", {
+  b  <- function(s) strsplit(s, "")[[1]]
+  df <- data.frame(a = b("01100000"), b = b("01100101"), c = b("01000101"))
+  tg <- list(a = c("0" = 32 / 35, "1" = 3 / 35), b = c("0" = 4 / 7, "1" = 3 / 7), c = c("0" = 3 / 5, "1" = 2 / 5))
+  o <- .f38("raking", df, tg, c(1, 2, 128, 128, 64, 16, 8, 512), 100, accelerate = TRUE,
+            convergence = list(metric = "l1_weight", rule = "threshold", tol = 1e-6))
+  expect_identical(o$r$status, 0L)
+  expect_lt(o$r$max_error, 1e-5)
+})

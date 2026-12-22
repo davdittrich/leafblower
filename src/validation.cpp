@@ -63,6 +63,10 @@ int validate_calibrate_inputs(int n, int K,
     if (p->accelerate && !accelerate_supported(p->algorithm))
         return err("accelerate=TRUE is only supported for method='raking' or 'greenkhorn'");
 
+    // GH1-F52: the greedy margin order is an option of raking; reject, never drop. AUTO as above.
+    if (p->scheduler != RK_SCHED_ROUND_ROBIN && p->algorithm != RK_ALG_RAKING)
+        return err("scheduler='greedy' is only supported for method='raking'");
+
     // cat_counts checks + overflow guard
     size_t total_cats = 0;
     for (int k = 0; k < K; k++) {

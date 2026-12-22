@@ -61,7 +61,6 @@ test_that("cap-inactive: loose bounds produce no active cap", {
   tgt <- list(a = c(x = 0.4, y = 0.3, z = 0.3))
   res <- harvest(df, tgt, method = "oris", max_weight = 10, min_weight = 0,
                  convergence = list(absolute = 1e-6))
-  # n_cap_active accessible via attr; if not wired, skip
   # Loose bound means all weights should be in interior of [0, 10]
   expect_true(max(res$weights) < 10 - 1e-6)
   expect_true(min(res$weights) > 0 + 1e-6)
@@ -105,74 +104,4 @@ test_that("both-sided cap: min_weight + max_weight both active, targets met", {
                  convergence = list(absolute = 1e-6))
   expect_true(min(res$weights) >= 0.3 - 1e-6)
   expect_true(max(res$weights) <= 3 + 1e-6)
-})
-
-test_that("WU-3: stable-mode fast-path is deterministic + does not engage damping", {
-  # Pre-WU-3 byte-identity is proved by inspection: the Step 3.4/3.5 alpha==1.0
-  # branch is literally the pre-WU-3 assignment. The indirect byte-identity
-  # gate is the RK_OK-preservation diff at Step A.4.1 against the Step P.5
-  # baseline, which ran pre-WU-3 code. This in-session test guards only:
-  # (a) stable-mode output is deterministic across runs, and (b) on an input
-  # with no persistence stress, damping does NOT auto-engage (verbose log
-  # must not contain "damping engaged").
-  set.seed(11)
-  n <- 1000L
-  df <- data.frame(
-    a = sample(letters[1:3], n, replace = TRUE),
-    b = sample(letters[1:3], n, replace = TRUE)
-  )
-  targets <- list(
-    a = c(a = 0.33, b = 0.33, c = 0.34),
-    b = c(a = 0.33, b = 0.33, c = 0.34)
-  )
-  Sys.setenv(LBW_ORIS_FORCE_DAMPING = "off")
-  on.exit(Sys.unsetenv("LBW_ORIS_FORCE_DAMPING"), add = TRUE)
-  msgs <- capture.output(
-    res1 <- harvest(df, targets, method = "oris",
-                    max_weight = 5, min_weight = 0,
-                    max_iterations = 500L,
-                    convergence = list(absolute = 1e-6),
-                    verbose = 1L),
-    type = "output"
-  )
-  res2 <- harvest(df, targets, method = "oris",
-                  max_weight = 5, min_weight = 0,
-                  max_iterations = 500L,
-                  convergence = list(absolute = 1e-6))
-  expect_identical(res1, res2)                           # determinism
-  expect_false(any(grepl("damping engaged", msgs)))      # fast-path stays put
-})
-
-test_that("P2.1: benign input keeps alpha == 1.0 (fast path)", {
-  set.seed(55)
-  n <- 500L
-  df <- data.frame(a = sample(letters[1:3], n, TRUE),
-                   b = sample(letters[1:3], n, TRUE))
-  targets <- list(a = c(a=0.33,b=0.33,c=0.34), b = c(a=0.33,b=0.33,c=0.34))
-  res <- harvest(df, targets, method = "oris",
-                 max_weight = 5, min_weight = 0,
-                 max_iterations = 500L,
-                 convergence = list(absolute = 1e-6),
-                 attach_weights = FALSE)
-  info <- attr(res, "result")
-  expect_equal(info$min_alpha_seen, 1.0)  # no stress -> no damping
-  expect_equal(info$final_alpha, 1.0)
-})
-
-test_that("P2.1: LBW_ORIS_FORCE_DAMPING=on forces alpha = 0.5", {
-  Sys.setenv(LBW_ORIS_FORCE_DAMPING = "on")
-  on.exit(Sys.unsetenv("LBW_ORIS_FORCE_DAMPING"), add = TRUE)
-  set.seed(55)
-  n <- 500L
-  df <- data.frame(a = sample(letters[1:3], n, TRUE),
-                   b = sample(letters[1:3], n, TRUE))
-  targets <- list(a = c(a=0.33,b=0.33,c=0.34), b = c(a=0.33,b=0.33,c=0.34))
-  res <- harvest(df, targets, method = "oris",
-                 max_weight = 5, min_weight = 0,
-                 max_iterations = 500L,
-                 convergence = list(absolute = 1e-6),
-                 attach_weights = FALSE)
-  info <- attr(res, "result")
-  expect_equal(info$min_alpha_seen, 0.5)
-  expect_equal(info$final_alpha, 0.5)
 })

@@ -22,6 +22,7 @@
 #include "sraa.hpp"
 #include "leafblower.h"
 #include <cmath>
+#include <cfloat>
 #include <cstdio>
 #include <algorithm>
 #include <limits>
@@ -153,12 +154,11 @@ RakingResult raking_solve(CalibState& st) {
     std::vector<double> errRp_k(st.K, 1.0 / st.K);
     std::vector<int> margin_order(st.K);
     std::iota(margin_order.begin(), margin_order.end(), 0);
-    const bool use_greedy = (st.scheduler.mode == SchedulerMode::GREEDY);
+    const bool use_greedy = (st.scheduler == SchedulerMode::GREEDY);
     // R8: greedy reordering breaks SRAA-m's fixed-point geometry; demote silently.
     bool use_greedy_effective = use_greedy;
     if (st.accelerate && use_greedy_effective) {
         use_greedy_effective = false;
-        res.sraa_demoted = true;
         st.log("[raking] greedy scheduler disabled under SRAA-m acceleration; using round_robin");
     }
 
@@ -187,6 +187,12 @@ RakingResult raking_solve(CalibState& st) {
     // for SRAA. Nothing reads its value or last_F_metrics at the other sweeps.
     bool f_eval_full_metrics = false;
 
+    std::vector<int> cat_offset;
+    std::vector<double> lf(build_cat_offset(st.K, st.cat_counts, cat_offset), 0.0);  // the log factors of the last checked sweep
+    const auto moving = [&] { return still_moving(st, ct, cat_offset, lf, 1.0, L_cell, U_cell); };
+    // The rule ends no run with a larger miss or a full box (below), so only the stall count asks there.
+    const auto rule_waits = [&] { return last_F_metrics.errRp <= kRakingFeasTol && !any_box_infeasible && moving(); };
+
     // F_eval: one complete bounded IPF iteration using water-filling.
     // Water-filling enforces X[c] ∈ [L[c], U[c]] within each margin step.
     // No correction vectors — F is stateless: enables SRAA-m L2 halving.
@@ -195,6 +201,7 @@ RakingResult raking_solve(CalibState& st) {
     auto F_eval = [&](std::vector<double>& Xv) -> double {
         double W_total = 0.0;
         for (int c = 0; c < ct.M_cell; c++) W_total += Xv[c];
+        if (f_eval_full_metrics) std::fill(lf.begin(), lf.end(), 0.0);  // a skipped margin adds no factor
 
         if (use_greedy_effective)
             std::sort(margin_order.begin(), margin_order.end(),
@@ -262,7 +269,10 @@ RakingResult raking_solve(CalibState& st) {
                     const double s0 = Tkj / bucket[j];
                     Tkj = bucket[j] * std::pow(s0, eff_omega);
                 }
-                project_cat(k, j, Tkj, Xv);
+                double g = 1.0;
+                project_cat(k, j, Tkj, Xv, &g);
+                if (f_eval_full_metrics && j < st.cat_counts[k])
+                    lf[cat_offset[k] + j] = g > 0.0 && g <= DBL_MAX ? std::log(g) : 0.0;
                 // 67sk: recompute bucket[j] from the output for the SOR ek-loop
                 bucket[j] = 0.0;
                 {
@@ -323,13 +333,16 @@ RakingResult raking_solve(CalibState& st) {
         // sraa_step hands F_eval the trial buffer (after the plain sweep, before the trial
         // sweep), and the best iterate keeps the SOR state it was reached with.
         lbw::CellMetrics plain_metrics;
-        std::vector<double> plain_sor_omega, plain_sor_prev;
+        std::vector<double> plain_sor_omega, plain_sor_prev, plain_lf;
+        double reverted_to = std::numeric_limits<double>::infinity();  // the best metric at the last revert
+        bool cycle = false;  // two reverts to one best iterate would repeat for ever: plain sweeps follow
         std::vector<double> best_sor_omega = sor_omega, best_sor_prev = sor_prev_errRp;
         auto F_step = [&](std::vector<double>& Xv) {
             if (&Xv == &rk_sraa.scratch) {
                 plain_metrics = last_F_metrics;
                 plain_sor_omega = sor_omega;
                 plain_sor_prev = sor_prev_errRp;
+                plain_lf = lf;
             }
             if (be.l1) be.X_prev = Xv;  // the change of this one sweep
             const double err = F_eval(Xv);
@@ -337,6 +350,7 @@ RakingResult raking_solve(CalibState& st) {
             return err;
         };
         while (f_evals_used + 1 <= f_eval_budget) {
+            if (cycle) rk_sraa.clear();  // without a history the step is one plain sweep
             rk_sraa.F_cur = X;  // seed F_cur with current X before each sraa_step call
             auto r = lbw::sraa_step(F_step, X, L_cell, U_cell, rk_sraa,
                                     f_eval_budget - f_evals_used);
@@ -346,6 +360,7 @@ RakingResult raking_solve(CalibState& st) {
                 last_F_metrics = plain_metrics;
                 sor_omega = plain_sor_omega;
                 sor_prev_errRp = plain_sor_prev;
+                lf = plain_lf;
             }
             f_evals_used += r.f_evals;
             // The pre-step X: sraa_step swaps it into scratch when AA is accepted and into
@@ -383,11 +398,13 @@ RakingResult raking_solve(CalibState& st) {
             // everything the loop published or adapts from is the restored iterate's.
             {
                 double curr_quality_rk = sraa_metric_val;
-                if (curr_quality_rk > best.best_metric * (1.0 + lbw::kSRAAOuterSlack)) {
+                if (!cycle && curr_quality_rk > best.best_metric * (1.0 + lbw::kSRAAOuterSlack)) {
                     if (++rk_outer_stall_count >= lbw::kSRAAOuterStallWindow) {
                         X = best.best_weights;    // revert; no S_flat rebuild — F_eval handles it
                         rk_sraa.clear();
                         rk_outer_stall_count = 0;
+                        cycle = best.best_metric == reverted_to;
+                        reverted_to = best.best_metric;
                         sor_omega = best_sor_omega;
                         sor_prev_errRp = best_sor_prev;
                         // Same call and W=n as F_eval's: the values it computed for this X.
@@ -404,7 +421,7 @@ RakingResult raking_solve(CalibState& st) {
                 lbw::CellMetrics m_conv = last_F_metrics;
                 // m_conv.errRp already populated by F_eval (accepted iterate);
                 // no need to override with proxy.
-                if (lbw::check_convergence(st, m_conv, prev_metric_for_rule)) {
+                if (lbw::check_convergence(st, m_conv, prev_metric_for_rule, rule_waits)) {
                     // CR-C5b (jy0m): same feasibility gate as the flat loop — a
                     // scale-blind metric plateau is only RK_OK if margins are met
                     // (errRp ≤ 1pp) or the user's explicit absolute tol is met.
@@ -444,7 +461,7 @@ RakingResult raking_solve(CalibState& st) {
             } else if (sraa_metric_val < min_loss_window * (1.0 - st.convergence_cfg.pct_tol)) {
                 min_loss_window = sraa_metric_val; n_no_improve = 0;
             } else {
-                n_no_improve++;
+                if (++n_no_improve >= kMaxNoImprove && moving()) n_no_improve = 0;
             }
             if (n_no_improve >= kMaxNoImprove && f_evals_used < f_eval_budget) {
                 res.base.status     = RK_ERR_STALL;
@@ -498,7 +515,7 @@ RakingResult raking_solve(CalibState& st) {
                     st.log(msg);
                 }
 
-                if (lbw::check_convergence(st, m, prev_metric_for_rule)) {
+                if (lbw::check_convergence(st, m, prev_metric_for_rule, rule_waits)) {
                     // CR-C5b (jy0m): the improvement/pct rule fires on a metric
                     // PLATEAU, which is scale-blind — it cannot tell a feasibly-
                     // converged run (margins met) from a bounds-blocked one whose
@@ -553,7 +570,7 @@ RakingResult raking_solve(CalibState& st) {
                 } else if (active_metric < min_loss_window * (1.0 - st.convergence_cfg.pct_tol)) {
                     min_loss_window = active_metric; n_no_improve = 0;
                 } else {
-                    n_no_improve++;
+                    if (++n_no_improve >= kMaxNoImprove && moving()) n_no_improve = 0;
                 }
 
                 if (n_no_improve >= kMaxNoImprove && iter < st.inner_max_iter) {

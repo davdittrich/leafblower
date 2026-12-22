@@ -86,15 +86,14 @@ def gen_small():
 
 @pytest.mark.parametrize("method", ["oris"])
 @pytest.mark.parametrize("bounds_mode", ["cell", "unit"])
-@pytest.mark.parametrize("levels", [1, 3])
-def test_larger_budget_never_returns_a_worse_fit(gen_small, method, bounds_mode, levels):
+def test_larger_budget_never_returns_a_worse_fit(gen_small, method, bounds_mode):
     d, tg, G, T = gen_small
     slack, prev = _slack(len(d), len(tg)), np.inf
     for b in (10, 35, 150, 300, 1000, 2000):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             r = harvest(d, tg, method=method, max_weight=4, min_weight=0, max_iterations=b,
-                        bounds_mode=bounds_mode, homotopy_levels=levels, homotopy_start_factor=2.,
+                        bounds_mode=bounds_mode,
                         convergence={"metric": "marginal_kl", "rule": "threshold", "tol": 1e-12},
                         attach_weights=False)
         s = _mkl(r["weights"], G, T)
@@ -127,15 +126,13 @@ def test_auto_drops_a_worse_retry(bounds_mode):
 _KEEP = dict(max_weight=130., min_weight=0., metric=6, rule=0, pct_tol=1e-12)
 
 
-def test_auto_keeps_a_better_retry_and_resets_the_oris_fields():
+def test_auto_keeps_a_better_retry():
     f = _keep()
     w, r, _ = _raw(f, algorithm=0, inner_max_iter=50, **_KEEP)
-    w_oris, r_oris, _ = _raw(f, algorithm=1, inner_max_iter=50, **_KEEP)
+    w_oris, _, _ = _raw(f, algorithm=1, inner_max_iter=50, **_KEEP)
     assert r["algorithm_used"] == 11
     assert _mkl(w, *f[1:]) < _mkl(w_oris, *f[1:])
     assert w.max() <= 130
-    assert r_oris["homotopy_levels_used"] >= 1
-    assert r["homotopy_levels_used"] == 0
 
 
 def test_auto_retry_stays_inside_the_allowance():

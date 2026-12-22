@@ -85,10 +85,8 @@ run <- function(label, conv, ...) {
 # Only tol is set here; each method uses its solver-appropriate objective.
 cfg <- list(
   list("oris",                  DEF, method="oris"),
-  list("oris + greedy",         DEF, method="oris",      scheduler="greedy"),
   list("raking",                 DEF, method="raking"),
   list("greenkhorn",             DEF, method="greenkhorn"),
-  list("greenkhorn + greedy",    DEF, method="greenkhorn", scheduler="greedy"),
   list("greenkhorn + accel",     DEF, method="greenkhorn", accelerate=TRUE),
   list("sinkhorn",               DEF, method="sinkhorn"),
   list("chebyshev",              DEF, method="chebyshev"),

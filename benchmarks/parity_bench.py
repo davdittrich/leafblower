@@ -104,10 +104,8 @@ def run(label, conv, **kwargs):
 
 cfg = [
     ("oris",              {"method": "oris"}),
-    ("oris_greedy",       {"method": "oris",      "scheduler": "greedy"}),
     ("raking",             {"method": "raking"}),
     ("greenkhorn",         {"method": "greenkhorn"}),
-    ("greenkhorn_greedy",  {"method": "greenkhorn", "scheduler": "greedy"}),
     ("greenkhorn_accel",   {"method": "greenkhorn", "accelerate": True}),
     ("sinkhorn",           {"method": "sinkhorn"}),
     ("chebyshev",          {"method": "chebyshev"}),

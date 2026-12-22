@@ -40,7 +40,6 @@ GregResult greg_solve(CalibState& st) {
     std::vector<int> off;
     int nct;
     if (solver_setup_ct(st, ct, d, hi_eff, L, U, off, nct, res) != RK_OK) return res;
-    res.M_cell = ct.M_cell;
     const int M = ct.M_cell, K = st.K;
     const size_t nn = static_cast<size_t>(nct);
     const double n = st.n;

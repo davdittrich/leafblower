@@ -29,6 +29,5 @@ cfgs <- list(
   c("greg","greg"), c("chebyshev","chebyshev"))
 for (cf in cfgs) time1(cf[1], cf[2])
 # accel variants that exercise SRAA in the changed greenkhorn/oris TUs
-time1("oris+greedy",      "oris",       scheduler = "greedy")
 time1("raking+sraa",      "raking",     accelerate = TRUE)
 time1("greenkhorn+sraa",  "greenkhorn", accelerate = TRUE)

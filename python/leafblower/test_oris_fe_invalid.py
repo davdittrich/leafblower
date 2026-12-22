@@ -105,10 +105,9 @@ def test_a_sweep_keeps_minus_inf_from_the_vector_exp(max_weight):
 
 @pytest.mark.parametrize("alg", ALGS)
 @pytest.mark.parametrize("fx", ["d2p", "c2"])
-@pytest.mark.parametrize("extra", [{"homotopy_levels": 3}, {"bounds_mode": 1}])
-def test_no_flags_with_overlays(fx, alg, extra):
-    raised, _s, _w = _flags(FIXTURES[fx](), alg, **extra)
-    assert raised == 0, (fx, alg, extra, raised)
+def test_no_flags_in_unit_mode(fx, alg):
+    raised, _s, _w = _flags(FIXTURES[fx](), alg, bounds_mode=1)
+    assert raised == 0, (fx, alg, raised)
 
 
 @pytest.mark.parametrize("fx", ["d2p", "underflow"])

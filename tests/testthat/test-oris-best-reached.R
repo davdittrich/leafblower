@@ -4,11 +4,11 @@
 
 test_that("Test 1: a larger budget never returns a worse selected metric", {
   g <- gh1_gen_small(); eps <- gh1_slack(nrow(g$d), length(g$tg)); m <- "oris"
-  for (metric in c("marginal_kl", "max_err")) for (mode in c("cell", "unit")) for (lv in c(1L, 3L)) {
-      lab <- paste(metric, m, mode, lv)
+  for (metric in c("marginal_kl", "max_err")) for (mode in c("cell", "unit")) {
+      lab <- paste(metric, m, mode)
       s <- vapply(c(10L, 35L, 150L, 300L, 1000L, 2000L), function(b) {
         x <- .br_run(g$d, g$tg, m, b, max_weight = 4, min_weight = 0, bounds_mode = mode,
-                     homotopy_levels = lv, homotopy_start_factor = 2, convergence = .br_thr(metric))
+                     convergence = .br_thr(metric))
         v <- .br_score(x, g$d, g$tg, metric)
         expect_lte(abs(v - x$r$best_error), eps, label = paste(lab, b, "gap to best_error"))
         # With marginal_kl the run can end at the proof that the caps rule the targets out (GH1-F64).
@@ -62,16 +62,6 @@ test_that("Test 5: l1_weight scores the change of one sweep", {
   }
 })
 
-test_that("Test 6: homotopy levels share one max_iterations allowance", {
-  f <- .crd5()
-  m <- "oris"
-  for (lv in c(2L, 3L, 5L)) for (b in 1:4) {
-    x <- .br_run(f$d, f$tg, m, b, max_weight = 5, min_weight = 0, homotopy_levels = lv,
-                 homotopy_start_factor = 2, convergence = .br_thr("max_err"))
-    expect_identical(x$iter, b, label = paste(m, lv, "levels"))
-  }
-})
-
 test_that("Test 7: auto keeps the newton_kl retry only when it is usable and better", {
   # (a) the retry has the larger grake_norm (1.60 against 1.32): the primary stays.
   f <- gh1_k5(4); conv <- list(metric = "grake_norm")
@@ -94,8 +84,7 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
   expect_true(any(grepl("retrying with newton_kl", a$log)))
   expect_true(any(grepl("newton_kl retry not kept", a$log)))
   expect_identical(a$alg, "oris"); expect_identical(a$status, 6L); expect_identical(a$w, o$w)
-  # (e) guard: a better retry inside the caps is kept, and its ORIS-only fields hold the
-  # documented non-ORIS defaults.
+  # (e) guard: a better retry inside the caps is kept.
   for (s in c(3, 5, 7, 13)) {
     k <- gh1_k5(s)
     a <- .br_run(k$d, k$tg, "auto", 20L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
@@ -103,11 +92,6 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
     expect_identical(a$alg, "newton_kl", label = paste("seed", s))
     expect_lt(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(o$w, k$d, k$tg))
     expect_lte(max(a$w), 130)
-    expect_gte(o$r$homotopy_levels_used, 1L)
-    expect_identical(a$r$homotopy_levels_used, 0L)
-    expect_identical(a$r$greedy_sweeps_taken, 0L)
-    for (fld in c("min_alpha_seen", "final_alpha", "homotopy_final_factor")) expect_identical(a$r[[fld]], 1)
-    expect_identical(a$r$eta_final, 0)
   }
   # (f) both runs are exact fits: their marginal_kl is their real KL, not rounding noise near
   # 1e-16 (GH1-F62), so the run that meets the tolerance wins.
