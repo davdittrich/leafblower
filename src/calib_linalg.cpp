@@ -54,7 +54,7 @@ int compute_normal_equations(const CellTable& ct,
             // would zero the off-diagonals LAPACK actually reads and degenerate the
             // solve to diag(N)^-1 b (Jacobi). Symmetric ⇒ A_rowmajor == A_colmajor,
             // so the full fill is correct for either uplo. (Restores pre-61da14b.)
-            for (int k2 = 0; k2 < K; k2++) {
+            for (int k2 = k1; k2 < K; k2++) {
                 int j2 = ct.g_per_cell[k2][c];
                 if (j2 < 0) continue;
                 size_t col = static_cast<size_t>(cat_offset[k2]) +
@@ -63,6 +63,9 @@ int compute_normal_equations(const CellTable& ct,
             }
         }
     }
+    // Every pair of categories was added one time, in the row-major upper triangle.
+    for (size_t i = 0; i < n_cats_total; i++)
+        for (size_t j = i + 1; j < n_cats_total; j++) N[j * n_cats_total + i] = N[i * n_cats_total + j];
     return RK_OK;
 }
 

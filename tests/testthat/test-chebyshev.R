@@ -254,13 +254,46 @@ test_that("chebyshev reports the best fit, not a failure, when rounding ends the
       if (runif(1) < .2 && length(l) > 1) t[1] <- 0
       setNames(t / sum(t), l) })
     list(d = d, tg = tg, lo = lo, hi = hi, dw = exp(rnorm(n, 0, sample(c(0, .5, 2, 6), 1)))) })
-  limit <- c("2885" = .4475, "6055" = .409, "7229" = 1.04e-4, "7512" = .0404, "26837" = .187, "26257" = .7291)
-  # 26257: the best fit is that of the oris warm start. GH1-F78: 50 oris sweeps now end at .7290 here (before: .0168).
+  # The smallest max_err of each problem, rounded up (GH1-F102; HiGHS, generalized Dinkelbach method). In 1021
+  # the non-missing weight of a margin must fall step by step. 26837 has a solution at the rounding level.
+  limit <- c("2885" = .38954, "6055" = .25793, "7229" = 1.04e-4, "7512" = .00969, "26837" = 1e-6, "26257" = 1.399e-4,
+             "1021" = .00133)
   for (s in names(limit)) {
     p <- problem(as.integer(s))
     r <- run(p$d, p$tg, min_weight = p$lo, max_weight = p$hi, design_weights = p$dw,
              bounds_mode = if (as.integer(s) %% 2) "cell" else "unit")
     expect_identical(r$status, 5L, label = paste("seed", s))
     expect_lte(r$max_error, limit[[s]], label = paste("seed", s))
+  }
+})
+
+test_that("chebyshev returns the smallest reported max_err when a margin has missing rows", {
+  # By hand: x and the missing q rows stay at .5. With y = the weight of the y rows, both errors are equal at
+  # 3 / (3 + y) - .05 = (y - 1.9) / 17.
+  n  <- c(4, 2, 4, 6, 1)
+  df <- data.frame(a = rep(c("x", "x", "y", NA, NA), n), b = rep(c("p", "q", "q", "p", "q"), n))
+  best <- ((sqrt(1.95^2 + 4 * 54.15) - 1.95) / 2 - 1.9) / 17
+  for (mode in c("cell", "unit")) {
+    w <- suppressWarnings(harvest(df, list(a = c(x = .05, y = .95), b = c(p = .8, q = .2)), method = "chebyshev",
+      min_weight = .5, max_weight = 2, bounds_mode = mode, max_iterations = 500L, attach_weights = FALSE,
+      convergence = list(metric = "max_err", absolute = 1e-9)))
+    r <- attr(w, "result")
+    expect_identical(r$status, 5L, label = mode)
+    expect_equal(r$max_error, best, tolerance = 1e-6, label = mode)
+    expect_lte(max(w), 2 * (1 + 1e-12), label = mode)
+    expect_gte(min(w), .5 * (1 - 1e-12), label = mode)
+    expect_equal(sum(w), 17, tolerance = 1e-12, label = mode)
+  }
+})
+
+test_that("chebyshev ends when rows without any category can hold all the weight", {
+  # The two targets ask for opposite shares of the same rows, so .25 is the minimum. The row without a
+  # category can take the whole total, so no lower bound above 0 has a proof.
+  for (n in c(1L, 40L)) {
+    df <- data.frame(a = rep(c("x", "y", NA), n), b = rep(c("x", "y", NA), n))
+    r <- attr(suppressWarnings(harvest(df, list(a = c(x = .25, y = .75), b = c(x = .75, y = .25)), method = "chebyshev",
+      min_weight = 0, max_weight = 3, max_iterations = 500L, attach_weights = FALSE,
+      convergence = list(metric = "max_err", absolute = 1e-9))), "result")
+    expect_identical(r$status, 5L); expect_equal(r$max_error, .25, tolerance = 1e-6); expect_lt(r$iterations, 100L)
   }
 })

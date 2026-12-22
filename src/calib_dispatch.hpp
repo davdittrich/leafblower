@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <limits>
 #include <numeric>
+#include <type_traits>
 #include "cell_table.hpp"
 #include "calib_validate.hpp"
 #include <vector>
@@ -472,16 +473,25 @@ inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
             std::fill(bucket, bucket + nj[t], 0.0);
             bucket += nj[t];
         }
-        auto pass = [&](int width) {
+        auto pass = [&](auto width) {  // a constant width: the compiler unrolls the inner loop
             for (int c = 0; c < M; c++) {
                 const double x = X[c];
                 for (int t = 0; t < width; t++) {
                     const unsigned j = static_cast<unsigned>(g[t][c]);  // NA (-1) is above nj
-                    if (j < nj[t]) b[t][j] += x; else na[k0 + t] += x;
+                    *(j < nj[t] ? b[t] + j : na + k0 + t) += x;  // no branch: missing rows are hard to predict
                 }
             }
         };
-        if (m == B) pass(B); else pass(m);
+        switch (m) {
+            case 1: pass(std::integral_constant<int, 1>{}); break;
+            case 2: pass(std::integral_constant<int, 2>{}); break;
+            case 3: pass(std::integral_constant<int, 3>{}); break;
+            case 4: pass(std::integral_constant<int, 4>{}); break;
+            case 5: pass(std::integral_constant<int, 5>{}); break;
+            case 6: pass(std::integral_constant<int, 6>{}); break;
+            case 7: pass(std::integral_constant<int, 7>{}); break;
+            default: pass(std::integral_constant<int, B>{});
+        }
     }
 }
 
