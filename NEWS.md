@@ -7,6 +7,14 @@
   margin KLs (before: `"kl"`, the largest one). Both methods take the same steps; the metric selects the step
   they return and drives the stop. On 500 random problems, problems with a solution were solved as before.
   Without a solution the margin KL fell far more often than it rose.
+* Every method starts faster on large data, because rows are now grouped into cells without a sort.
+  At 300,000 rows with 2 to 20 margins, a call took 34% to 85% of the time it took before. With 9 or
+  more margins, or when the category combinations of the margins need more than 64 bits, the cells
+  have a new order, and `"chebyshev"` and `"greg"` can take a different number of iterations. In 60
+  test problems with 9 to 12 margins whose targets can be met, no weight moved by more than 2e-14.
+  In 60 whose targets cannot be met, `"oris"` weights moved by more than 1e-5 in 6 (at most 0.26)
+  and the other methods by less than 1e-5. There the largest margin error moved by less than 5e-5
+  and the margin KL by -0.1% to +1.3%.
 
 * `"chebyshev"` now returns the smallest `max_err` that it reports (proven within a factor of 1.00001 where
   rounding allows) when a variable has missing values and no weights meet the targets. Before, it minimized
