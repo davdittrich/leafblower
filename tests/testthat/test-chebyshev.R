@@ -254,7 +254,8 @@ test_that("chebyshev reports the best fit, not a failure, when rounding ends the
       if (runif(1) < .2 && length(l) > 1) t[1] <- 0
       setNames(t / sum(t), l) })
     list(d = d, tg = tg, lo = lo, hi = hi, dw = exp(rnorm(n, 0, sample(c(0, .5, 2, 6), 1)))) })
-  limit <- c("2885" = .4475, "6055" = .409, "7229" = 1.04e-4, "7512" = .0404, "26837" = .187, "26257" = .0169)
+  limit <- c("2885" = .4475, "6055" = .409, "7229" = 1.04e-4, "7512" = .0404, "26837" = .187, "26257" = .7291)
+  # 26257: the best fit is that of the oris warm start. GH1-F78: 50 oris sweeps now end at .7290 here (before: .0168).
   for (s in names(limit)) {
     p <- problem(as.integer(s))
     r <- run(p$d, p$tg, min_weight = p$lo, max_weight = p$hi, design_weights = p$dw,

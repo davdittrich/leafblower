@@ -3,51 +3,31 @@
 #include "oris.hpp"
 #include "calib_dispatch.hpp"
 #include "cell_table.hpp"
+#include "dual_sweep.hpp"
 #include "leafblower.h"
 #include "oris_internal.hpp"
 #include <algorithm>
-#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 namespace lbw {
 
-// parse_trajectory_iters() and write_trajectory_csv() moved to
-// oris_trajectory.cpp (declared in oris_internal.hpp) — uu8r.1.
-
-// Log-space algBCD at C=0 — see design spec §2.3, §8 for math.
-// lf[k][j]: log Sinkhorn factor (per margin k, category j)
-// W[c]:    capacity multiplier per cell (linear-space; bounded in [L_c/X_tilde, U_c/X_tilde])
-// X_tilde[c] = X_init[c] * exp(sum_k lf[k][g_k(c)])
-// X[c] = clamp(X_tilde[c] * W[c], L_c, U_c) — one capacity BCD block per outer iter
-//
-// Log-sum-exp stabilization on S_kj prevents overflow when partial log-sums
-// approach log(DBL_MAX) ≈ 709.
-
-// oris_finalize() moved to oris_finalize.cpp (declared in oris_internal.hpp) — uu8r.2.
+// ORIS: cyclic margin steps on the log factors, each on the masses within the caps, with one guarded
+// over-relaxed step before a sweep. The steps and their proofs live in dual_sweep.hpp.
+// The cold parts live in oris_finalize.cpp and oris_trajectory.cpp (oris_internal.hpp).
 
 ORISResult oris_solve(CalibState& st) {
     constexpr int    kErrCheckInterval = 10;
-    constexpr double kEmptyBucketThreshold = 1e-15;
-    constexpr double kLogClip = 700.0;  // exp(700) < DBL_MAX
     // Intermediate homotopy levels stop early once errRp drops below this loose
     // threshold; only the final level uses the user's tol_abs for full precision.
     constexpr double kHomotopyIntermediateTol = 1e-5;
     constexpr double kAlphaBeta          = 0.5;   // P2.1 stress→alpha mapping: alpha = 1/(1+β·stress)
-    constexpr double kSorOscillationDamp = 0.7;   // SOR sign-flip: reduce omega by this factor
-    constexpr double kSorRecoveryGrowth  = 1.05;  // SOR monotone: recover omega by this factor
-    // Free-subspace θ₂ estimator constants (e18t.3, mode 2).
-    static constexpr double kPinTol         = 1e-9;   // relative pinning tolerance for active set
-    static constexpr double kResidFloor     = 1e-12;  // denominator guard for free-subspace theta2
-    static constexpr double kSorProdCeiling = 1.8;    // free-subspace production ceiling (NOT 1.99)
-    static constexpr int    kSorCooldown    = 5;      // gate-10 cooldown window
-    static constexpr int    kSorLatchTrips  = 3;      // gate-10 latch threshold
-    // kInfeasStallRatio defined once in oris_finalize.cpp:44; this scope
 
     ORISResult res;
     res.base.status = RK_ERR_NOCONV;
@@ -55,7 +35,6 @@ ORISResult oris_solve(CalibState& st) {
     res.base.max_error = 1.0;
     res.M_cell = 0;
     res.n_cap_active = 0;
-    res.n_xcur_writes_per_iter_last = 0;
     res.min_alpha_seen = 1.0;
     res.final_alpha = 1.0;
     res.n_bounds_violated = 0;
@@ -72,18 +51,6 @@ ORISResult oris_solve(CalibState& st) {
         }
     }
     res.M_cell = ct.M_cell;
-
-    // WU-2 dispatch: linear-space path when M_cell/n > 0.5 (i.e., compression <= 2x).
-    // Env var LBW_ORIS_FORCE_PATH in {"linear", "log"} overrides for tests; always
-    // compiled (no #ifdef) -- getenv cost is microseconds, amortized over the solve.
-    constexpr double kLinearSpaceThreshold = 2.0;  // compression ratio cutoff
-    bool use_linear = (static_cast<double>(st.n) /
-                       static_cast<double>(std::max(ct.M_cell, 1))) <
-                      kLinearSpaceThreshold;
-    if (const char* force = std::getenv("LBW_ORIS_FORCE_PATH")) {
-        if (std::strcmp(force, "linear") == 0) use_linear = true;
-        else if (std::strcmp(force, "log") == 0) use_linear = false;
-    }
 
     // Cell-aggregate initial weights.
     std::vector<double> X_init(ct.M_cell, 0.0);
@@ -117,93 +84,8 @@ ORISResult oris_solve(CalibState& st) {
         }
     }
 
-    // Precompute log(X_init[c]) once; reused in margin sweep + X_tilde.
-    std::vector<double> log_X_init(ct.M_cell);
-    for (int c = 0; c < ct.M_cell; c++) {
-        log_X_init[c] = (X_init[c] > 0.0) ? std::log(X_init[c]) : -std::numeric_limits<double>::infinity();
-    }
-
-    // Per-cell bounds: L_cell and U_cell are filled per homotopy level below by
-    // compute_cell_bounds (the one box owner) from that level's current_max_weight.
-    std::vector<double> L_cell, U_cell;
-
-    // Log-space Sinkhorn factors per margin-category.
-    int total_cats = 0;
-    std::vector<int> cat_offset(st.K + 1, 0);
-    for (int k = 0; k < st.K; k++) {
-        cat_offset[k + 1] = cat_offset[k] + st.cat_counts[k] + 1;  // +1 for NA bucket
-    }
-    total_cats = cat_offset[st.K];
-    std::vector<double> lf(total_cats, 0.0);  // lf[cat_offset[k] + j]
-
-    // Per-cell capacity multiplier (linear-space).
-    std::vector<double> W(ct.M_cell, 1.0);
-    std::vector<double> log_W(ct.M_cell, 0.0);  // log_W[c] = log(W[c]); W init=1 → log=0
-    std::vector<double> s_buf(ct.M_cell, 0.0);   // staging for bulk_exp_clipped
-    std::vector<double> X_tilde;  // deferred: allocated at first log-path/fallback use
+    DualSweep s(st, ct, X_init);
     std::vector<double> X(ct.M_cell);
-    // Log path only (T2.A): cell_lf[c] = Σ_k lf[k][g_k(c)].
-    std::vector<double> cell_lf(ct.M_cell, 0.0);
-    // Linear path only (T1.B): the largest X_tilde[c] = X_cur[c] / W[c] that any margin
-    // update of the current sweep left. An older peak cannot matter: one at or above the
-    // threshold was corrected at the end of its own sweep.
-    double x_tilde_peak = 0.0;
-
-    // Scratch for margin sweep.
-    std::vector<std::vector<int>> cells_by_margin_cat(total_cats);
-    for (int k = 0; k < st.K; k++) {
-        for (int c = 0; c < ct.M_cell; c++) {
-            int j = ct.g_per_cell[k][c];
-            cells_by_margin_cat[cat_offset[k] + (j >= 0 ? j : st.cat_counts[k])].push_back(c);
-        }
-    }
-
-    // Zero-target categories (zt) and their cells (zc). The scaled target decides, not T: a
-    // positive T can round to 0 here. A zero target never becomes a log factor. The sweeps
-    // skip the category, and the capacity step holds its cells at the lower cap.
-    std::vector<char> zt(total_cats, 0), zc(ct.M_cell, 0);
-    for (int k = 0; k < st.K; k++) {
-        for (int j = 0; j < st.cat_counts[k]; j++) {
-            const int idx = cat_offset[k] + j;
-            if (st.targets[k][j] * ct.W_input > 0.0) continue;
-            zt[idx] = 1;
-            for (int c : cells_by_margin_cat[idx])
-                if (X_init[c] > 0.0) zc[c] = 1;
-        }
-    }
-
-    // Linear path (T1.B): the X_tilde each zero-target cell would have without its zero
-    // factors. X_cur holds 0 there, but the overflow test counts these cells too.
-    std::vector<int> zc_cells;
-    std::vector<double> zc_x_tilde;
-    for (int c = 0; c < ct.M_cell; c++)
-        if (zc[c]) { zc_cells.push_back(c); zc_x_tilde.push_back(X_init[c]); }
-
-    // Targets (user-provided, positive marginals per (k, j)).
-    // Note: st.targets[k] has cat_counts[k] entries (no NA slot).
-    // Paper: margin sum τ_{k,j} × W_total should match S_kj for j in [0, cat_counts[k]).
-    // For NA bucket (j = cat_counts[k]), no constraint; f remains 1.0.
-
-    // Transient infeasibility (stepstone finding). Structural infeasibility (target > 0,
-    // no positive start mass) is rejected up front by calib_validate_preentry check 3c.
-    //   infeas_streak — counts consecutive transient empties (log_S_kj < threshold).
-    //     Drives WU-3 damping auto-trigger. Transient near-zeros arise from
-    //     co-margin log-factor drift and often recover as the Sinkhorn iterates
-    //     settle. Stepstone probe (commit state:
-    //     mw=5, 500 iters, persistence disabled) confirmed ORIS reaches
-    //     errRp=2.24e-3 (best of 3 solvers) despite a bucket staying below
-    //     threshold for 250+ iters — this is slow settling, not infeasibility.
-    constexpr int kInfeasPersistence = 5;  // streak count that engages damping
-    std::vector<int> infeas_streak(total_cats, 0);
-
-    auto record_empty = [&](int k, int j) {
-        if (st.targets[k][j] <= 0.0) return;
-        infeas_streak[cat_offset[k] + j]++;
-    };
-    auto record_nonempty = [&](int k, int j) {
-        if (st.targets[k][j] <= 0.0) return;
-        infeas_streak[cat_offset[k] + j] = 0;
-    };
 
     if (st.verbose >= 1) {
         char msg[256];
@@ -211,56 +93,20 @@ ORISResult oris_solve(CalibState& st) {
         // via AUTO; solver prepends [AUTO->ORIS] marker. Otherwise plain entry.
         const char* prefix = (st.oris_auto_selected ? "[AUTO->ORIS] " : "");
         std::snprintf(msg, sizeof(msg),
-                      "%sORIS: n=%d K=%d M_cell=%d compression=%.1fx path=%s",
+                      "%sORIS: n=%d K=%d M_cell=%d compression=%.1fx",
                       prefix, st.n, st.K, ct.M_cell,
-                      (double)st.n / (double)std::max(ct.M_cell, 1),
-                      use_linear ? "linear" : "log");
+                      (double)st.n / (double)std::max(ct.M_cell, 1));
         st.log(msg);
     }
 
-    std::vector<double> lv;
-    lv.reserve(ct.M_cell);
-
-    // Runtime trip: factor = X_init[c] * W[c] * prod_m f[m] <= max_X_init * trip^K < DBL_MAX/2.
-    // Accounts for both K-way product accumulation AND X_init prefactor (Security B2).
-    double max_X_init_val = 1.0;
-    for (int c = 0; c < ct.M_cell; c++) {
-        if (X_init[c] > max_X_init_val) max_X_init_val = X_init[c];
-    }
-    const double kLinearOverflowTrip = std::min(
-        std::pow(
-            std::numeric_limits<double>::max() / (2.0 * max_X_init_val),
-            1.0 / static_cast<double>(st.K)),
-        1e15);
-    // Renorm threshold: halfway in log-space before the trip.
-    // At this point, f_lin geometric mean = sqrt(trip); product f_lin^K = trip^(K/2),
-    // leaving sqrt(trip) multiplicative headroom before the trip fires.
-    const double kLinearOverflowThreshold = std::sqrt(kLinearOverflowTrip);
-    // Range of a factor the linear sweep divides by: at or above DBL_MIN its reciprocal is
-    // finite and it keeps full precision. Both writers of f_lin (sweep, T1.B rebuild) test it.
-    auto lin_ok = [&](double f) { return f >= DBL_MIN && f <= kLinearOverflowTrip; };
-
-    // Linear-space Sinkhorn factors (mirror of lf[], but in linear domain).
-    // Populated lazily -- only read by the linear-space sweep.
-    std::vector<double> f_lin(total_cats, 1.0);
-    // Prefactored per-cell accumulator X_cur[c] = X_init[c] * W[c] * prod_m f_lin[m][g_m(c)]
-    // (spec rev 5 §5). Per-iter summation becomes O(|bucket|) instead of O(K*|bucket|),
-    // cutting the linear-space per-iter cost from O(K^2*M_cell) to O(K*M_cell).
-    std::vector<double> X_cur(ct.M_cell, 0.0);
-    if (use_linear) {
-        for (int c = 0; c < ct.M_cell; c++) {
-            X_cur[c] = X_init[c] * W[c];  // f_lin == 1 at entry
-        }
-    }
-    bool linear_fallback_used = false;
-
-    // P2.1 adaptive damping schedule. alpha = 1 / (1 + β · stress); stress = max streak.
-    // β = 0.5: at stress=2, alpha=0.5; at stress=10, alpha≈0.17. Unlatched — recovers as
-    // streaks reset. Preserves Peyré-Cuturi §4.4 convergence (alpha ∈ (0, 1]).
+    constexpr int kInfeasPersistence = 5;  // the streak that damps most
+    // P2.1 adaptive damping schedule. alpha = 1 / (1 + β · stress); stress = the most sweeps in a row
+    // in which a category with a target had no mass. β = 0.5: at stress=2, alpha=0.5. It recovers when
+    // the streaks reset and keeps alpha in (0, 1].
     // β is mutable so eta_schedule can vary it per homotopy level.
     double beta  = kAlphaBeta;
     double alpha = 1.0;
-    // Test-only override (parallel to LBW_ORIS_FORCE_PATH): "on"|"off"|unset.
+    // Test-only override: "on"|"off"|unset.
     // Always compiled; microsecond getenv cost. Enables falsifiable
     // min_alpha_seen assertion (spec §7, CTO B5).
     const char* force_damp = std::getenv("LBW_ORIS_FORCE_DAMPING");
@@ -270,9 +116,7 @@ ORISResult oris_solve(CalibState& st) {
         if (force_damping_on)  return 0.5;
         if (force_damping_off) return 1.0;
         int stress = 0;
-        for (int idx = 0; idx < total_cats; idx++) {
-            if (infeas_streak[idx] > stress) stress = infeas_streak[idx];
-        }
+        for (int v : s.streak) stress = std::max(stress, v);
         if (stress == 0) return 1.0;
         // Cap stress at kInfeasPersistence to prevent unbounded streak growth from
         // driving alpha to near-zero on inputs with long transient infeasibility.
@@ -282,16 +126,6 @@ ORISResult oris_solve(CalibState& st) {
         return 1.0 / (1.0 + beta * static_cast<double>(capped));
     };
 
-    // Scratch for linear-space sweep: per-category accumulators (max categories per margin).
-    int max_cat = 0;
-    for (int k = 0; k < st.K; k++) if (st.cat_counts[k] > max_cat) max_cat = st.cat_counts[k];
-    std::vector<double> S_lin(max_cat, 0.0);
-    // Per category: the X_cur factor of one margin update; slot nj is "no category".
-    std::vector<double> rescale_lin(max_cat + 1, 1.0);
-    constexpr int kLanes = 4;  // partial sums per category, see apply_single_margin_linear
-    std::vector<double> lane_lin(static_cast<std::size_t>(kLanes) * (max_cat + 1), 0.0);
-    std::vector<double> inv_f_old_lin(max_cat, 1.0);
-
     // Trajectory probe state (internal-only; driven by LBW_TRAJECTORY_AT env var).
     // Probe deque + samples are shared across homotopy levels so iter counts are global.
     const std::vector<int> probe_targets = parse_trajectory_iters();
@@ -299,7 +133,7 @@ ORISResult oris_solve(CalibState& st) {
     std::vector<std::pair<int,double>> probe_samples;
 
     // X_prev tracks X[c] at the last convergence check for l1_weight_change.
-    // Initialized from X_init (uniform W[c]=1 at entry, X[c] = X_init[c]).
+    // Initialized from X_init.
     std::vector<double> X_prev(ct.M_cell);
     for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X_init[c];
 
@@ -307,72 +141,14 @@ ORISResult oris_solve(CalibState& st) {
     // Initialized to +∞ so first check never triggers convergence.
     double prev_metric_for_rule = std::numeric_limits<double>::infinity();
 
-    // SOR adaptive under-relaxation state (ORIS-only).
-    // Per-margin omega[k] starts at start_omega() (1.0 = no damping = fast path); a fixed
-    // omega stays there.
-    // Adaptation: sign-flip in per-margin errRp trajectory → omega *= 0.7 (floor: omega_min).
-    // Monotone decrease → omega *= 1.05, capped at 1.0 (recovery).
-    // Adaptation is suppressed for sor_burnin iterations so early transient oscillation
-    // (driven by infeas-streak damping) does not prematurely reduce omega.
-    const bool sor_active     = st.sor_cfg.enabled;
-    // The automatic SOR switch comes from the SOR config alone.
-    const bool sor_auto_v     = st.sor_cfg.adaptive();
-    const double omega_min_v   = st.sor_cfg.omega_min;     // default 0.3
-    const double omega_max_v   = st.sor_cfg.omega_max;     // default 1.5; proven (0,2) (Thibault 2021)
-    const int    sor_burnin_v  = st.sor_cfg.burnin;        // default 20
-    // omega_mode_v: 0=heuristic(0.7/1.05), 1=fixed(omega_max), 2=spectral(Lehmann 2022)
-    const int    omega_mode_v  = st.sor_cfg.omega_mode_id; // default 2
-
-    // Spectral omega helper — Lehmann et al. 2022 [lehmann2022overrelaxation].
-    // theta2 = (||e_{k+1}|| / ||e_k||)^2 estimated from successive-residual ratio.
-    // omega_opt = 2 / (1 + sqrt(1 - theta2)),  theta2 in [0,1).
-    // Falls back to the ceiling on a non-informative theta2 (< 0).
-    // The flat BCD mode-2 path passes kSorProdCeiling; omega_max (default 1.5) is the
-    // ceiling for fixed (mode=1) and heuristic (mode=0).
-    auto omega_from_theta2 = [&](double theta2, double ceiling) -> double {
-        if (theta2 < 0.0) return ceiling;  // non-informative -> fallback to ceiling
-        double omega = 2.0 / (1.0 + std::sqrt(1.0 - theta2));
-        return std::max(omega_min_v, std::min(ceiling, omega));
-    };
-    std::vector<double> sor_omega(st.K, st.sor_cfg.start_omega());
-    std::vector<double> sor_prev_errRp(st.K, std::numeric_limits<double>::infinity());
-    std::vector<bool>   sor_prev_decreasing(st.K, false);
-    static constexpr double kSorEmaAlpha = 0.2;  // EMA smoothing; lower = more stable
-    double sor_min_omega = 1.0;
-    int    sor_n_damped  = 0;
-    // Active-set mask: 1=at bound, 0=free. Populated in clamp loops (linear ~:1393, log ~:1485).
-    // Used by the mode-2 v2 global iterate-change estimator.
-    std::vector<char>   is_pinned(ct.M_cell, 0);
-    // Mode-2 v2 global iterate-change state (e18t.8).
-    // Replaces per-k errF machinery from e18t.3 (removed).
-    std::vector<double> X_snapshot(ct.M_cell, 0.0);           // free-cell snapshot at last check
-    double S_dX_prev        = std::numeric_limits<double>::infinity();  // lag-1 iterate-change
-    bool   v2_snap_taken    = false;    // guards warm-up (first post-burnin check inits snapshot)
-    bool   v2_prev_decreasing = false;  // tracks S_dX trend for oscillation gate 9
-    double v2_theta2_ema    = -1.0;     // EMA theta2 for the mode-2 flat path
-    int    v2_consec_up     = 0;        // consecutive S_dX increases (gate 10)
-    int    v2_cooldown_left = 0;        // remaining cooldown sweeps (gate 10)
-    int    v2_cooldown_trips = 0;       // total trips this solve (gate 10 latch)
-    bool   v2_latched       = false;    // permanent ω=1 latch (gate 2)
-    // Observability accumulators (wired to result in e18t.4).
-    double sor_omega_sum    = 0.0;
-    int    sor_omega_n      = 0;
-    bool   sor_any_latched  = false;
-    int    sor_n_pinned_fb  = 0;   // gate-2 fallback count
-    int    sor_n_warmup_fb  = 0;   // gate-3 fallback count
-    int    sor_n_conv_fb    = 0;   // gate-4/5 fallback count
-    int    sor_n_resid_grew = 0;   // gate-6 fallback count
-    int    sor_n_monotone_cd = 0;  // gate-10 cooldown count
-
     const CalibMetric metric = st.convergence_cfg.metric;
     const bool l1_metric = (metric == CalibMetric::L1_WEIGHT);
     // GH #1 S2b, T4b: every sweep is a candidate, scored on the weights the exit would return
-    // for the live X, and a restart never drops the best one. In the start, zero-target cells
-    // sit at their lower bound, as in every sweep.
+    // for the live X. In the start, zero-target cells sit at their lower bound, as in every sweep.
     std::vector<double> X_start = X_init;
     for (int c = 0; c < ct.M_cell; c++) {
         double U;
-        if (zc[c]) cell_box(ct, c, st.min_weight, resolve_hi(st), st.bounds_mode, X_start[c], U);
+        if (s.hold[c]) cell_box(ct, c, st.min_weight, resolve_hi(st), st.bounds_mode, X_start[c], U);
     }
     BestExit be(st, ct, X_init, &X_start);
 
@@ -388,8 +164,7 @@ ORISResult oris_solve(CalibState& st) {
                             ? st.homotopy.n_levels : 1;
     const double k_start  = st.homotopy.start_factor;
     const double p_budget = st.homotopy.budget_split_p;
-    // GH #1 T4b: every level and the linear-to-log restart share the one max_iterations
-    // allowance. The early levels keep the shares they get at the default max_iterations, so
+    // GH #1 T4b: all levels share the one max_iterations allowance. The early levels keep the shares they get at the default max_iterations, so
     // a larger budget extends the run and never changes its first sweeps.
     double budget_weight_sum = 0.0;
     for (int lvl = 0; lvl < N_levels; lvl++) {
@@ -398,18 +173,29 @@ ORISResult oris_solve(CalibState& st) {
     int total_iters = 0;
     bool homotopy_break = false;
     bool absolute_tol_fired = false;  // set when absolute_tol triggers convergence
-    bool log_overflow = false;        // a log-space overflow ended the run
-    // R3: kEmptyBucketThreshold and ct.W_input are loop-invariant; hoist products once.
-    const double empty_threshold_abs  = kEmptyBucketThreshold * ct.W_input;
-    const double log_empty_threshold  = std::log(empty_threshold_abs);
-
-    // GH1-F64: at `mark`, the regular check where the best margin KL b misses the tolerance and either
-    // fell by less than 0.1% since the last check or the stop rule fired, kl_refine starts from the best
-    // masses. The choice of `mark` does not read the budget.
+    // GH1-F64: at `mark`, kl_refine starts from the best masses. That is the regular check where the best
+    // margin KL b misses the tolerance and either fell by less than 0.1% since the last check or the stop
+    // rule fired, or the sweep after which over_relax proved the targets out of reach. The choice of `mark`
+    // does not read the budget.
     KlRefined ref;
     int mark = 0;
     double best_prev = std::numeric_limits<double>::infinity();
     const double tol_met = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
+
+    // The greedy scheduler takes the margin with the largest share error first. Its order has no fixed
+    // sweep map, so it takes no over-relaxed steps.
+    const bool greedy = st.scheduler.mode == SchedulerMode::GREEDY;
+    std::vector<double> margin_err(st.K);
+    auto margin_error = [&](int k) -> double {
+        margin_sums(s, k);
+        const int nj = st.cat_counts[k];
+        const double W = std::accumulate(s.sums.begin(), s.sums.begin() + nj + 1, 0.0);
+        if (!(W > 0.0)) return std::numeric_limits<double>::infinity();
+        const double tot = margin_total(ct, k, s.sums.data(), nj, W);
+        double err = 0.0;
+        for (int j = 0; j < nj; j++) max_nan(err, std::fabs(s.sums[j] / tot - st.targets[k][j]));
+        return err;
+    };
 
     for (int lvl = 0; lvl < N_levels && !homotopy_break; lvl++) {
         const double frac   = (N_levels == 1) ? 0.0
@@ -439,8 +225,7 @@ ORISResult oris_solve(CalibState& st) {
             beta = 0.5 * eta_i;
         }
 
-        // Recompute U_cell for this level's current_max_weight.
-        compute_cell_bounds(ct, st.min_weight, resolve_hi(current_max_weight), st.bounds_mode, L_cell, U_cell);
+        s.set_cap(resolve_hi(current_max_weight));
 
         res.homotopy_levels_used  = lvl + 1;
         res.homotopy_final_factor = factor;
@@ -459,560 +244,45 @@ ORISResult oris_solve(CalibState& st) {
         // reset improvement/plateau baseline at each homotopy level.
         prev_metric_for_rule = std::numeric_limits<double>::infinity();
 
-        // ────────────────────────────────────────────────────────────────────
-        // Margin-sweep lambdas, hoisted out of the inner for-loop.
-        // apply_single_margin_linear reads alpha (declared outside the for-loop);
-        // it does NOT reference iter_in_lvl or iter directly.
-        // ────────────────────────────────────────────────────────────────────
-        auto apply_single_margin_linear = [&](int k) -> bool {
-            const int nj = st.cat_counts[k];
-            const int off = cat_offset[k];
-            const unsigned na = static_cast<unsigned>(nj);  // slot of a cell without a category
-            const int M = ct.M_cell;
-            rescale_lin[nj] = 1.0;
-            // Category sums of X_cur. Four partial sums per category: neighbours of one category
-            // would otherwise wait for each other's addition. A cell without start mass holds 0.
-            std::fill(lane_lin.begin(), lane_lin.end(), 0.0);
-            const int* gk = ct.g_per_cell[k].data();
-            double* x = X_cur.data();
-            double* lane[kLanes];
-            for (int t = 0; t < kLanes; t++) lane[t] = lane_lin.data() + t * (nj + 1);
-            auto slot = [gk, na](int c) { return std::min(static_cast<unsigned>(gk[c]), na); };  // NA is -1
-            int c4 = 0;
-            for (; c4 + kLanes <= M; c4 += kLanes)
-                for (int t = 0; t < kLanes; t++) lane[t][slot(c4 + t)] += x[c4 + t];
-            for (; c4 < M; c4++) lane[0][slot(c4)] += x[c4];
-            // f_lin == 0 marks a zeroed category whose cells are already 0: a 0
-            // reciprocal keeps its S_lin at 0 (empty) without forming 1/0 or 0 * Inf.
-            for (int j = 0; j < nj; j++) {
-                inv_f_old_lin[j] = (f_lin[off + j] > 0.0) ? 1.0 / f_lin[off + j] : 0.0;
-                S_lin[j] = ((lane[0][j] + lane[1][j]) + (lane[2][j] + lane[3][j])) * inv_f_old_lin[j];
-            }
-            // effective omega for this margin.
-            // sor_active==false → eff_omega=1.0 (fast path, no pow()).
-            const double eff_omega = sor_active ? sor_omega[k] : 1.0;
-            // A margin with missing rows steps as a whole or not at all: its missing cells take the
-            // factor prod f_j^t_j, and this identity makes the sums without the own factors valid.
-            NamedMass nm{};
-            nm.c = ct.W_input;
-            if (ct.has_na[k]) {
-                double& f_na = f_lin[off + nj];
-                const double S_na = ((lane[0][nj] + lane[1][nj]) + (lane[2][nj] + lane[3][nj])) / f_na;
-                bool ok = named_mass(st.targets[k], S_lin.data(), nj, S_na, ct.W_input, nm);
-                for (int j = 0; j < nj && ok; j++) ok = zt[off + j] || S_lin[j] >= empty_threshold_abs;
-                if (!ok) {
-                    for (int j = 0; j < nj; j++) record_empty(k, j);
-                    return false;
-                }
-                const double net = alpha * eff_omega;
-                const double f = net == 1.0 ? nm.na_factor : std::pow(f_na, 1.0 - net) * std::pow(nm.na_factor, net);
-                if (!lin_ok(f)) return true;
-                rescale_lin[nj] = f / f_na;
-                f_na = f;
-            }
-            for (int j = 0; j < nj; j++) {
-                if (zt[off + j]) {
-                    // Factor 0 holds the cells at 0; a positive floor needs the log path,
-                    // which holds them at the floor.
-                    if (st.min_weight > 0.0 && S_lin[j] != 0.0) return true;
-                    record_empty(k, j);
-                    f_lin[off + j] = 0.0;
-                    rescale_lin[j] = 0.0;
-                    continue;
-                }
-                // S_lin > 0 keeps a zero-mass bucket empty under any cutoff (no 0/0 below).
-                if (!(S_lin[j] > 0.0 && S_lin[j] >= empty_threshold_abs) ||
-                    !std::isfinite(S_lin[j])) {
-                    record_empty(k, j);
-                    rescale_lin[j] = 1.0;
-                    continue;
-                }
-                record_nonempty(k, j);
-                double naive = (st.targets[k][j] * nm.c) / S_lin[j];
-                if (!std::isfinite(naive) || naive > kLinearOverflowTrip) {
-                    return true;
-                }
-                double new_f;
-                if (alpha == 1.0) {
-                    // SOR under-relaxation in linear space.
-                    // ratio = T_kj*W_input / S_kj = naive (the full Sinkhorn step).
-                    // Applying pow(ratio, eff_omega) is equivalent to a fractional step
-                    // in log-space: lf_new = lf_old + eff_omega*(log(T)-log(S)).
-                    // Fast path: eff_omega==1.0 skips pow() entirely (no regression for
-                    // users who do not enable SOR, preserving the prior O(1) code path).
-                    if (eff_omega == 1.0) {
-                        new_f = naive;
-                    } else {
-                        double f_old = f_lin[off + j];
-                        // new_f = f_old * (naive/f_old)^eff_omega = f_old^(1-eff_omega) * naive^eff_omega
-                        new_f = std::pow(f_old, 1.0 - eff_omega)
-                              * std::pow(naive, eff_omega);
-                    }
-                } else {
-                    double f_old = f_lin[off + j];
-                    // alpha damping (P2.1 infeas-streak) and SOR eff_omega compose:
-                    // net exponent on the Sinkhorn ratio is alpha*eff_omega.
-                    double net = alpha * eff_omega;
-                    if (net == 1.0) {
-                        new_f = naive;
-                    } else {
-                        new_f = std::pow(f_old, 1.0 - net)
-                              * std::pow(naive, net);
-                    }
-                }
-                if (!lin_ok(new_f)) return true;
-                rescale_lin[j] = new_f * inv_f_old_lin[j];
-                f_lin[off + j] = new_f;
-            }
-            // X_cur scatter-multiply: contiguous write, gather read — SIMD-safe.
-            // Guards converted to blend to avoid branch in vectorized loop.
-            // Raw pointers: a vector index with -D_GLIBCXX_ASSERTIONS (a distribution default)
-            // keeps this loop scalar, 20% of a solve.
-            // The same pass takes the largest X_tilde for T1.B. A cell at 0 stays 0.
-            const double *rescale = rescale_lin.data(), *w = W.data();
-            double peak = x_tilde_peak;
-#pragma omp simd reduction(max:peak)
-            for (int c = 0; c < M; c++) {
-                const double f = rescale[slot(c)];
-                const double v = (x[c] > 0.0) ? x[c] * f : x[c];
-                x[c] = v;
-                peak = std::max(peak, v / w[c]);
-            }
-            for (std::size_t r = 0; r < zc_cells.size(); r++) {
-                const unsigned j = slot(zc_cells[r]);
-                if (j != na && zt[off + j]) continue;
-                zc_x_tilde[r] *= rescale[j];
-                peak = std::max(peak, zc_x_tilde[r]);
-            }
-            x_tilde_peak = peak;
-            return false;
-        };
-
-        auto apply_single_margin_log = [&](int k) -> bool {
-            // effective omega for this margin (log-space path).
-            const double eff_omega_log = sor_active ? sor_omega[k] : 1.0;
-            const int nj = st.cat_counts[k];
-            const bool has_na = ct.has_na[k];
-            // A margin with missing rows takes two passes: the log sums first, then the factors.
-            std::vector<double> log_S(has_na ? nj + 1 : 0);
-            double log_c = std::log(ct.W_input), log_f_na = 0.0;
-            for (int pass = has_na ? 0 : 1; pass < 2; pass++) {
-            if (has_na && pass == 1) {
-                double log_c0 = 0.0;
-                for (int j = 0; j < nj; j++)
-                    if (!zt[cat_offset[k] + j]) log_c0 += st.targets[k][j] * (log_S[j] - std::log(st.targets[k][j]));
-                if (!std::isfinite(log_c0)) {
-                    for (int j = 0; j < nj; j++) record_empty(k, j);
-                    return false;
-                }
-                const double odds = log_S[nj] - log_c0;
-                log_c -= odds > 700.0 ? odds : std::log1p(std::exp(odds));
-                log_f_na = log_c - log_c0;
-            }
-            for (int j = 0; j < nj + has_na; j++) {
-                const auto& cells = cells_by_margin_cat[cat_offset[k] + j];
-                // A zero target keeps its factor: log 0 has no finite value to spread
-                // through cell_lf, and the other margins must see the held mass.
-                if (cells.empty() || zt[cat_offset[k] + j]) {
-                    if (pass == 0) log_S[j] = -std::numeric_limits<double>::infinity();
-                    else if (j < nj) record_empty(k, j);
-                    continue;
-                }
-                constexpr double kNegInf = -std::numeric_limits<double>::infinity();
-                double log_S_kj;
-                if (has_na && pass == 1) log_S_kj = log_S[j];
-                else {
-                const int m = static_cast<int>(cells.size());
-                if (lv.size() < cells.size()) lv.resize(cells.size());
-                // pdzx: O(K) inner loop replaced by cell_lf shadow + 1 subtraction.
-                // cell_lf[c] = Σ_m lf[cat_offset[m] + g_per_cell[m][c]] (g>=0 only). We need
-                // Σ_{m!=k} that sum, so subtract margin k's own factor: every c in cells has
-                // g_k(c) == j. Raw pointers: a vector index with -D_GLIBCXX_ASSERTIONS (a
-                // distribution default) keeps this loop scalar.
-                const double lf_kj = lf[cat_offset[k] + j];
-                const int* cell = cells.data();
-                const double *x0 = X_init.data(), *lx0 = log_X_init.data(),
-                             *lw = log_W.data(), *clf = cell_lf.data();
-                double* v = lv.data();
-                double lv_max = kNegInf;
-#pragma omp simd reduction(max:lv_max)
-                for (int r = 0; r < m; r++) {
-                    const int c = cell[r];
-                    const double s = (x0[c] > 0.0) ? lx0[c] + lw[c] + clf[c] - lf_kj : kNegInf;
-                    v[r] = s;
-                    lv_max = std::max(lv_max, s);
-                }
-                if (!std::isfinite(lv_max)) { if (has_na) log_S[j] = kNegInf; else record_empty(k, j); continue; }
-                // The largest term is 1, so a term below exp(-700) cannot change the sum.
-                double sum = 0.0;
-#pragma omp simd
-                for (int r = 0; r < m; r++) v[r] -= lv_max;
-                lbw::bulk_exp_clipped(v, s_buf.data(), m, kLogClip);
-                const double* e = s_buf.data();
-#pragma omp simd reduction(+:sum)
-                for (int r = 0; r < m; r++) sum += e[r];
-                log_S_kj = lv_max + std::log(sum);
-                if (!std::isfinite(log_S_kj) || (j < nj && log_S_kj < log_empty_threshold)) {
-                    if (has_na) log_S[j] = kNegInf; else record_empty(k, j);
-                    continue;
-                }
-                }
-                if (pass == 0) { log_S[j] = log_S_kj; continue; }
-                if (j < nj) record_nonempty(k, j);
-                const double log_target = !has_na ? std::log(st.targets[k][j] * ct.W_input)  // > 0: not zt
-                                       : j < nj ? std::log(st.targets[k][j]) + log_c : log_S_kj + log_f_na;
-                // in log-space, SOR applies as a fractional step:
-                // lf_new = lf_old + net*(log_target - log_S_kj), where net = alpha * eff_omega_log.
-                // alpha=1 && eff_omega_log=1 → lf_new = log_target - log_S_kj (fast path, no change).
-                double net_log = alpha * eff_omega_log;
-                {
-                    double lf_old = lf[cat_offset[k] + j];
-                    double lf_new = (net_log == 1.0)
-                        ? (log_target - log_S_kj)
-                        : ((1.0 - net_log) * lf_old + net_log * (log_target - log_S_kj));
-                    lf[cat_offset[k] + j] = lf_new;
-                    // T2.A: maintain cell_lf incrementally (eliminates K=20 DRAM streams)
-                    double delta = lf_new - lf_old;
-                    if (std::fabs(delta) > 1e-12) {
-                        for (int c : cells_by_margin_cat[cat_offset[k] + j])
-                            cell_lf[c] += delta;
-                    }
-                }
-            }
-            }
-            return false;  // log path does not trip overflow mid-sweep
-        };
-
-        // One-shot linear→log fallback reset: resets all solver state to a clean
-        // log-space start from X_init. The loop `continue` stays at the call site.
-        auto apply_linear_fallback = [&]() {
-            linear_fallback_used = true;
-            use_linear = false;
-            std::fill(lf.begin(), lf.end(), 0.0);
-            std::fill(cell_lf.begin(), cell_lf.end(), 0.0);
-            std::fill(f_lin.begin(), f_lin.end(), 1.0);
-            std::fill(X_cur.begin(), X_cur.end(), 0.0);
-            std::fill(W.begin(), W.end(), 1.0);
-            std::fill(log_W.begin(), log_W.end(), 0.0);
-            if (X_tilde.empty()) X_tilde.assign(ct.M_cell, 0.0);
-            for (int c = 0; c < ct.M_cell; c++) {
-                X_tilde[c] = X_init[c];
-                X[c] = X_init[c];
-            }
-            std::fill(infeas_streak.begin(), infeas_streak.end(), 0);
-            // reset X_prev after fallback — X semantics changed (log-path).
-            for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-            if (l1_metric) be.X_prev = X;
-            if (st.verbose >= 1)
-                st.log("ORIS: linear-space overflow trip; fallback to log-space.");
-        };
         double nat_metric_prev_nonavec = std::numeric_limits<double>::infinity();
         int    nat_iter_prev_nonavec   = -1;
-        // T20 g9jm: hoist scratch vectors out of flat-BCD iter loop — eliminates K-sized alloc per iter.
-        std::vector<double> per_margin_err(st.K);
-        // ════════════════════ Flat BCD path ════════════════════
         for (int iter_in_lvl = 1; iter_in_lvl <= budget_lvl; iter_in_lvl++) {
         const int iter = total_iters + iter_in_lvl;
+        if (!greedy) {
+            if (iter_in_lvl > 1 && over_relax(s) && l1_metric)
+                for (int c = 0; c < ct.M_cell; c++)  // the change of the next sweep counts from its own start
+                    be.X_prev[c] = std::min(std::max(s.X[c], s.L[c]), s.U[c]);
+            if (s.unreachable && metric == CalibMetric::MARGINAL_KL && lvl == N_levels - 1 &&
+                !(be.best.best_metric < tol_met)) {
+                if (mark == 0) {
+                    mark = iter - 1;
+                    ref  = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - mark);
+                }
+                break;
+            }
+            s.lf_in = s.lf;
+        }
         res.base.iterations = iter;
         alpha = compute_alpha();
         if (alpha < res.min_alpha_seen) res.min_alpha_seen = alpha;
 
-        // Margin sweep: branched by path.
-        bool overflow_trip = false;
-
-        // Do NOT read st.max_weight here — homotopy levels pass
-        // current_max_weight indirectly via the shared U_cell already built.
-
-        // Per-margin residual errRp_k = max_j |S_lin[j]/W_total - targets[k][j]|.
-        // Uses the current X_cur (linear path) or rebuilt S via cells_by_margin_cat (log).
-        // B12: return infinity when W_total<=0 so greedy scheduler treats this margin
-        // as highest priority rather than silently signalling false perfect convergence.
-        auto compute_margin_errRp_linear = [&](int k) -> double {
-            const int nj = st.cat_counts[k];
-            std::fill(S_lin.begin(), S_lin.begin() + nj, 0.0);
-            const int* gk = ct.g_per_cell[k].data();
-            double W_total = 0.0;
-            for (int c = 0; c < ct.M_cell; c++) W_total += X_cur[c];
-            if (W_total <= 0.0) return std::numeric_limits<double>::infinity();
-            for (int c = 0; c < ct.M_cell; c++) {
-                int j = gk[c];
-                if (j >= 0 && j < nj) S_lin[j] += X_cur[c];
-            }
-            double err = 0.0;
-            W_total = margin_total(ct, k, S_lin.data(), nj, W_total);
-            for (int j = 0; j < nj; j++) {
-                double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
-                max_nan(err, e);
-            }
-            return err;
-        };
-
-        // B12: same sentinel contract as compute_margin_errRp_linear above.
-        auto compute_margin_errRp_log = [&](int k) -> double {
-            if (X_tilde.empty()) return std::numeric_limits<double>::infinity();
-            double W_total = 0.0;
-            for (int c = 0; c < ct.M_cell; c++) W_total += X_tilde[c];
-            if (W_total <= 0.0) return std::numeric_limits<double>::infinity();
-            double err = 0.0;
-            double* S = S_lin.data();
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                S[j] = 0.0;
-                for (int c : cells_by_margin_cat[cat_offset[k] + j]) S[j] += X_tilde[c];
-            }
-            W_total = margin_total(ct, k, S, st.cat_counts[k], W_total);
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                double e = std::fabs(S[j] / W_total - st.targets[k][j]);
-                max_nan(err, e);
-            }
-            return err;
-        };
-
-        bool use_greedy = (st.scheduler.mode == SchedulerMode::GREEDY);
-
-        if (use_linear) {
-            x_tilde_peak = 0.0;
-            // WU-2 prefactored linear-space sweep (spec rev 5 §5).
-            // Sequential (raking-style) access to X_cur for cache efficiency.
-            // Each margin k: 2 sequential passes over M_cell cells = O(K*M_cell) total.
-            // Per bucket (k,j): S_kj = sum X_cur[c]/f_kj accumulated in pass 1;
-            //   X_cur[c] rescaled by f_new/f_old in pass 2. Identical to bucket loop.
-
-            if (use_greedy) {
-                for (int k = 0; k < st.K; k++) {
-                    per_margin_err[k] = compute_margin_errRp_linear(k);
-                }
-                double initial_sum = 0.0;
-                for (int k = 0; k < st.K; k++) initial_sum += per_margin_err[k];
-                const double stop_threshold =
-                    st.scheduler.residual_recheck_fraction * initial_sum;
-                for (int step = 0; step < st.K && !overflow_trip; step++) {
-                    int k_star = 0;
-                    double best = per_margin_err[0];
-                    for (int k = 1; k < st.K; k++) {
-                        if (per_margin_err[k] > best) { best = per_margin_err[k]; k_star = k; }
-                    }
-                    if (apply_single_margin_linear(k_star)) {
-                        overflow_trip = true; break;
-                    }
-                    res.greedy_sweeps_taken++;
-                    per_margin_err[k_star] = compute_margin_errRp_linear(k_star);
-                    double total_err = 0.0;
-                    for (int k = 0; k < st.K; k++) total_err += per_margin_err[k];
-                    if (total_err < stop_threshold) break;
-                }
-            } else {
-                for (int k = 0; k < st.K && !overflow_trip; k++) {
-                    if (apply_single_margin_linear(k)) overflow_trip = true;
-                }
-            }
-
-            // T1.B: correct before X_tilde product overflows.
-            // Fires when a margin update of this sweep left an X_tilde[c] = X_init[c] *
-            // Π_k f_lin[k][g_k(c)] at or above the threshold. An infinite peak needs no
-            // correction: its cell stays infinite and the capacity step falls back.
-            if (!overflow_trip && x_tilde_peak >= kLinearOverflowThreshold && x_tilde_peak <= DBL_MAX) {
-                const double shift = std::log(x_tilde_peak / kLinearOverflowThreshold);
-                const double lf_correction = -shift / static_cast<double>(st.K);
-                if (st.verbose >= 2) {
-                    for (int k = 0; k < st.K; k++) {
-                        char lf_msg[128];
-                        std::snprintf(lf_msg, sizeof(lf_msg),
-                            "T1B lf_correction[%d]=%.6f iter=%d", k, lf_correction, iter);
-                        st.log(lf_msg);
-                    }
-                }
-                // Every factor takes one K-th of the shift, the NA bucket's included, so every
-                // X_cur[c] takes all of it. A zeroed factor stays 0.
-                const double f_fac    = std::exp(lf_correction);
-                const double cell_fac = std::exp(-shift);
-                for (double& f : f_lin) f *= f_fac;
-                for (int c = 0; c < ct.M_cell; c++) X_cur[c] *= cell_fac;
-                for (double& v : zc_x_tilde) v *= cell_fac;
-                // The shift can push a small factor below the normal range.
-                for (int k = 0; k < st.K && !overflow_trip; k++)
-                    for (int i = cat_offset[k]; i < cat_offset[k] + st.cat_counts[k]; i++)
-                        if (!zt[i] && !lin_ok(f_lin[i])) { overflow_trip = true; break; }
-                if (st.verbose >= 2) {
-                    char msg[128];
-                    std::snprintf(msg, sizeof(msg), "ORIS T1.B renorm shift=%.2e", shift);
-                    st.log(msg);
-                }
-            }
-
-            if (overflow_trip && !linear_fallback_used) {
-                // One-shot fallback: shared state reset (apply_linear_fallback), then go on
-                // from X_init in log space. The tripped sweep counts once.
-                apply_linear_fallback();
-                continue;  // skip the post-sweep X_tilde / capacity / errRp blocks this round
+        if (greedy) {
+            double sum = 0.0;
+            for (int k = 0; k < st.K; k++) sum += margin_err[k] = margin_error(k);
+            const double stop_threshold = st.scheduler.residual_recheck_fraction * sum;
+            for (int step = 0; step < st.K; step++) {
+                const int k = static_cast<int>(std::max_element(margin_err.begin(), margin_err.end()) - margin_err.begin());
+                margin_step(s, k, alpha);
+                res.greedy_sweeps_taken++;
+                margin_err[k] = margin_error(k);
+                sum = 0.0;
+                for (double e : margin_err) sum += e;
+                if (sum < stop_threshold) break;
             }
         } else {
-            // Log-space sweep via helper. Greedy branch needs X_tilde for residual
-            // probe; rebuild it cheaply (residual-only; no capacity side-effect).
-            if (use_greedy) {
-                // Rebuild X_tilde from current lf for residual scoring.
-                if (X_tilde.empty()) X_tilde.assign(ct.M_cell, 0.0);
-                // S3 Site A: vectorized X_tilde rebuild via bulk_exp_clipped.
-#pragma omp simd
-                for (int c = 0; c < ct.M_cell; c++)
-                    s_buf[c] = (X_init[c] <= 0.0) ? -kLogClip : log_X_init[c] + cell_lf[c];
-                lbw::bulk_exp_clipped(s_buf.data(), X_tilde.data(), ct.M_cell, kLogClip);
-                for (int c = 0; c < ct.M_cell; c++)
-                    if (X_init[c] <= 0.0 || zc[c]) X_tilde[c] = 0.0;
-                for (int k = 0; k < st.K; k++)
-                    per_margin_err[k] = compute_margin_errRp_log(k);
-                double initial_sum = 0.0;
-                for (int k = 0; k < st.K; k++) initial_sum += per_margin_err[k];
-                const double stop_threshold =
-                    st.scheduler.residual_recheck_fraction * initial_sum;
-                for (int step = 0; step < st.K; step++) {
-                    int k_star = 0;
-                    double best = per_margin_err[0];
-                    for (int k = 1; k < st.K; k++) {
-                        if (per_margin_err[k] > best) { best = per_margin_err[k]; k_star = k; }
-                    }
-                    (void) apply_single_margin_log(k_star);
-                    res.greedy_sweeps_taken++;
-                    // S3 Site B: vectorized X_tilde refresh via bulk_exp_clipped.
-#pragma omp simd
-                    for (int c = 0; c < ct.M_cell; c++)
-                        s_buf[c] = (X_init[c] <= 0.0) ? -kLogClip : log_X_init[c] + cell_lf[c];
-                    lbw::bulk_exp_clipped(s_buf.data(), X_tilde.data(), ct.M_cell, kLogClip);
-                    for (int c = 0; c < ct.M_cell; c++)
-                        if (X_init[c] <= 0.0 || zc[c]) X_tilde[c] = 0.0;
-                    per_margin_err[k_star] = compute_margin_errRp_log(k_star);
-                    double total_err = 0.0;
-                    for (int k = 0; k < st.K; k++) total_err += per_margin_err[k];
-                    if (total_err < stop_threshold) break;
-                }
-            } else {
-                for (int k = 0; k < st.K; k++) {
-                    (void) apply_single_margin_log(k);
-                }
-            }
+            for (int k = 0; k < st.K; k++) margin_step(s, k, alpha);
         }
-
-
-        if (use_linear) {
-            // P1.1 fused block: X_tilde derived inline as X_cur / W; capacity + X_cur rebuild fused.
-            // CR-B8 (y2ks.8): reset per flat-BCD iteration so the field reports a true
-            // per-iteration write count (its name/oris.hpp semantics), not a cumulative
-            // ~iters·M total. This block runs once per iteration on the linear path; the
-            // counter increments once per X_cur write in the cell loop below. (The
-            // overflow reset below is a separate, still-needed reset.)
-            // One vector pass per cell rule: every cell stands alone, so the pass can finish after
-            // an overflow (the reset below rewrites all of it). Raw pointers: see the scatter loop.
-            int n_cap = 0, n_live = 0, n_bad = 0;
-            const double *x0 = X_init.data(), *lo = L_cell.data(), *hi = U_cell.data();
-            double *x = X.data(), *xcur = X_cur.data(), *w = W.data();
-#pragma omp simd reduction(+:n_cap, n_live, n_bad)
-            for (int c = 0; c < ct.M_cell; c++) {
-                const double xt = (x0[c] > 0.0 && w[c] > 0.0) ? xcur[c] / w[c] : 0.0;
-                const bool live = xt > 0.0;
-                const double xc = std::min(std::max(xt, lo[c]), hi[c]);
-                x[c] = xcur[c] = live ? xc : 0.0;
-                w[c] = live ? xc / xt : 1.0;
-                n_bad  += !(xt <= kLinearOverflowTrip);
-                n_live += live;
-                n_cap  += live && xc != xt;
-            }
-            // e18t.3: record active-set membership for free-subspace θ₂ (mode 2 only).
-            if (sor_active && sor_auto_v && omega_mode_v == 2)
-                for (int c = 0; c < ct.M_cell; c++)
-                    if (x[c] > 0.0)
-                        is_pinned[c] = static_cast<char>(
-                            (x[c] >= hi[c] * (1.0 - kPinTol)) ||
-                            (x[c] <= lo[c] * (1.0 + kPinTol)) ? 1 : 0);
-            const bool overflow_detected = n_bad > 0;
-            res.n_xcur_writes_per_iter_last = n_live;
-            res.n_cap_active = n_cap;
-            if (overflow_detected) {
-                // Full state reset; the writes to W/X/X_cur are undone.
-                std::fill(X_cur.begin(),   X_cur.end(),   0.0);
-                std::fill(W.begin(),       W.end(),       1.0);
-                std::fill(log_W.begin(),   log_W.end(),   0.0);
-                std::fill(X.begin(),       X.end(),       0.0);
-                std::fill(X_tilde.begin(), X_tilde.end(), 0.0);
-                std::fill(lf.begin(),      lf.end(),      0.0);
-                std::fill(cell_lf.begin(), cell_lf.end(), 0.0);
-                std::fill(f_lin.begin(),   f_lin.end(),   1.0);
-                std::fill(infeas_streak.begin(), infeas_streak.end(), 0);
-                res.n_xcur_writes_per_iter_last = 0;
-                use_linear = false;
-                linear_fallback_used = true;
-                // reset X_prev after fallback — X semantics changed (log-path).
-                for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-                if (l1_metric) be.X_prev = X;
-                if (st.verbose >= 1) st.log("ORIS: linear-space overflow trip; fallback to log-space.");
-                continue;
-            }
-        } else {
-            // Log-path: X_tilde + capacity + X_cur unchanged from current implementation.
-            bool overflow_detected = false;
-            double max_log_X_tilde = -std::numeric_limits<double>::infinity();
-            if (X_tilde.empty()) X_tilde.assign(ct.M_cell, 0.0);
-            // S3 Site C: Pass 1 — SIMD, fill s_buf, track overflow/max.
-            // continue replaced by ternary blend; reductions declared for vectorizer.
-#pragma omp simd reduction(max:max_log_X_tilde) reduction(||:overflow_detected)
-            for (int c = 0; c < ct.M_cell; c++) {
-                // T2.A: single-stream exp via cell_lf (was K=20 DRAM streams)
-                const bool active = (X_init[c] > 0.0);
-                const double s = active ? (log_X_init[c] + cell_lf[c]) : -kLogClip;
-                const bool moves = active && !zc[c];  // a held zero-target cell has no iterate
-                if (moves && s > max_log_X_tilde) max_log_X_tilde = s;
-                if (moves && s > kLogClip && U_cell[c] >= 1e299) overflow_detected = true;
-                s_buf[c] = s;
-            }
-            // Pass 2: vectorized exp with clipping.
-            lbw::bulk_exp_clipped(s_buf.data(), X_tilde.data(), ct.M_cell, kLogClip);
-            for (int c = 0; c < ct.M_cell; c++)
-                if (X_init[c] <= 0.0 || zc[c]) X_tilde[c] = 0.0;
-            if (overflow_detected) {
-                log_overflow = true;
-                res.base.max_error = std::numeric_limits<double>::infinity();  // stops the level loop
-                // harvest() turns this message into the status-1 warning (kLogOverflowTag).
-                std::snprintf(res.message, sizeof(res.message),
-                              "%s an unbounded cell mass left the log-space range "
-                              "(max log mass %.1f > 700); the best weights reached before that are returned",
-                              kLogOverflowTag, max_log_X_tilde);
-                if (st.verbose >= 2) {
-                    char msg[128];
-                    std::snprintf(msg, sizeof(msg),
-                                  "ORIS: log-factor overflow (max_log_X_tilde=%.1f > 700)", max_log_X_tilde);
-                    st.log(msg);
-                }
-                break;
-            }
-            // Capacity block: X[c] = clamp(X_tilde[c], L_c, U_c); W[c] updated for next iter.
-            int n_cap = 0;
-            for (int c = 0; c < ct.M_cell; c++) {
-                double xc = std::clamp(X_tilde[c], L_cell[c], U_cell[c]);
-                X[c] = xc;
-                if (X_tilde[c] > 0.0) {
-                    W[c] = xc / X_tilde[c];
-                } else {
-                    W[c] = 1.0;
-                }
-                // e18t.3: record active-set membership for free-subspace θ₂.
-                is_pinned[c] = static_cast<char>(
-                    (xc >= U_cell[c] * (1.0 - kPinTol)) ||
-                    (xc <= L_cell[c] * (1.0 + kPinTol)) ? 1 : 0);
-                if (W[c] != 1.0) n_cap++;
-            }
-            res.n_cap_active = n_cap;
-            // S2: precompute log_W for next iteration's apply_single_margin_log calls.
-            lbw::bulk_log(W.data(), log_W.data(), ct.M_cell);
-            // The sweep reads log X_init + log W + cell_lf, so log W must be log X - s there.
-            // bulk_log(W) misses that for a held zero-target cell (X_tilde = 0) and for a
-            // cell a bound moved whose X_tilde was clipped or whose W left the normal range.
-            // |error| <= 2^-52 |log X| + 2^-53 |log X - s|. Cells no bound moved keep log 1.
-            for (int c = 0; c < ct.M_cell; c++) {
-                if (!(X_init[c] > 0.0)) continue;
-                if (!zc[c] && !(X[c] != X_tilde[c] &&
-                                (!std::isnormal(W[c]) || std::fabs(s_buf[c]) > kLogClip))) continue;
-                log_W[c] = (X[c] == 0.0) ? -std::numeric_limits<double>::infinity()  // never log(0)
-                                         : std::log(X[c]) - s_buf[c];
-            }
-        }
+        end_sweep(s, X, res.n_cap_active);
 
         // GH #1 T4b: score every sweep, on the weights the exit returns for this X. A cadence that
         // depends on the budget would make the candidate set depend on it too. The check below reads
@@ -1027,191 +297,6 @@ ORISResult oris_solve(CalibState& st) {
             if (be.W > 0.0) {  // a sweep without a score does not stop the levels
                 res.marginal_kl_at_iter = cm.marginal_kl;
                 res.base.max_error = errRp;
-            }
-
-            // Omega adaptation (auto mode only; suppressed during burnin).
-            // modes 0 and 1: per-margin, based on per-margin errRp.
-            // mode 2 (e18t.8 v2): single global ω from free-coordinate iterate-change S_dX.
-            if (sor_active && sor_auto_v && iter >= sor_burnin_v) {
-                double W_total = 0.0;  // live mass: SOR adapts to the live iterate
-                for (int c = 0; c < ct.M_cell; c++) W_total += X[c];
-                if (W_total > 0.0) {
-                    // Per-k loop: handle per-margin errRp sign-flip / monotone for modes 0 and 1.
-                    // Mode 2: per-k loop only advances sor_prev_{errRp,decreasing}; ω assigned
-                    // globally below (modes 0/1 skip the global block, mode 2 skips per-k assign).
-                    for (int k = 0; k < st.K; k++) {
-                        const int nj_k = st.cat_counts[k];
-                        // Per-margin residual of the live iterate (the check above
-                        // aggregates the exit masses, so there is no shared pass to reuse).
-                        std::fill(S_lin.begin(), S_lin.begin() + nj_k, 0.0);
-                        const int* gk_s = ct.g_per_cell[k].data();
-                        for (int c = 0; c < ct.M_cell; c++) {
-                            int j = gk_s[c];
-                            if (j >= 0 && j < nj_k) S_lin[j] += X[c];
-                        }
-                        double errRp_k = 0.0;
-                        const double tot = margin_total(ct, k, S_lin.data(), nj_k, W_total);
-                        for (int j = 0; j < nj_k; j++) {
-                            double e = std::fabs(S_lin[j] / tot - st.targets[k][j]);
-                            max_nan(errRp_k, e);
-                        }
-                        bool decreasing = (errRp_k < sor_prev_errRp[k]);
-                        bool sign_flip  = !decreasing && sor_prev_decreasing[k];
-                        if (omega_mode_v == 0 || omega_mode_v == 1) {
-                            // Modes 0 and 1: per-margin ω assignment (unchanged from prior impl).
-                            if (sign_flip) {
-                                sor_omega[k] = std::max(omega_min_v, sor_omega[k] * kSorOscillationDamp);
-                                sor_n_damped++;
-                            } else if (decreasing) {
-                                if (omega_mode_v == 1) {
-                                    sor_omega[k] = omega_max_v;
-                                } else {
-                                    sor_omega[k] = std::min(omega_max_v, sor_omega[k] * kSorRecoveryGrowth);
-                                }
-                            }
-                            if (sor_omega[k] < sor_min_omega) sor_min_omega = sor_omega[k];
-                        }
-                        // Mode 2: ω written globally below; only update tracking state here.
-                        sor_prev_decreasing[k] = decreasing;
-                        sor_prev_errRp[k]      = errRp_k;
-                    }
-
-                    // Mode-2 v2 global block: free-coordinate iterate-change θ₂ estimator (e18t.8).
-                    // Observable: S_dX = Σ_{c:!pinned} (X[c]-X_snapshot[c])² → ρ(M_II)^(2I) per check.
-                    // I-th root recovers per-sweep rate; single global ω applied to all margins.
-                    if (omega_mode_v == 2) {
-                        // Compute S_dX, n_free and free_mass in one pass.
-                        // CR-H10(d): free_mass (used by gate 4) was a second O(M)
-                        // pass over the same !is_pinned cells — fused here. X is not
-                        // modified between here and gate 4 (gates 2/2b/3 only goto
-                        // v2_end), so the accumulation order/value is identical.
-                        double S_dX = 0.0;
-                        int    n_free = 0;
-                        double free_mass = 0.0;
-                        for (int c = 0; c < ct.M_cell; c++) {
-                            if (!is_pinned[c]) {
-                                double dx = X[c] - X_snapshot[c];
-                                S_dX += dx * dx;
-                                n_free++;
-                                free_mass += X[c];
-                            }
-                        }
-
-                        // Gate 2: free-set empty OR permanently latched → ω=1, reset EMA.
-                        if (n_free == 0 || v2_latched) {
-                            for (int k = 0; k < st.K; k++) sor_omega[k] = 1.0;
-                            v2_theta2_ema = -1.0;
-                            sor_n_pinned_fb++;
-                            X_snapshot = X;
-                            S_dX_prev  = S_dX;
-                            goto v2_end;
-                        }
-
-                        // Gate 2b: cooldown active → ω=1, decrement, reset EMA.
-                        if (v2_cooldown_left > 0) {
-                            for (int k = 0; k < st.K; k++) sor_omega[k] = 1.0;
-                            v2_theta2_ema = -1.0;
-                            v2_cooldown_left--;
-                            sor_n_monotone_cd++;
-                            X_snapshot = X;
-                            S_dX_prev  = S_dX;
-                            goto v2_end;
-                        }
-
-                        // Gate 3: warm-up — first post-burnin check: initialize snapshot, hold ω=1.
-                        if (!v2_snap_taken) {
-                            X_snapshot   = X;
-                            v2_snap_taken = true;
-                            for (int k = 0; k < st.K; k++) sor_omega[k] = 1.0;
-                            v2_theta2_ema = -1.0;
-                            sor_n_warmup_fb++;
-                            S_dX_prev = std::numeric_limits<double>::infinity();
-                            goto v2_end;
-                        }
-
-                        // Gate 4: finiteness + tiny denominator or tiny free mass.
-                        // free_mass computed in the fused first pass above (CR-H10(d)).
-                        if (!std::isfinite(S_dX) ||
-                            S_dX_prev < kResidFloor ||
-                            free_mass < kMinSafeTotalWeight) {
-                            for (int k = 0; k < st.K; k++) sor_omega[k] = 1.0;
-                            v2_theta2_ema = -1.0;
-                            sor_n_conv_fb++;
-                            X_snapshot = X;
-                            S_dX_prev  = S_dX;
-                            goto v2_end;
-                        }
-
-                        {
-                            bool dX_decreasing = (S_dX < S_dX_prev);
-                            bool dX_sign_flip  = !dX_decreasing && v2_prev_decreasing;
-
-                            // Gate 9: oscillation — damp + reset EMA + advance lag.
-                            // Must come BEFORE gate 6 ratio check.
-                            if (dX_sign_flip) {
-                                double omega_global = 1.0;
-                                for (int k = 0; k < st.K; k++) {
-                                    omega_global = std::max(omega_min_v,
-                                        sor_omega[k] * kSorOscillationDamp);
-                                    sor_omega[k] = omega_global;
-                                    if (omega_global < sor_min_omega) sor_min_omega = omega_global;
-                                }
-                                v2_theta2_ema     = -1.0;
-                                v2_prev_decreasing = dX_decreasing;
-                                X_snapshot = X;
-                                S_dX_prev  = S_dX;
-                                goto v2_end;
-                            }
-
-                            double ratio = S_dX / S_dX_prev;
-
-                            // Gate 6: iterate-change grew → reset EMA, ω=1, consec_up++.
-                            if (ratio >= 1.0) {
-                                v2_theta2_ema = -1.0;
-                                v2_consec_up++;
-                                sor_n_resid_grew++;
-                                for (int k = 0; k < st.K; k++) sor_omega[k] = 1.0;
-                            } else {
-                                // Gates 7+8: I-th root cadence recovery, EMA, formula.
-                                v2_consec_up = 0;
-                                double theta2 = std::pow(ratio, 1.0 / static_cast<double>(kErrCheckInterval));
-                                theta2 = std::min(std::max(theta2, 0.0), 1.0 - 1e-9);
-                                if (v2_theta2_ema < 0.0) {
-                                    v2_theta2_ema = theta2;   // seed first informative sample
-                                } else {
-                                    v2_theta2_ema = kSorEmaAlpha * theta2 +
-                                                    (1.0 - kSorEmaAlpha) * v2_theta2_ema;
-                                }
-                                // Gate 8: formula + production ceiling 1.8 (NOT 1.99).
-                                double omega_global = omega_from_theta2(v2_theta2_ema, kSorProdCeiling);
-                                for (int k = 0; k < st.K; k++) sor_omega[k] = omega_global;
-                                if (omega_global < sor_min_omega) sor_min_omega = omega_global;
-                                sor_omega_sum += omega_global;
-                                sor_omega_n++;
-                            }
-
-                            // Gate 10: monotone latch — cooldown and permanent latch.
-                            if (v2_consec_up >= 3) {
-                                for (int k = 0; k < st.K; k++) sor_omega[k] = 1.0;
-                                v2_cooldown_left  = kSorCooldown;
-                                v2_cooldown_trips++;
-                                v2_consec_up      = 0;
-                                v2_theta2_ema     = -1.0;
-                                sor_n_monotone_cd++;
-                                if (v2_cooldown_trips >= kSorLatchTrips) {
-                                    v2_latched      = true;
-                                    sor_any_latched = true;
-                                }
-                            }
-
-                            // Update lag.
-                            v2_prev_decreasing = dX_decreasing;
-                        }
-                        X_snapshot = X;
-                        S_dX_prev  = S_dX;
-                        v2_end: ;
-                    }  // end mode-2 global block
-                }
             }
 
             // l1_weight = Σ|ΔX| / W_input (normalized absolute shift in cell mass).
@@ -1256,8 +341,7 @@ ORISResult oris_solve(CalibState& st) {
                     double lf_max = -std::numeric_limits<double>::infinity();
                     double lf_min =  std::numeric_limits<double>::infinity();
                     for (int j = 0; j < st.cat_counts[k]; j++) {
-                        const int i = cat_offset[k] + j;
-                        const double v = use_linear ? std::log(f_lin[i]) : lf[i];
+                        const double v = s.lf[s.off[k] + j];
                         if (v > lf_max) lf_max = v;
                         if (v < lf_min) lf_min = v;
                     }
@@ -1347,11 +431,6 @@ ORISResult oris_solve(CalibState& st) {
         }
         res.final_alpha = alpha;
     }  // end for (iter_in_lvl)
-        // Log-space overflow: the inner loop sets log_overflow and res.base.max_error = +inf
-        // via `break`. Must not proceed to next level.
-        if (!std::isfinite(res.base.max_error)) {
-            homotopy_break = true;
-        }
         total_iters = res.base.iterations;  // global iter counter; picks up partial level
         if (level_converged && lvl == N_levels - 1) {
             homotopy_break = true;
@@ -1366,12 +445,7 @@ ORISResult oris_solve(CalibState& st) {
 
     // ════════════════════ Post-loop: obs expansion + bounds ════════════════════
     oris_finalize(st, res, ct,
-                   be, absolute_tol_fired, log_overflow,
-                   sor_min_omega, sor_n_damped,
-                   (sor_omega_n > 0) ? sor_omega_sum / sor_omega_n : 1.0,
-                   sor_any_latched ? 1 : 0,
-                   sor_n_pinned_fb, sor_n_warmup_fb, sor_n_conv_fb,
-                   sor_n_resid_grew, sor_n_monotone_cd,
+                   be, absolute_tol_fired,
                    probe_samples);
     return res;
 }

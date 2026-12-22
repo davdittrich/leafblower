@@ -70,7 +70,7 @@ test_that("the refinement holds a zero-target category at its minimum (S)", {
 test_that("sweeps that meet the tolerance keep their weights (S with missing rows, cap 2)", {
   f <- .rf_S(miss = TRUE)
   x <- .rf_run(f, 2)
-  expect_identical(c(x$status, x$iter), c(0L, 120L))
+  expect_identical(c(x$status, x$iter), c(0L, 20L))
 })
 
 test_that("a larger budget never raises the margin KL (gh1_k5)", {

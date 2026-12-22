@@ -73,15 +73,13 @@ def _r28(**kw):
                 np.ones(64), "oris", min_weight=0, max_weight=1.5, **kw)
 
 
-def test_oris_factor_range_after_rebuild(monkeypatch):
-    monkeypatch.delenv("LBW_ORIS_FORCE_PATH", raising=False)
+def test_oris_category_of_a_subnormal_target_keeps_its_mass():
     _, res = _r28()
     assert res["min_alpha_seen"] == 1
 
 
-def test_oris_log_path_keeps_a_mass_below_exp_minus_700(monkeypatch):
+def test_oris_keeps_a_mass_below_exp_minus_700():
     # GH1-F72. No cap binds on the first two cells, so their weights keep the ratio of their targets.
-    monkeypatch.setenv("LBW_ORIS_FORCE_PATH", "log")
     w, _ = _r28(convergence={"metric": "max_err"})
     assert abs(w[0] / 2.0 ** -1008 / w[1] - 1) <= 1e-11
     assert w[0] == pytest.approx(3.674961e-304, rel=1e-6, abs=0)

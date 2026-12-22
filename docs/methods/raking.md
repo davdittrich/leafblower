@@ -154,7 +154,7 @@ Raking is the dominant weighting method in public opinion research, market resea
 | **Newton–Raphson** | `survey::calibrate` uses global N-R on KKT system; can fail with singular Jacobian | None; pure cyclic projection — no matrix inversion, no singularity risk |
 | **Acceleration** | Not offered (SRAA not in any CRAN package) | SRAA-m Anderson acceleration wraps `F_eval`; greedy scheduler as alternative |
 | **Stateless sweep** | `survey::calibrate` carries Lagrange multipliers across; not directly acceleratable | `F_eval` is stateless (no Dykstra vectors) → enables SRAA-m |
-| **SOR damping** | Not available | Optional SOR on margin updates when bounds are active |
+| **SOR damping** | Not available | Optional relaxation factor on margin updates (`sor`) when bounds are active |
 | **Greedy scheduler** | Fixed round-robin in all CRAN implementations | Optional greedy priority by per-margin residual (disabled under SRAA-m) |
 | **C++ throughput** | R-level loops in `survey::rake`; `autumn` pure R | C++17 with `-O3`; `inv_n_per_cell` precomputed; inner `water_fill_cat` avoids allocation |
 

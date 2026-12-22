@@ -246,7 +246,7 @@ test_that("F13 gate guards: a real l1 below the tolerance stays status 0", {
 
 test_that("F13 metadata: newton_kl reports l1_weight", {
   expect_identical(.f13("newton_kl", .f13_l1)$convergence_used$metric, "l1_weight")
-  r <- .f13("auto", .f13_l1, 5, 8L)  # AUTO retry through newton_kl
+  r <- .f13("auto", .f13_l1, 5, 6L)  # AUTO retry through newton_kl
   expect_identical(r$algorithm_used, "newton_kl"); expect_identical(r$status, 0L)
   expect_identical(r$convergence_used$metric, "l1_weight")
   expect_lt(r$l1_weight_change, 1e-6)

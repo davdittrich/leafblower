@@ -90,8 +90,7 @@ gh1_slack <- function(n, K) 8 * K * (n + 4) * 2^-53
   expect_lte(abs(Reduce(`+`, as.numeric(w)) - n), .sum_n_slack(n), label = paste(label, "|total - n|"))
 
 # GH1-T4b, GH1-F23: run helpers and fixtures of the best-reached tests.
-.br_run <- function(d, tg, method, budget, ..., path = NULL, verbose = 0L) {
-  if (!is.null(path)) withr::local_envvar(LBW_ORIS_FORCE_PATH = path)
+.br_run <- function(d, tg, method, budget, ..., verbose = 0L) {
   warns <- character(); w <- NULL
   log <- capture.output(w <- withCallingHandlers(
     harvest(d, tg, method = method, max_iterations = budget, attach_weights = FALSE,

@@ -1533,22 +1533,12 @@ struct DispatchResult {
      * memset/1.0 defaults untouched; c_api.cpp's oris branch calls
      * a dedicated pack_dispatch_oris_extras_c after pack_dispatch_result_c.
      * Defaults mirror r_bridge.cpp's res_* locals / ORISResult's own defaults. */
-    int             n_xcur_writes_per_iter_last  = 0;
     double          min_alpha_seen               = 1.0;
     double          final_alpha                  = 1.0;
     int             homotopy_levels_used         = 0;
     double          homotopy_final_factor        = 1.0;
     int             greedy_sweeps_taken          = 0;
     double          eta_final                    = 0.0;
-    double          sor_min_omega                = 1.0;
-    int             sor_n_damped                 = 0;
-    double          sor_omega_mean               = 1.0;
-    int             sor_any_latched              = 0;
-    int             sor_n_pinned_fb              = 0;
-    int             sor_n_warmup_fb              = 0;
-    int             sor_n_conv_fb                = 0;
-    int             sor_n_resid_grew             = 0;
-    int             sor_n_monotone_cd            = 0;
     /* SUPERSET-ONLY: obs-level snapshot, distinct from rk_calibrate's in-place
      * `weights` output param. Heap-backed — callers holding a function-scope
      * DispatchResult across an Rf_error() call site must swap-release this
@@ -1557,18 +1547,16 @@ struct DispatchResult {
 };
 
 /// Prefixes of the messages that name their cause: chebyshev's and logit's numerical failure,
-/// the validator's, and ORIS's log overflow. The R bridge surfaces a status-0
+/// and the validator's. The R bridge surfaces a status-0
 /// or status-1 message that starts with one of them, and harvest() (R and Python) turns a
 /// status-1 one into the warning.
 inline constexpr char kIpmFailTag[]          = "chebyshev: numerical failure";
 inline constexpr char kLogitFailTag[]        = "logit: numerical failure";
 inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
-inline constexpr char kLogOverflowTag[]      = "log-factor overflow:";
 inline bool names_noconv_cause(const char* msg) noexcept {
     return std::strncmp(msg, kIpmFailTag, sizeof(kIpmFailTag) - 1) == 0 ||
            std::strncmp(msg, kLogitFailTag, sizeof(kLogitFailTag) - 1) == 0 ||
-           std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0 ||
-           std::strncmp(msg, kLogOverflowTag, sizeof(kLogOverflowTag) - 1) == 0;
+           std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0;
 }
 
 struct BufScan { int nonfinite = 0; bool all_zero = true; double total = 0.0; };
@@ -1870,22 +1858,12 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_ORIS;
-            out.n_xcur_writes_per_iter_last  = res.n_xcur_writes_per_iter_last;
             out.min_alpha_seen               = res.min_alpha_seen;
             out.final_alpha                  = res.final_alpha;
             out.homotopy_levels_used         = res.homotopy_levels_used;
             out.homotopy_final_factor        = res.homotopy_final_factor;
             out.greedy_sweeps_taken          = res.greedy_sweeps_taken;
             out.eta_final                    = res.eta_final;
-            out.sor_min_omega                = res.sor_min_omega;
-            out.sor_n_damped                 = res.sor_n_damped;
-            out.sor_omega_mean               = res.sor_omega_mean;
-            out.sor_any_latched              = res.sor_any_latched;
-            out.sor_n_pinned_fb              = res.sor_n_pinned_fb;
-            out.sor_n_warmup_fb              = res.sor_n_warmup_fb;
-            out.sor_n_conv_fb                = res.sor_n_conv_fb;
-            out.sor_n_resid_grew             = res.sor_n_resid_grew;
-            out.sor_n_monotone_cd            = res.sor_n_monotone_cd;
             out.sraa_demoted                 = res.sraa_demoted;
             out.best_weights                 = std::move(res.base.best_weights);
             break;
@@ -1918,8 +1896,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             // SUPERSET-ONLY (no rk_result_t field): newton_kl's own diagnostics.
             out.lm_mu_final                  = res.lm_mu_final;
             out.best_weights                 = std::move(res.base.best_weights);
-            // newton never sets ORIS-only diagnostics (n_xcur_writes_per_iter_last,
-            // min_alpha_seen, ..., sor_n_monotone_cd); DispatchResult's default-
+            // newton never sets ORIS-only diagnostics (min_alpha_seen, ..., eta_final); DispatchResult's default-
             // constructed values for those members ARE the documented non-ORIS
             // defaults (1.0/0/1.0/... — see struct comment above), so this arm
             // leaves them untouched by design.

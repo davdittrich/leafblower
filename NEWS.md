@@ -1,5 +1,20 @@
 # leafblower 0.1.2
 
+* `"oris"` needs far fewer sweeps when margins overlap or caps bind. Between two sweeps it now takes
+  one longer step, and only when this step cannot move it away from the solution. It also stops as
+  soon as it can prove that no weights within the caps meet the targets. On 4,500 random
+  problems it needed a fifth of the sweeps. A tiny cell now also reaches its solution weight when
+  the cap lies above it.
+
+  Problems that need few sweeps take about the same time as before. With a `max_iterations` of only
+  a few sweeps, the fit can be worse than before.
+
+  `sor` is now an option of `"raking"` only, with the keys `auto`, `omega`, `omega_init` and
+  `omega_min`. `"oris"` and `"auto"` stop with an error when it is given. The keys `omega_max`,
+  `burnin` and `omega_mode_id`, the result list `sor`, the result field
+  `n_xcur_writes_per_iter_last` and the environment variable `LBW_ORIS_FORCE_PATH` are gone. The C
+  structs keep reserved slots.
+
 * `"oris"` now keeps very small weights exact. Before, its log path raised a weight below about
   1e-304 to a larger value, in one case 4431 times too large. With a fixed `sor` factor that makes
   the run diverge, `"oris"` now returns its best usable weights. Before, it could stop with "the

@@ -15,7 +15,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
 
 | Method | Enum | Algorithm class | Distance / objective | Order | Bounds handling | Per-iter cost | Stateless? (SRAA-able) | Convergence test | Guarantee grade |
 |--------|------|-----------------|----------------------|-------|-----------------|---------------|------------------------|------------------|-----------------|
-| **ORIS** | 1 | IPF / Sinkhorn + SOR | KL (I-divergence) | 1st | finalize (SOFT: ADMM penalty) | cheap | ❌ (carries `W` and λ) | metric improvement / plateau | Moderate |
+| **ORIS** | 1 | IPF / Sinkhorn + guarded over-relaxed step | KL (I-divergence) | 1st | every margin sum reads the masses within the box | cheap | built in | metric improvement / plateau; proof that no solution exists | Strong |
 | **Raking** | 3 | Cyclic IPF + water-fill | bounded KL | 1st | inline water-fill (hard, each step) | cheap-medium | ✅ | metric improvement / plateau | Strong (conv.) |
 | **Sinkhorn** | 4 | Sinkhorn + Dykstra | KL on margins+box | 1st | Dykstra correction + `kl_box_project_all` | medium | ❌ (stateful) | improvement rule (STALL) | Strong if a solution exists |
 | **Greenkhorn** | 9 | Greedy coordinate IPF on log factors | bounded KL | 1st | exact KL box projection each step | cheap/step | ✅ | metric improvement / plateau; proof that no solution exists | Moderate→Strong |
@@ -32,9 +32,9 @@ All eight solve the same shape of problem — **adjust design weights so every m
   - **χ² (quadratic)** → GREG (interpretable linear weights, but can go negative without the box).
   - **logit distance** → Logit (bounds for free via the link).
   - **minimax (L∞)** → Chebyshev (minimises the *worst* margin error, ignores closeness-to-design).
-- **Bounds enforcement** is the sharpest design axis: *finalize-only* (ORIS, Newton-KL) → *inline projection* (Raking water-fill, Sinkhorn Dykstra, Greenkhorn on uncapped factors) → *clamp at the total n* (GREG) → *parametrised away* (Logit logistic link) → *LP constraint* (Chebyshev).
-- **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be wrapped by SRAA-m Anderson acceleration: Raking and Greenkhorn. ORIS carries the capacity multipliers `W` besides the log factors, so its iteration is not a fixed-point map of the log factors alone; `accelerate = TRUE` is an error for ORIS. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
-- **Over-relaxation is ORIS-only**: among the first-order block, successive over-relaxation (the power-law step `scale = ratio^ω`, `ω > 1`, with an adaptive ω) is a net win **only for ORIS**, whose stateless full sweep matches the regime where the `ω ∈ (0, 2)` convergence theory and the optimal-ω rate are proven [thibault2021overrelaxed, lehmann2022overrelaxation]. It does **not** carry over to the other two IPF-family solvers: **Sinkhorn**'s stateful Dykstra correction and capacity projection breaks the power-law ≡ log-SOR equivalence (the ORIS rate estimator misreads correction grind as slowness and over-shoots), and **Greenkhorn**'s greedy single-coordinate selection falls outside the proven full-sweep regime with no published theorem and no measured speed-up. Both therefore run the plain `ω = 1` step.
+- **Bounds enforcement** is the sharpest design axis: *finalize-only* (Newton-KL) → *masses read within the box* (ORIS) → *inline projection* (Raking water-fill, Sinkhorn Dykstra, Greenkhorn on uncapped factors) → *clamp at the total n* (GREG) → *parametrised away* (Logit logistic link) → *LP constraint* (Chebyshev).
+- **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be wrapped by SRAA-m Anderson acceleration: Raking and Greenkhorn. ORIS has its own guarded extrapolation, which is always on; `accelerate = TRUE` is an error for ORIS. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
+- **Over-relaxation**: ORIS takes one longer step between two sweeps, on the whole vector of log factors, and accepts it only when the dual cannot fall [bertrandmassias2021anderson, thibault2021overrelaxed]. It needs no option. **Raking** has an optional relaxation factor (`sor`), which only shortens steps. **Sinkhorn** and **Greenkhorn** run the plain step.
 
 ## Selection guidance (practical)
 
@@ -50,9 +50,9 @@ All eight solve the same shape of problem — **adjust design weights so every m
 
 ## Critical-appraisal summary (GRADE-style)
 
-- **Strongest guarantees**: Sinkhorn, Raking, GREG — rest on textbook convex/projection/QP theorems faithfully implemented and (for Sinkhorn's bracketing) re-proved in source.
+- **Strongest guarantees**: ORIS, Sinkhorn, Raking, GREG — rest on textbook convex/projection/QP theorems faithfully implemented and (for Sinkhorn's bracketing) re-proved in source.
 - **Strong-but-scoped**: Newton-KL (proven for the non-saturating regime), Logit (estimator + bound-feasibility proven; convergence conditional on feasibility), Chebyshev (minimax LP with a lower bound; missing values can limit the accuracy).
-- **Moderate**: ORIS, Greenkhorn — base algorithm proven, but production embellishments (SOR auto-adaptation, α-damping, greedy tie-handling; Anderson for Greenkhorn) are empirically guarded rather than formally proven.
+- **Moderate**: Greenkhorn — base algorithm proven, but greedy tie-handling and Anderson steps are empirically guarded rather than formally proven.
 
 > **Honest caveat (no method has a universal convergence proof here).** Every solver carries engineering guards (stall reverts, dual-explosion guards, iteration caps) precisely because the clean theorems assume feasibility and conditioning the production inputs do not always meet. The guarantees above are for the *idealised* problem; the guards are what make the *real* inputs terminate.
 
@@ -77,7 +77,7 @@ All citations in the per-method docs resolve against [`references.bib`](referenc
 
 ```c
 RK_ALG_AUTO       = 0   // dispatcher (resolves to a concrete method)
-RK_ALG_ORIS       = 1   // IPF/Sinkhorn + SOR  (KL)
+RK_ALG_ORIS       = 1   // IPF/Sinkhorn + guarded over-relaxed step  (KL)
 // 2 = removed (was LBFGSB)
 RK_ALG_RAKING     = 3   // cyclic IPF + water-fill (bounded KL)
 RK_ALG_SINKHORN   = 4   // Sinkhorn + Dykstra (KL on margins+box)

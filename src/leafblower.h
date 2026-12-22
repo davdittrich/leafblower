@@ -86,17 +86,15 @@ typedef struct {
     int    metric;           /* CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT (RK_ERR_BADARG for greg, chebyshev, logit, greenkhorn) 6=MARGINAL_KL */
     int    rule;             /* CalibRule: 0=THRESHOLD 1=IMPROVEMENT 2=PLATEAU */
     int    stop_when;        /* 0=ANY 1=ALL */
-    /* ── SOR config (ORIS only) ── */
+    /* ── SOR config (raking only) ── */
     int    sor_enabled;
     int    sor_auto;
     double sor_omega_init;
     double sor_omega_min;
-    double sor_omega_max;    /* recovery ceiling; default 1.5; proven (0,2) (Thibault 2021) */
+    double _reserved_sor_omega_max;     /* removed GH #1 F78: ABI slot kept; never read */
     double sor_omega_fixed;  /* -1.0 = use auto */
-    int    sor_burnin;
-    /* omega_mode_id: 0=heuristic (0.7/1.05 nudge), 1=fixed (omega_max),
-     * 2=spectral (Lehmann 2022 residual-ratio estimator). Default=2. */
-    int    sor_omega_mode_id;
+    int    _reserved_sor_burnin;        /* removed GH #1 F78: ABI slot kept; never read */
+    int    _reserved_sor_omega_mode_id; /* removed GH #1 F78: ABI slot kept; never read */
     double          _reserved_capacity_penalty; /* removed GH #1 F64: ABI slot kept; zeroed by rk_params_init, never read */
     /* ── End convergence/SOR config ── */
     double          _reserved_tsvd_ratio; /* removed GH #1 F12: ABI slot kept; zeroed by rk_params_init, never read */
@@ -115,7 +113,7 @@ typedef struct {
     double          max_error;       /* max calibration error of the returned weights */
     rk_algorithm_t  algorithm_used;  /* actual algorithm run (never RK_ALG_AUTO) */
     char            message[256];    /* null-terminated status message */
-    int             n_xcur_writes_per_iter_last;  /* P1.1 diagnostic */
+    int             _reserved_n_xcur_writes;  /* removed GH #1 F78: ABI slot kept; always 0 */
     double          min_alpha_seen;                 /* P2.1: min alpha over all sweeps; 1.0 if never damped */
     double          final_alpha;                    /* P2.1: alpha at solver exit */
     int             n_bounds_violated;  /* cell-mode diagnostic: count of w_i outside bounds (no action) */
@@ -138,15 +136,11 @@ typedef struct {
     int    convergence_iter;   /* iteration at convergence; -1 unless status 0 */
     double best_error;         /* selected metric (convergence_metric) of the returned weights */
     int    best_iter;          /* iteration of the returned weights, 0 = the start weights */
-    double sor_min_omega;    /* ORIS only; non-ORIS = 1.0 */
-    int    sor_n_damped;     /* ORIS only; non-ORIS = 0 */
-    double sor_omega_mean;   /* ORIS only; mean realized omega (adapted steps); non-ORIS = 1.0 */
-    int    sor_any_latched;  /* ORIS only; 1 if any margin permanently latched (gate 10); non-ORIS = 0 */
-    int    sor_n_pinned_fb;  /* ORIS only; gate-2 fallback count; non-ORIS = 0 */
-    int    sor_n_warmup_fb;  /* ORIS only; gate-3 fallback count; non-ORIS = 0 */
-    int    sor_n_conv_fb;    /* ORIS only; gate-4/5 fallback count; non-ORIS = 0 */
-    int    sor_n_resid_grew; /* ORIS only; gate-6 fallback count; non-ORIS = 0 */
-    int    sor_n_monotone_cd;/* ORIS only; gate-10 cooldown count; non-ORIS = 0 */
+    /* removed GH #1 F78 (oris omega diagnostics): ABI slots kept; always 0 */
+    double _reserved_sor_min_omega;
+    int    _reserved_sor_n_damped;
+    double _reserved_sor_omega_mean;
+    int    _reserved_sor_counts[6];
     double convergence_solver_objective;  /* solver's mathematical objective at best_iter */
     int    _reserved_minimized_metric;    /* removed GH #1 F89: ABI slot kept; always 0 */
     /* removed GH #1 F64 (oris_soft diagnostics): ABI slots kept; always 0 */
@@ -273,6 +267,7 @@ static_assert(sizeof(rk_result_t) == EXPECTED_RK_RESULT_BYTES,
  *   capacity_penalty double, so sor_omega_mode_id fills that pad slot); +0B net → 264B.
  * 33kz: sor_corun_aa (mj1p.3 _pad_accelerate repurpose) reversed → _pad_aa_33kz; 264B unchanged.
  * GH #1 F12: newton_tsvd_ratio removed, slot kept as _reserved_tsvd_ratio; 264B unchanged.
+ * GH #1 F78: sor_omega_max, sor_burnin and sor_omega_mode_id removed, slots kept as _reserved_*; 264B unchanged.
  * GH #1 F64: capacity_penalty and alm_penalty removed, slots kept as _reserved_*; 264B unchanged.
  * m02h.3: - gk_omega/sk_omega/sk_omega_mode_id/_pad_e65t4_3 (3×8B+pad removed); → 264B. */
 #define EXPECTED_RK_PARAMS_BYTES 264

@@ -107,22 +107,6 @@ test_that("A8c: metric='chi2' actively stops solver", {
   expect_equal(result$status, 0L)
 })
 
-test_that("harvest accepts sor argument without error", {
-  set.seed(101)
-  n <- 1000
-  data <- data.frame(
-    a = factor(sample(c("1","2"), n, replace = TRUE))
-  )
-  target <- list(a = c("1"=0.5, "2"=0.5))
-  w1 <- leafblower::harvest(data, target, max_weight = 3, method = "oris",
-                            sor = NULL, attach_weights = FALSE)
-  w2 <- leafblower::harvest(data, target, max_weight = 3, method = "oris",
-                            sor = list(auto = TRUE, omega_min = 0.3),
-                            attach_weights = FALSE)
-  expect_length(as.numeric(w1), n)
-  expect_length(as.numeric(w2), n)
-})
-
 test_that("parse_convergence rejects unknown keys", {
   expect_error(
     leafblower::harvest(

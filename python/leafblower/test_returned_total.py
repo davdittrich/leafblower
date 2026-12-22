@@ -122,21 +122,3 @@ def test_margin_with_one_category():
     w, _ = _run(pd.DataFrame({"g": ["x"] * 4}), {"g": {"x": 1.0}}, "newton_kl", "cell",
                 design_weights=np.full(4, 2.0))
     _assert_total_n(w, 4)
-
-
-@pytest.mark.parametrize("budget", [5, 50])
-@pytest.mark.parametrize("metric", ["max_err", "chi2", "l1_weight"])
-def test_a_sweep_too_small_to_scale_never_replaces_a_usable_fit(metric, budget, monkeypatch):
-    # GH1-F72. omega = 4 diverges: the total falls below 1e-300 at sweep 5. Sweep 1 is usable.
-    monkeypatch.setenv("LBW_ORIS_FORCE_PATH", "log")
-    df = pd.DataFrame({"a": list("xxyy"), "b": list("pqpq")})
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        out = harvest(df, {"a": {"x": .7, "y": .3}, "b": {"p": .4, "q": .6}}, method="oris",
-                      max_weight=np.inf, min_weight=0, max_iterations=budget, attach_weights=False,
-                      design_weights=np.arange(1.0, 5.0), sor={"omega": 4},
-                      convergence={"metric": metric, "rule": "threshold", "tol": 1e-12})
-    _assert_total_n(out["weights"], 4)
-    assert out["result"]["status"] != 0
-    if metric == "max_err":
-        assert out["result"]["max_error"] <= .2971

@@ -88,24 +88,15 @@
 #'   \code{max_err}. With another metric this is often the \code{"oris"} warm start. The warm start
 #'   takes up to 50 iterations: with \code{max_iterations} of 50 or less the run ends inside it and
 #'   returns the best weights of the warm start.
-#' @param sor Named list for SOR adaptive under-relaxation (ORIS and raking).
-#'   Default \code{NULL} disables SOR, as do \code{list()} and \code{FALSE}.
-#'   \code{"raking"} applies \code{sor} only when a weight bound is active. Keys:
+#' @param sor Named list for the relaxation factor of \code{"raking"}, which applies it when a weight
+#'   bound is active. Default \code{NULL} switches it off, as do \code{list()} and \code{FALSE}.
+#'   \code{"oris"} and \code{"auto"} stop with an error when \code{sor} is given: \code{"oris"}
+#'   chooses its own longer steps. Keys:
 #'   \itemize{
-#'     \item \code{auto}: logical, default \code{TRUE}.
-#'     \item \code{omega_min}: lower bound on relaxation factor, default \code{0.3}.
-#'     \item \code{omega_max}: upper bound (recovery ceiling) on relaxation factor,
-#'       default \code{1.5}. Values in (1, 2) enable over-relaxation, which reduces
-#'       iteration count; global convergence is guaranteed for all omega in (0, 2)
-#'       (Thibault 2021). ORIS only; ignored for greedy scheduler.
-#'     \item \code{omega}: fixed relaxation factor (disables auto-adapt).
-#'     \item \code{burnin}: iterations before adaptation starts, default \code{20}.
-#'     \item \code{omega_mode_id}: omega adaptation strategy. \code{0} = heuristic
-#'       (0.7 damp / 1.05 grow), \code{1} = fixed (jump to \code{omega_max}),
-#'       \code{2} = iterate-change (free-coordinate \eqn{\|\Delta X_{\rm free}\|^2}
-#'       estimator, \strong{default}; feasibility-agnostic; e18t.9 SHIP -- 240 vs 350
-#'       iters on T2 unconstrained, 50 vs 140 on bounded stepstone).
-#'       String aliases \code{"heuristic"}, \code{"fixed"}, \code{"spectral"} are accepted.
+#'     \item \code{auto}: logical, default \code{TRUE}: adapt the factor of each margin.
+#'     \item \code{omega_init}: factor at the start, default \code{1}.
+#'     \item \code{omega_min}: lower bound of the factor, default \code{0.3}.
+#'     \item \code{omega}: fixed factor (disables \code{auto}).
 #'   }
 #' @param bounds_mode One of "cell" (default) or "unit". Controls per-observation
 #'   vs cell-aggregate bound enforcement. A cell is one combination of the margin
@@ -396,6 +387,8 @@ harvest <- function(
   }
 
   sor_cfg <- parse_sor(sor)
+  if (sor_cfg$enabled && method %in% c("oris", "auto"))
+    stop(sprintf("sor is not an option of method \"%s\"; only \"raking\" uses it", method), call. = FALSE)
   # accelerate = TRUE for a method without acceleration is rejected by the C++ validator.
   accelerate_bool <- isTRUE(accelerate)
 
@@ -478,10 +471,7 @@ harvest <- function(
                as.integer(sor_cfg$auto),
                as.double(sor_cfg$omega_init),
                as.double(sor_cfg$omega_min),
-               as.double(sor_cfg$omega_max),
                as.double(sor_cfg$omega_fixed),
-               as.integer(sor_cfg$burnin),
-               as.integer(sor_cfg$omega_mode_id),
                ## SRAA-m accelerate flag
                as.integer(accelerate_bool),
                ## Tikhonov ridge on dual lambda (default 0.0 = off)
@@ -489,26 +479,6 @@ harvest <- function(
 
   weights <- raw$weights
   calib_result    <- raw$result
-
-  # WU-D: nest SOR diagnostics under $sor for clean namespace.
-  # The C bridge always returns sor_min_omega and sor_n_damped as flat fields;
-  # wrap them here so callers use result$sor$min_omega and result$sor$n_damped.
-  calib_result$sor <- list(
-    min_omega    = calib_result$sor_min_omega,
-    n_damped     = calib_result$sor_n_damped,
-    omega_mean   = calib_result$sor_omega_mean,
-    any_latched  = calib_result$sor_any_latched,
-    n_pinned_fb  = calib_result$sor_n_pinned_fb,
-    n_warmup_fb  = calib_result$sor_n_warmup_fb,
-    n_conv_fb    = calib_result$sor_n_conv_fb,
-    n_resid_grew = calib_result$sor_n_resid_grew,
-    n_monotone_cd = calib_result$sor_n_monotone_cd
-  )
-  # xc1s.13(c): drop the now-nested flat fields in one assignment (list `[<-` with a
-  # character vector removes each named element -- identical to the per-field `$x <- NULL`).
-  calib_result[c("sor_min_omega", "sor_n_damped", "sor_omega_mean", "sor_any_latched",
-                 "sor_n_pinned_fb", "sor_n_warmup_fb", "sor_n_conv_fb",
-                 "sor_n_resid_grew", "sor_n_monotone_cd")] <- NULL
 
   # WU-E2: nest convergence diagnostics under $convergence_used for clean namespace.
   # metric_names and rule_names mirror CalibMetric/CalibRule enum order in leafblower.h.
@@ -629,7 +599,7 @@ harvest <- function(
       "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
       calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
   if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(grepl("^(chebyshev: numerical failure|logit: numerical failure|non-finite weights:|log-factor overflow:)", calib_result$message)))
+    if (isTRUE(grepl("^(chebyshev: numerical failure|logit: numerical failure|non-finite weights:)", calib_result$message)))
       warning("leafblower: ", calib_result$message)
     else
       warning("leafblower: did not converge (status 1: numerical failure or rejected result)")
@@ -898,44 +868,20 @@ parse_convergence <- function(convergence) {
 
 parse_sor <- function(sor) {
   `%||%` <- function(a, b) if (is.null(a)) b else a
-  if (is.null(sor) || isFALSE(sor) || length(sor) == 0L) {  # off, as in Python
-    return(list(enabled = 0L, auto = 0L, omega_init = 1.0,
-                omega_min = 0.3, omega_max = 1.5, omega_fixed = -1.0, burnin = 20L,
-                omega_mode_id = 2L))
-  }
-  valid_keys <- c("auto", "omega_min", "omega_max", "omega", "omega_init", "burnin",
-                  "omega_mode_id")
-  bad <- setdiff(names(sor), valid_keys)
+  off <- is.null(sor) || isFALSE(sor) || length(sor) == 0L  # as in Python
+  valid_keys <- c("auto", "omega_min", "omega", "omega_init")
+  bad <- if (!off) setdiff(names(sor), valid_keys)
   if (length(bad))
     stop(sprintf("Unknown sor key(s): %s. Valid keys: %s",
                  paste(bad, collapse = ", "),
                  paste(valid_keys, collapse = ", ")))
-  # omega_mode_id: 0=heuristic (0.7/1.05 nudge), 1=fixed (omega_max),
-  #                2=iterate-change (free-coord ||dX_free||^2 estimator, default, e18t.9 SHIP).
-  #                e18t.5 NO-SHIP rescinded: v2 iterate-change passes stepstone (50 vs 300 limit).
-  raw_mode <- sor[["omega_mode_id"]]
-  omega_mode_id <- if (is.null(raw_mode)) {
-    2L
-  } else if (is.character(raw_mode)) {
-    switch(raw_mode,
-      "heuristic" = 0L,
-      "fixed"     = 1L,
-      "spectral"  = 2L,
-      stop(sprintf("Unknown omega_mode_id string '%s'. Use 'heuristic', 'fixed', or 'spectral'.",
-                   raw_mode))
-    )
-  } else {
-    as.integer(raw_mode)
-  }
+  if (off) sor <- list(auto = FALSE)
   list(
-    enabled       = 1L,
-    auto          = if (isFALSE(sor[["auto"]])) 0L else 1L,
-    omega_init    = as.double(sor[["omega_init"]] %||% 1.0),
-    omega_min     = as.double(sor[["omega_min"]] %||% 0.3),
-    omega_max     = as.double(sor[["omega_max"]] %||% 1.5),
-    omega_fixed   = as.double(sor[["omega"]] %||% -1.0),
-    burnin        = as.integer(sor[["burnin"]] %||% 20L),
-    omega_mode_id = omega_mode_id
+    enabled     = as.integer(!off),
+    auto        = if (isFALSE(sor[["auto"]])) 0L else 1L,
+    omega_init  = as.double(sor[["omega_init"]] %||% 1.0),
+    omega_min   = as.double(sor[["omega_min"]] %||% 0.3),
+    omega_fixed = as.double(sor[["omega"]] %||% -1.0)
   )
 }
 

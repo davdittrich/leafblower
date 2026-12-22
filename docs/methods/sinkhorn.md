@@ -9,7 +9,7 @@ Entropy-regularised optimal-transport-style scaling: alternating **Sinkhorn** ma
 
 The capacity step is the **exact KL box projection** `kl_box_project_all` (`src/calib_dispatch.hpp`), the same one as at the exit.
 
-> **vs. ORIS**: both reach the same KL/IPF fixed point on the margins; the difference is *how the box is enforced* (Sinkhorn = Dykstra correction every iteration, stateful, not SRAA-able; ORIS = bounds at finalize, SOR + infeasibility damping, not SRAA-able) — see the comparison table in [oris.md](oris.md#oris-vs-sinkhorn-dykstra). The source paper behind ORIS (arXiv:2011.14312) names *DyKL — Dykstra-with-KL — as the baseline it improves on*, and DyKL ≡ the dual BCD that paper uses internally; this Sinkhorn+Dykstra solver is structurally that baseline.
+> **vs. ORIS**: both reach the same KL/IPF fixed point on the margins; the difference is *how the box is enforced* (Sinkhorn = Dykstra correction every iteration, stateful, not SRAA-able; ORIS = every margin sum reads the masses within the box, with a guarded longer step between sweeps) — see the comparison table in [oris.md](oris.md#oris-vs-sinkhorn-dykstra). The source paper behind ORIS (arXiv:2011.14312) names *DyKL — Dykstra-with-KL — as the baseline it improves on*, and DyKL ≡ the dual BCD that paper uses internally; this Sinkhorn+Dykstra solver is structurally that baseline.
 
 ## Mathematical formulation
 
@@ -80,12 +80,9 @@ flowchart TD
 
 ## Why over-relaxation does not apply to this solver
 
-ORIS accelerates its sweep with successive over-relaxation (`scale = ratio^ω`, `ω > 1`); on the **unprojected** alternating-scaling skeleton this power-law step is *exactly* log-domain SOR on the dual potentials [thibault2021overrelaxed]. The same trick does **not** transfer to leafblower's Sinkhorn, for a structural reason:
+ORIS takes a longer step between two sweeps on its log factors, and accepts it only when its dual cannot fall (see *Over-relaxed step* in [oris.md](oris.md)). This solver does not. Its state also holds the Dykstra correction vectors `q[c]` and the projection onto the total `n`, so a step on the log factors alone would not match the rest of the state.
 
-- **The equivalence breaks under projection.** This solver is not a bare scaling iteration — every sweep carries the stateful **Dykstra correction vectors `q[c]`** plus a **capacity projection**. Over-relaxing the marginal rescale does not over-relax the projection/correction it is interleaved with, so the clean power-law ≡ SOR identity holds only for the correction-free skeleton, not for the combined iteration.
-- **The ORIS θ₂ estimator does not port.** ORIS's adaptive ω reads the squared move of free cells (`S_dX`) as a proxy for the sweep's spectral rate (see *Adaptive ω* in [oris.md](oris.md)). There the move is produced by a **stateless** fixed-point map, so it cleanly reflects `ρ(M_II)`. Here the same observable conflates genuine sweep slowness — which ω could accelerate — with **Dykstra/projection correction grind**, which ω only destabilises. The estimate is inflated toward 1, prescribes a near-ceiling ω, overshoots the part it cannot accelerate, and the iterate enters a limit cycle instead of converging faster.
-
-The recommended and shipped configuration is therefore **plain Sinkhorn (`ω = 1`)** — the joint margin+capacity KL projection described above. Over-relaxation is the distinguishing win of the *stateless* ORIS solver, not of this *stateful* one; see the [overview](00-overview.md) for the family-level summary.
+A power step `scale = ratio^ω` [thibault2021overrelaxed] is over-relaxation only for the scaling iteration without these corrections. The shipped configuration is therefore **plain Sinkhorn (`ω = 1`)**.
 
 ## Mathematical guarantees and proofs
 
