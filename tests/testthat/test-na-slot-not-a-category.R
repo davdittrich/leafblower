@@ -53,7 +53,7 @@ test_that("greg and logit category sums do not depend on where the NA margin sit
 test_that("NA margin first, in the middle or last: every method returns finite weights summing to n", {
   f <- .n1_fixture(3)
   for (m in c("raking", "greenkhorn", "sinkhorn", "chebyshev", "newton_kl",
-              "oris", "oris_soft", "greg", "logit")) {
+              "oris", "greg", "logit")) {
     ref <- .n1_sums(f, .n1_run(f, m, "middle"))
     for (o in names(f$orders)) {
       w <- .n1_run(f, m, o)

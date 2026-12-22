@@ -1,7 +1,7 @@
-# Honest Performance Gate — oris_soft vs. doc-named competitors
+# Honest Performance Gate — oris vs. doc-named competitors
 # Phase: 03-honest-performance-gate, Plan 01 (tracer slice)
 #
-# D-04: oris_soft is the single authoritative solver for the headline claim.
+# D-04: oris is the single authoritative solver for the headline claim.
 # D-07: the competitor set is drawn ONLY from docs/methods/oris.md's
 #   "Practitioner implementations & use cases" table — this plan measures
 #   `survey::calibrate` (raking), the remaining competitors arrive in plan 02.
@@ -98,7 +98,7 @@ run_input_class <- function(input_class, df, tgt, max_weight, n_categories) {
   cat(sprintf("\n=== %s n=%d K=%d nj=%d m_cell=%d (m_cell/n=%.4f) ===\n",
               input_class, n, n_margins, n_categories, m_cell, m_cell / n))
 
-  # --- Arm 1: leafblower_oris_soft ---
+  # --- Arm 1: leafblower_oris ---
   # bounds_mode="unit" is load-bearing, not incidental: the default "cell"
   # enforces bounds only in cell aggregate, whereas survey/icarus/ReGenesees
   # all enforce a per-observation bound on the ratio g = w/d. With unit
@@ -106,18 +106,18 @@ run_input_class <- function(input_class, df, tgt, max_weight, n_categories) {
   # the competitors' bounds=c(0,3) on g — comparing a cell-aggregate
   # leafblower arm against per-observation competitors would be a different
   # optimisation problem and the timing comparison would be meaningless.
-  # convergence is oris_soft's own CANONICAL default (R/harvest.R roxygen,
+  # convergence is oris's own CANONICAL default (R/harvest.R roxygen,
   # `convergence` param): metric="marginal_kl", rule="improvement", tol=0.001.
   # Passed explicitly (not convergence=list()) so the intent is visible at
   # the call site. Originally this arm passed the `absolute` shorthand,
   # which forces metric="max_err"/rule="threshold" — survey::calibrate's
-  # own native stopping rule, not oris_soft's. That silently made oris_soft
+  # own native stopping rule, not oris's. That silently made the solver
   # stop the instant it first crossed the tolerance instead of continuing
   # to refine on its own plateau-detection rule, exactly the "stopped
   # early" confound this phase's determinism protocol exists to eliminate.
   # Fixed per tracer-checkpoint review; see 03-01-SUMMARY.md.
   lb_call <- function() {
-    harvest(df, tgt, method = "oris_soft", max_weight = max_weight,
+    harvest(df, tgt, method = "oris", max_weight = max_weight,
             bounds_mode = "unit", attach_weights = FALSE,
             convergence = list(metric = "marginal_kl", rule = "improvement", tol = 0.001))
   }
@@ -131,16 +131,16 @@ run_input_class <- function(input_class, df, tgt, max_weight, n_categories) {
   # status 0 = converged; 5, 6 = stopped early above the tolerance (weights valid,
   # the bound is legitimately active) — both are a usable result. 1-4 are not.
   ok_lb <- isTRUE(res_lb$status %in% c(0L, 5L, 6L))
-  note_lb <- sprintf("convergence=list(metric='marginal_kl',rule='improvement',tol=0.001) (oris_soft canonical default) requested; status=%d, iterations=%d",
+  note_lb <- sprintf("convergence=list(metric='marginal_kl',rule='improvement',tol=0.001) (oris canonical default) requested; status=%d, iterations=%d",
                       res_lb$status, res_lb$iterations)
   row_lb <- arm_row(input_class, n, n_margins, n_categories, m_cell, max_weight,
-                     "leafblower_oris_soft", as.numeric(bm_lb$median), max_error_lb,
+                     "leafblower_oris", as.numeric(bm_lb$median), max_error_lb,
                      max(w_lb_n), min(w_lb_n),
                      leafblower::design_effect(w_lb_n),
                      leafblower::effective_sample_size(w_lb_n),
                      res_lb$iterations, ok_lb, note_lb)
   cat(sprintf("  %-22s wall=%7.4fs status=%d max_err=%.3e max_w=%.3f n_eff=%.1f\n",
-              "leafblower_oris_soft", row_lb$wall_s, res_lb$status,
+              "leafblower_oris", row_lb$wall_s, res_lb$status,
               row_lb$max_error, row_lb$max_w, row_lb$n_eff))
 
   # --- Arm 2: survey_calibrate ---
@@ -339,9 +339,9 @@ names(df) <- margin_cols
 # plan is infeasible at max_weight=3 for K=5 INDEPENDENT margins — the
 # combined multiplicative correction needed on a cell disfavoured across
 # all 5 margins exceeds the bound and both arms fail to converge
-# (oris_soft: status=4 budget-exhausted at max_error=3.8e-2; survey:
+# (the former oris_soft: status=4 budget-exhausted at max_error=3.8e-2; survey:
 # "Calibration failed"). 0.40/0.28/0.18/0.14 is also too tight at n=100000
-# (oris_soft hits status=5 constrained-optimum plateau at max_error=1.49e-3,
+# (the former oris_soft hits a status=5 plateau at max_error=1.49e-3,
 # above the 1e-3 floor task 3 gates on). 0.36/0.27/0.20/0.17 keeps the joint
 # correction inside the max_weight=3 bound (leafblower still clamps weights
 # at the bound on this fixture — the bound is exercised, not a no-op) while
@@ -353,8 +353,8 @@ tgt <- setNames(lapply(margin_cols, function(k) setNames(p_skew, levels(df[[k]])
 
 results <- run_input_class("medium_100k_5margins", df, tgt, max_weight = 3, n_categories = nj)
 
-# --- G-03-1 gap closure: leafblower-only arms for oris/raking/newton_kl ---
-# oris/raking/newton_kl all attack the identical K-margin box-bounded KL
+# --- G-03-1 gap closure: leafblower-only arms for raking/newton_kl ---
+# (leafblower_oris is the headline arm above.) Both attack the identical K-margin box-bounded KL
 # calibration problem survey_calibrate/icarus_calibration/ReGenesees_e_calibrate
 # already measured above on this same fixture (docs/methods/oris.md,
 # docs/methods/raking.md, docs/methods/newton_kl.md's own Practitioner-
@@ -403,7 +403,6 @@ lb_only_arm_row <- function(method_name, arm_label) {
 }
 
 results <- rbind(results,
-                  lb_only_arm_row("oris", "leafblower_oris"),
                   lb_only_arm_row("raking", "leafblower_raking"),
                   lb_only_arm_row("newton_kl", "leafblower_newton_kl"))
 
@@ -574,7 +573,7 @@ if (!file.exists(large_parquet_path) || !file.exists(large_targets_path)) {
   cat(sprintf("\n=== large_stepstone_fulldata: SKIPPED (missing %s) ===\n", missing_large_file))
   results <- rbind(results, arm_row(
     "large_stepstone_fulldata", NA_integer_, NA_integer_, NA_integer_, NA_integer_, 3,
-    "leafblower_oris_soft", NA_real_, NA_real_, NA_real_, NA_real_, NA_real_, NA_real_,
+    "leafblower_oris", NA_real_, NA_real_, NA_real_, NA_real_, NA_real_, NA_real_,
     NA_integer_, FALSE, sprintf("skipped: fixture file not found: %s", missing_large_file)))
 } else {
   df_large  <- as.data.frame(arrow::read_parquet(large_parquet_path))
@@ -601,10 +600,10 @@ if (!file.exists(large_parquet_path) || !file.exists(large_targets_path)) {
 
   cat(sprintf("\n=== large_stepstone_fulldata n=%d K=%d n_categories=%d m_cell=%d (m_cell/n=%.4f) ===\n",
               n_large, n_margins_large, n_categories_large, m_cell_large, m_cell_large / n_large))
-  cat("  leafblower_oris_soft   solving...\n")
+  cat("  leafblower_oris   solving...\n")
 
   lb_large_call <- function() {
-    harvest(df_large, tgt_large[margin_cols_large], method = "oris_soft", max_weight = 3,
+    harvest(df_large, tgt_large[margin_cols_large], method = "oris", max_weight = 3,
             bounds_mode = "unit", attach_weights = FALSE,
             convergence = list(metric = "marginal_kl", rule = "improvement", tol = 0.001))
   }
@@ -619,17 +618,17 @@ if (!file.exists(large_parquet_path) || !file.exists(large_targets_path)) {
   # bound given 688 flagged sparse categories in this fixture).
   ok_lb_large <- isTRUE(res_lb_large$status %in% c(0L, 5L, 6L))
   note_lb_large <- sprintf(
-    "convergence=list(metric='marginal_kl',rule='improvement',tol=0.001) (oris_soft canonical default) requested; status=%d, iterations=%d",
+    "convergence=list(metric='marginal_kl',rule='improvement',tol=0.001) (oris canonical default) requested; status=%d, iterations=%d",
     res_lb_large$status, res_lb_large$iterations)
   row_lb_large <- arm_row("large_stepstone_fulldata", n_large, n_margins_large,
                            n_categories_large, m_cell_large, 3,
-                           "leafblower_oris_soft", as.numeric(bm_lb_large$median),
+                           "leafblower_oris", as.numeric(bm_lb_large$median),
                            max_error_lb_large, max(w_lb_large_n), min(w_lb_large_n),
                            leafblower::design_effect(w_lb_large_n),
                            leafblower::effective_sample_size(w_lb_large_n),
                            res_lb_large$iterations, ok_lb_large, note_lb_large)
   cat(sprintf("  %-22s wall=%7.4fs status=%d max_err=%.3e max_w=%.3f n_eff=%.1f\n",
-              "leafblower_oris_soft", row_lb_large$wall_s, res_lb_large$status,
+              "leafblower_oris", row_lb_large$wall_s, res_lb_large$status,
               row_lb_large$max_error, row_lb_large$max_w, row_lb_large$n_eff))
 
   # Competitors are deliberately NOT run at this scale. survey::calibrate,
@@ -704,9 +703,9 @@ cat(sprintf("\n=== known_limit_k20_uniform n=%d K=%d m_cell=%d (m_cell/n=%.4f) =
 # that budget IS the finding, not a target this class chases.
 kk_iter_budget <- 500L
 
-cat("  leafblower_oris_soft          solving...\n")
+cat("  leafblower_oris          solving...\n")
 kk_lb_call <- function() {
-  harvest(df_kk, tgt_kk, method = "oris_soft", max_weight = 3, bounds_mode = "unit",
+  harvest(df_kk, tgt_kk, method = "oris", max_weight = 3, bounds_mode = "unit",
           attach_weights = FALSE, max_iterations = kk_iter_budget,
           convergence = list(metric = "marginal_kl", rule = "improvement", tol = 0.001))
 }
@@ -721,13 +720,13 @@ note_kk_lb <- sprintf(
   "max_iterations=%d budget (kk1204-order-of-magnitude cap per docs/investigations/2026-04-23-kk1204-convergence.md); status=%d, iterations=%d; skewed target (0.3/0.175x4 per that investigation), NOT test-bench-gate.R's uniform 1/5 -- see 03-02-SUMMARY.md",
   kk_iter_budget, res_kk_lb$status, res_kk_lb$iterations)
 row_kk_lb <- arm_row("known_limit_k20_uniform", n_kk, K_kk, cats_kk, m_cell_kk, 3,
-                      "leafblower_oris_soft", as.numeric(bm_kk_lb$median), max_error_kk_lb,
+                      "leafblower_oris", as.numeric(bm_kk_lb$median), max_error_kk_lb,
                       max(w_kk_lb_n), min(w_kk_lb_n),
                       leafblower::design_effect(w_kk_lb_n),
                       leafblower::effective_sample_size(w_kk_lb_n),
                       res_kk_lb$iterations, ok_kk_lb, note_kk_lb)
 cat(sprintf("  %-22s wall=%7.4fs status=%d max_err=%.3e max_w=%.3f n_eff=%.1f\n",
-            "leafblower_oris_soft", row_kk_lb$wall_s, res_kk_lb$status,
+            "leafblower_oris", row_kk_lb$wall_s, res_kk_lb$status,
             row_kk_lb$max_error, row_kk_lb$max_w, row_kk_lb$n_eff))
 
 # D-04 fallback: raking-with-acceleration is the documented path for
@@ -766,8 +765,8 @@ cat(sprintf("  %-22s wall=%7.4fs status=%d max_err=%.3e max_w=%.3f n_eff=%.1f\n"
 results <- rbind(results, row_kk_lb, row_kk_raking)
 
 dir.create("benchmarks/results", showWarnings = FALSE, recursive = TRUE)
-write.csv(results, "benchmarks/results/oris_soft_vs_competitors.csv", row.names = FALSE)
-cat("\nWrote benchmarks/results/oris_soft_vs_competitors.csv\n")
+write.csv(results, "benchmarks/results/oris_vs_competitors.csv", row.names = FALSE)
+cat("\nWrote benchmarks/results/oris_vs_competitors.csv\n")
 
 # --- Machine and provenance capture (SC1: the figure must name its machine) ---
 cpu_model <- tryCatch({
@@ -802,5 +801,5 @@ env_lines <- c(
             if (requireNamespace(p, quietly = TRUE)) as.character(utils::packageVersion(p)) else "not installed"),
     character(1))
 )
-writeLines(env_lines, "benchmarks/results/oris_soft_vs_competitors_env.txt")
-cat("Wrote benchmarks/results/oris_soft_vs_competitors_env.txt\n")
+writeLines(env_lines, "benchmarks/results/oris_vs_competitors_env.txt")
+cat("Wrote benchmarks/results/oris_vs_competitors_env.txt\n")

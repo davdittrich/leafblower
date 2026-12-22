@@ -33,7 +33,7 @@
 `%||%` <- function(a, b) if (!is.null(a)) a else b
 
 KL_STRICTLY_CONVEX_FAMILIES <- c("kl", "chi2", "logit")
-KL_NATIVE_FAMILIES <- c("kl", "raking", "sinkhorn", "greenkhorn", "oris", "oris_soft", "newton_kl")
+KL_NATIVE_FAMILIES <- c("kl", "raking", "sinkhorn", "greenkhorn", "oris", "newton_kl")
 
 # ---- margin KL / L-inf / L1 -------------------------------------------------
 

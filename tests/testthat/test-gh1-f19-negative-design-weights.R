@@ -2,7 +2,7 @@
 # Owners: validate_calibrate_inputs (src/validation.cpp), design_effect_compute
 # (src/design_effect.cpp); standalone aggregators get one R helper.
 
-# 37-arg C_rk_calibrate call (mirrors test-cr-wave10-call-guards.R) resized to n = 20.
+# 35-arg C_rk_calibrate call (mirrors test-cr-wave10-call-guards.R) resized to n = 20.
 .f19_call <- function(method, w) {
   callr::r(function(method, w) {
     library(leafblower)
@@ -10,7 +10,7 @@
     args <- list(
       list(as.integer(rep(c(0L, 1L), length.out = n))), 2L, list(c(0.5, 0.5)), n,
       0.0, 5.0, method, 0L, 10L, w,
-      -1.0, -1.0, 1e-6, 0L,
+      1e-6, 0L,
       1L, 1.0, 0.5,
       "round_robin", "fixed", 1.0, 1.0, 0.5,
       0.001, 0.0, 0L, 1L, 0L,
@@ -23,7 +23,7 @@
   }, args = list(method = method, w = w))
 }
 
-methods <- c("raking", "oris", "oris_soft", "sinkhorn", "chebyshev", "greg",
+methods <- c("raking", "oris", "sinkhorn", "chebyshev", "greg",
              "greenkhorn", "logit", "newton_kl", "auto")
 
 test_that("every solver rejects a negative design weight at the .Call boundary", {

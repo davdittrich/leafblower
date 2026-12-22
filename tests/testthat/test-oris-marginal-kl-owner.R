@@ -4,19 +4,18 @@
 # Before this change oris_solve kept an inline loop that dropped bins with achieved
 # share S <= 1e-300, so a near-empty bin with a positive target contributed nothing.
 
-test_that("first-check marginal_kl counts a near-zero achieved bin (oris, oris_soft)", {
+test_that("first-check marginal_kl counts a near-zero achieved bin", {
   df <- data.frame(g = factor(c("a", "b", "b", "b")))
   tg <- list(g = c(a = 0.1, b = 0.9))
   # Start mass of bin a is 1e-100: the first check sees S_a ~ 3e-101, S_b = 1.
   expected <- gh1_kl(c(0.1, 0.9), c(0, 1))
-  for (m in c("oris", "oris_soft")) {
-    r <- suppressWarnings(harvest(df, tg, method = m,
-                                  start_weights = c(1e-100, 4 / 3, 4 / 3, 4 / 3),
-                                  convergence = list(metric = "marginal_kl"),
-                                  attach_weights = FALSE))
-    first <- attr(r, "result")$metric_first_check
-    expect_equal(first, expected, tolerance = 1e-10, info = m)
-  }
+  m <- "oris"
+  r <- suppressWarnings(harvest(df, tg, method = m,
+                                start_weights = c(1e-100, 4 / 3, 4 / 3, 4 / 3),
+                                convergence = list(metric = "marginal_kl"),
+                                attach_weights = FALSE))
+  first <- attr(r, "result")$metric_first_check
+  expect_equal(first, expected, tolerance = 1e-10, info = m)
 })
 
 test_that("R margin_kl of the returned weights equals the reported marginal_kl (K=3, no NA)", {
@@ -29,12 +28,11 @@ test_that("R margin_kl of the returned weights equals the reported marginal_kl (
   tg <- list(a = c(x = 0.4, y = 0.35, z = 0.25),
              b = c(M = 0.5, F = 0.5),
              c = c(p = 0.3, q = 0.3, r = 0.4))
-  for (m in c("oris", "oris_soft")) {
-    r <- harvest(df, tg, method = m, max_iterations = 400L,
-                 convergence = list(metric = "marginal_kl", tol = 1e-12),
-                 attach_weights = FALSE)
-    res <- attr(r, "result")
-    # the returned candidate is the best iterate; its summed KL is best_error
-    expect_equal(res$margin_kl, res$best_error, tolerance = 1e-8, info = m)
-  }
+  m <- "oris"
+  r <- harvest(df, tg, method = m, max_iterations = 400L,
+               convergence = list(metric = "marginal_kl", tol = 1e-12),
+               attach_weights = FALSE)
+  res <- attr(r, "result")
+  # the returned candidate is the best iterate; its summed KL is best_error
+  expect_equal(res$margin_kl, res$best_error, tolerance = 1e-8, info = m)
 })

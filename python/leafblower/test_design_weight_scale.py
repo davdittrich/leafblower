@@ -21,7 +21,7 @@ from leafblower._leafblower import _design_effect, calibrate
 TINY = 2.0 ** -1074
 BIG = np.finfo(float).max
 ALG = {"auto": 0, "oris": 1, "raking": 3, "sinkhorn": 4, "chebyshev": 5, "greg": 6,
-       "oris_soft": 8, "greenkhorn": 9, "logit": 10, "newton_kl": 11}
+       "greenkhorn": 9, "logit": 10, "newton_kl": 11}
 
 _rng = np.random.default_rng(1)
 N = 300

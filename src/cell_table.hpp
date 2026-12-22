@@ -13,7 +13,6 @@ struct CellTable {
     std::vector<char> has_na;                    // [K]: margin k has rows without a category
     std::vector<std::vector<int>> g_per_cell;    // [K][M_cell]: margin-k category per cell; -1 = NA, never a category index
     double W_input;                              // sum of input weights
-    double capacity_mu_auto = 0.0;  // auto-computed ALM default: M_cell/n (set by build_cell_table)
 };
 
 /// The per-row rule of the unit-mode exit (kl_box_project): a row with design weight

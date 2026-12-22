@@ -1,6 +1,6 @@
 # ORIS — Over-Relaxed Iterative Scaling
 
-> Enum: `RK_ALG_ORIS = 1` (+ variant `RK_ALG_ORIS_SOFT = 8`)
+> Enum: `RK_ALG_ORIS = 1`
 > Source: `src/oris.cpp`, `src/oris_internal.hpp`, `src/oris_finalize.cpp`, `src/oris_trajectory.cpp`
 
 ## Overview
@@ -20,7 +20,12 @@ min_X   Σ_c X[c] · log( X[c] / X_init[c] ) − X[c] + X_init[c]
 s.t.    Σ_{c ∈ (k,j)} X[c] = T_kj    for every margin k, category j
 ```
 
-This is the standard raking / maximum-entropy calibration problem. Its dual has one Lagrange multiplier per category; the multiplicative factor is `f_kj = exp(λ_kj)`.
+The caps add a box `L[c] ≤ X[c] ≤ U[c]`. ORIS has two goals, and the data decide which one applies:
+
+- **The caps and the targets can be met together.** The sweeps go to the weights that are closest to the design weights.
+- **They cannot be met together.** No weights fit, so ORIS returns weights with a low margin KL (`marginal_kl`, the KL of the achieved shares from the targets). When no row has a missing value, a run that ends with the proof is within .1% of the lowest margin KL that the caps allow (see *Refinement*).
+
+Without the box this is the standard raking / maximum-entropy calibration problem. Its dual has one Lagrange multiplier per category; the multiplicative factor is `f_kj = exp(λ_kj)`.
 
 ### Update rule (verified in `oris_solve`)
 
@@ -51,9 +56,25 @@ log:     lf_new = (1−α·ω)·lf_old + α·ω·(log T_kj·W − log S_kj)
 - The net exponent on the Sinkhorn ratio is `α·ω`; margins are swept **Gauss–Seidel (BCD-style)**.
 - `ω = 1, α = 1` ⇒ exact Sinkhorn–Knopp.
 
-### ORIS_SOFT variant (enum 8)
+### Refinement (`kl_refine`, metric `marginal_kl` only)
 
-Adds an **augmented-Lagrangian / ADMM** soft-capacity term: per-cell capacity bounds are not hard-clamped each sweep but enforced through a penalty `μ` driven up across outer iterations, with the KL Newton step `X̃(1−λ+μz)/(1+ρ)` for the un-normalized-KL generator. (Do **not** "correct" this formula — it is right for this generator; see `CLAUDE.md`.)
+When no capped solution exists, the clamped sweeps stall at a point that is not the lowest margin KL. Every 10 sweeps ORIS looks at the best margin KL so far. At the first check where it misses the tolerance and fell by less than .1%, or where the stop rule fired, the refinement starts from the best cell masses. In a homotopy run only the last level does this.
+
+Each step is an entropic mirror-descent step on the margin KL itself:
+
+```
+X ← project( X · exp(−η·s) )        s[c] = Σ_k ∂KL_k/∂X[c] · n
+```
+
+`project` is the exit projection: total `n`, every cell in its box. A step is kept only when the margin KL falls, so the refinement never returns a worse fit than its start. `η` is a Barzilai–Borwein step size, times .3 after a rejected step.
+
+**Proof.** The margin KL is convex when no row has a missing value. Its tangent then gives a lower bound for all weights in the box. When the gap to that bound is at most .1% of the margin KL, the refinement stops. If the bound still lies at or above the tolerance, no weights within the caps meet the targets, and the sweeps stop too (status 6). Else the sweeps continue.
+
+- *Missing rows:* the margin KL is not convex. The tangent of a convex form of it (`D(y)/D · KL_k(y)`) proves that the targets cannot be met, but not that the returned margin KL is the lowest one.
+- *Zero targets:* a cell of a category with target 0 that lies at `min_weight` stays there, as in the sweeps. The bound covers the weights that do the same. A lower margin KL that gives weight to such a category can exist; ORIS does not return it.
+- *Sweeps win:* when the sweeps meet the tolerance, their weights are returned, because they are the closest to the design weights.
+- *Budget:* the sweeps and the refinement each count from the sweep where the refinement starts; `iterations` is the larger count. If no proof ends the sweeps, both can use the rest of `max_iterations`.
+- *Larger budget:* the proof can end a run at a margin KL up to about .1% above the one that more sweeps would reach.
 
 ### Adaptive ω — the iterate-change θ₂ estimator (default)
 
@@ -81,14 +102,16 @@ flowchart TD
     C -- yes --> D[linear-space sweep]
     C -- no --> E[log-space sweep]
     D & E --> F[SOR omega auto-adapt]
-    F --> I[flat fixed-point loop]
-    I --> J[oris_finalize: obs expand + bounds]
+    F --> H[clamp every cell to its box]
+    H --> I[flat fixed-point loop]
+    I --> R[margin-KL refinement after a stall]
+    R --> J[oris_finalize: obs expand + bounds]
     J --> K[finalize_weights_buf: Σw=n then bounds_mode]
 ```
 
 - **Core loop**: `oris_solve` in `src/oris.cpp` (kept in one TU — it is the hot path; cold code lives in `oris_finalize.cpp` / `oris_trajectory.cpp`, see no-LTO note in `CLAUDE.md`).
 - **Scheduler**: round-robin or greedy (largest per-margin residual first).
-- **Acceleration**: none. ORIS carries `W` (and λ in ORIS_SOFT) besides the log factors, so SRAA-m (Anderson) does not apply; `accelerate = TRUE` is an error.
+- **Acceleration**: none. ORIS carries `W` besides the log factors, so SRAA-m (Anderson) does not apply; `accelerate = TRUE` is an error.
 - **Homotopy**: optional multi-level cascade over `max_weight` multipliers (`rk_homotopy_cfg_t`); the outer driver iterates these levels. The last level always solves at `max_weight` (the option `homotopy_end_factor` was removed).
 - **Finalize**: `finalize_weights_buf` (`calib_dispatch.hpp`) enforces Σw = n, then keeps the cell masses in the cell box `[L_c, U_c]` at total n in both modes (`bound_cell_mass`), then expands (cell = one factor per cell; unit = per-cell water-fill onto the bounded mass; the unit box `U_c` counts only rows with design weight above 0 at `max_weight`, a design-weight-0 row sits at `min_weight`).
 
@@ -98,13 +121,14 @@ Both solve the **same KL/IPF fixed point on the margins** — at `α = ω = 1` t
 
 | Axis | ORIS (this method) | Sinkhorn (`sinkhorn.md`) |
 |------|---------------------|--------------------------|
-| **Box constraint `[L_c,U_c]`** | Deferred to `finalize_weights_buf` (or, in ORIS_SOFT, an **ADMM/ALM** penalty `μ` driven up across levels). The *core* sweep is box-free. | Enforced **jointly each iteration** by **Dykstra** correction vectors `q[c]` + `kl_box_project_all`, the exact projection onto the capacity box in KL geometry. |
-| **State carried between iterations** | The Sinkhorn log-factors `lf`, the capacity multipliers `W` and (ORIS_SOFT) the ALM multipliers λ ⇒ **not a pure fixed-point map of `lf`, no SRAA-m**. | The Dykstra correction `a[c]` is iterate-history ⇒ **stateful, not SRAA-able**. |
+| **Box constraint `[L_c,U_c]`** | Each sweep ends with a clamp of every cell to its box; the factor of the clamp stays in `W`. The total can differ from `n` until the exit. | Enforced **jointly each iteration** by **Dykstra** correction vectors `q[c]` + `kl_box_project_all`, the exact projection onto the capacity box in KL geometry. |
+| **State carried between iterations** | The Sinkhorn log-factors `lf` and the capacity multipliers `W` ⇒ **not a pure fixed-point map of `lf`, no SRAA-m**. | The Dykstra correction `a[c]` is iterate-history ⇒ **stateful, not SRAA-able**. |
 | **Step control** | SOR over-relaxation `ω` + infeasibility damping `α = 1/(1+β·stress)` (net exponent `α·ω`); homotopy on bounds. **No proximal term.** | Plain Sinkhorn step + Dykstra; no over-relaxation. |
 | **Mass `Σw`** | Re-scaled to `n` at finalize (normalize→bounds order). | `Σ = n` after each capacity step (projection onto total `n`). |
-| **Stopping** | metric-improvement / plateau. | fixed point, no improvement rule (`convergence_rule = 0`). |
+| **No capped solution** | A refinement lowers the margin KL after the stall and proves that no solution exists. | See [sinkhorn.md](sinkhorn.md). |
+| **Stopping** | metric-improvement / plateau, or the proof. | fixed point, no improvement rule (`convergence_rule = 0`). |
 
-**One-line summary**: ORIS = *over-relaxed Sinkhorn with bounds pushed to finalize*; Sinkhorn = *plain Sinkhorn with the bounds folded into every iteration via Dykstra*. ORIS trades exact per-iterate box-feasibility for cheaper sweeps; Sinkhorn pays for a joint, always-feasible KL projection.
+**One-line summary**: ORIS = *over-relaxed Sinkhorn with a hard clamp per cell at the end of each sweep, then a margin-KL refinement*; Sinkhorn = *plain Sinkhorn with a Dykstra projection onto the box and the total `n` in every iteration*. The clamp of ORIS is cheaper, because it does not hold the total at `n`; the exit does.
 
 ## Canonical sources for the over-relaxed scaling approach
 
@@ -142,7 +166,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 
 **Why ORIS sits where it does.** Among the three, ORIS is the **cyclic-IPF scheme with over-relaxation on Axis 2 and the optional greedy-priority scheduler on Axis 1** — i.e. it can borrow Greenkhorn's worst-margin-first selection (`scheduler = greedy`) *and* Thibault's over-relaxation simultaneously, which neither the textbook Sinkhorn nor vanilla Greenkhorn does. The key consequences:
 
-- **vs. Sinkhorn (+Dykstra)** — same fixed point; the differences are (a) Axis-2 over-relaxation (ORIS yes, Sinkhorn no) and (b) *box handling*: ORIS defers bounds to finalize (or ALM in SOFT) and keeps `W` (and λ) as state; the Sinkhorn solver folds bounds into every iterate via stateful **Dykstra** correction vectors. Neither is SRAA-able. (Full table under *ORIS vs. Sinkhorn* above.)
+- **vs. Sinkhorn (+Dykstra)** — same fixed point; the differences are (a) Axis-2 over-relaxation (ORIS yes, Sinkhorn no) and (b) *box handling*: ORIS clamps each cell to its box at the end of every sweep and keeps the factor `W` as state; the Sinkhorn solver projects onto the box and the total `n` in every iteration via stateful **Dykstra** correction vectors. Neither is SRAA-able. (Full table under *ORIS vs. Sinkhorn* above.)
 - **vs. Greenkhorn** — both can use worst-margin-first selection; the difference is again Axis 2 (ORIS over-relaxes; Greenkhorn takes the plain `ω = 1` ratio) and *objective bookkeeping* (Greenkhorn tracks max-residual `errRp` and does not minimise KL directly; ORIS tracks the KL/metric improvement).
 - **Open caveat (literature).** Over-relaxation theory ([thibault2021overrelaxed], [lehmann2022overrelaxation]) is proven for the **full-sweep** alternation. **No published analysis covers over-relaxation composed with greedy single-coordinate (Greenkhorn-style) selection** (confidence: 85). When ORIS runs `scheduler = greedy` *and* `ω > 1` together it is outside the proven regime — the per-margin `eff_omega` adaptation + stall-revert guards are the engineering safety net, not a theorem.
 
@@ -160,7 +184,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 
 - **Linear (first-order) convergence** — slow when margins are highly correlated (ill-conditioned).
 - SOR relaxation `ω` is heuristic and auto-tuned; a bad `ω` can oscillate (mitigated by burn-in + adaptation).
-- Hard bounds are handled at finalize, not inside the core loop (the SOFT variant addresses this but adds penalty-tuning complexity).
+- The sweeps stall above the lowest margin KL when no capped solution exists. The refinement closes that gap for `marginal_kl` only.
 - The infeasibility damping `α` is an engineering safeguard without a clean optimality interpretation.
 
 ## Mathematical guarantees and proofs
@@ -171,6 +195,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 | Converges to the unique KL-projection when a feasible interior point exists and ω=1 | **Strong** | Classical Sinkhorn–Knopp / IPF convergence (Csiszár 1975; Sinkhorn–Knopp 1967); the plain step is exactly IPF |
 | Bounded-KL (margins ∩ box) convergence | **Strong** | Csiszár (1975) / Csiszár–Tusnády (1984) cyclic I-projection, linear under Slater (spec §9) |
 | Geometric (linear) convergence rate | **Moderate** | Holds for IPF under positivity; rate depends on the contraction modulus of the margin coupling. Not re-derived in-repo |
+| Refinement ends within .1% of the lowest margin KL in the box (no missing rows, zero-target cells held) when it reports the proof | **Strong** | Tangent bound of a convex function over the box at total `n`; the returned point and the bound are both evaluated, not assumed |
 | SOR / damping preserve the fixed point | **Strong** | `α·ω`-step has the same fixed point as IPF (`f_new = f_old` ⇔ `naive = 1` ⇔ marginal satisfied), independent of `α`, `ω` |
 | Convergence *with* over-relaxation, full sweep, `ω ∈ (0,2)` | **Strong** | Global convergence proven by Lyapunov descent for overrelaxed Sinkhorn (Thibault et al. 2021 [thibault2021overrelaxed]); local optimal rate `ω_opt = 2/(1+√(1−ϑ₂))` (Lehmann et al. 2022 [lehmann2022overrelaxation]). ORIS's `α` damping keeps net exponent `α·ω ∈ (0,2)` |
 | Convergence with over-relaxation **+ greedy scheduler** | **Weak** | Over-relaxation theory assumes full-sweep alternation; no published analysis of ω>1 composed with greedy single-coordinate (Greenkhorn-style) selection — guarded empirically by per-margin ω-adaptation + stall-revert |
@@ -184,6 +209,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 | Core solve | `src/oris.cpp` | `oris_solve`, `eff_omega`, `compute_alpha`, `naive`, `f_lin`, `S_lin` |
 | Adaptive ω (iterate-change, mode 2) | `src/oris.cpp` | `S_dX`, `X_snapshot`, `is_pinned`, `v2_theta2_ema`, `omega_from_theta2`, `kSorProdCeiling` |
 | Log/linear switch | `src/oris.cpp` | `kLinearSpaceThreshold` |
+| Refinement | `src/oris_finalize.cpp`, `src/calib_dispatch.hpp` | `kl_refine`, `margin_kl_slope`, `tangent_gap` |
 | Finalize / bounds / obs-expand | `src/oris_finalize.cpp` | unit/cell branch |
 | Trajectory diagnostics | `src/oris_trajectory.cpp` | — |
 | Shared finalize | `src/calib_dispatch.hpp` | `return_best`, `finalize_weights_buf` |
@@ -255,13 +281,13 @@ The table below maps standard IPF idioms to leafblower's design choices. All cla
 |------|-------------------------------|--------------------------|------------------------|
 | **Iteration unit** | Observation-level: scale each row/column of the raw weight matrix | **Cell-level**: compress all observations sharing the same covariate pattern into a single mass `X[c]`; only `M_cell ≪ n` cells iterated | Better: O(M_cell·K) vs O(n·K) per sweep — 10–100× faster at high compression. Worse: all obs in a cell receive identical relative adjustment (design weights preserved within cell, not freed) |
 | **Step size** | Plain multiplicative ratio (`naive = T / S`) — SOR not used in `survey::rake`, `ipfp`, `mipfp` | SOR over-relaxation `ω` auto-adapted per margin + infeasibility damping `α = 1/(1+β·stress)` | Better: faster convergence in practice (super-linear empirically on well-conditioned problems). Worse: `ω > 1` can oscillate if burn-in estimate is wrong; harder to reason about formally |
-| **Bounds handling** | Either no bounds (`ipfp`, `mipfp`), or bounds folded into every iteration via bisection or logit transform (`survey`, `icarus`, `ReGenesees`) | Bounds deferred to `finalize_weights_buf` after convergence (ORIS_SOFT uses ALM/ADMM to enforce bounds inside the loop) | Better (base): cheaper iterations, bound-violation is only transient. Worse: core loop is not box-feasible — final weights may differ from the KL minimizer subject to bounds if the box-free projection lands outside `[L,U]` |
+| **Bounds handling** | Either no bounds (`ipfp`, `mipfp`), or bounds folded into every iteration via bisection or logit transform (`survey`, `icarus`, `ReGenesees`) | Every sweep ends with a clamp of each cell to its box; `finalize_weights_buf` restores the total `n` within the box at the exit | Better: one clamp per cell and sweep, and a refinement for problems without a capped solution. Worse: the iterates hold the box, but the total `n` only at the exit |
 | **Acceleration** | None in most packages; SQUAREM in some R wrappers | None (SRAA-m Anderson acceleration was removed for ORIS: it returned a worse fit than the plain iteration once the cap bound) | Neutral: SOR over-relaxation is the only accelerator |
 | **Zero-cell semantics** | Division-by-zero halts or NaN-propagates | `X_init[c] = 0` cells are skipped; if the corresponding target is positive, `RK_ERR_INFEAS` is latched after the sweep | Better: explicit infeasibility reporting with (k,j) enumeration instead of silent NaN. Same fundamental limitation: a zero seed cell cannot be filled |
 | **Convergence criterion** | Max absolute margin error < tol | Metric-improvement + plateau detection (`kErrCheckInterval`, best-iterate tracking) | Better: detects stalls that look like slow convergence, and returns the best fit reached (status 6). Worse: slightly more complex stopping logic; can terminate early on a metric plateau that would eventually resolve |
 | **Variance estimation** | Replication or Taylor linearization (design-weight aware) | Not provided — leafblower is a weight-production library, not a variance estimator | Out of scope by design; downstream tools must account for calibration |
 
-**Summary.** leafblower's cell-compression + SOR + deferred-bounds design trades exact per-iterate box-feasibility and formal convergence proof for the over-relaxed path for significantly cheaper iteration cost and empirical speed. The trade is favourable when `M_cell ≪ n` (high compression) and when `max_weight` bounds are loose enough that the box-free fixed point is already inside `[L,U]` — the common case in production survey calibration. With tight bounds (`max_weight` ≈ 1.1–1.3) ORIS_SOFT's ALM layer is the recommended variant.
+**Summary.** leafblower combines cell compression, SOR and a hard clamp per sweep. The iteration cost depends on `M_cell`, not on `n`, so the design pays off when `M_cell ≪ n` — the common case in production survey calibration. The over-relaxed path has no formal convergence proof with the clamp. When tight caps rule the targets out, the refinement lowers the margin KL and ends the run with a proof.
 
 ## References
 

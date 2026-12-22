@@ -3,7 +3,7 @@
 # Independent base-R re-derivation, no package metric code.
 
 .methods <- c("raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-              "greg", "oris", "oris_soft")
+              "greg", "oris")
 
 .returned_resid <- function(w, df, tg) {
   W <- sum(w)
@@ -38,7 +38,7 @@ test_that("reported max_error equals the returned weights' residual, every metho
     expect_true(r$status != 0L || r$max_error <= 1e-6, label = paste("status", lab))
     n_checked <- n_checked + 1L
   }
-  expect_identical(n_checked, 36L)  # 2 caps x 2 modes x 9 methods
+  expect_identical(n_checked, 32L)  # 2 caps x 2 modes x 8 methods
 })
 
 test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error", {
@@ -95,7 +95,7 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
 
 .hq <- function(...) suppressWarnings(harvest(...))
 
-.met_methods <- c("raking", "sinkhorn", "oris", "oris_soft", "chebyshev", "logit", "newton_kl")
+.met_methods <- c("raking", "sinkhorn", "oris", "chebyshev", "logit", "newton_kl")
 
 test_that("1e unit mode: the cell box counts supported rows, seven methods meet the targets", {
   for (m in .met_methods) .expect_1e_met(.run1e(m), m, zero_at = 0)
@@ -173,21 +173,21 @@ test_that("xxyy unit cap 1.5: ORIS reports its best", {
   df <- data.frame(g = factor(c("x", "x", "y", "y")))
   tg <- list(g = c(x = .5, y = .5))
   d <- c(2, 0, 1, 1)
-  for (m in c("oris", "oris_soft")) {
-    w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "unit", design_weights = d,
-           max_weight = 1.5, min_weight = 0, attach_weights = FALSE))
-    r <- attr(w, "result")
-    expect_true(r$status == 6L, label = paste(m, "status"))
-    expect_lte(max(w), 1.5 + 1e-9, label = m)
-    expect_equal(as.numeric(w)[2], 0, label = m)
-    .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg), m)
-  }
+  m <- "oris"
+  w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "unit", design_weights = d,
+         max_weight = 1.5, min_weight = 0, attach_weights = FALSE))
+  r <- attr(w, "result")
+  expect_true(r$status == 6L, label = paste(m, "status"))
+  expect_lte(max(w), 1.5 + 1e-9, label = m)
+  expect_equal(as.numeric(w)[2], 0, label = m)
+  .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg), m)
 })
 
 # --- homotopy: each level refills the box through the owner -----------------
 
 test_that("1e unit mode: ORIS homotopy (start 2) meets the targets at 3 and 5 levels", {
-  for (m in c("oris", "oris_soft")) for (lv in c(3L, 5L)) {
+  m <- "oris"
+  for (lv in c(3L, 5L)) {
     o <- .run1e(m, homotopy_levels = lv, homotopy_start_factor = 2)
     .expect_1e_met(o, m, zero_at = 0)
     expect_identical(as.integer(o$r$homotopy_levels_used), lv, label = paste(m, lv))
@@ -219,17 +219,16 @@ test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentin
 .f13_l1  <- list(metric = "l1_weight", rule = "threshold", tol = 1e-6)
 
 test_that("F13 gate: status 0 needs the last weight change under the tolerance", {
-  for (m in c("oris", "oris_soft")) {
-    # GH #1 T4b: after 10 sweeps the smallest change of one sweep is above the tolerance,
-    # after 500 it is below, on the final level too.
-    r <- .f13(m, .f13_pct, 2, 10L)
-    expect_identical(r$status, 4L, label = m)
-    expect_gt(r$l1_weight_change, 1e-6, label = m)
-    r3 <- .f13(m, .f13_pct, 2, homotopy_levels = 3L)
-    expect_identical(as.integer(r3$homotopy_levels_used), 3L, label = m)
-    expect_identical(r3$status, 0L, label = paste(m, "3 levels"))
-    expect_lt(r3$l1_weight_change, 1e-6, label = paste(m, "3 levels"))
-  }
+  m <- "oris"
+  # GH #1 T4b: after 10 sweeps the smallest change of one sweep is above the tolerance,
+  # after 500 it is below, on the final level too.
+  r <- .f13(m, .f13_pct, 2, 10L)
+  expect_identical(r$status, 4L, label = m)
+  expect_gt(r$l1_weight_change, 1e-6, label = m)
+  r3 <- .f13(m, .f13_pct, 2, homotopy_levels = 3L)
+  expect_identical(as.integer(r3$homotopy_levels_used), 3L, label = m)
+  expect_identical(r3$status, 0L, label = paste(m, "3 levels"))
+  expect_lt(r3$l1_weight_change, 1e-6, label = paste(m, "3 levels"))
   r <- .f13("auto", .f13_pct, 2, 10L)
   expect_identical(r$status, 5L)  # the newton_kl retry fits better; no fit meets the targets at cap 2
   expect_identical(r$algorithm_used, "newton_kl")
@@ -279,7 +278,7 @@ test_that("F13 logit honors the configured tolerance as well as tol_abs", {
 })
 
 test_that("F13 invariant: status 0 implies the metric's tolerance on the returned weights", {
-  tracked <- c("raking", "sinkhorn", "oris", "oris_soft")
+  tracked <- c("raking", "sinkhorn", "oris")
   untracked <- "newton_kl"
   for (cap in c(2, 5)) for (cv in list(.f13_pct, .f13_l1)) for (m in c(tracked, untracked)) for (acc in c(FALSE, TRUE)) {
     if (m != "raking" && acc) next

@@ -2,7 +2,7 @@
 # Owner: validate_calibrate_inputs (src/validation.cpp), reached by the R bridge and the C API.
 # Before, the KL solvers returned a weight of -1 with status 0 for min_weight = -1.
 
-.f40_methods <- c("raking", "oris", "oris_soft", "sinkhorn", "chebyshev", "greg",
+.f40_methods <- c("raking", "oris", "sinkhorn", "chebyshev", "greg",
                   "greenkhorn", "logit", "newton_kl")
 
 .f40_data <- function() {
@@ -11,7 +11,7 @@
        dw = c(1, 1, 0, rep(1, 17)))
 }
 
-# 37-arg C_rk_calibrate call (mirrors test-gh1-f19-negative-design-weights.R); min_weight is arg 5.
+# 35-arg C_rk_calibrate call (mirrors test-gh1-f19-negative-design-weights.R); min_weight is arg 5.
 .f40_call <- function(method, min_weight) {
   callr::r(function(method, min_weight) {
     library(leafblower)
@@ -19,7 +19,7 @@
     args <- list(
       list(as.integer(rep(c(0L, 1L), length.out = n))), 2L, list(c(0.5, 0.5)), n,
       min_weight, 5.0, method, 0L, 10L, rep(1, n),
-      -1.0, -1.0, 1e-6, 0L,
+      1e-6, 0L,
       1L, 1.0, 0.5,
       "round_robin", "fixed", 1.0, 1.0, 0.5,
       0.001, 0.0, 0L, 1L, 0L,

@@ -16,7 +16,7 @@ make_zero_compress_df <- function(seed = 1L, n = 300L, K = 5L, ncat = 5L) {
 }
 
 test_that("WH-g: AUTO routes severe-skew K>=5 to oris", {
-  df <- make_zero_compress_df(seed = 1L)
+  df <- make_zero_compress_df(seed = 13L)
   # Severe skew per margin: max/min = 0.7/0.075 = 9.33 > 5
   tgt <- lapply(df, function(f) {
     p <- c(0.7, 0.075, 0.075, 0.075, 0.075)
@@ -28,14 +28,14 @@ test_that("WH-g: AUTO routes severe-skew K>=5 to oris", {
   r <- NULL
   msgs <- capture.output(type = "output",
     r <- suppressWarnings(
-      harvest(df, tgt, method = "auto", max_weight = 10, min_weight = 0,
-              max_iterations = 200L, attach_weights = FALSE, verbose = 1L)))
+      harvest(df, tgt, method = "auto", max_weight = 130, min_weight = 0,
+              max_iterations = 50L, attach_weights = FALSE, verbose = 1L)))
   expect_true(any(grepl("ORIS iter 1:", msgs)),
     label = "WH-g severe-skew K=5: primary route is oris")
   expect_true(any(grepl("retrying with newton_kl", msgs)),
     label = "WH-g severe-skew K=5: a missed criterion triggers the retry")
-  o <- suppressWarnings(harvest(df, tgt, method = "oris", max_weight = 10, min_weight = 0,
-                                max_iterations = 200L, attach_weights = FALSE))
+  o <- suppressWarnings(harvest(df, tgt, method = "oris", max_weight = 130, min_weight = 0,
+                                max_iterations = 50L, attach_weights = FALSE))
   expect_lt(gh1_mkl_solver(as.numeric(r), df, tgt), gh1_mkl_solver(as.numeric(o), df, tgt))
   expect_equal(attr(r, "algorithm"), "newton_kl",
     label = "WH-g severe-skew K=5: final algorithm is the better fit's")

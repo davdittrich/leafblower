@@ -29,7 +29,7 @@
 
 ## 1. Objectives & research questions
 
-Compare leafblower (8 methods + `oris`, `oris_soft`) against direct competing OSS within each language, on (a) each competitor's canonical problem and (b) stepstone (unbounded + bounded), plus (c) an **independent non-home-turf synthetic** scaling problem.
+Compare leafblower (8 methods) against direct competing OSS within each language, on (a) each competitor's canonical problem and (b) stepstone (unbounded + bounded), plus (c) an **independent non-home-turf synthetic** scaling problem.
 
 - **RQ1 (speed):** work-precision (accuracy vs wall-time) primary; wall-time secondary. **Single end-to-end wall-time axis** — raw-rows-in → weights-out, the groupby/cell/contingency build timed INSIDE the solve for EVERY arm (leafblower's `harvest()` is called whole; survey/ipfn/etc. likewise) — so no arm gets an aggregation-hoist advantage. FFI overhead separated *for leafblower only* (§5). Threads ∈ {1,4}.
 - **RQ2 (memory):** peak RSS.
@@ -44,7 +44,7 @@ Compare leafblower (8 methods + `oris`, `oris_soft`) against direct competing OS
 
 ✓ maintained · ⚠ stale/dead (2026). Applicability is gated by **objective family**, **bounds capability**, and **margin count K** (critical: see OT note).
 
-### KL / IPF family — competes with ORIS, ORIS_soft, Raking, Newton-KL (same KL optimum, any K)
+### KL / IPF family — competes with ORIS, Raking, Newton-KL (same KL optimum, any K)
 | Arm | Package | Bounds | K-margin? | Note |
 |---|---|---|---|---|
 | R | `survey::calibrate(raking)` ✓ | yes | yes | authoritative canonical |
@@ -73,7 +73,7 @@ R: `jointCalib` ✓ / `nonprobsvy` ✓ (double-dogleg TR dual — closest analog
 ### Chebyshev (minimax L∞)
 R: **`optweight(norm="linf")`** ✓, **`sbw`** ✓ (Stable Balancing Weights, Zubizarreta — OSQP variance-minimizing under L∞ margin bounds; direct minimax/balancing competitor, external-review Gap E), `WeightIt`. Py: `cvxpy` LP baseline.
 
-### ORIS_soft (ADMM soft capacity)
+### Entropy balancing with a cap — competes with ORIS
 R: `ebal` ✓, `optweight(norm="entropy")` ✓, **`sbw`** ✓ (variance-minimizing balancing; also listed under Chebyshev/minimax), `WeightIt`. Py: Meta `balance` ✓, POT `ot.unbalanced`.
 > ebal/optweight use causal means-balancing framing; the adapter expands each categorical margin to indicator columns (mean ≡ target proportion) — **validated on the toy** (not asserted).
 

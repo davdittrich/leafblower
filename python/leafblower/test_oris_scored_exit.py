@@ -27,10 +27,10 @@ def _run(df, tg, **kw):
         return harvest(df, tg, attach_weights=False, **kw)
 
 
-def test_oris_soft_status0_meets_tolerance_on_returned_weights():
+def test_oris_status0_meets_tolerance_on_returned_weights():
     df = pd.DataFrame({"v": ["x", "y", "y", "y"]})
     tg = {"v": {"x": .63, "y": .37}}
-    r = _run(df, tg, method="oris_soft", max_weight=2.5, convergence={"absolute": .002})
+    r = _run(df, tg, method="oris", max_weight=2.5, convergence={"absolute": .002})
     ret = _max_err(r["weights"], df, tg)
     # x <= 2.5 of n = 4 caps its share at .625: no capped weights reach .002.
     assert r["result"]["status"] != 0 or ret <= .002, (r["result"]["status"], ret)
@@ -49,20 +49,19 @@ def test_unit_unequal_design_weights_reported_equals_returned():
     d0 = d.copy()
     d0[[0, 5, 14]] = 0.0  # rows the unit fill holds at min_weight
     for dw, lo in ((d, 0.0), (d0, .2)):
-        for m in ("oris_soft", "oris"):
-            r = _run(df, tg, method=m, design_weights=dw, max_weight=4, min_weight=lo,
-                     bounds_mode="unit", max_iterations=2000,
-                     convergence={"metric": "max_err", "absolute": 1e-12})
-            np.testing.assert_allclose(r["result"]["max_error"],
-                                       _max_err(r["weights"], df, tg),
-                                       rtol=0, atol=1e-11, err_msg=f"{m} min_weight {lo}")
+        r = _run(df, tg, method="oris", design_weights=dw, max_weight=4, min_weight=lo,
+                 bounds_mode="unit", max_iterations=2000,
+                 convergence={"metric": "max_err", "absolute": 1e-12})
+        np.testing.assert_allclose(r["result"]["max_error"],
+                                   _max_err(r["weights"], df, tg),
+                                   rtol=0, atol=1e-11, err_msg=f"min_weight {lo}")
 
 
-def test_solvable_capped_oris_soft_exits_on_criterion():
+def test_solvable_capped_oris_exits_on_criterion():
     key = np.repeat(["ps", "pt", "qs", "qt", "rs", "rt"], [60, 40, 30, 70, 20, 80])
     df = pd.DataFrame({"a": [k[0] for k in key], "b": [k[1] for k in key]})
     tg = {"a": {"p": .45, "q": .30, "r": .25}, "b": {"s": .35, "t": .65}}
-    r = _run(df, tg, method="oris_soft", max_weight=1.48, convergence={"absolute": 1e-8},
+    r = _run(df, tg, method="oris", max_weight=1.48, convergence={"absolute": 1e-8},
              max_iterations=2000)
     assert r["result"]["status"] == 0
     assert _max_err(r["weights"], df, tg) <= 1e-8

@@ -77,15 +77,9 @@ struct CalibSorCfg {
     double start_omega() const { return omega_fixed > 0.0 ? omega_fixed : omega_init; }
 };
 
-struct ALMConfig {
-    double lambda      = 0.0;  // dual variable for sum(w)=n; only read when mu > 0
-    double mu          = 0.0;  // penalty coefficient; 0.0 = ALM inactive
-    double capacity_mu = 0.0;  // oris_soft ALM penalty (capacity box constraint); 0.0 = inactive
-};
-
 // ── CalibResult: shared base fields present in every solver result struct ────
 // Solver structs embed CalibResult and add solver-specific extras (message,
-// M_cell, n_factorizations, ALM diagnostics, ORIS internals, etc.).
+// M_cell, n_factorizations, ORIS internals, etc.).
 // Invariant: no ORIS-private diagnostics here.
 struct CalibResult {
     int    status              = RK_ERR_NOCONV;
@@ -125,8 +119,6 @@ struct CalibState {
     int inner_max_iter;
     int verbose;
     bool oris_auto_selected   = false;  // true iff AUTO routing selected ORIS; used for verbose prefix
-    bool use_admm_capacity    = false;  // oris_soft: ADMM P1.1; default false = hard clamp
-    ALMConfig alm;  // ALM penalty state: lambda, mu, capacity_mu
     rk_bounds_mode_t bounds_mode = RK_BOUNDS_CELL;  /* P3.1: per-obs vs cell-aggregate bounds */
     // ── Overlay config ──
     HomotopyConfigLbw    homotopy;

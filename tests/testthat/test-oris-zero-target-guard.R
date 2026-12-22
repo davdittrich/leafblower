@@ -10,10 +10,11 @@ d2p <- function(n = 300L) {
     tg = list(a = c("0" = .6, "1" = .4, "2" = 0), b = c("0" = .5, "1" = .5)))
 }
 
-test_that("oris and oris_soft keep a zero-target category at zero on both sweep paths", {
+test_that("oris keeps a zero-target category at zero on both sweep paths", {
   skip_if_not_installed("withr")
   fx <- d2p()
-  for (m in c("oris", "oris_soft")) for (p in c("linear", "log")) {
+  m <- "oris"
+  for (p in c("linear", "log")) {
     withr::with_envvar(c(LBW_ORIS_FORCE_PATH = p), {
       r <- suppressWarnings(harvest(fx$df, fx$tg, method = m, design_weights = fx$dw,
                                     max_weight = 50, max_iterations = 200L))

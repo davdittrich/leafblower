@@ -11,7 +11,7 @@
 
 test_that("accelerate = TRUE errors for methods without acceleration", {
   f <- .acc_fixture()
-  for (m in c("chebyshev", "sinkhorn", "greg", "logit", "newton_kl", "auto", "oris", "oris_soft"))
+  for (m in c("chebyshev", "sinkhorn", "greg", "logit", "newton_kl", "auto", "oris"))
     expect_error(harvest(f$df, f$tgt, method = m, accelerate = TRUE),
                  "only supported", info = m)
 })

@@ -1,6 +1,6 @@
 # GH1-F17 (leafblower-45ju): sinkhorn scales a category with target 0 to exact zero, and its
 # capacity step is the exact KL box projection shared with the exit (kl_box_project).
-.f17_methods <- c("oris", "oris_soft", "raking", "greenkhorn", "sinkhorn", "chebyshev", "greg",
+.f17_methods <- c("oris", "raking", "greenkhorn", "sinkhorn", "chebyshev", "greg",
                   "logit", "newton_kl")
 .f17_modes <- c("cell", "unit")
 .f17 <- function(d, tg, method = "sinkhorn", mode = "cell", ...) {

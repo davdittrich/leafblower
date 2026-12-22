@@ -18,7 +18,7 @@ import pytest
 from leafblower import harvest
 
 METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-           "greg", "oris", "oris_soft"]
+           "greg", "oris"]
 MODES = ["cell", "unit"]
 
 
@@ -63,11 +63,11 @@ def test_zero_target_cell_beside_full_cells(m, mode, last):
 
 
 @pytest.mark.parametrize("mode", MODES)
-@pytest.mark.parametrize("m", ["oris", "oris_soft", "raking", "sinkhorn", "greenkhorn"])
+@pytest.mark.parametrize("m", ["oris", "raking", "sinkhorn", "greenkhorn"])
 def test_zero_target_rows_share_the_rest(m, mode):
     w, status = _run(_a("xzz"), {"a": {"x": 1.0, "z": 0.0}}, m, mode, max_weight=2.0)
     np.testing.assert_allclose(w, [2, .5, .5], rtol=1e-12)
-    assert status == (6 if m in ("oris", "oris_soft") else 5)
+    assert status == (6 if m == "oris" else 5)
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -93,7 +93,7 @@ def test_capacity_just_below_n_stops_at_entry(m, mode):
         _run(df, {"a": {"x": 1 / 3, "y": 2 / 3}}, m, mode, max_weight=.9999999)
 
 
-@pytest.mark.parametrize("m", ["raking", "oris", "oris_soft", "greenkhorn", "sinkhorn", "greg"])
+@pytest.mark.parametrize("m", ["raking", "oris", "greenkhorn", "sinkhorn", "greg"])
 def test_infeasible_random_tables_keep_total_n_and_the_cap(m):
     for seed in range(10):
         rng = np.random.default_rng(seed)

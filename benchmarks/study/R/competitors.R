@@ -277,7 +277,7 @@ if (!exists("margin_stats", mode = "function")) {
   # AFTER the bound-violation upgrade -- NOT a margin-L-inf<=tol fit gate. There is
   # no absolute target to reach: margin_linf is a FIT metric (reported with
   # marg_kl/ess/deff in the scored-run metrics phase), and solvers are compared
-  # RELATIVELY (is leafblower/oris/oris_soft better than the competitors).
+  # RELATIVELY (is leafblower/oris better than the competitors).
   converged <- !hard_failure && identical(status, "converged")
 
   peak_rss_bytes <- .comp_peak_rss_bytes()

@@ -68,7 +68,7 @@ inline constexpr const char* kAlgNames[] = {
     "chebyshev",  // 5 = RK_ALG_CHEBYSHEV
     "greg",       // 6 = RK_ALG_GREG
     "",           // 7 = deprecated GRAKE
-    "oris_soft",  // 8 = RK_ALG_ORIS_SOFT
+    "",           // 8 = (removed oris_soft slot)
     "greenkhorn", // 9 = RK_ALG_GREENKHORN
     "logit",      // 10 = RK_ALG_LOGIT
     "newton_kl",  // 11 = RK_ALG_NEWTON_KL
@@ -698,7 +698,7 @@ inline double resolve_hi(const CalibState& st) noexcept { return resolve_hi(st.m
 /// Exact KL box projection: x_i <- clamp(g * v_i, lo_i, hi_i) with sum x = S,
 /// where v_i = x_i on entry. The ONE owner of every "fixed total under box
 /// bounds" projection (cell-mass bound (bound_cell_mass), unit-mode finalize, raking
-/// category fill, sinkhorn capacity step, oris_soft exit, Chebyshev warm start). Variable fixing (Bitran-Hax
+/// category fill, sinkhorn capacity step, Chebyshev warm start). Variable fixing (Bitran-Hax
 /// 1981; Kiwiel 2008, JOTA 136): per pass the trial is t_i = g * v_i with g = (S - C) / sum v (multiply
 /// only); only when sum v or g is not finite, or |g| < DBL_MIN, the free set is scaled
 /// by its max v, t_i = g' * (v_i / vmax), g' = (S - C) / sum(v_i / vmax). The
@@ -1188,6 +1188,52 @@ inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
                               std::numeric_limits<double>::epsilon() * size;
 }
 
+/// The slope of the margin KL in the mass of a cell, times n, at the category sums S of a point with
+/// total n: s_c = the sum of dl over the categories of cell c (a missing row has none). dl[a] is
+/// n times the slope of kl_bin(S_a, D, t_a) summed over the margin, D = margin_total. With p_j the
+/// shares and s_j the slope of kl_bin in the share j, it is (n / D) (s_j - sum p_i s_i), and
+/// sum p_i s_i = -kMetricEps sum_{t_i > 0} s_i, so no difference of close numbers occurs. A margin
+/// without missing rows has the constant total n: dl = s_j. level = true gives the slope of
+/// D(y) / D KL_k(y) in a margin with missing rows, which adds KL_k: that function is convex in y.
+inline void margin_kl_slope(const CalibState& st, const CellTable& ct, const int* off, const double* S,
+                            double n, bool level, double* dl, double* s) {
+    std::fill(s, s + ct.M_cell, 0.0);
+    for (int k = 0; k < st.K; k++) {
+        const int nj = st.cat_counts[k];
+        const double *Sk = S + off[k], *t = st.targets[k];
+        double* d = dl + off[k];
+        const double tot = margin_total(ct, k, Sk, nj, n);
+        double add = 0.0;
+        for (int j = 0; j < nj; j++) {
+            d[j] = t[j] > 0.0 ? std::fma(-t[j], tot, Sk[j]) / n / (Sk[j] / n + kMetricEps * (tot / n)) : 1.0;
+            add += (level ? kl_bin(Sk[j], tot, t[j]) : 0.0) + (t[j] > 0.0 ? kMetricEps * d[j] : 0.0);
+        }
+        if (ct.has_na[k]) for (int j = 0; j < nj; j++) d[j] = (d[j] + add) * (n / tot);
+        const int* g = ct.g_per_cell[k].data();
+        for (int c = 0; c < ct.M_cell; c++) s[c] += g[c] >= 0 ? d[g[c]] : 0.0;
+    }
+}
+
+/// The tangent bound of a convex function of the cell masses with slope s / n at X: no masses in the
+/// box [L, U] with the total of X have a value more than this below the present one. Every multiplier
+/// gives a valid bound, and every term is >= 0. The lower of two is used: the mean of s over the free
+/// mass F, and the smallest s of a cell that can move.
+inline double tangent_gap(int M, const double* s, const double* X, const double* F, const double* L,
+                          const double* U, double n) noexcept {
+    double W = 0.0, mean = 0.0, lo = DBL_MAX, gap1 = 0.0, gap2 = 0.0;
+    for (int c = 0; c < M; c++) {
+        W += F[c];
+        mean += F[c] * s[c];
+        if (U[c] > L[c]) lo = std::min(lo, s[c]);
+    }
+    if (W > 0.0) mean /= W;
+    for (int c = 0; c < M; c++) {
+        gap1 += (s[c] - mean) * (X[c] - (s[c] > mean ? L[c] : U[c]));
+        gap2 += (s[c] - lo) * (X[c] - L[c]);
+    }
+    return std::min(gap1, gap2) / n;
+}
+
 /// Populate standard convergence metadata on a result struct.
 /// ResT must have: .base.status (int), .base.convergence_metric (int),
 ///                 .base.convergence_rule (int), .base.convergence_tol (double),
@@ -1406,6 +1452,9 @@ struct BestExit {
 
     void offer(const std::vector<double>& X, int step) { score(X); keep(X, step); }
 
+    /// The cell masses of the last score: total n, inside the box.
+    const std::vector<double>& exit_cells() const noexcept { return Y_; }
+
 private:
     const CalibState& st_;
     std::vector<double> Y_;
@@ -1476,12 +1525,12 @@ struct DispatchResult {
     double          lm_mu_final                  = 0.0;
     /* SUPERSET-ONLY: raking SRAA scheduler-demotion flag (ORIS has no SRAA path). */
     bool            sraa_demoted                 = false;
-    /* ORIS/ORIS_SOFT-only diagnostics (plan 02-05). rk_result_t (leafblower.h)
+    /* ORIS-only diagnostics (plan 02-05). rk_result_t (leafblower.h)
      * already carries every one of these — pack_oris_result_c wrote them
      * directly from ORISResult before this migration. pack_dispatch_result_c
      * (c_api.cpp, shared by every OTHER migrated solver) deliberately does
      * NOT copy them, so a non-oris solver correctly leaves rk_result_init's
-     * memset/1.0 defaults untouched; c_api.cpp's oris/oris_soft branches call
+     * memset/1.0 defaults untouched; c_api.cpp's oris branch calls
      * a dedicated pack_dispatch_oris_extras_c after pack_dispatch_result_c.
      * Defaults mirror r_bridge.cpp's res_* locals / ORISResult's own defaults. */
     int             n_xcur_writes_per_iter_last  = 0;
@@ -1500,11 +1549,6 @@ struct DispatchResult {
     int             sor_n_conv_fb                = 0;
     int             sor_n_resid_grew             = 0;
     int             sor_n_monotone_cd            = 0;
-    /* ALM diagnostics (oris_soft only; zero elsewhere). */
-    double          alm_capacity_mu_final        = 0.0;
-    int             alm_n_growth_events          = 0;
-    double          alm_max_dual_norm            = 0.0;
-    double          alm_sum_drift                = 0.0;
     /* SUPERSET-ONLY: obs-level snapshot, distinct from rk_calibrate's in-place
      * `weights` output param. Heap-backed — callers holding a function-scope
      * DispatchResult across an Rf_error() call site must swap-release this
@@ -1583,7 +1627,7 @@ inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
 // {enum/string -> solver -> result} chains (SC1, leafblower-rywn). Covers
 // RK_ALG_SINKHORN (plan 02-01, the tracer slice), RK_ALG_GREG,
 // RK_ALG_GREENKHORN, RK_ALG_LOGIT (plan 02-03), RK_ALG_CHEBYSHEV,
-// RK_ALG_RAKING (plan 02-04), RK_ALG_ORIS, RK_ALG_ORIS_SOFT (plan 02-05), and
+// RK_ALG_RAKING (plan 02-04), RK_ALG_ORIS (plan 02-05), and
 // RK_ALG_NEWTON_KL (plan 02-06) — every named method is now migrated; only
 // RK_ALG_AUTO's routing logic (plan 07) still bypasses this table. Every
 // other enum value leaves `out` untouched and returns without acting, so
@@ -1850,71 +1894,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.sor_n_resid_grew             = res.sor_n_resid_grew;
             out.sor_n_monotone_cd            = res.sor_n_monotone_cd;
             out.sraa_demoted                 = res.sraa_demoted;
-            // ORIS never sets alm_* (ALM only runs under oris_soft's
-            // use_admm_capacity); leave DispatchResult's 0.0/0 defaults.
-            out.best_weights                 = std::move(res.base.best_weights);
-            break;
-        }
-        case RK_ALG_ORIS_SOFT: {
-            // Plan 02-05 Task 2: identical field set to RK_ALG_ORIS above
-            // (oris_soft is oris_solve() run under ALM capacity penalty),
-            // plus the four ALM diagnostics that only this path populates.
-            // Plan 07 Task 3: st.use_admm_capacity moved here from both
-            // bridges' call sites -- both set it to an unconditional `true`
-            // for this arm with no caller context needed (unlike
-            // oris_auto_selected below, which stays on the caller side: it
-            // depends on whether THIS alg==RK_ALG_ORIS came from AUTO
-            // routing or an explicit user request, information dispatch_solver's
-            // (alg, st, out) signature has no way to see). capacity_penalty
-            // auto-resolution stays on the caller side (it also feeds
-            // non-oris_soft-adjacent state on some callers' paths).
-            st.use_admm_capacity = true;
-            auto res = lbw::oris_solve(st);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_ORIS_SOFT;
-            out.n_xcur_writes_per_iter_last  = res.n_xcur_writes_per_iter_last;
-            out.min_alpha_seen               = res.min_alpha_seen;
-            out.final_alpha                  = res.final_alpha;
-            out.homotopy_levels_used         = res.homotopy_levels_used;
-            out.homotopy_final_factor        = res.homotopy_final_factor;
-            out.greedy_sweeps_taken          = res.greedy_sweeps_taken;
-            out.eta_final                    = res.eta_final;
-            out.sor_min_omega                = res.sor_min_omega;
-            out.sor_n_damped                 = res.sor_n_damped;
-            out.sor_omega_mean               = res.sor_omega_mean;
-            out.sor_any_latched              = res.sor_any_latched;
-            out.sor_n_pinned_fb              = res.sor_n_pinned_fb;
-            out.sor_n_warmup_fb              = res.sor_n_warmup_fb;
-            out.sor_n_conv_fb                = res.sor_n_conv_fb;
-            out.sor_n_resid_grew             = res.sor_n_resid_grew;
-            out.sor_n_monotone_cd            = res.sor_n_monotone_cd;
-            out.sraa_demoted                 = res.sraa_demoted;
-            out.alm_capacity_mu_final        = res.alm_capacity_mu_final;
-            out.alm_n_growth_events          = res.alm_n_growth_events;
-            out.alm_max_dual_norm            = res.alm_max_dual_norm;
-            out.alm_sum_drift                = res.alm_sum_drift;
             out.best_weights                 = std::move(res.base.best_weights);
             break;
         }
@@ -1948,7 +1927,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.lm_mu_final                  = res.lm_mu_final;
             out.best_weights                 = std::move(res.base.best_weights);
             // newton never sets ORIS-only diagnostics (n_xcur_writes_per_iter_last,
-            // min_alpha_seen, ..., alm_sum_drift); DispatchResult's default-
+            // min_alpha_seen, ..., sor_n_monotone_cd); DispatchResult's default-
             // constructed values for those members ARE the documented non-ORIS
             // defaults (1.0/0/1.0/... — see struct comment above), so this arm
             // leaves them untouched by design.
@@ -1958,23 +1937,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             break;  // not yet migrated (D-01); caller's existing branch handles it
     }
     check_returned_weights(st, out);
-}
-
-// Lazily-cached lbw::estimate_M_cell (eb79.15). ANY caller that needs
-// M_cell/n -- AUTO routing (route_auto below) or oris_soft's
-// capacity_penalty auto-resolution (both bridges) -- goes through this, so
-// the O(n*K) estimate runs at most once per rk_calibrate()/C_rk_calibrate()
-// call regardless of how many of those callers a single call touches.
-// m_cell_est_cache: in/out, -1 = uncomputed; whichever caller runs first
-// computes and stores it, every later caller in the same call reuses it.
-inline int resolve_m_cell_est(int n, int K,
-                               const int32_t* const* group_ids,
-                               const int* cat_counts,
-                               int& m_cell_est_cache) {
-    if (m_cell_est_cache < 0) {
-        m_cell_est_cache = lbw::estimate_M_cell(n, K, group_ids, cat_counts);
-    }
-    return m_cell_est_cache;
 }
 
 // Result of the AUTO routing DECISION (never solves; see route_auto below).
@@ -1995,12 +1957,6 @@ struct AutoRouteResult {
 // retune it): the exact-integer form of the 0.9 compression comparison
 // (M_cell_est*10 >= n*9, PAR.1's `>=` not `>`), K>=5, target_skew > 5.
 //
-// m_cell_est_cache: in/out, -1 = uncomputed; see resolve_m_cell_est above --
-// a caller that already resolved M_cell/n for another purpose (e.g.
-// oris_soft's capacity_penalty auto-resolution) passes its cached value in
-// and this function reuses it instead of recomputing; a caller with nothing
-// cached passes a fresh local initialized to -1.
-//
 // Takes raw (n, K, group_ids, cat_counts, targets) rather than a CalibState
 // so it can be called from c_api.cpp's algorithm-resolution switch, which
 // runs BEFORE that caller's CalibState is built (r_bridge.cpp's CalibState
@@ -2009,9 +1965,8 @@ struct AutoRouteResult {
 inline AutoRouteResult route_auto(int n, int K,
                                    const int32_t* const* group_ids,
                                    const int* cat_counts,
-                                   const double* const* targets,
-                                   int& m_cell_est_cache) {
-    const int M_cell_est = resolve_m_cell_est(n, K, group_ids, cat_counts, m_cell_est_cache);
+                                   const double* const* targets) {
+    const int M_cell_est = estimate_M_cell(n, K, group_ids, cat_counts);
     // Exact integer comparison: M_cell_est / n >= 0.9  <=>  M_cell_est*10 >= n*9
     const bool zero_compression =
         (static_cast<int64_t>(M_cell_est) * 10 >= static_cast<int64_t>(n) * 9);

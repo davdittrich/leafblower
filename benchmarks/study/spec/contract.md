@@ -127,7 +127,7 @@ things (a solver can converge to a constrained optimum that misses a tight
 tol, or meet a tol without loss-stationarity). **There is no absolute target
 to reach.** `margin_linf` (and `l1`, `marg_kl`) are FIT metrics reported in
 the scored-run metrics phase alongside ESS and design-effect; solvers are
-compared **relatively** (is leafblower / oris / oris_soft better than the
+compared **relatively** (is leafblower / oris better than the
 competitors?), never against a pass/fail threshold. The incomparability of
 raw self-reports is resolved by *harmonizing* each solver's native code into
 the `status` enum — not by redefining convergence as fit. `problem.tol` is

@@ -20,8 +20,7 @@
 #include <limits>
 #include <algorithm>
 
-static_assert(RK_ALG_ORIS == 1 && RK_ALG_ORIS_SOFT == 8,
-              "ORIS enum values frozen");
+static_assert(RK_ALG_ORIS == 1, "ORIS enum value frozen");  // slot 8 (was oris_soft) stays reserved
 
 #define LBW_NODISCARD [[nodiscard]]
 
@@ -108,13 +107,13 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
     dst->message[sizeof(dst->message) - 1] = '\0';
 }
 
-// Plan 02-05 (leafblower-rywn SC1): oris/oris_soft-only diagnostic fields
-// (sor_*/alm_*/homotopy_*/n_xcur_writes_per_iter_last/min_alpha_seen/
+// Plan 02-05 (leafblower-rywn SC1): oris-only diagnostic fields
+// (sor_*/homotopy_*/n_xcur_writes_per_iter_last/min_alpha_seen/
 // final_alpha/greedy_sweeps_taken/eta_final). rk_result_t already carries all
 // of these (pack_oris_result_c wrote them before this migration); the shared
 // pack_dispatch_result_c deliberately does NOT touch them so every OTHER
 // migrated solver keeps rk_result_init's memset/1.0 defaults untouched.
-// Called only from the RK_ALG_ORIS / RK_ALG_ORIS_SOFT dispatch branches,
+// Called only from the RK_ALG_ORIS and RK_ALG_NEWTON_KL dispatch branches,
 // immediately after pack_dispatch_result_c.
 static void pack_dispatch_oris_extras_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
     if (!dst) return;
@@ -134,10 +133,6 @@ static void pack_dispatch_oris_extras_c(rk_result_t* dst, const lbw::DispatchRes
     dst->sor_n_conv_fb     = dres.sor_n_conv_fb;
     dst->sor_n_resid_grew  = dres.sor_n_resid_grew;
     dst->sor_n_monotone_cd = dres.sor_n_monotone_cd;
-    dst->alm_capacity_mu_final = dres.alm_capacity_mu_final;
-    dst->alm_n_growth_events   = dres.alm_n_growth_events;
-    dst->alm_max_dual_norm     = dres.alm_max_dual_norm;
-    dst->alm_sum_drift         = dres.alm_sum_drift;
 }
 
 extern "C" {
@@ -256,13 +251,12 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
 
     rk_algorithm_t alg = p->algorithm;
     bool auto_selected = false;
-    int m_cell_est_cache = -1;  // SC1 (plan 07): in/out cache for lbw::route_auto
     if (alg == RK_ALG_AUTO) {
         // SC1 (leafblower-rywn): the routing DECISION lives in the single
         // lbw::route_auto() (calib_dispatch.hpp, plan 07), shared with
         // r_bridge.cpp's "auto" branch.
         lbw::AutoRouteResult route = lbw::route_auto(
-            n, K, group_ids, cat_counts, target_ptrs.data(), m_cell_est_cache);
+            n, K, group_ids, cat_counts, target_ptrs.data());
         alg           = route.algorithm;
         auto_selected = true;  // route_auto ran
     }
@@ -329,8 +323,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.sor_cfg.omega_mode_id        = p->sor_omega_mode_id;
     if (p->accelerate)                  /* PY-2: explicit opt-in to SRAA (raking, greenkhorn) */
         st.accelerate = true;
-    if (p->alm_penalty > 0.0)           /* PY-2: ALM penalty coefficient */
-        st.alm.mu = p->alm_penalty;
     st.ridge_lambda = p->ridge_lambda;  /* Tikhonov ridge on dual λ */
     // Only the auto-fallback path needs this; skip O(n) copy for explicit method calls.
     const std::vector<double> weights_backup = (p->algorithm == RK_ALG_AUTO)
@@ -423,43 +415,8 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
             lbw::dispatch_solver(alg, st, dres_cheb);
             pack_dispatch_result_c(result, dres_cheb);
             return dres_cheb.status;
-        } else if (alg == RK_ALG_ORIS_SOFT) {
-            // SC1 (plan 07 Task 3): st.use_admm_capacity now set inside
-            // dispatch_solver's RK_ALG_ORIS_SOFT arm (calib_dispatch.hpp) --
-            // no caller-side assignment needed.
-            /* capacity_penalty for oris_soft: direct C API callers bypass R-layer validation.
-               Contract: p.capacity_penalty <= 0.0 selects auto (M_cell/n from estimate_M_cell);
-               positive value is used directly. Callers must validate range externally. */
-            if (p->capacity_penalty > 0.0) {
-                st.alm.capacity_mu = p->capacity_penalty;
-            } else {
-                // SC1 (plan 07): shares m_cell_est_cache with route_auto above
-                // (lbw::resolve_m_cell_est) -- inert here since AUTO never
-                // resolves to RK_ALG_ORIS_SOFT (this branch only runs for an
-                // explicit p->algorithm==RK_ALG_ORIS_SOFT call), but keeps
-                // both bridges' oris_soft capacity resolution going through
-                // the same single M_cell/n helper.
-                const int M_cell_est = lbw::resolve_m_cell_est(
-                    n, K, group_ids, cat_counts, m_cell_est_cache);
-                st.alm.capacity_mu = (n > 0) ? static_cast<double>(M_cell_est) / n : 1.0;
-            }
-            // SC1 (leafblower-rywn): routed through the shared dispatch
-            // table instead of calling lbw::oris_solve + pack_oris_result_c
-            // directly. capacity_penalty resolution above stays on the
-            // caller side (use_admm_capacity itself now lives in the shared
-            // arm -- see comment there).
-            lbw::DispatchResult dres_os;
-            lbw::dispatch_solver(RK_ALG_ORIS_SOFT, st, dres_os);
-            status = dres_os.status;
-            iterations = dres_os.iterations;
-            max_error = dres_os.max_error;
-            used = RK_ALG_ORIS_SOFT;
-            if (result) {
-                pack_dispatch_result_c(result, dres_os);
-                pack_dispatch_oris_extras_c(result, dres_os);
-            }
         } else {
-            // Default / ORIS: paper-faithful algBCD at C=0 (src/oris.cpp)
+            // Default / ORIS (src/oris.cpp)
             // SC1 (leafblower-rywn): routed through the shared dispatch table
             // instead of calling lbw::oris_solve + pack_oris_result_c
             // directly.

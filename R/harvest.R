@@ -9,25 +9,10 @@
 #' @param min_weight Lower bound on weights. Default 0 (no lower bound). Must be finite
 #'   and at least 0; a negative value stops with an error for every method.
 #' @param max_weight Upper bound on weights. Default 5.
-#' @param capacity_penalty Numeric, controls how strongly capacity bounds are
-#'   enforced during ALM optimization in \code{method="oris_soft"}. Use
-#'   \code{NULL} (default) for auto-computed value (\code{estimate\_M\_cell() / n},
-#'   capped at 1.0 for K>8) which gives a balanced blend between unconstrained KL
-#'   minimization and hard-clamp projection.
-#'   Larger values force tighter constraint adherence; smaller values allow more
-#'   temporary bound violation before the final projection enforces exact bounds.
-#'   Tuning: if \code{attr(result, "result")$alm_capacity_mu_final / capacity_penalty >= 1000},
-#'   the adaptive schedule hit its ceiling -- increase \code{capacity_penalty} by 10x.
-#'   Ignored for methods other than \code{"oris_soft"}.
-#' @param alm_penalty Numeric or \code{NULL} (default, disabled). When supplied it
-#'   must be a positive finite scalar; values above \code{1e15} are rejected and
-#'   values below \code{1e-15} warn that the objective penalty may be ineffective.
-#'   Sets the augmented-Lagrangian penalty weight used by the ALM path.
 #' @param method Calibration method (ORIS: Over-Relaxed Iterative Scaling). One of
 #'   \code{"auto"} (default: ORIS or raking based on M_cell/n ratio),
-#'   \code{"oris"} (paper-faithful ORIS), \code{"oris_soft"} (ORIS with augmented
-#'   Lagrangian soft capacity enforcement; better than \code{"oris"} on tight-bounds
-#'   problems where cells hit \code{max_weight}),
+#'   \code{"oris"} (over-relaxed iterative scaling with hard caps, then a
+#'   margin-KL refinement),
 #'   \code{"raking"} (IPF + water-filling box projection (KL projection, Csiszar-Tusnady 1984)), \code{"sinkhorn"} (KL Bregman Dykstra),
 #'   \code{"greg"} (Newton QP, Deville-Sarndal 1992), \code{"chebyshev"}
 #'   (L-infinity LP via IPM), \code{"greenkhorn"} (greedy coordinate-descent IPF -- Altschuler-Weed-Rigollet 2017;
@@ -46,6 +31,9 @@
 #'   reported \code{iterations} field counts f_evals for both. The pure
 #'   (non-accelerated) paths report their native unit: \code{greenkhorn} counts single
 #'   greedy margin steps, other solvers count full BCD sweeps.
+#'   \code{"oris"} with the metric \code{marginal_kl} lowers the margin KL further when its
+#'   sweeps stall. The sweeps and this refinement each count from the sweep where the refinement
+#'   starts. If no proof ends the sweeps, both can use the rest of \code{max_iterations}.
 #' @param start_weights Starting weights vector or NULL (uniform). Any positive scale:
 #'   the core scales them to sum n.
 #' @param attach_weights If TRUE, return data frame with weights column. Default TRUE.
@@ -81,7 +69,7 @@
 #'   \code{criterion}, \code{improvement}, \code{pct}, or \code{absolute} is set;
 #'   \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
 #'   \itemize{
-#'     \item \code{oris}, \code{oris_soft}, \code{auto}, \code{newton_kl}: \code{marginal_kl}
+#'     \item \code{oris}, \code{auto}, \code{newton_kl}: \code{marginal_kl}
 #'       (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj), each share plus
 #'       1e-10; a sum of terms that are never negative, exact also near a perfect fit).
 #'     \item \code{raking}, \code{greenkhorn}, \code{sinkhorn}: \code{kl}.
@@ -141,17 +129,18 @@
 #' @param homotopy_budget_p Budget split fraction across homotopy levels (default 0.5).
 #' @param scheduler Margin sweep scheduler: "round_robin" (default) or "greedy"
 #'   (Greenkhorn priority).
-#' @param eta_schedule ALM penalty schedule: "fixed" (default) or "tang_dynamic".
-#' @param eta_start Starting ALM penalty multiplier (default 1.0).
-#' @param eta_end Ending ALM penalty multiplier (default 1.0).
+#' @param eta_schedule Schedule of the damping factor across homotopy levels, for \code{"oris"}
+#'   with \code{homotopy_levels} > 1: "fixed" (default) or "tang_dynamic".
+#' @param eta_start Multiplier of the damping at the first level (default 1.0).
+#' @param eta_end Multiplier of the damping at the last level (default 1.0).
 #' @param eta_schedule_power Power for Tang-eta schedule interpolation (default 0.5).
 #' @param accelerate Logical. Enable Safeguarded Regularized Anderson Acceleration
 #'   (SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.
 #'   Default \code{FALSE}. Setting \code{accelerate = TRUE} for any other method
-#'   (including \code{"oris"}, \code{"oris_soft"} and \code{"auto"}) is an error
-#'   that names the supported methods. ORIS carries capacity multipliers and ALM
-#'   multipliers besides the log factors, so its iteration is not a fixed-point map
-#'   of the log factors alone; it has no accelerated path.
+#'   (including \code{"oris"} and \code{"auto"}) is an error
+#'   that names the supported methods. ORIS carries capacity multipliers besides the
+#'   log factors, so its iteration is not a fixed-point map of the log factors alone;
+#'   it has no accelerated path.
 #' @param ridge_lambda Tikhonov ridge penalty on the dual lambda (default 0.0 = off).
 #'   Only \code{"newton_kl"} reads it: it adds \code{ridge_lambda} to the diagonal of
 #'   the Hessian before factorization. All other methods ignore it.
@@ -183,14 +172,14 @@
 #'           selected convergence metric, computed on the returned weights, meets its
 #'           tolerance, and the \code{convergence} rule is met;
 #'           1=numerical failure or rejected result (RK_ERR_NOCONV). When a log-space
-#'           overflow stops \code{"oris"} or \code{"oris_soft"}, the best weights
+#'           overflow stops \code{"oris"}, the best weights
 #'           reached before it are returned;
 #'           2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
 #'           4=\code{max_iterations} spent before the convergence criterion was met
 #'           (RK_ERR_BUDGET);
 #'           5=stopped early without progress, the selected metric misses its tolerance
-#'           (RK_ERR_STALL, not \code{"oris"} or \code{"oris_soft"});
-#'           6=best reached, \code{"oris"} and \code{"oris_soft"} only
+#'           (RK_ERR_STALL, not \code{"oris"});
+#'           6=best reached, \code{"oris"} only
 #'           (RK_ERR_BEST_REACHED): the run stopped before \code{max_iterations}, and
 #'           the best weights it reached miss the tolerance.
 #'         \item \code{iterations}: number of outer iterations completed.
@@ -218,7 +207,9 @@
 #'           scores the start weights and its iterates on the weights it
 #'           would return at that point (\code{sum(w)=n}, then the bounds step) and returns
 #'           the best one. \code{best_iter} is its iteration (0 = the start weights), and a
-#'           larger \code{max_iterations} never returns a worse value. \code{"sinkhorn"} and
+#'           larger \code{max_iterations} never returns a worse value. Exception: \code{"oris"} stops when it proves that
+#'           no weights within the caps meet the targets, and can then return a margin KL up to
+#'           about .1% higher. \code{"sinkhorn"} and
 #'           \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
 #'           other methods every iteration. For \code{"l1_weight"} it is the smallest weight
 #'           change of one sweep, not a property of \code{best_weights}.
@@ -231,10 +222,6 @@
 #'           \code{"budget"} (\code{max_iterations} spent before the criterion was met),
 #'           \code{"stall"} (stopped early without progress), or
 #'           \code{"best_reached"} (status 6).
-#'         \item \code{alm_capacity_mu_final}: final ALM penalty after adaptive scaling (\code{0} if not \code{oris_soft}).
-#'         \item \code{alm_n_growth_events}: adaptive penalty growth fire count.
-#'         \item \code{alm_max_dual_norm}: max absolute Lagrange dual at solver exit.
-#'         \item \code{alm_sum_drift}: \code{|sum(weights) - n|} after final projection (bounded by \code{1e-6 * n}).
 #'         \item \code{sraa_demoted}: logical; \code{TRUE} iff SRAA-m
 #'           acceleration was requested with \code{scheduler="greedy"} and the
 #'           greedy scheduler was demoted to round-robin (greedy is incompatible
@@ -246,13 +233,6 @@
 #'     \item{\code{iterations}}{Convenience alias for \code{result$iterations}.}
 #'   }
 #' @details
-#' \strong{When to use \code{oris_soft} vs \code{oris}}: Use
-#' \code{method="oris_soft"} when \code{oris} gives \code{max_error > 1e-3}
-#' and many observations are near \code{max_weight}. \code{oris_soft} is
-#' roughly 10-30\% slower than \code{oris} but finds a better constrained
-#' optimum by temporarily relaxing bounds during optimization, then projecting
-#' to exact feasibility at exit.
-#'
 #' \strong{Greenkhorn}: \code{method="greenkhorn"} implements the
 #' Altschuler-Weed-Rigollet (2017) greedy coordinate-descent Sinkhorn variant.
 #' Each step takes the single margin with the largest KL to its targets, exactly and
@@ -291,8 +271,6 @@ harvest <- function(
   target,
   min_weight       = 0,
   max_weight       = 5,
-  capacity_penalty = NULL,
-  alm_penalty      = NULL,
   method           = "oris",
   verbose          = 0,
   max_iterations   = 500,
@@ -388,7 +366,6 @@ harvest <- function(
     conv$metric <- switch(method,
       # KL minimizers -- marginal_kl is monotone across full sweeps (Csiszar-Tusnady).
       "oris"        = "marginal_kl",
-      "oris_soft"   = "marginal_kl",
       "auto"        = "marginal_kl",  # auto routes to oris in most cases
       # Weight-KL minimizers -- kl monotone by Csiszar-Tusnady; marginal_kl not
       # computed in raking/greenkhorn need_extra gate so cannot be used.
@@ -416,40 +393,6 @@ harvest <- function(
   if (length(max_weight) != 1L || is.na(max_weight)) {   # +Inf allowed (unbounded)
     stop("max_weight must be a single non-NA number (Inf allowed); got: ",
          deparse(max_weight), call. = FALSE)
-  }
-
-  if (!is.null(capacity_penalty)) {
-    if (!is.numeric(capacity_penalty) || length(capacity_penalty) != 1L ||
-        !is.finite(capacity_penalty) || capacity_penalty <= 0) {
-      stop("capacity_penalty must be NULL (auto) or a positive finite scalar; got: ",
-           deparse(capacity_penalty), call. = FALSE)
-    }
-    if (capacity_penalty > 1e15) {
-      stop("capacity_penalty must be NULL (auto) or a positive finite scalar; got: ",
-           deparse(capacity_penalty), call. = FALSE)
-    }
-    if (capacity_penalty < 1e-15) {
-      warning("capacity_penalty=", capacity_penalty,
-              " is below recommended range; constraint enforcement may be ineffective",
-              call. = FALSE)
-    }
-  }
-
-  if (!is.null(alm_penalty)) {
-    if (!is.numeric(alm_penalty) || length(alm_penalty) != 1L ||
-        !is.finite(alm_penalty) || alm_penalty <= 0) {
-      stop("alm_penalty must be NULL (disabled) or a positive finite scalar; got: ",
-           deparse(alm_penalty), call. = FALSE)
-    }
-    if (alm_penalty > 1e15) {
-      stop("alm_penalty must be NULL (disabled) or a positive finite scalar; got: ",
-           deparse(alm_penalty), call. = FALSE)
-    }
-    if (alm_penalty < 1e-15) {
-      warning("alm_penalty=", alm_penalty,
-              " is below recommended range; objective penalty may be ineffective",
-              call. = FALSE)
-    }
   }
 
   sor_cfg <- parse_sor(sor)
@@ -489,11 +432,6 @@ harvest <- function(
   if (accelerate_bool && method == "raking" && scheduler == "greedy")
     scheduler <- "round_robin"
 
-  if (!is.null(capacity_penalty) && !grepl("oris_soft", method, fixed = TRUE)) {
-    warning("capacity_penalty is only used by method='oris_soft'; ignored for method='",
-            method, "'", call. = FALSE)
-  }
-
   # CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL
   # META.2: pct alias resolved to l1_weight in parse_convergence; no duplicate entry here
   metric_int    <- c(max_err = 0L, mean_err = 1L, kl = 2L, chi2 = 3L,
@@ -519,9 +457,7 @@ harvest <- function(
                as.integer(verbose),
                as.integer(max_iterations),
                sw_vec,
-               if (is.null(capacity_penalty)) -1.0 else as.double(capacity_penalty),  # 9: capacity_penalty
-               if (is.null(alm_penalty)) -1.0 else as.double(alm_penalty),  # 10: alm_penalty
-               as.double(if (conv$absolute_tol > 0) conv$absolute_tol else 1e-6),  # slot 11: legacy tol_abs
+               as.double(if (conv$absolute_tol > 0) conv$absolute_tol else 1e-6),  # legacy tol_abs
                as.integer(bounds_mode_int),
                as.integer(homotopy_levels),
                as.double(homotopy_start_factor),
@@ -654,7 +590,7 @@ harvest <- function(
     # also avoids the y2ks.13 clamp-state split for oris (post-clamp best_error
     # vs pre-clamp metric_prev_check) -- the ratio must never mix clamp states.
     # Keyed on the RESOLVED algorithm_used so method="auto" -> oris is covered.
-    is_oris <- calib_result$algorithm_used %in% c("oris", "oris_soft")
+    is_oris <- calib_result$algorithm_used == "oris"
     has_prev  <- !is_oris &&
                  is.numeric(e_prev) && is.finite(e_prev) &&
                  is.numeric(e_final) && is.finite(e_final) &&
@@ -855,8 +791,7 @@ parse_bounds_mode <- function(x = c("cell", "unit")) {
 
 # CR-F8 (dtkn.8): exact-match validation for user-facing string arguments. base
 # match.arg partial-matches (method="sink" -> "sinkhorn", metric="max" -> "max_err"),
-# silently accepting typos/abbreviations, and emits an opaque "'arg' matches multiple
-# formal arguments" error on ambiguous partials (method="or" -> oris/oris_soft).
+# silently accepting typos/abbreviations.
 # Require an exact choice, else raise a clear error naming the valid choices.
 match_exact <- function(value, choices, arg_name) {
   if (length(value) != 1L || !is.character(value) || !(value %in% choices))
@@ -875,7 +810,7 @@ map_method <- function(method, verbose = 0) {
     warning("method='nr' (Newton-Raphson); using newton_kl", call. = FALSE)
     method <- "newton_kl"
   }
-  match_exact(method, c("auto", "oris", "oris_soft", "raking", "sinkhorn",
+  match_exact(method, c("auto", "oris", "raking", "sinkhorn",
                         "chebyshev", "greg", "greenkhorn", "logit", "newton_kl"),
               "method")
 }

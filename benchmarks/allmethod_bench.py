@@ -100,7 +100,6 @@ cfg = [
     # oris family — natural: marginal_kl
     ("oris",                  KL,   {"method": "oris"}),
     ("oris + greedy",         KL,   {"method": "oris",      "scheduler": "greedy"}),
-    ("oris_soft (auto cp)",   KL,   {"method": "oris_soft"}),
     # raking/greenkhorn family — natural: weight-kl (Csiszar-Tusnady monotone)
     ("raking",                 WKL,  {"method": "raking"}),
     ("greenkhorn",             WKL,  {"method": "greenkhorn"}),

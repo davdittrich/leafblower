@@ -141,24 +141,8 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         // missing rows it bounds D(y) / D KL_k(y), D = the present one: convex in y, and 0 only at the
         // targets. With s_j the slope of kl_bin in the share j, the slope of that term is
         // s_j - sum p_i s_i + KL_k = s_j + KL_k + kMetricEps sum_{t_i > 0} s_i.
-        double gbar = 0.0, gmin = DBL_MAX, gap1 = 0.0, gap2 = 0.0;
-        for (int k = 0; k < K; k++) {
-            const double tot = margin_total(ct, k, S + off[k], st.cat_counts[k], n_d);
-            double add = 0.0;  // KL_k + kMetricEps sum s_i
-            for (int a = off[k]; a < off[k + 1]; a++) {
-                dl[a] = T[a] > 0.0 ? G[a] / (S[a] / n_d + kMetricEps * (tot / n_d)) : 1.0;
-                add += kl_bin(S[a], tot, T[a]) + (T[a] > 0.0 ? kMetricEps * dl[a] : 0.0);
-            }
-            for (int a = off[k]; a < off[k + 1] && has_na[k]; a++) dl[a] = (dl[a] + add) * (n_d / tot);
-        }
-        to_cells(dl, s);
-        for (int c = 0; c < M; c++) { gbar += F[c] * s[c]; if (U[c] > L[c]) gmin = std::min(gmin, s[c]); }
-        if (W > 0.0) gbar /= W;
-        for (int c = 0; c < M; c++) {
-            gap1 += (s[c] - gbar) * (p.X[c] - (s[c] > gbar ? L[c] : U[c]));
-            gap2 += (s[c] - gmin) * (p.X[c] - L[c]);
-        }
-        const double gap = std::min(gap1, gap2) / n_d;
+        margin_kl_slope(st, ct, off.data(), S, n_d, true, dl.data(), s.data());
+        const double gap = tangent_gap(M, s.data(), p.X.data(), F.data(), L.data(), U.data(), n_d);
         // l1_weight measures steps, not fit: it needs a first step, and an exact fit does not end it.
         // With missing rows the bound is not one of the KL, so it cannot end the loop alone; gap < KL
         // still proves that no weights meet the targets. The loop then stops when the KL stays within

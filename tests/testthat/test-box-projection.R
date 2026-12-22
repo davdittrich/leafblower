@@ -67,8 +67,8 @@ test_that("tiny unit next to a large one: finite exact fill, no overflow", {
   }
 })
 
-test_that("oris_soft exit: exact box projection keeps every cell mass within its cap", {
-  # 600 units, two margins, 9 cells, max_weight = 2. The ALM iterate leaves some
+test_that("oris exit: exact box projection keeps every cell mass within its cap", {
+  # 600 units, two margins, 9 cells, max_weight = 2. The iterate leaves some
   # cell masses above U_cell = 2 * n_cell. The old exit (clamp, 3 clamped rescales,
   # one unclamped final scale) pushed a cell up to 21.6% over U_cell; the exact
   # projection onto sum X = n within [0, U_cell] keeps every mass <= U_cell.
@@ -77,7 +77,7 @@ test_that("oris_soft exit: exact box projection keeps every cell mass within its
                    b = sample(letters[1:3], n, TRUE, prob = c(.2, .3, .5)))
   tg <- list(a = c(a = .3, b = .3, c = .4), b = c(a = .5, b = .3, c = .2))
   res <- suppressWarnings(
-    harvest(df, tg, method = "oris_soft", max_weight = 2, min_weight = 0,
+    harvest(df, tg, method = "oris", max_weight = 2, min_weight = 0,
             max_iterations = 300L, attach_weights = FALSE))
   w <- as.numeric(res); cell <- interaction(df$a, df$b, drop = TRUE)
   mass <- tapply(w, cell, sum); ncell <- tapply(w, cell, length)

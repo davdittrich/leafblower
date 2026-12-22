@@ -4,7 +4,7 @@ set whether reached via explicit RK_ALG_NEWTON_KL or via the AUTO fallback.
 Before the fix the explicit c_api branch omitted mean_error/kl/chi2/l1_weight_change/
 grake_norm/convergence_solver_objective/convergence_minimized_metric (leaving
 convergence_solver_objective at its Inf sentinel), and the AUTO-fallback branch
-dropped grake_norm and left the abandoned ORIS primary's sor_*/alm_*/homotopy_*
+dropped grake_norm and left the abandoned ORIS primary's sor_*/homotopy_*
 diagnostics stale. Both c_api paths now route through the shared
 pack_newton_result_c helper, so the field set is complete and the ORIS-only fields
 read their documented non-ORIS defaults.
@@ -45,10 +45,6 @@ ORIS_DEFAULTS = {
     "sor_omega_mean": 1.0,
     "sor_n_damped": 0,
     "sor_any_latched": 0,
-    "alm_capacity_mu_final": 0.0,
-    "alm_n_growth_events": 0,
-    "alm_max_dual_norm": 0.0,
-    "alm_sum_drift": 0.0,
 }
 
 

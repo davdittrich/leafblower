@@ -35,17 +35,12 @@ struct ORISResult {
     int    sor_n_monotone_cd            = 0;
     // ── ORIS internal metrics ──
     double marginal_kl_at_iter          = 0.0;
-    // ── ALM diagnostics (oris_soft only; zero elsewhere) ──
-    double alm_capacity_mu_final        = 0.0;
-    int    alm_n_growth_events          = 0;
-    double alm_max_dual_norm            = 0.0;
-    double alm_sum_drift                = 0.0;
     // ── Retained result slot (ORIS has no SRAA path: always false) ──
     bool   sraa_demoted                 = false;
     // ── End ORIS-specific extras ──
 };
 
-// ORIS (Over-Relaxed Iterative Scaling; paper-faithful algBCD at C=0). See
+// ORIS (Over-Relaxed Iterative Scaling; hard caps, then a margin-KL refinement). See
 // docs/superpowers/specs/2026-04-23-ieppa-faithful-design.md (historical; solver renamed to ORIS).
 ORISResult oris_solve(CalibState& state);
 

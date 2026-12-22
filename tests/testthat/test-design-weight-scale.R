@@ -5,11 +5,11 @@
 TINY <- 2^-1074
 BIG  <- .Machine$double.xmax
 
-# 37-argument C_rk_calibrate payload (mirrors R/harvest.R; see test-cr-wave10-call-guards.R).
+# 35-argument C_rk_calibrate payload (mirrors R/harvest.R; see test-cr-wave10-call-guards.R).
 .call_solve <- function(method, d, cap, gid, cats, tgt, max_iter = 500L) {
   .Call(leafblower:::C_rk_calibrate, gid, cats, tgt, length(d),
         0.0, cap, method, 0L, max_iter, d,
-        -1.0, -1.0, 1e-6, 0L, 1L, 1.0, 0.5,
+        1e-6, 0L, 1L, 1.0, 0.5,
         "round_robin", "fixed", 1.0, 1.0, 0.5,
         0.001, 0.0, 0L, 1L, 0L, 0L, 0L, 1.0, 0.3, 1.5, -1.0, 20L, 2L,
         0L, 0.0)
@@ -19,7 +19,7 @@ test_that("GH1-F16: d and 2d give one result for every method", {
   set.seed(1); n <- 300L
   gid <- list(sample(0:2, n, TRUE), sample(0:3, n, TRUE))
   tgt <- list(c(.5, .3, .2), c(.1, .2, .3, .4))
-  for (m in c("oris", "oris_soft", "raking", "sinkhorn", "chebyshev", "greg",
+  for (m in c("oris", "raking", "sinkhorn", "chebyshev", "greg",
               "greenkhorn", "logit", "newton_kl")) for (cap in c(2, 5)) {
     a <- .call_solve(m, rep(1, n), cap, gid, c(3L, 4L), tgt)
     b <- .call_solve(m, rep(2, n), cap, gid, c(3L, 4L), tgt)

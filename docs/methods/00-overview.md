@@ -33,7 +33,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
   - **logit distance** → Logit (bounds for free via the link).
   - **minimax (L∞)** → Chebyshev (minimises the *worst* margin error, ignores closeness-to-design).
 - **Bounds enforcement** is the sharpest design axis: *finalize-only* (ORIS, Newton-KL) → *inline projection* (Raking water-fill, Sinkhorn Dykstra, Greenkhorn on uncapped factors) → *clamp at the total n* (GREG) → *parametrised away* (Logit logistic link) → *LP constraint* (Chebyshev).
-- **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be wrapped by SRAA-m Anderson acceleration: Raking and Greenkhorn. ORIS carries the capacity multipliers `W` (and, in ORIS_SOFT, the ALM multipliers λ) besides the log factors, so its iteration is not a fixed-point map of the log factors alone; `accelerate = TRUE` is an error for ORIS and ORIS_SOFT. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
+- **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be wrapped by SRAA-m Anderson acceleration: Raking and Greenkhorn. ORIS carries the capacity multipliers `W` besides the log factors, so its iteration is not a fixed-point map of the log factors alone; `accelerate = TRUE` is an error for ORIS. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
 - **Over-relaxation is ORIS-only**: among the first-order block, successive over-relaxation (the power-law step `scale = ratio^ω`, `ω > 1`, with an adaptive ω) is a net win **only for ORIS**, whose stateless full sweep matches the regime where the `ω ∈ (0, 2)` convergence theory and the optimal-ω rate are proven [thibault2021overrelaxed, lehmann2022overrelaxation]. It does **not** carry over to the other two IPF-family solvers: **Sinkhorn**'s stateful Dykstra correction and capacity projection breaks the power-law ≡ log-SOR equivalence (the ORIS rate estimator misreads correction grind as slowness and over-shoots), and **Greenkhorn**'s greedy single-coordinate selection falls outside the proven full-sweep regime with no published theorem and no measured speed-up. Both therefore run the plain `ω = 1` step.
 
 ## Selection guidance (practical)
@@ -83,7 +83,7 @@ RK_ALG_RAKING     = 3   // cyclic IPF + water-fill (bounded KL)
 RK_ALG_SINKHORN   = 4   // Sinkhorn + Dykstra (KL on margins+box)
 RK_ALG_CHEBYSHEV  = 5   // Mehrotra interior-point (minimax LP)
 RK_ALG_GREG       = 6   // augmented Lagrangian + Newton (χ², Deville–Särndal)
-RK_ALG_ORIS_SOFT  = 8   // ORIS + ADMM soft capacity
+// 8 = removed (was ORIS_SOFT)
 RK_ALG_GREENKHORN = 9   // greedy coordinate-descent IPF (largest margin KL)
 RK_ALG_LOGIT      = 10  // logit-link Newton
 RK_ALG_NEWTON_KL  = 11  // damped Newton on the dual of the bounded KL

@@ -1,5 +1,19 @@
 # leafblower 0.1.2
 
+* `"oris"` now finds a better fit when no weights within the caps meet the targets. When its sweeps
+  stall above the tolerance, a refinement lowers `marginal_kl` within the caps. When it proves that
+  the targets cannot be met, the run ends with status 6. Without missing values, the returned
+  `marginal_kl` is then at most .1% above the lowest one, if categories with target 0 stay at
+  `min_weight`. Runs whose sweeps meet the tolerance, and runs with another metric, return the same
+  weights as before. A larger `max_iterations` can now return a `marginal_kl` up to about .1%
+  higher, because the run stops at the proof. `"auto"` uses `"oris"` for some problems and gets the
+  better fit too.
+
+  The method `"oris_soft"` is gone, with its arguments `capacity_penalty` and `alm_penalty` and the
+  four `alm_*` result fields. Use `"oris"`, which now fits better under a cap. There is no alias. In
+  R, the arguments after `max_weight` move two places forward, so give them by name. The C structs
+  keep reserved slots, and algorithm number 8 is an error.
+
 * A target is now a share of the weight of the rows with a value in that variable. Before, every
   method compared the weight of a category with the total weight, so rows with a missing value
   counted as a category with target 0. The methods shrank the weights of these rows to about 0, or

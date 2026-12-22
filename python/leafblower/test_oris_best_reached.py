@@ -1,4 +1,4 @@
-"""GH1-T4b (leafblower-5gyp.11): oris and oris_soft return the best fit they reached.
+"""GH1-T4b (leafblower-5gyp.11): oris returns the best fit it reached.
 
 Python mirror of tests/testthat/test-oris-best-reached.R. Data come from numpy's generator, so
 the numbers differ from the R file; the properties are the same.
@@ -84,7 +84,7 @@ def gen_small():
     return _gen_small()
 
 
-@pytest.mark.parametrize("method", ["oris", "oris_soft"])
+@pytest.mark.parametrize("method", ["oris"])
 @pytest.mark.parametrize("bounds_mode", ["cell", "unit"])
 @pytest.mark.parametrize("levels", [1, 3])
 def test_larger_budget_never_returns_a_worse_fit(gen_small, method, bounds_mode, levels):
@@ -146,12 +146,11 @@ def test_auto_retry_stays_inside_the_allowance():
     np.testing.assert_array_equal(w, w8)
 
 
-@pytest.mark.parametrize("algorithm", [1, 8])
-def test_log_overflow_returns_the_best_iterate_with_status_1(monkeypatch, algorithm):
+def test_log_overflow_returns_the_best_iterate_with_status_1(monkeypatch):
     monkeypatch.setenv("LBW_ORIS_FORCE_PATH", "log")
     f = (4, [np.array([0, 0, 1, 1], np.int32), np.array([0, 1, 0, 1], np.int32)],
          [np.array([.7, .3]), np.array([.4, .6])])
-    w, r, log = _raw(f, np.array([1., 2, 3, 4]), algorithm=algorithm, max_weight=float("inf"),
+    w, r, log = _raw(f, np.array([1., 2, 3, 4]), algorithm=1, max_weight=float("inf"),
                      min_weight=0., sor_auto=0, sor_omega_fixed=3., metric=0, rule=0,
                      pct_tol=1e-12, inner_max_iter=50, verbose=2)
     assert r["status"] == 1

@@ -10,24 +10,6 @@ from ._leafblower import calibrate
 _TARGET_SUM_TOL = 1e-6  # the tolerance of the core for targets summing to 1
 
 
-def _validate_pos_scalar(name: str, val: float, *, null_clause: str,
-                         warn_suffix: str) -> None:
-    """Mirror the checks of capacity_penalty and alm_penalty in R harvest.R.
-
-    - Raises ValueError on non-finite, <=0 and >1e15.
-    - null_clause is R's per-param stop-message prefix: "NULL (auto) or " for
-      capacity, "NULL (disabled) or " for alm.
-    - warn_suffix mirrors R's per-param warning() for 0<val<1e-15.
-    """
-    if not math.isfinite(val) or val <= 0 or val > 1e15:
-        raise ValueError(
-            f"{name} must be {null_clause}a positive finite scalar; got: {val!r}"
-        )
-    if val < 1e-15:
-        warnings.warn(
-            f"{name}={val} is below recommended range; {warn_suffix}",
-            UserWarning, stacklevel=2)
-
 _METRIC_MAP = {
     "max_err": 0, "mean_err": 1, "kl": 2, "chi2": 3,
     "grake_norm": 4, "l1_weight": 5, "marginal_kl": 6,
@@ -269,9 +251,7 @@ def harvest(
     eta_start: float = 1.0,
     eta_end: float = 1.0,
     eta_schedule_power: float = 0.5,
-    capacity_penalty: Optional[float] = None,
     accelerate: bool = False,
-    alm_penalty: Optional[float] = None,
     add_na_proportion: bool = False,
     auto_collapse: bool = False,
     collapse_vars=None,
@@ -294,11 +274,14 @@ def harvest(
         and >= 0; a negative value raises ValueError for every method.
     max_weight : float, upper bound on weights (default 5)
     method : str, one of "oris" (default), "raking", "sinkhorn",
-        "chebyshev", "greg", "oris_soft", "greenkhorn", "logit", "newton_kl"
+        "chebyshev", "greg", "greenkhorn", "logit", "newton_kl"
     verbose : int, 0=silent, 1=progress, 2=debug
     max_iterations : int, largest number of steps of every method: sweeps, Newton steps or
         interior-point steps; the "oris" warm start of "chebyshev" counts toward it. A run
-        that spends it without meeting its tolerance returns status 4 (default 500)
+        that spends it without meeting its tolerance returns status 4 (default 500).
+        "oris" with the metric "marginal_kl" lowers the margin KL further when its sweeps
+        stall. The sweeps and this refinement each count from the sweep where the refinement
+        starts. If no proof ends the sweeps, both can use the rest of max_iterations.
     start_weights : optional 1D float64 array of initial weights (any positive
         scale; the core scales them to sum n)
     attach_weights : if True, return DataFrame with weights column appended
@@ -310,7 +293,9 @@ def harvest(
             tolerance. greg, chebyshev, greenkhorn and logit do not measure it, so
             "l1_weight" and "pct" raise ValueError for them.
             Every method returns the best candidate of this metric, so a
-            larger max_iterations never returns a worse value.
+            larger max_iterations never returns a worse value. Exception: "oris" stops when
+            it proves that no weights within the caps meet the targets, and can then return a
+            margin KL up to about .1% higher.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
         "tol" (float) — tolerance value (default 0.001).
         "pct" (float) — shorthand: activates l1_weight + plateau rule.
@@ -348,18 +333,18 @@ def harvest(
         a value raises ValueError. A level with the name "NA" is an ordinary level.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
         method "raking" or "greenkhorn" (there on the log factors). True with any other method (including
-        "oris" and "oris_soft", which have no accelerated path) raises ValueError
+        "oris", which has no accelerated path) raises ValueError
         naming the supported methods.
     Returns
     -------
     pd.DataFrame (if attach_weights=True, diagnostics in .attrs) or a dict with
     "weights" (np.ndarray) and "result". result["status"]:
         0 = the convergence criterion is met on the returned weights;
-        1 = numerical failure or rejected result (a log-space overflow of "oris" or
-            "oris_soft" returns the best weights reached before it);
+        1 = numerical failure or rejected result (a log-space overflow of "oris"
+            returns the best weights reached before it);
         4 = max_iterations spent before the criterion was met;
         5 = stopped early without progress, the metric misses its tolerance;
-        6 = best reached ("oris" and "oris_soft"): stopped before max_iterations, the
+        6 = best reached ("oris"): stopped before max_iterations, the
             best weights reached miss the tolerance.
     Status 2 (infeasible) raises RuntimeError and 3 (bad argument) raises ValueError.
     result["convergence_used"]["convergence_reason"] names the status in words:
@@ -420,7 +405,7 @@ def harvest(
     _conv = convergence or {}
     if not any(k in _conv for k in ("metric", "improvement", "pct", "absolute")):
         _method_metric = {
-            "oris": "marginal_kl", "oris_soft": "marginal_kl",
+            "oris": "marginal_kl",
             "raking": "kl", "greenkhorn": "kl",
             "sinkhorn": "kl", "newton_kl": "marginal_kl",
             "greg": "chi2",
@@ -433,8 +418,8 @@ def harvest(
     alg_map = {
         "oris": 1, "raking": 3,
         "sinkhorn": 4, "chebyshev": 5, "greg": 6,
-        "oris_soft": 8, "greenkhorn": 9, "logit": 10, "newton_kl": 11,
-    }  # "auto" (0) removed from Python user API; "grake" (7) removed; "lbfgsb" (2) removed — enum gap
+        "greenkhorn": 9, "logit": 10, "newton_kl": 11,
+    }  # "auto" (0) removed from Python user API; "grake" (7) removed; "lbfgsb" (2) and "oris_soft" (8) removed — enum gaps
     if method_lc not in alg_map:
         raise ValueError(f"method must be one of {sorted(alg_map)}; 'auto' is R-only and not supported in Python")
     alg_int = alg_map[method_lc]
@@ -521,20 +506,6 @@ def harvest(
             UserWarning, stacklevel=2,
         )
 
-    # Positive-finite-scalar validation, per-param to match R exactly.
-    # capacity_penalty / alm_penalty are validated only when not None (their
-    # disable path); an explicit -1.0 is rejected (<=0) just like R. Each mirrors
-    # R's distinct message: capacity ("NULL (auto)"), alm ("NULL (disabled)",
-    # "objective penalty").
-    if capacity_penalty is not None:
-        _validate_pos_scalar("capacity_penalty", capacity_penalty,
-                             null_clause="NULL (auto) or ",
-                             warn_suffix="constraint enforcement may be ineffective")
-    if alm_penalty is not None:
-        _validate_pos_scalar("alm_penalty", alm_penalty,
-                             null_clause="NULL (disabled) or ",
-                             warn_suffix="objective penalty may be ineffective")
-
     params = {
         "min_weight":     min_weight,
         "max_weight":     max_weight,
@@ -570,18 +541,10 @@ def harvest(
         "eta_start":             eta_start,
         "eta_end":               eta_end,
         "eta_schedule_power":    eta_schedule_power,
-        # SRAA / ALM (PY-2)
+        # SRAA (PY-2)
         "accelerate":            int(accelerate),
         "ridge_lambda":          ridge_lambda,
     }
-    if capacity_penalty is not None:
-        params["capacity_penalty"] = capacity_penalty
-    if alm_penalty is not None:
-        # Pass through unconditionally — R sends -1.0 as 'disabled' sentinel;
-        # C-side handles sentinel semantics. Previously the >0.0 gate silently
-        # diverged from R parity for negative inputs.
-        params["alm_penalty"] = float(alm_penalty)
-
     log_fn = print if verbose > 0 else None
 
     _, weights_out, result_dict = calibrate(
@@ -658,8 +621,8 @@ def harvest(
         # needed" projection is meaningless. This also avoids the y2ks.13
         # clamp-state split (post-clamp best_error vs pre-clamp
         # metric_prev_check). Keyed on resolved algorithm_used (int):
-        # 1 = RK_ALG_ORIS, 8 = RK_ALG_ORIS_SOFT (c_api.cpp static_assert).
-        is_oris   = result_dict.get("algorithm_used") in (1, 8)
+        # 1 = RK_ALG_ORIS (c_api.cpp static_assert).
+        is_oris   = result_dict.get("algorithm_used") == 1
         has_prev  = (not is_oris and
                      math.isfinite(e_prev) and math.isfinite(e_final) and
                      e_prev > e_final > 0 and
@@ -690,10 +653,9 @@ def harvest(
             f"leafblower: stopped without progress at {iters} iterations; "
             f"{mstr}={e_final:.2e} misses the tolerance",
             UserWarning, stacklevel=2)
-    if result_dict["status"] == 6:  # RK_ERR_BEST_REACHED (oris, oris_soft)
+    if result_dict["status"] == 6:  # RK_ERR_BEST_REACHED (oris)
         warnings.warn(
-            f"leafblower: {'oris' if result_dict['algorithm_used'] == 1 else 'oris_soft'} "
-            f"best reached in {iters} iterations "
+            f"leafblower: oris best reached in {iters} iterations "
             f"(best at iteration {b_iter}); {mstr}={e_final:.2e} misses the tolerance",
             UserWarning, stacklevel=2)
 

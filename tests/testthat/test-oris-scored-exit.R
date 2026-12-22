@@ -1,5 +1,5 @@
-# GH #1 S2b: ORIS checks score the weights the exit returns (oris_soft ALM
-# projection, obs expansion, finalize_weights_buf), so a status-0 exit meets the
+# GH #1 S2b: ORIS checks score the weights the exit returns (cap projection,
+# obs expansion, finalize_weights_buf), so a status-0 exit meets the
 # tolerance on the returned weights and best_error describes best_weights.
 
 max_err <- function(w, df, tg) {
@@ -8,10 +8,10 @@ max_err <- function(w, df, tg) {
     max(abs(tapply(w, df[[v]], sum)[names(tg[[v]])] / W - tg[[v]])), 0))
 }
 
-test_that("oris_soft status-0 exit meets the absolute tolerance on the returned weights", {
+test_that("oris status-0 exit meets the absolute tolerance on the returned weights", {
   df <- data.frame(v = factor(c("x", "y", "y", "y")))
   tg <- list(v = c(x = .63, y = .37))
-  r <- suppressWarnings(harvest(df, tg, method = "oris_soft", max_weight = 2.5,
+  r <- suppressWarnings(harvest(df, tg, method = "oris", max_weight = 2.5,
                                 convergence = list(absolute = .002)))
   a <- attr(r, "result")
   ret <- max_err(r$weights, df, tg)
@@ -35,13 +35,13 @@ test_that("unit mode, unequal design weights: reported errors equal the returned
   tg <- list(a = c(p = .3, q = .3, r = .4), b = c(s = .4, t = .6))
   # Second variant: zero design weights (rows the unit fill holds at min_weight).
   variants <- list(list(d = d, lo = 0), list(d = replace(d, c(1L, 6L, 15L), 0), lo = .2))
-  for (v in variants) for (m in c("oris_soft", "oris")) {
-    r <- suppressWarnings(harvest(df, tg, method = m, design_weights = v$d, max_weight = 4,
+  for (v in variants) {
+    r <- suppressWarnings(harvest(df, tg, method = "oris", design_weights = v$d, max_weight = 4,
                                   min_weight = v$lo, bounds_mode = "unit",
                                   max_iterations = 2000L,
                                   convergence = list(metric = "max_err", absolute = 1e-12)))
     a <- attr(r, "result")
-    lab <- paste(m, "min_weight", v$lo)
+    lab <- paste("min_weight", v$lo)
     # Reported max_error is the returned weights' (T1); best_error is the
     # returned best_weights' (before S2b: the unprojected iterate, 13% to 100% off).
     .expect_resid(a$max_error, max_err(r$weights, df, tg), lab)
@@ -51,11 +51,11 @@ test_that("unit mode, unequal design weights: reported errors equal the returned
   }
 })
 
-test_that("solvable capped oris_soft still exits on the criterion within tolerance", {
+test_that("solvable capped oris still exits on the criterion within tolerance", {
   key <- rep(c("ps", "pt", "qs", "qt", "rs", "rt"), c(60, 40, 30, 70, 20, 80))
   df <- data.frame(a = factor(substr(key, 1, 1)), b = factor(substr(key, 2, 2)))
   tg <- list(a = c(p = .45, q = .30, r = .25), b = c(s = .35, t = .65))
-  r <- suppressWarnings(harvest(df, tg, method = "oris_soft", max_weight = 1.48,
+  r <- suppressWarnings(harvest(df, tg, method = "oris", max_weight = 1.48,
                                 convergence = list(absolute = 1e-8), max_iterations = 2000L))
   a <- attr(r, "result")
   expect_identical(a$status, 0L)

@@ -71,7 +71,8 @@ test_that("E18T.5: mode_id=1 default converges T2 slow-unconstrained in <= 500 i
   w_fix <- suppressWarnings(
     leafblower::harvest(df, tgt, method = "oris",
                         sor = list(auto = TRUE, omega_mode_id = 1L),
-                        max_weight = 1000, min_weight = 0, max_iterations = 2000)
+                        max_weight = 1000, min_weight = 0, max_iterations = 2000,
+                        convergence = list(metric = "max_err"))  # counts the sweeps alone (GH1-F64)
   )
   r_fix <- attr(w_fix, "result")
   # pre-registered baseline: 350 iters
@@ -82,7 +83,8 @@ test_that("E18T.5: mode_id=1 default converges T2 slow-unconstrained in <= 500 i
   w_spec <- suppressWarnings(
     leafblower::harvest(df, tgt, method = "oris",
                         sor = list(auto = TRUE, omega_mode_id = 2L),
-                        max_weight = 1000, min_weight = 0, max_iterations = 2000)
+                        max_weight = 1000, min_weight = 0, max_iterations = 2000,
+                        convergence = list(metric = "max_err"))
   )
   r_spec <- attr(w_spec, "result")
   # spectral is faster on T2 (280 < 350)

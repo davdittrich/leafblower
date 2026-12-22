@@ -35,7 +35,7 @@ typedef struct {
 #define RK_ERR_BADARG   3  /* Invalid argument */
 #define RK_ERR_BUDGET   4  /* max_iterations spent before the convergence criterion was met */
 #define RK_ERR_STALL    5  /* stopped early without progress; the selected metric misses its tolerance */
-#define RK_ERR_BEST_REACHED 6  /* oris/oris_soft: stopped before the budget; best candidate reached, misses the tolerance */
+#define RK_ERR_BEST_REACHED 6  /* oris: stopped before the budget; best candidate reached, misses the tolerance */
 
 /* ── Algorithm selector ── */
 typedef enum {
@@ -47,7 +47,7 @@ typedef enum {
     RK_ALG_CHEBYSHEV = 5,
     RK_ALG_GREG      = 6,
     /* 7 = removed (was RK_ALG_GRAKE) */
-    RK_ALG_ORIS_SOFT = 8,   /* oris + ADMM soft capacity enforcement */
+    /* 8 = removed (was RK_ALG_ORIS_SOFT) */
     RK_ALG_GREENKHORN = 9,   /* greedy coordinate-descent IPF (autumn::harvest style) */
     RK_ALG_LOGIT      = 10,  /* logit-link Newton calibration: two-sided KL distance to the design weights inside the bounds */
     RK_ALG_NEWTON_KL  = 11   /* Newton-KL smooth dual calibration (zero-compression regime) */
@@ -58,7 +58,9 @@ typedef struct {
     double          min_weight;      /* default 0.0; must be finite and >= 0 */
     double          max_weight;      /* default 5.0 */
     int             inner_max_iter;  /* step cap of every solver, the oris warm-start sweeps of
-                                       * chebyshev included; >= 1, default 500 */
+                                       * chebyshev included; >= 1, default 500. oris with
+                                       * marginal_kl: the sweeps and the refinement each count
+                                       * from the sweep where the refinement starts */
     int             _reserved_outer_max_iter; /* was outer_max_iter; kept for ABI compat; ignored */
     double          tol_abs;         /* convergence tolerance, default 1e-6.
                                        * ORIS: max absolute primal error max_k max_j |S_kj/W - tau_kj|.
@@ -95,12 +97,12 @@ typedef struct {
     /* omega_mode_id: 0=heuristic (0.7/1.05 nudge), 1=fixed (omega_max),
      * 2=spectral (Lehmann 2022 residual-ratio estimator). Default=2. */
     int    sor_omega_mode_id;
-    double          capacity_penalty;   /* oris_soft ALM penalty; <=0.0 = use auto (M_cell/n) */
+    double          _reserved_capacity_penalty; /* removed GH #1 F64: ABI slot kept; zeroed by rk_params_init, never read */
     /* ── End convergence/SOR config ── */
     double          _reserved_tsvd_ratio; /* removed GH #1 F12: ABI slot kept; zeroed by rk_params_init, never read */
     int             accelerate;         /* opt-in to SRAA Anderson acceleration; 0=off (default), 1=on */
     int             _pad_aa_33kz;       /* restored from _pad_accelerate after e65t.1 NO-GO removal (33kz) */
-    double          alm_penalty;        /* ALM penalty coefficient (st.alm.mu); 0.0 = inactive */
+    double          _reserved_alm_penalty; /* removed GH #1 F64: ABI slot kept; zeroed by rk_params_init, never read */
     double          ridge_lambda;       /* Tikhonov ridge on dual λ; 0.0 = off.
                                           * newton_kl: added to the Hessian diagonal before scaling and Cholesky.
                                           * No other solver reads it. */
@@ -122,7 +124,7 @@ typedef struct {
     int             homotopy_levels_used;   /* actual levels run; 1 for single-pass (n_levels=1), not 0 */
     double          homotopy_final_factor;  /* max_weight multiplier at last level */
     int             greedy_sweeps_taken;    /* greedy scheduler sweeps per last inner pass */
-    double          eta_final;             /* alm_mu multiplier at exit; 0.0 = N/A */
+    double          eta_final;             /* eta of the last homotopy level; 0.0 = N/A */
     /* ── End overlay diagnostics ── */
     /* ── Extended quality metrics ── */
     double mean_error;       /* L1-over-margins */
@@ -147,10 +149,11 @@ typedef struct {
     int    sor_n_monotone_cd;/* ORIS only; gate-10 cooldown count; non-ORIS = 0 */
     double convergence_solver_objective;  /* solver's mathematical objective at best_iter */
     int    convergence_minimized_metric; /* CalibMetric: which metric was minimized */
-    double          alm_capacity_mu_final;  /* final capacity_mu after adaptive scaling; 0 if not oris_soft */
-    int             alm_n_growth_events;    /* adaptive growth fire count; 0 if not oris_soft */
-    double          alm_max_dual_norm;      /* max |lambda_cell[c]| at solver exit */
-    double          alm_sum_drift;          /* |sum(X) - n| after final projection */
+    /* removed GH #1 F64 (oris_soft diagnostics): ABI slots kept; always 0 */
+    double          _reserved_alm_capacity_mu_final;
+    int             _reserved_alm_n_growth_events;
+    double          _reserved_alm_max_dual_norm;
+    double          _reserved_alm_sum_drift;
     /* ── Convergence health checks ── */
     double          metric_first_check;  /* calibration metric at first kErrCheckInterval; Inf if not set */
     double          metric_prev_check;   /* calibration metric at second-to-last check; Inf if not set */
@@ -216,7 +219,7 @@ void rk_result_init(rk_result_t* r);
  *   result     : output result struct (NULL = ignore)
  * Returns one of: RK_OK, RK_ERR_NOCONV, RK_ERR_INFEAS, RK_ERR_BADARG,
  * RK_ERR_BUDGET (max_iterations spent before the criterion was met), RK_ERR_STALL
- * (stopped early without progress) or RK_ERR_BEST_REACHED (oris and oris_soft:
+ * (stopped early without progress) or RK_ERR_BEST_REACHED (oris:
  * stopped before the budget; the best candidate is returned and misses the
  * tolerance). The solver's status is returned unchanged, except that the shared exit
  * check returns RK_ERR_NOCONV for non-finite weights and RK_ERR_INFEAS for a returned or
@@ -270,6 +273,7 @@ static_assert(sizeof(rk_result_t) == EXPECTED_RK_RESULT_BYTES,
  *   capacity_penalty double, so sor_omega_mode_id fills that pad slot); +0B net → 264B.
  * 33kz: sor_corun_aa (mj1p.3 _pad_accelerate repurpose) reversed → _pad_aa_33kz; 264B unchanged.
  * GH #1 F12: newton_tsvd_ratio removed, slot kept as _reserved_tsvd_ratio; 264B unchanged.
+ * GH #1 F64: capacity_penalty and alm_penalty removed, slots kept as _reserved_*; 264B unchanged.
  * m02h.3: - gk_omega/sk_omega/sk_omega_mode_id/_pad_e65t4_3 (3×8B+pad removed); → 264B. */
 #define EXPECTED_RK_PARAMS_BYTES 264
 static_assert(sizeof(rk_params_t) == EXPECTED_RK_PARAMS_BYTES,

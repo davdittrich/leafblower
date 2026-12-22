@@ -2,7 +2,7 @@
 # modes, or stops with status 2. Mirror: python/leafblower/test_returned_total.py.
 
 .f20_methods <- c("raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-                  "greg", "oris", "oris_soft")
+                  "greg", "oris")
 .f20_modes <- c("cell", "unit")
 
 .f20_run <- function(df, tg, m, mode, ..., max_weight = 1.5) suppressWarnings(
@@ -33,13 +33,13 @@ test_that("T2: a zero-target cell beside full cells takes the rest of n; no run 
 })
 
 test_that("T3: zero-target rows share what the capped row cannot hold", {
-  for (mode in .f20_modes) for (m in c("oris", "oris_soft", "raking", "sinkhorn", "greenkhorn")) {
+  for (mode in .f20_modes) for (m in c("oris", "raking", "sinkhorn", "greenkhorn")) {
     w <- .f20_run(.f20_a("x", "z", "z"), list(a = c(x = 1, z = 0)), m, mode, max_weight = 2)
     lab <- paste(m, mode)
     # x at its cap 2; the remaining 1 goes to the two z rows by design weight.
     expect_equal(as.numeric(w), c(2, .5, .5), tolerance = 1e-12, label = lab)
-    # oris and oris_soft: 6 = the best candidate misses the tolerance; the others stall.
-    expect_identical(.f20_status(w), if (m %in% c("oris", "oris_soft")) 6L else 5L, label = lab)
+    # oris: 6 = the best candidate misses the tolerance; the others stall.
+    expect_identical(.f20_status(w), if (m == "oris") 6L else 5L, label = lab)
   }
 })
 
@@ -72,7 +72,7 @@ test_that("infeasible random tables keep total n and the bounds in unit mode", {
       z <- lapply(1:2, function(k) { z <- rexp(3) + .02; setNames(z / sum(z), letters[1:3]) })
       list(df = df, tg = setNames(z, c("a", "b")))
     })
-    for (m in c("raking", "oris", "oris_soft", "greenkhorn", "sinkhorn", "greg")) {
+    for (m in c("raking", "oris", "greenkhorn", "sinkhorn", "greg")) {
       w <- .f20_run(f$df, f$tg, m, "unit", max_weight = 1.3, min_weight = 0,
                     convergence = list(metric = "marginal_kl", rule = "threshold", tol = 1e-10))
       .expect_total_n(w, 60, paste(m, seed))

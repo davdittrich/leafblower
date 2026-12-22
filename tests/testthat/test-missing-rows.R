@@ -1,7 +1,7 @@
 # GH1-F8 (leafblower-l73k): a target is a share of the weight of the rows with a value in its margin.
 # The rows with a missing value keep a free share.
 
-.na_methods <- c("oris", "oris_soft", "raking", "sinkhorn", "greenkhorn", "newton_kl", "logit",
+.na_methods <- c("oris", "raking", "sinkhorn", "greenkhorn", "newton_kl", "logit",
                  "chebyshev", "greg")
 .na_fit <- function(d, tg, method, ..., tol = 1e-8, conv = list(metric = "max_err", absolute = tol),
                     max_iterations = 5000L) {

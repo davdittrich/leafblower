@@ -375,17 +375,17 @@ test_that("T1: sinkhorn convergence_used$solver_objective exists and is weight K
               label="objective consistent across stopping criteria")
 })
 
-# ── T2: oris_soft available (RED: unknown method before Task 3) ──
-test_that("T2: oris_soft method exists and respects max_weight", {
+# ── T2: oris within the cap when the targets need more than it ──
+test_that("T2: oris respects max_weight and reports the missed target", {
   set.seed(2L); n <- 2000L
   df  <- data.frame(v1 = factor(sample(c("X","Y"), n, TRUE, prob=c(.3,.7))))
   tgt <- list(v1 = c("X"=0.8, "Y"=0.2))
-  r <- leafblower::harvest(df, tgt, method="oris_soft",
+  r <- leafblower::harvest(df, tgt, method="oris",
     max_weight=2.0, min_weight=0.0, max_iterations=300L, attach_weights=FALSE,
     bounds_mode="unit")
   w <- as.numeric(r)
-  expect_true(max(w) <= 2.0 + 1e-9, label="oris_soft wmax <= max_weight")
-  expect_true(min(w) >= 0.0 - 1e-9, label="oris_soft wmin >= min_weight")
+  expect_true(max(w) <= 2.0 + 1e-9, label="oris wmax <= max_weight")
+  expect_true(min(w) >= 0.0 - 1e-9, label="oris wmin >= min_weight")
   # kxna.20: this fixture is bounds-INFEASIBLE in unit mode — X is ~30% of obs (~614)
   # but target 0.8 needs 1600 mass, while capacity at max_weight=2.0 is only ~1228. The
   # returned weights (correctly) miss the X margin (max_error ~0.043). Pre-kxna.20 the
@@ -394,25 +394,18 @@ test_that("T2: oris_soft method exists and respects max_weight", {
   expect_equal(attr(r, "result")$status, 6L)
 })
 
-# ── T3: oris_soft vs oris on a tight-bounds problem ──
-# Both stay within max_weight. GH #1 T1: both report the max_error of the RETURNED
-# weights. (The old assertion compared oris_soft's pre-projection iterate error, .0253,
-# with oris's .0274; the returned oris_soft weights miss the margins by .0428.)
-# GH #1 T4a: oris used to return 1.882 here (cell mode, scaled above the cap), so
-# oris_soft looked closer to the cap; now both end at the cap.
-test_that("T3: oris and oris_soft honour the cap and report returned errors", {
+# ── T3: oris on a tight-bounds problem ──
+# The weights stay within max_weight, and max_error is that of the RETURNED weights (GH #1 T1).
+# GH #1 T4a: oris used to return 1.882 here (cell mode, scaled above the cap).
+test_that("T3: oris honours the cap and reports the returned error", {
   set.seed(3L); n <- 5000L
   df  <- data.frame(v1 = factor(sample(5L, n, TRUE)))
   tgt <- list(v1 = setNames(c(0.4, 0.3, 0.15, 0.1, 0.05), as.character(1:5)))
   ret_err <- function(w) max(abs(tapply(w, df$v1, sum) / sum(w) - tgt$v1))
   w_hard <- leafblower::harvest(df, tgt, method="oris",
     max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
-  w_soft <- leafblower::harvest(df, tgt, method="oris_soft",
-    max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
   .expect_resid(attr(w_hard, "result")$max_error, ret_err(w_hard))
-  .expect_resid(attr(w_soft, "result")$max_error, ret_err(w_soft))
   expect_true(all(as.numeric(w_hard) <= 1.8), label = "oris within the cap")
-  expect_true(all(as.numeric(w_soft) <= 1.8), label = "oris_soft within the cap")
 })
 
 # ── Raking Bregman Dykstra RED test ─────────────────────────────────────────
@@ -831,40 +824,19 @@ test_that("B15: chebyshev convergence maintained after alpha floor removal", {
   expect_lt(attr(res,"result")$max_error, 1e-3)
 })
 
-# ── T4: capacity_penalty parameter routing ────────────────────────────────────
-
-test_that("T4: capacity_penalty=NULL routes to auto; rejects invalid input", {
-  set.seed(4); n <- 1000L
-  df  <- data.frame(v=factor(sample(letters[1:3], n, TRUE)))
-  tgt <- list(v=c(a=0.4, b=0.4, c=0.2))
-  r1 <- harvest(df, tgt, method="oris_soft", capacity_penalty=NULL, attach_weights=FALSE)
-  r2 <- harvest(df, tgt, method="oris_soft", attach_weights=FALSE)
-  expect_equal(as.numeric(r1), as.numeric(r2), tolerance=1e-12)
-  cm <- attr(r1, "result")$alm_capacity_mu_final
-  expect_true(is.finite(cm) && cm > 0)
-  # Rejection cases
-  df0 <- data.frame(v=factor(c("a","a","b")))
-  t0  <- list(v=c(a=0.5, b=0.5))
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=-1),    "positive finite scalar")
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=0),     "positive finite scalar")
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=Inf),   "positive finite scalar")
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=NaN),   "positive finite scalar")
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=c(1,2)),"positive finite scalar")
-})
-
 # ── T5: Final bounds adherence ────────────────────────────────────────────────
 
-test_that("T5: oris_soft final weights respect bounds exactly", {
+test_that("T5: oris final weights respect bounds exactly", {
   set.seed(5); n <- 5000L
   df  <- data.frame(v1=factor(sample(5, n, TRUE)))
   tgt <- list(v1=setNames(c(0.4,0.3,0.15,0.1,0.05), as.character(1:5)))
-  r <- harvest(df, tgt, method="oris_soft",
+  r <- harvest(df, tgt, method="oris",
                max_weight=1.8, min_weight=0.1,
                max_iterations=300, attach_weights=FALSE, bounds_mode="unit")
   w <- as.numeric(r)
   expect_true(max(w) <= 1.8)
   expect_true(min(w) >= 0.1)
-  # One margin: the capped KL fit is unique, and oris (cell mode) reaches it too.
+  # One margin: the capped KL fit is unique, and cell mode reaches it too.
   # GH #1 T4a: before, oris returned weights up to 1.874 here (scaled above the cap).
   r_hard <- harvest(df, tgt, method="oris",
                     max_weight=1.8, min_weight=0.1,
@@ -877,7 +849,7 @@ test_that("T5b: degenerate asymmetric bounds — final projection bounded sum dr
   set.seed(15); n <- 2000L
   df  <- data.frame(v=factor(sample(c("a","b"), n, TRUE, prob=c(.95,.05))))
   tgt <- list(v=c(a=0.3, b=0.7))
-  r <- harvest(df, tgt, method="oris_soft",
+  r <- harvest(df, tgt, method="oris",
                max_weight=8.0, min_weight=0.01,
                max_iterations=200, attach_weights=FALSE, bounds_mode="unit")
   w <- as.numeric(r)
@@ -886,54 +858,6 @@ test_that("T5b: degenerate asymmetric bounds — final projection bounded sum dr
   # Sum drift: tight adversarial bounds may produce O(1%) drift after projection;
   # accept up to 5% of n. Bounds must still be exact.
   expect_lt(abs(sum(w) - n), 0.05 * n)
-})
-
-# ── T6: Stepstone benchmark ───────────────────────────────────────────────────
-
-test_that("T6: oris_soft margin KL <= oris on stepstone (skips if no fixture)", {
-  skip_on_cran()
-  pq <- bench_path("stepstone_fulldata_bench_data.parquet")
-  if (!file.exists(pq)) skip("stepstone fixture not available")
-  skip_if_not_installed("arrow")
-  skip_if_not_installed("jsonlite")
-  skip("waits for leafblower-5gyp.66: oris_soft stops before its soft cap settles")
-  df  <- arrow::read_parquet(pq); df$uuid <- NULL
-  tgt <- jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json"))
-  tgt <- lapply(tgt, function(t) { t <- unlist(t); t / sum(t) })
-  for (nm in names(tgt)) df[[nm]] <- factor(df[[nm]])
-  r_hard <- harvest(df, tgt, method="oris",      max_weight=5, max_iterations=500, attach_weights=FALSE)
-  r_soft <- harvest(df, tgt, method="oris_soft", max_weight=5, max_iterations=500, attach_weights=FALSE)
-  kl_hard <- attr(r_hard, "result")$margin_kl
-  kl_soft <- attr(r_soft, "result")$margin_kl
-  expect_lte(kl_soft, kl_hard + 1e-9)
-})
-
-# ── T7: Adaptive growth observable ───────────────────────────────────────────
-
-test_that("T7: adaptive growth fires on tight-bounds problem with small capacity_penalty", {
-  # Use the tight-bounds T3 problem: 5 categories, max_weight=1.8.
-  # With capacity_penalty=1e-6 (tiny), bounds are binding throughout →
-  # violation streak fires adaptive growth. Verify capacity_mu grew.
-  set.seed(3); n <- 5000L
-  df  <- data.frame(v1=factor(sample(5, n, TRUE)))
-  tgt <- list(v1=setNames(c(0.4, 0.3, 0.15, 0.1, 0.05), as.character(1:5)))
-  r <- suppressWarnings(
-    harvest(df, tgt, method="oris_soft",
-            capacity_penalty=1e-6,
-            max_weight=1.8, min_weight=0, max_iterations=300, attach_weights=FALSE,
-            bounds_mode="unit")
-  )
-  res <- attr(r, "result")
-  expect_true(res$status %in% c(0L, 4L, 6L))
-  # With tiny initial mu on a tight-bounds problem, adaptive growth should fire
-  # OR capacity_mu_final should have grown (either from growth events or auto-init).
-  # Accept either: growth events > 0, OR final mu > initial 1e-6.
-  grew <- res$alm_n_growth_events > 0L || res$alm_capacity_mu_final > 1e-6 * 1.5
-  expect_true(grew,
-    label=sprintf("ALM must adapt: n_growth=%d, mu_final=%.2e (initial=1e-6)",
-                  res$alm_n_growth_events, res$alm_capacity_mu_final))
-  w <- as.numeric(r)
-  # bounds_mode="unit" (set via T7 harvest call above) guarantees per-obs bounds
 })
 
 # ── T9: Backward compat — oris unchanged ────────────────────────────────────
@@ -962,22 +886,6 @@ test_that("T9: method='oris' matches the pre-ALM fixture after the cell cap", {
   expect_equal(res_post$max_error,
                max(abs(tapply(w_ref_capped, ref$df$v1, sum) / sum(w_ref_capped) - ref$tgt$v1)),
                tolerance=1e-10)
-})
-
-# ── T10: capacity_penalty warning for non-oris_soft ─────────────────────────
-
-test_that("T10: capacity_penalty warns when passed to non-oris_soft method", {
-  set.seed(10); n <- 100L
-  df  <- data.frame(v=factor(sample(c("a","b"), n, TRUE)))
-  tgt <- list(v=c(a=0.5, b=0.5))
-  expect_warning(
-    harvest(df, tgt, method="oris",   capacity_penalty=0.5, attach_weights=FALSE),
-    regexp="capacity_penalty.*ignored"
-  )
-  expect_warning(
-    harvest(df, tgt, method="raking",  capacity_penalty=0.5, attach_weights=FALSE),
-    regexp="capacity_penalty.*ignored"
-  )
 })
 
 # ══════════════════════════════════════════════════════════════════════════════

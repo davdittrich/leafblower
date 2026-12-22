@@ -157,14 +157,9 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.eta_end = params_dict["eta_end"].cast<double>();
             if (params_dict.contains("eta_schedule_power"))
                 p.eta_schedule_power = params_dict["eta_schedule_power"].cast<double>();
-            // Method-specific (PY-1)
-            if (params_dict.contains("capacity_penalty"))
-                p.capacity_penalty = params_dict["capacity_penalty"].cast<double>();
-            // SRAA / ALM (PY-2)
+            // SRAA (PY-2)
             if (params_dict.contains("accelerate"))
                 p.accelerate = params_dict["accelerate"].cast<int>();
-            if (params_dict.contains("alm_penalty"))
-                p.alm_penalty = params_dict["alm_penalty"].cast<double>();
             if (params_dict.contains("ridge_lambda"))
                 p.ridge_lambda = params_dict["ridge_lambda"].cast<double>();
 
@@ -228,11 +223,6 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["sor_n_conv_fb"]       = result.sor_n_conv_fb;
             result_dict["sor_n_resid_grew"]    = result.sor_n_resid_grew;
             result_dict["sor_n_monotone_cd"]   = result.sor_n_monotone_cd;
-            // ALM diagnostic fields (PYR-T2)
-            result_dict["alm_capacity_mu_final"] = result.alm_capacity_mu_final;
-            result_dict["alm_n_growth_events"]   = result.alm_n_growth_events;
-            result_dict["alm_max_dual_norm"]     = result.alm_max_dual_norm;
-            result_dict["alm_sum_drift"]         = result.alm_sum_drift;
             // Convergence health check fields (PYR-T3)
             result_dict["metric_first_check"]  = result.metric_first_check;
             result_dict["metric_prev_check"]   = result.metric_prev_check;

@@ -10,7 +10,7 @@ sa_fit <- function(method, sor) {
   list(w = as.numeric(w), iters = attr(w, "result")$iterations)
 }
 
-for (method in c("oris", "oris_soft", "raking")) {
+for (method in c("oris", "raking")) {
   test_that(paste("F71:", method, "runs a given omega, with or without auto = TRUE"), {
     none <- sa_fit(method, NULL)
     for (omega in c(.5, 1.5)) {

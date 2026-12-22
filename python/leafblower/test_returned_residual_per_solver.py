@@ -19,7 +19,7 @@ import pytest
 from leafblower import harvest
 
 METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-           "greg", "oris", "oris_soft"]
+           "greg", "oris"]
 
 
 def _returned_resid(w, df, target):
@@ -121,7 +121,7 @@ def _expect_1e_met(o, m, zero_at):
     assert abs(w.sum() - 20) < 20 * 1e-9, m
 
 
-MET_METHODS = ["raking", "sinkhorn", "oris", "oris_soft", "chebyshev", "logit", "newton_kl"]
+MET_METHODS = ["raking", "sinkhorn", "oris", "chebyshev", "logit", "newton_kl"]
 
 
 @pytest.mark.parametrize("method", MET_METHODS)
@@ -195,18 +195,17 @@ def test_newton_kl_class_entry_rejection(method):
 def test_xxyy_oris_reports_best():
     df, tg = _xxyy()
     d = np.array([2., 0., 1., 1.])
-    for m in ["oris", "oris_soft"]:
-        out = _run(df, tg, m, "unit", d, 1.5)
-        w = np.asarray(out["weights"], dtype=np.float64)
-        assert out["result"]["status"] == 6, m
-        assert w.max() <= 1.5 + 1e-9, m
-        assert w[1] == 0.0, m
-        assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, tg),
-                                                           rel=1e-10, abs=1e-14), m
+    out = _run(df, tg, "oris", "unit", d, 1.5)
+    w = np.asarray(out["weights"], dtype=np.float64)
+    assert out["result"]["status"] == 6
+    assert w.max() <= 1.5 + 1e-9
+    assert w[1] == 0.0
+    assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, tg),
+                                                       rel=1e-10, abs=1e-14)
 
 
 @pytest.mark.parametrize("levels", [3, 5])
-@pytest.mark.parametrize("method", ["oris", "oris_soft"])
+@pytest.mark.parametrize("method", ["oris"])
 def test_1e_homotopy_meets_targets(method, levels):
     o = _run1e(method, homotopy_levels=levels, homotopy_start_factor=2.0)
     _expect_1e_met(o, method, 0.0)
@@ -244,7 +243,7 @@ def _f13(method, conv, cap=5.0, it=500, **kw):
     return out["result"]
 
 
-@pytest.mark.parametrize("method", ["oris", "oris_soft"])
+@pytest.mark.parametrize("method", ["oris"])
 def test_f13_gate_oris_family(method):
     # GH #1 T4b: after 10 sweeps the smallest change of one sweep is above the tolerance
     r = _f13(method, {"pct": 1e-3}, 2.0, 10)
@@ -408,7 +407,7 @@ def _f18_data(n=300):
     return df, tg
 
 
-@pytest.mark.parametrize("method", ["oris", "oris_soft"])
+@pytest.mark.parametrize("method", ["oris"])
 def test_f18_capacity_below_n_stops_at_preentry(method):
     df, tg = _f18_data()
     with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum\(U_c\)=240\.00000000000006 < n=300"):

@@ -39,7 +39,7 @@ def _sqrt_exact_kl(w, df):
 
 
 @pytest.mark.parametrize("method", [
-    "raking", "greenkhorn", "sinkhorn", "greg", "chebyshev", "logit", "oris", "oris_soft",
+    "raking", "greenkhorn", "sinkhorn", "greg", "chebyshev", "logit", "oris",
     "newton_kl"])
 def test_reported_kl_is_the_kl_of_the_returned_weights(method):
     rng = np.random.default_rng(9)

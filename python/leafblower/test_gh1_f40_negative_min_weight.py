@@ -16,8 +16,8 @@ from leafblower._leafblower import calibrate
 
 RK_BADARG = 3
 N = 100
-ALGORITHMS = [0, 1, 3, 4, 5, 6, 8, 9, 10, 11]
-METHODS = ["raking", "oris", "oris_soft", "sinkhorn", "chebyshev", "greg",
+ALGORITHMS = [0, 1, 3, 4, 5, 6, 9, 10, 11]
+METHODS = ["raking", "oris", "sinkhorn", "chebyshev", "greg",
            "greenkhorn", "logit", "newton_kl"]
 MSG = "min_weight must be >= 0; got -1"
 
