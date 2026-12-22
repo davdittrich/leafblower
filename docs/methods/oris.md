@@ -35,7 +35,7 @@ With `B` the total mass, `T_kj = t_kj · B`, and `X[c]` the mass of cell `c` wit
 lf_kj ← lf_kj + log( T_kj / S_kj )        S_kj = Σ_{c∈(k,j)} min( max( X_init[c]·exp(Σ_k lf), L[c] ), U[c] )
 ```
 
-The margins take turns, each one on the masses that the margin before it left. Without caps this is exactly IPF. A category counts as empty only when its mass is 0. A category with target 0 has no factor: its cells sit at the lower bound.
+The margins take turns, each one on the masses that the margin before it left. Without caps this is exactly IPF. A category counts as empty only when its mass is 0. When a factor would overflow, the whole step is shortened to a largest factor of `exp(709)`; the next sweep takes the rest. A category with target 0 has no factor: its cells sit at the lower bound.
 
 A cell at a bound moves at most as much as its factor, so `S_kj` ends between its old value and `T_kj`. The dual
 
@@ -57,7 +57,7 @@ From the third sweep on, ORIS tries one longer step `d` before each sweep. It re
 B · Σ_kj t_kj d_kj − Σ_c X_c(lf + d) · e_c  ≥  its own rounding bound        e_c = Σ_k d[k, g_kc]
 ```
 
-`h` is concave, so this proves `h(lf + d) ≥ h(lf)`. No difference of two values of `h` is formed, so nothing cancels. A plain sweep follows every longer step. On a problem with a solution, the sweeps thus end at the same weights as the plain iteration.
+The bound covers subnormal values too. `h` is concave, so this proves `h(lf + d) ≥ h(lf)`. No difference of two values of `h` is formed, so nothing cancels. A plain sweep follows every longer step. On a problem with a solution, the sweeps thus end at the same weights as the plain iteration.
 
 **Stop proof.** Masses `X` within the box that meet the targets satisfy `B · Σ t_kj d_kj = Σ_c X_c e_c` for every `d`. When the left side is larger than the largest possible right side, no such masses exist. ORIS tests this on every longer step, and on the last sweep when a log factor moved by more than 1. After the proof it takes no longer steps. With `marginal_kl`, the refinement starts there and the sweeps end.
 
@@ -73,13 +73,14 @@ Each step is an entropic mirror-descent step on the margin KL itself:
 X ← project( X · exp(−η·s) )        s[c] = Σ_k ∂KL_k/∂X[c] · n
 ```
 
-`project` is the exit projection: total `n`, every cell in its box. A step is kept only when the margin KL falls, so the refinement never returns a worse fit than its start. `η` is a Barzilai–Borwein step size, times .3 after a rejected step.
+`project` is the exit projection: total `n`, every cell in its box. A step is kept only when the margin KL falls, so the refinement never returns a worse fit than its start. `η` is a Barzilai–Borwein step size, times .3 after a rejected step. An empty cell restarts at `DBL_EPSILON · n`. Below that, its growth changes no digit of the KL, and the step would be rejected.
 
 **Proof.** The margin KL is convex when no row has a missing value. Its tangent then gives a lower bound for all weights in the box. When the gap to that bound is at most .1% of the margin KL, the refinement stops. If the bound still lies at or above the tolerance, no weights within the caps meet the targets, and the sweeps stop too (status 6). Else the sweeps continue.
 
 - *Missing rows:* the margin KL is not convex. The tangent of a convex form of it (`D(y)/D · KL_k(y)`) proves that the targets cannot be met, but not that the returned margin KL is the lowest one.
 - *Zero targets:* a cell of a category with target 0 that lies at `min_weight` stays there, as in the sweeps. The bound covers the weights that do the same. A lower margin KL that gives weight to such a category can exist; ORIS does not return it.
-- *Sweeps win:* when the sweeps meet the tolerance, their weights are returned, because they are the closest to the design weights.
+- *Sweeps win:* when the sweeps meet the tolerance, their weights are returned, because they are the closest to the design weights. So the sweeps go on after the refined weights meet the tolerance, as long as they still move cells. The refined weights are the fallback.
+- *Status:* refined weights that meet the tolerance give status 0 only when the convergence rule accepts them. With `improvement` or `plateau` as the only criterion, the rule must have fired in or after the check in which the refinement started. With `stop_when = "all"`, the sweeps themselves must meet the tolerance.
 - *Budget:* the sweeps and the refinement each count from the sweep where the refinement starts; `iterations` is the larger count. If no proof ends the sweeps, both can use the rest of `max_iterations`.
 - *Larger budget:* the proof can end a run at a margin KL up to about .1% above the one that more sweeps would reach.
 
@@ -125,7 +126,20 @@ Both solve the **same KL/IPF fixed point on the margins** — without caps, the 
 - **Thibault, Chizat, Dossal & Papadakis (2021)** [thibault2021overrelaxed] over-relax Sinkhorn with two margins and get global convergence by ensuring that a Lyapunov function falls at each step. The guard of ORIS plays that role for any number of margins and with caps.
 - **Tibshirani (2017)** [tibshirani2017dykstra] shows that Dykstra's algorithm is block coordinate descent on the dual. The margin steps are such dual steps. The caps need no blocks of their own here, because every sum reads the masses within the box.
 
-One factor `ω` per sweep [lehmann2022overrelaxation] is not used. Its optimal value is known for two alternating margins only. The best single `ω` per problem, chosen after the fact, saved 23% of the sweeps with a cap and 4% without one.
+**What is proven, and what is measured.**
+
+- *Proven:* no accepted step lowers the dual `h` (see *Guard*), for any number of margins and with caps.
+- *Measured only:* the speed. No theorem gives the rate of the longer step, and it is not proven to be optimal.
+- *The name:* classic over-relaxation raises each factor to one power `ω`. ORIS extrapolates from earlier sweeps instead, which has the same purpose.
+
+**Why not the optimal `ω`.** `ω = 2/(1 + √(1 − ϑ₂))` gives the fastest local rate for two margins without caps [lehmann2022overrelaxation, Theorem 1]. With more margins or with binding caps, that theorem does not apply. On 65 small problems with the exact `ϑ₂`, the sweeps to a largest share error of 1e-10 were:
+
+| Problems | Plain sweeps | Optimal `ω` of the theorem | ORIS |
+|---|---|---|---|
+| 2 margins, no caps | 300 | 240 | 220 |
+| 3 margins, no caps | 170 | 160 | 100 |
+| 5 margins, no caps | 440 | 500 | 240 |
+| 2, 3 and 5 margins, caps | 2,310 | 1,570 | 710 |
 
 > **Not the iEPPA paper.** The solver was originally (mis)named "iEPPA" after Chu, Liang, Toh & Yang, *"An efficient implementable inexact entropic proximal point algorithm…"* (arXiv:2011.14312) [chu2022ieppa]. That paper's **headline contribution — an outer inexact entropic-proximal-point loop with a re-centered Bregman term to solve a transport-cost LP (`min⟨C,X⟩`) without `ε → 0` blow-up — is NOT implemented here.** Survey calibration has no transport cost (`C = 0`), at which the outer proximal loop is mathematically inert (it scales the objective but does not move the argmin); only the paper's *inner* Sinkhorn-style scaling sweep survives, and that inner sweep is just IPF. So citing arXiv:2011.14312 as the basis over-claims a contribution the code does not contain. It remains a valid *optimal-transport-context* reference (it wraps the same Sinkhorn/algBCD inner loop), but the canonical sources for what ORIS actually does are the papers above plus the classical IPF/I-projection lineage. The rename `iEPPA → ORIS` records exactly this correction; see the design-history note in `docs/superpowers/specs/2026-04-23-ieppa-faithful-design.md` (historical).
 

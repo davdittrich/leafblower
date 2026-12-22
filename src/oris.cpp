@@ -204,8 +204,9 @@ ORISResult oris_solve(CalibState& st) {
                 const double curr_metric = lbw::select_metric(metric, cm);
 
                 // Step 2: the stop predicate, shared with the other solvers.
+                bool rule_fired = false;  // a history rule fired and the sweeps miss the tolerance
                 const bool converged = check_convergence(st, cm, prev_metric_for_rule, [&] {
-                    if (mark > 0 && ref.kl < tol_met) return false;  // the refined weights meet the tolerance
+                    rule_fired = true;
                     std::vector<double> r(s.lf);
                     for (std::size_t i = 0; i < r.size(); i++) r[i] -= s.lf_in[i];
                     return still_moving(st, ct, s.off, r, 1.0, s.L, s.U); });
@@ -222,6 +223,9 @@ ORISResult oris_solve(CalibState& st) {
                     if (ref.out_of_reach) break;  // the targets cannot be met: the sweeps end, no rule fired
                 }
                 best_prev = b;
+                // The rule accepts the refined weights. They are not the closest ones to the design weights, so
+                // the sweeps still go on while they move.
+                if (rule_fired && mark > 0 && ref.kl < tol_met) res.base.status = RK_OK;
 
                 if (converged) {
                     res.base.status = RK_OK;

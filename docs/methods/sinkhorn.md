@@ -32,6 +32,8 @@ s.t.    Σ_{c∈(k,j)} X[c] = T_kj   ∀ k,j      (margin constraints)
 scale[j] = T_kj · W / S_kj ,      X[c] *= scale[ cat(c) ]      (T_kj > 0)
 ```
 
+A positive mass stays at or above the smallest positive double (about 5e-324). A product that rounds to 0 would keep the cell empty for the whole run.
+
 **Capacity projection** — `kl_box_project_all`: find `g` such that
 
 ```
