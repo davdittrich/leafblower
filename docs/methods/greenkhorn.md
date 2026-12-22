@@ -57,7 +57,7 @@ flowchart TD
 
 - **Greedy selection** drives each step; incremental `S_flat` / `W` updates avoid full re-sums.
 - **Two best-iterate trackers**: `sraa_best` on the cheap `errRp` scale (drives SRAA outer-stall revert) vs. the reported `best` on the configured metric — kept distinct to avoid the recurring SRAA best-iterate bug noted in `CLAUDE.md`.
-- **Stall classification**: stall_kind = 2 (KL plateau, Sinkhorn-class) on `RK_ERR_STALL`.
+- **Stall**: a KL plateau returns `RK_ERR_STALL`.
 - **Finalize**: shared `finalize_weights`.
 
 ## Advantages
@@ -135,7 +135,7 @@ The algorithm's lineage runs through three papers.
 
 3. **No direct KL minimisation.** Sinkhorn minimises the entropic transport objective monotonically per full sweep; Greenkhorn has no monotone potential. The natural convergence criterion is `max_k errRp[k]`, not KL or χ². Reporting KL/χ² requires tracking a separate best-iterate on the configured metric (see CXX.2 in `greenkhorn.cpp`).
 
-4. **Ping-pong between near-tied margins.** When two margins have nearly equal residual, the greedy rule can alternate between them without making net progress. This is stall_kind = 2 (KL plateau, Sinkhorn-class) in leafblower; the SRAA-m outer-stall revert partially mitigates it.
+4. **Ping-pong between near-tied margins.** When two margins have nearly equal residual, the greedy rule can alternate between them without making net progress. leafblower reports this KL plateau as status 5 (`"stall"`); the SRAA-m outer-stall revert partially mitigates it.
 
 5. **Theoretical bound vs. wall-clock.** The `Õ(n/ε²)` vs `Õ(n²/ε²)` comparison in [altschuler2017greenkhorn] is per-*arithmetic-operation*, not per-wall-clock-second. On dense, balanced data (all margins equally violated, uniform mass) the greedy advantage shrinks because the saved rows/columns are few and the argmax scan is non-trivial overhead. Empirical advantage is consistently observed on *sparse* distributions; it is not guaranteed on uniform-mass calibration populations.
 

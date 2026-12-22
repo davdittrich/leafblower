@@ -385,8 +385,7 @@ RakingResult raking_solve(CalibState& st) {
                 lbw::CellMetrics m_conv = last_F_metrics;
                 // m_conv.errRp already populated by F_eval (accepted iterate);
                 // no need to override with proxy.
-                if (lbw::check_convergence(st.convergence_cfg, m_conv,
-                                           prev_metric_for_rule, st.tol_abs)) {
+                if (lbw::check_convergence(st, m_conv, prev_metric_for_rule)) {
                     // CR-C5b (jy0m): same feasibility gate as the flat loop — a
                     // scale-blind metric plateau is only RK_OK if margins are met
                     // (errRp ≤ 1pp) or the user's explicit absolute tol is met.
@@ -430,7 +429,6 @@ RakingResult raking_solve(CalibState& st) {
             }
             if (n_no_improve >= kMaxNoImprove && f_evals_used < f_eval_budget) {
                 res.base.status     = RK_ERR_STALL;
-                res.base.stall_kind = 1;  // errRp/SRAA-path plateau (wchange family)
                 if (st.verbose >= 1) {
                     char smsg[256];
                     std::snprintf(smsg, 256,
@@ -493,8 +491,7 @@ RakingResult raking_solve(CalibState& st) {
                     st.log(msg);
                 }
 
-                if (lbw::check_convergence(st.convergence_cfg, m,
-                                           prev_metric_for_rule, st.tol_abs)) {
+                if (lbw::check_convergence(st, m, prev_metric_for_rule)) {
                     // CR-C5b (jy0m): the improvement/pct rule fires on a metric
                     // PLATEAU, which is scale-blind — it cannot tell a feasibly-
                     // converged run (margins met) from a bounds-blocked one whose
@@ -554,9 +551,6 @@ RakingResult raking_solve(CalibState& st) {
 
                 if (n_no_improve >= kMaxNoImprove && iter < st.inner_max_iter) {
                     res.base.status           = RK_ERR_STALL;
-                    res.base.stall_kind       = 2;  // kl: metric/loss plateau (plain-IPF path)
-                    // leafblower-8eod: stall_kind=2 (kl) on this !st.accelerate branch;
-                    // the SRAA path emits RK_ERR_STALL with stall_kind=1 (jy0m.2).
                     if (st.verbose >= 1) {
                         char msg[256];
                         std::snprintf(msg, 256,

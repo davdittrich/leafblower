@@ -132,7 +132,8 @@ the core scales them to sum n.}
   \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
   \itemize{
     \item \code{oris}, \code{oris_soft}, \code{auto}: \code{marginal_kl}
-      (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj)).
+      (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj), each share plus
+      1e-10; a sum of terms that are never negative, exact also near a perfect fit).
     \item \code{raking}, \code{greenkhorn}, \code{sinkhorn}, \code{newton_kl}: \code{kl}.
     \item \code{greg}: \code{chi2}.
     \item \code{chebyshev}, \code{logit}: \code{max_err}.
@@ -314,11 +315,10 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           before use.
         \item \code{convergence_used$convergence_reason}: Character.
           Why the solver exited: \code{"criterion"} (convergence criterion met),
+          \code{"failed"} (numerical failure or rejected result, status 1),
           \code{"budget"} (\code{max_iterations} spent before the criterion was met),
-          \code{"best_reached"} (status 6),
-          \code{"stall_kl"} (stopped without progress: metric plateau),
-          \code{"stall_wchange"} (stopped without progress: SRAA-m weight-change plateau),
-          \code{"infeasible"}, \code{"error"}, or \code{"legacy"}.
+          \code{"stall"} (stopped early without progress), or
+          \code{"best_reached"} (status 6).
         \item \code{alm_capacity_mu_final}: final ALM penalty after adaptive scaling (\code{0} if not \code{oris_soft}).
         \item \code{alm_n_growth_events}: adaptive penalty growth fire count.
         \item \code{alm_max_dual_norm}: max absolute Lagrange dual at solver exit.

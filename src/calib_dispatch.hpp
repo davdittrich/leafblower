@@ -7,11 +7,12 @@
 //   apply_rule    — apply a CalibRule stopping condition, updating prev in-place.
 //
 // apply_rule behaviour (all rules require tol > 0 and finite curr):
-//   THRESHOLD  : curr < tol
+//   THRESHOLD  : curr < tol, or a KL metric below its rounding level (kl_rounding_level)
 //   IMPROVEMENT: |curr - prev| / prev < tol
 //                Special: curr <= 1e-15 → trivially converged (metric at machine zero).
 //                Skip (false) when prev is non-finite or prev <= 1e-15 (first check).
 //   PLATEAU    : !(curr < prev * (1 - tol))  — i.e. metric did not improve by ≥tol fraction.
+//                A KL metric <= 1e-15 has fired too, as in IMPROVEMENT.
 //                Skip (false) when prev is non-finite (first check).
 //
 // The caller is responsible for passing the correct local variable names for each
@@ -104,7 +105,20 @@ inline double select_metric(
     return max_err;  // unreachable; exhaustive enum silences -Wreturn-type
 }
 
-// Apply the stopping rule.
+/// The value of a KL metric that rounding alone can give an exact fit of n rows; 0 for the
+/// other metrics. A share of the returned weights is exact to the relative error
+/// g = 8 (n + 4) 2^-53 (cell sums, expansion to rows, sums over the rows), and a margin whose
+/// shares are off by g has KL <= g^2 / 2. A KL is >= 0, so below this level no later step can
+/// gain more than the level itself: a stop threshold under it counts as reached. The status
+/// still compares the returned weights with the user's own tolerance.
+inline double kl_rounding_level(CalibMetric metric, int n, int K) noexcept {
+    const double g = 8.0 * (n + 4.0) * 0x1p-53;
+    if (metric == CalibMetric::KL)          return 0.5 * g * g;      // max over margins
+    if (metric == CalibMetric::MARGINAL_KL) return 0.5 * g * g * K;  // sum over margins
+    return 0.0;
+}
+
+// Apply the stopping rule. kl_level = kl_rounding_level of the metric that curr holds.
 // `prev` is read here and updated to curr ONLY when the rule did NOT fire
 // (converged == false).  When convergence fires, prev is left at its
 // pre-call value so the caller can distinguish "at-convergence baseline"
@@ -118,14 +132,15 @@ inline bool apply_rule(
     CalibRule rule,
     double    curr,
     double&   prev,   // in-out: updated to curr on return ONLY when not converged
-    double    tol) noexcept
+    double    tol,
+    double    kl_level) noexcept
 {
     if (!std::isfinite(curr) || tol <= 0.0) return false;
 
     bool converged = false;
     switch (rule) {
         case CalibRule::THRESHOLD:
-            converged = (curr < tol);
+            converged = (curr < std::max(tol, kl_level));
             break;
 
         case CalibRule::IMPROVEMENT: {
@@ -149,7 +164,8 @@ inline bool apply_rule(
             // not a plateau. Only evaluate when prev>0 or when both prev=0 and
             // curr=0 (metric genuinely flatlined at zero → legitimate plateau).
             if (std::isfinite(prev) && (prev > 0.0 || curr <= 0.0)) {
-                converged = !(curr < prev * (1.0 - tol));
+                converged = !(curr < prev * (1.0 - tol)) ||
+                            (kl_level > 0.0 && prev > 0.0 && curr <= 1e-15);
             }
             break;
     }
@@ -249,7 +265,7 @@ inline double convergence_abs_tol(const CalibConvergenceCfg& cfg,
 }
 
 // Returns true when the convergence criterion fires. Updates prev_metric via apply_rule.
-// tol_abs_fallback: value of CalibState::tol_abs, used when neither pct_tol nor absolute_tol set.
+// CalibState::tol_abs is the threshold when neither pct_tol nor absolute_tol is set.
 //
 // prev_metric contract (post-call):
 //   - Halting (returns true):  prev_metric retains pre-call value (at-convergence baseline).
@@ -259,15 +275,16 @@ inline double convergence_abs_tol(const CalibConvergenceCfg& cfg,
 // continues until abs also fires.  In that case apply_rule leaves prev un-updated (Route A);
 // we restore prev_metric = curr here so the next check computes improvement/plateau correctly.
 inline bool check_convergence(
-    const CalibConvergenceCfg& cfg,
+    const CalibState& st,
     const CellMetrics& m,
-    double& prev_metric,
-    double tol_abs_fallback) noexcept
+    double& prev_metric) noexcept
 {
+    const CalibConvergenceCfg& cfg = st.convergence_cfg;
+    const double level = kl_rounding_level(cfg.metric, st.n, st.K);
     const double curr = select_metric(cfg.metric, m);
     const bool have_pct = (cfg.pct_tol > 0.0), have_abs = (cfg.absolute_tol > 0.0);
-    const bool c_abs = have_abs && (curr < cfg.absolute_tol);
-    const bool c_pct = have_pct && apply_rule(cfg.rule, curr, prev_metric, cfg.pct_tol);
+    const bool c_abs = have_abs && (curr < std::max(cfg.absolute_tol, level));
+    const bool c_pct = have_pct && apply_rule(cfg.rule, curr, prev_metric, cfg.pct_tol, level);
     if (have_pct && have_abs) {
         const bool halting = (cfg.stop_when == CalibStopWhen::ALL)
                              ? (c_pct && c_abs) : (c_pct || c_abs);
@@ -278,7 +295,7 @@ inline bool check_convergence(
         return halting;
     }
     if (have_pct) return c_pct;
-    return curr < convergence_abs_tol(cfg, tol_abs_fallback);  // abs-only or fallback
+    return curr < std::max(convergence_abs_tol(cfg, st.tol_abs), level);  // abs-only or fallback
 }
 
 /// Aggregate cell masses X[] into margin k bucket[0..nj).
@@ -298,13 +315,15 @@ inline void aggregate_to_margin(
 }
 
 /// aggregate_to_margin for all K margins in one read of X: bucket receives the margins one
-/// after the other. Each sum adds the same terms in the same order, so it has the same bits.
+/// after the other, and na[k] the mass of margin k in no category (id -1). Each sum adds the
+/// same terms in the same order, so it has the same bits.
 /// Eight margins per pass keep eight sums in flight; one margin alone waits on its own last
 /// addition. Raw pointers: -D_GLIBCXX_ASSERTIONS checks every vector index.
 inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
-                                  const double* X, double* bucket) noexcept {
+                                  const double* X, double* bucket, double* na) noexcept {
     constexpr int B = 8;
     const int M = ct.M_cell;
+    std::fill(na, na + st.K, 0.0);
     for (int k0 = 0; k0 < st.K; k0 += B) {
         const int m = std::min(B, st.K - k0);
         const int* g[B];
@@ -322,7 +341,7 @@ inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
                 const double x = X[c];
                 for (int t = 0; t < width; t++) {
                     const unsigned j = static_cast<unsigned>(g[t][c]);  // NA (-1) is above nj
-                    if (j < nj[t]) b[t][j] += x;
+                    if (j < nj[t]) b[t][j] += x; else na[k0 + t] += x;
                 }
             }
         };
@@ -334,12 +353,36 @@ inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
 /// hidden behind a finite one.
 inline void max_nan(double& m, double v) noexcept { if (v > m || std::isnan(v)) m = v; }
 
+constexpr double kMetricEps = 1e-10;
+
+/// h(x) = x - log(1 + x) for -0.2929 < x < 0.4142 without cancellation (fdlibm log kernel).
+inline double x_minus_log1p(double x) noexcept {
+    const double s = x / (2.0 + x), z = s * s;
+    const double R = z * (6.666666666666735130e-01 + z * (3.999999999940941908e-01 +
+        z * (2.857142874366239149e-01 + z * (2.222219843214978396e-01 +
+        z * (1.818357216161805012e-01 + z * (1.531383769920937332e-01 +
+        z * 1.479819860511658591e-01))))));
+    return s * (x - R);
+}
+
+/// The ONE owner of the KL term: one bin with target share T and achieved mass S of total W.
+/// T > 0: t * h((s - t) / t) >= 0 with t = T + e, s = S / W + e, so S = 0 stays finite.
+/// T = 0: the share S / W. Shares and targets that each sum to 1 make the sum over the bins
+/// the generalized KL of the smoothed shares: every term is >= 0, relative error <= 1e-14
+/// for T * W in the normal range (fma: S - T * W has one rounding).
+/// The sum of T * log(t / s) has terms of both signs that cancel near a fit.
+inline double kl_bin(double S, double W, double T) noexcept {
+    if (!(T > 0.0)) return S / W;
+    const double t = T + kMetricEps, d = std::fma(-T, W, S) / W, x = d / t;
+    if (x > -0.2929 && x < 0.4142) return t * x_minus_log1p(x);
+    return d - t * std::log((S / W + kMetricEps) / t);
+}
+
 // Compute 5 calibration metrics over all K margins from cell-level weight vector X.
 // W = sum(X) — passed in to avoid recomputation.
-// bucket: scratch, grown here to the total number of categories on the first call.
-// The ONE owner of marginal_kl: per bin T * log((T + e) / (S + e)) over bins with T > 0
-// (a ratio, so no cancellation; S = 0 stays finite). The R margin_kl helper uses the same
-// term (R/harvest.R margin_kl_one). extra=false skips chi2 and grake_norm and leaves them
+// bucket: scratch, grown here to the total number of categories + K on the first call.
+// kl and marginal_kl sum kl_bin over the bins of a margin; mass in no category (NA rows)
+// is one more bin with target 0. extra=false skips chi2 and grake_norm and leaves them
 // 0: errRp, mean_err, kl and marginal_kl come from the same single aggregation.
 // A non-finite cell mass, or a W that is not finite and above 0, makes every metric NaN.
 // The test is on entry because a NaN in an NA cell never reaches a bin.
@@ -348,7 +391,6 @@ inline CellMetrics compute_cell_metrics(
     const std::vector<double>& X, double W,
     std::vector<double>& bucket, bool extra = true)
 {
-    constexpr double kMetricEps = 1e-10;
     CellMetrics m;
     bool finite = std::isfinite(W) && W > 0.0;
     const double* x = X.data();
@@ -360,19 +402,20 @@ inline CellMetrics compute_cell_metrics(
     }
     std::size_t n_bins = 0;
     for (int k = 0; k < st.K; k++) n_bins += static_cast<std::size_t>(st.cat_counts[k]);
-    if (bucket.size() < n_bins) bucket.resize(n_bins);
-    aggregate_all_margins(st, ct, x, bucket.data());
+    if (bucket.size() < n_bins + st.K) bucket.resize(n_bins + st.K);
+    const double* na = bucket.data() + n_bins;
+    aggregate_all_margins(st, ct, x, bucket.data(), bucket.data() + n_bins);
     double mean_sum = 0.0;
     const double* S = bucket.data();
     for (int k = 0; k < st.K; S += st.cat_counts[k], k++) {
         const int nj = st.cat_counts[k];
-        double max_k = 0.0, kl_k = 0.0;
+        double max_k = 0.0, kl_k = kl_bin(na[k], W, 0.0);
         for (int j = 0; j < nj; j++) {
             double S_p = S[j] / W, T = st.targets[k][j];
             double err = std::fabs(S_p - T);
             if (err > max_k)        max_k = err;
             if (err > m.errRp)      m.errRp = err;
-            if (T > 0.0)            kl_k += T * std::log((T + kMetricEps) / (S_p + kMetricEps));
+            kl_k += kl_bin(S[j], W, T);
             if (!extra) continue;
             double obs = S[j], pop = T * W;
             // Pearson chi2: (obs - pop)^2 / pop. Skip bins with pop <= kMetricEps:
@@ -883,8 +926,6 @@ inline void regate_status(CalibResult& base, double returned_metric, double tol,
                           int demoted = RK_ERR_STALL) noexcept {
     if (base.status == RK_OK && !(returned_metric < tol)) {
         base.status           = demoted;
-        if (demoted == RK_ERR_STALL)
-            base.stall_kind   = 2;   // stopped without progress (harvest: "stall_kl")
         base.convergence_iter = -1;  // no valid convergence — matches other non-OK exits
     }
 }
@@ -1079,7 +1120,6 @@ struct DispatchResult {
     double          metric_first_check           = std::numeric_limits<double>::infinity();
     double          metric_prev_check            = std::numeric_limits<double>::infinity();
     int             prev_check_iter              = -1;
-    int             stall_kind                   = 0;
     int             n_bounds_violated            = 0;
     int             n_bounds_clamped             = 0;
     char            solver_message[256]          = {};
@@ -1182,14 +1222,12 @@ inline void check_returned_weights(rk_algorithm_t alg, const CalibState& st, Dis
         const bool ret_off = total_off_n(ret.total, st.n);
         if (!ret_off && (snap.all_zero || !total_off_n(snap.total, st.n))) return;
         out.status = RK_ERR_INFEAS;
-        out.stall_kind = 0;
         out.convergence_iter = -1;
         std::snprintf(out.solver_message, sizeof(out.solver_message),
             "the %s weights sum to %.17g, not n = %d", ret_off ? "returned" : "best-iterate",
             ret_off ? ret.total : snap.total, st.n);
         return;
     }
-    out.stall_kind = 0;
     out.convergence_iter = -1;
     if (have_snap)
         std::snprintf(out.solver_message, sizeof(out.solver_message),
@@ -1246,7 +1284,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1275,7 +1312,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1304,7 +1340,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1333,7 +1368,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1388,7 +1422,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1423,7 +1456,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1461,7 +1493,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1523,7 +1554,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1574,7 +1604,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);

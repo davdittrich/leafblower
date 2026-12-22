@@ -102,6 +102,7 @@ SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
+SEXP C_lbw_margin_kl(SEXP, SEXP, SEXP);
 SEXP C_lbw_chebyshev_warm(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 }
 
@@ -174,6 +175,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
         {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   8},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
+        {"C_lbw_margin_kl",      (DL_FUNC)&C_lbw_margin_kl,      3},
         {"C_lbw_chebyshev_warm", (DL_FUNC)&C_lbw_chebyshev_warm, 6},
         {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           5},
         {NULL, NULL, 0}
@@ -548,9 +550,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     double res_metric_first_check      = std::numeric_limits<double>::infinity();
     double res_metric_prev_check       = std::numeric_limits<double>::infinity();
     int    res_prev_check_iter         = -1;
-    /* stall_kind: 0=no stall, 1=wchange (SRAA path, raking/greenkhorn), 2=kl (plain path).
-       Populated by the solver at the RK_ERR_STALL emission site (leafblower-8eod). */
-    int    res_stall_kind              = 0;
     std::vector<double> res_best_weights;  // obs-level, length n
     // SC1 (leafblower-rywn): scratch struct for the shared dispatch table
     // (calib_dispatch.hpp). Solvers not yet migrated (D-01) leave this
@@ -648,7 +647,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_metric_first_check = dres.metric_first_check;
         res_metric_prev_check  = dres.metric_prev_check;
         res_prev_check_iter    = dres.prev_check_iter;
-        res_stall_kind         = dres.stall_kind;
         res_n_bounds_violated  = dres.n_bounds_violated;
         res_n_bounds_clamped   = dres.n_bounds_clamped;
         // eb79.25/CR-D11: dres.solver_message is already correctly populated
@@ -782,8 +780,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 49;
-    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 4 ALM diagnostics + 1 SRAA diagnostic + 1 Newton-KL TSVD diagnostic + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted + 1 convergence_stall_kind
+    constexpr int N_RESULT_FIELDS = 48;
+    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 4 ALM diagnostics + 1 SRAA diagnostic + 1 Newton-KL TSVD diagnostic + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
     SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
     SET_STRING_ELT(res_names, 1, Rf_mkChar("iterations"));
@@ -901,11 +899,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     /* Element 47: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
     SET_STRING_ELT(res_names, 47, Rf_mkChar("sraa_demoted"));
     SET_VECTOR_ELT(res_list,  47, Rf_ScalarLogical(res_sraa_demoted));
-    /* Element 48: solver-emitted stall kind (leafblower-8eod).
-       0=no stall, 1=wchange (SRAA path), 2=kl (plain-IPF path).
-       Set at RK_ERR_STALL emission site; replaces accelerate_bool heuristic in harvest.R. */
-    SET_STRING_ELT(res_names, 48, Rf_mkChar("convergence_stall_kind"));
-    SET_VECTOR_ELT(res_list,  48, Rf_ScalarInteger(res_stall_kind));
     Rf_setAttrib(res_list, R_NamesSymbol, res_names);
     UNPROTECT(1);  // res_names adopted by res_list
 
@@ -1062,6 +1055,17 @@ extern "C" SEXP C_lbw_expand_obs(SEXP d, SEXP cell, SEXP X, SEXP D) {
     }
     UNPROTECT(1);
     return out;
+}
+
+// KL of one margin for result$margin_kl: the sum of kl_bin over masses S of total W.
+extern "C" SEXP C_lbw_margin_kl(SEXP S, SEXP W, SEXP T) {
+    const int nj = Rf_length(S);
+    hook_check_real(S, nj, "S");
+    hook_check_real(T, nj, "T");
+    const double W_tot = scalar_real(W, "W");
+    double kl = 0.0;
+    for (int j = 0; j < nj; j++) kl += lbw::kl_bin(REAL(S)[j], W_tot, REAL(T)[j]);
+    return Rf_ScalarReal(kl);
 }
 
 // test-only: the metric and status chain of an exit on given weights. metrics =

@@ -206,7 +206,7 @@ ChebyshevResult chebyshev_ipm(
     // LP delta can hit the floor (kEps) due to numerical degeneration while the
     // primal is far from the LP optimum; errRp directly measures calibration quality.
     double best_errRp = std::numeric_limits<double>::infinity();
-    std::vector<double> X_best(X);
+    std::vector<double> X_best(X), X_box(ct.M_cell);
     int slack_violations = 0;  // consecutive iterations with negative s_up or s_dn
 
     // GH1-F14: the warm-start sweeps and the IPM steps share max_iterations.
@@ -234,18 +234,16 @@ ChebyshevResult chebyshev_ipm(
         double W = 0.0;
         for (int c = 0; c < ct.M_cell; c++) W += X[c];
         if (W < 1e-300) { res.base.status = RK_ERR_INFEAS; goto finalize; }
-        CellMetrics cm = lbw::compute_cell_metrics(st, ct, X, W, bucket_tmp);
-        // Only save X_best when X is fully finite — Mehrotra on ill-conditioned K>=9 systems
-        // can produce NaN X values; saving NaN as best would corrupt the final result.
-        if (cm.errRp < best_errRp && std::isfinite(cm.errRp)) {
-            bool x_ok = true;
-            for (int c = 0; c < ct.M_cell && x_ok; c++) x_ok = x_ok && std::isfinite(X[c]);
-            if (x_ok) {
-                best_errRp = cm.errRp; res.base.best_iter = step;
-                // The slack floor kEps lets X drift past a bound, below 0 when L_cell is 0.
-                // The exit gives a negative mass NaN weights, so the snapshot stays in the box.
-                for (int c = 0; c < ct.M_cell; c++) X_best[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
-            }
+        // The slack floor kEps lets X drift past a bound, below 0 when L_cell is 0. The exit
+        // gives a negative mass NaN weights, so the snapshot stays in the box, and the score
+        // is that of the snapshot. X can hold NaN or Inf (Mehrotra on ill-conditioned K>=9
+        // systems): W is then not finite, every metric is NaN, and the snapshot is not kept.
+        double W_box = W - W;
+        for (int c = 0; c < ct.M_cell; c++) W_box += X_box[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
+        CellMetrics cm = lbw::compute_cell_metrics(st, ct, X_box, W_box, bucket_tmp);
+        if (cm.errRp < best_errRp) {
+            best_errRp = cm.errRp; res.base.best_iter = step;
+            std::swap(X_best, X_box);
         }
         // CR-H9 (xc1s.9): six per-iteration locals (errRp/mean_err/kl_max/chi2_total/
         // grake_norm/l1_weight) were copied out of cm and never read — removed; cm is

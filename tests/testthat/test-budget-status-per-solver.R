@@ -105,7 +105,7 @@ test_that("T6: greenkhorn returns 5 only when it stops before the budget", {
   }
   r <- run(50L)
   expect_identical(c(r$status, r$iterations), c(5L, 40L))
-  expect_identical(r$convergence_used$convergence_reason, "stall_kl")
+  expect_identical(r$convergence_used$convergence_reason, "stall")
 })
 
 test_that("T7: a raking stall on the last allowed sweep is a spent budget", {
@@ -144,6 +144,7 @@ test_that("a non-finite chebyshev iterate is status 1, names its cause and keeps
                  convergence = list(absolute = 1e-9), attach_weights = FALSE),
     "chebyshev: numerical failure, non-finite iterate at step")
   expect_identical(attr(w, "result")$status, 1L)
+  expect_identical(attr(w, "result")$convergence_used$convergence_reason, "failed")
   expect_true(all(is.finite(w)))
 })
 
@@ -157,6 +158,7 @@ test_that("negative chebyshev slacks are a numerical failure with weights, not a
                  attach_weights = FALSE),
     "chebyshev: numerical failure, 6 consecutive steps with negative slacks")
   expect_identical(attr(w, "result")$status, 1L)
+  expect_identical(attr(w, "result")$convergence_used$convergence_reason, "failed")
   .expect_total_n(w, 20)
   expect_lte(max(w), 1.5)
 })

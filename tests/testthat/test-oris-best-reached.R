@@ -167,6 +167,11 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
     expect_identical(a$r$eta_final, 0)
     expect_identical(a$r$sor$omega_mean, 1); expect_identical(a$r$sor$min_omega, 1)
   }
+  # (f) both runs are exact fits: their marginal_kl is their real KL, not rounding noise near
+  # 1e-16 (GH1-F62), so the run that meets the tolerance wins.
+  k <- gh1_k5(1)
+  a <- .br_run(k$d, k$tg, "auto", 30L, max_weight = 130, min_weight = 0, convergence = .br_thr("l1_weight"))
+  expect_identical(a$alg, "newton_kl"); expect_identical(a$status, 0L)
   # (g) l1_weight does not measure fit: marginal_kl ranks the two runs.
   for (s in c(130, 235)) {
     k <- gh1_k5(s)

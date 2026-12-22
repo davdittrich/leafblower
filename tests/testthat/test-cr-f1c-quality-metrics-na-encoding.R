@@ -35,12 +35,11 @@ test_that("hand-built 'NA' target NOT in na_margins excludes NAs (matches solver
   w <- rep(1, n)
   mk <- cqm(w, tg, df, na_margins = character(0))$margin_kl
   # NAs excluded → the positive-mass "NA" target level has zero mass: its term is
-  # 0.4*log((0.4+e)/e) (honest, large), NOT the KL of an encoding the solver never used.
-  sm <- function(T, S) sum(T * log((T + 1e-10) / (S + 1e-10)))
+  # t*log(t/e) - 0.4, t = 0.4+e (honest, large), NOT the KL of an encoding the solver never used.
   ok <- !is.na(df$a)
   Sa <- c(as.vector(table(df$a[ok])) / sum(ok), 0)
   Sb <- as.vector(table(df$b)) / n
-  expect_equal(mk, sm(c(0.3, 0.3, 0.4), Sa) + sm(c(0.5, 0.5), Sb), tolerance = 1e-12)
+  expect_equal(mk, gh1_kl(c(0.3, 0.3, 0.4), Sa) + gh1_kl(c(0.5, 0.5), Sb), tolerance = 1e-12)
   expect_gt(mk, 8)
 })
 

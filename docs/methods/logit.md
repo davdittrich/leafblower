@@ -77,7 +77,7 @@ flowchart TD
 |-------|--------|-------|
 | Logit distance yields bounded calibration weights with the stated form | **Strong** | Deville & Särndal (1992), *JASA*; the logit `G`-function is one of their canonical distances. |
 | Weights stay in `[L,U]` for all iterates | **Strong** | Algebraic: `σ∈(0,1) ⇒ w∈(L,U)` identically (verified in update rule). |
-| Newton + Armijo converges (sufficient decrease) | **Moderate→Strong** | Armijo line-search Newton converges to a stationary point of a smooth convex calibration objective; standard, but the objective convexity in the bounded regime is assumed not re-proved in-repo. |
+| Newton + Armijo converges | **Moderate** | A step that passes the Armijo test lowers the residual enough. If every halving fails, the solver still takes the best tested step, which can fail that test (`src/logit_calib.cpp`). This repository has no global convergence proof. |
 | Convergence on infeasible tight-bound problems | **Weak** | Explicitly not guaranteed — hits iteration ceiling (source comment); feasibility is a precondition. |
 | Step-explosion control at saturation | **Moderate** | Floor + norm guard are tuned engineering safeguards (profiled across seeds), not a proof. |
 

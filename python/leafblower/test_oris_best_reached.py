@@ -13,13 +13,20 @@ from leafblower import harvest
 from leafblower._leafblower import calibrate
 
 
+def _kl(T, S):
+    """KL of one margin in the solver's form (kl_bin, src/calib_dispatch.hpp), the one Python
+    copy: t * (x - log(1 + x)) for T > 0, t = T + 1e-10, x = (S - T) / t; S for T = 0. The
+    Taylor series near x = 0 has no cancellation."""
+    t = T + 1e-10
+    x = (S - T) / t
+    h = np.where(np.abs(x) < 1e-3, x**2 * (1/2 - x * (1/3 - x * (1/4 - x / 5))),
+                 x - np.log((S + 1e-10) / t))
+    return float(np.sum(np.where(T > 0, t * h, S)))
+
+
 def _mkl(w, G, T):
-    """marginal_kl in the solver's form (compute_cell_metrics)."""
-    s = 0.0
-    for g, t in zip(G, T):
-        a, i = np.bincount(g, w, len(t)) / w.sum(), t > 0
-        s += (t[i] * np.log((t[i] + 1e-10) / (a[i] + 1e-10))).sum()
-    return s
+    """marginal_kl in the solver's form (compute_cell_metrics); every row has a category."""
+    return sum(_kl(t, np.bincount(g, w, len(t)) / w.sum()) for g, t in zip(G, T))
 
 
 def _slack(n, K):

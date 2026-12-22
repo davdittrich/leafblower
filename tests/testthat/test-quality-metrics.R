@@ -129,8 +129,7 @@ test_that("B2 values: single-pass equals K-pass on no-NA K>=3 data", {
     valid <- !is.na(obs_k)
     Z_k <- sum(w_c[valid])
     W_k <- tapply(w_c[valid], droplevels(obs_k[valid]), sum) / Z_k
-    # shared smoothed formula (GH1-T3): T * log((T + e) / (S + e)), e = 1e-10
-    sum(T_k * log((T_k + 1e-10) / (as.vector(W_k[names(T_k)]) + 1e-10)))
+    gh1_kl(T_k, W_k[names(T_k)])
   }))
   expect_equal(qm$margin_kl, ref_margin_kl, tolerance = 1e-12)
   expect_true(is.finite(qm$margin_kl))
@@ -248,6 +247,5 @@ test_that("dtkn.12: no 'NA' target level -> NA obs still EXCLUDED (unchanged pat
   valid <- !is.na(a); Z <- sum(w[valid])
   Wk <- tapply(w[valid], droplevels(factor(a[valid])), sum) / Z
   T_k <- tgt$a
-  exp_kl <- sum(T_k * log((T_k + 1e-10) / (Wk[names(T_k)] + 1e-10)))
-  expect_equal(qm$margin_kl, exp_kl, tolerance = 1e-12)
+  expect_equal(qm$margin_kl, gh1_kl(T_k, Wk[names(T_k)]), tolerance = 1e-12)
 })

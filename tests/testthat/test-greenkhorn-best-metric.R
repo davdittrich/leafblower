@@ -58,11 +58,10 @@ test_that("CXX.2: greenkhorn metric=kl reports best_error on the KL scale", {
 })
 
 # Recompute the internal KL metric (compute_cell_metrics in calib_dispatch.hpp)
-# EXACTLY: m.kl = max_k Σ_j T_kj · log((T_kj + eps)/(S_p_kj + eps)), eps=1e-10,
+# EXACTLY: m.kl = max_k of the smoothed KL of margin k (gh1_kl),
 # S_p_kj = (Σ weights in bucket k,j) / Σ weights. This is the scale select_metric
 # returns for metric="kl"; the returned greenkhorn weights are the best-iterate
 # snapshot, so recomputing on them must reproduce r$best_error.
-kKlMetricEps <- 1e-10
 internal_kl_max <- function(weights, df, tgt) {
   W <- sum(weights)
   kl_max <- 0
@@ -72,8 +71,7 @@ internal_kl_max <- function(weights, df, tgt) {
     S[is.na(S)] <- 0
     tk <- unname(tgt[[nm]])
     Sr <- as.numeric(S / W)
-    kl_k <- sum(ifelse(tk > 0, tk * log((tk + kKlMetricEps) / (Sr + kKlMetricEps)), 0))
-    kl_max <- max(kl_max, kl_k)
+    kl_max <- max(kl_max, gh1_kl(tk, Sr))
   }
   kl_max
 }

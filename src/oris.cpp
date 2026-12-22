@@ -1399,12 +1399,14 @@ ORISResult oris_solve(CalibState& st) {
 
                 // Step 2: apply stopping rule. apply_rule(prev&) updates prev_metric_for_rule
                 // in-place (sets prev=curr). This is the ONLY update inside the loop body.
+                const double kl_level = lbw::kl_rounding_level(metric, st.n, st.K);
                 const bool converged_primary = lbw::apply_rule(
-                    cfg.rule, curr_metric, prev_metric_for_rule, cfg.pct_tol);
+                    cfg.rule, curr_metric, prev_metric_for_rule, cfg.pct_tol, kl_level);
 
                 // Step 3: secondary (or sole) absolute threshold on the active metric.
                 // absolute_tol applies to curr_metric (the selected metric), not always errRp.
-                bool converged_abs = (cfg.absolute_tol > 0.0) && (curr_metric < cfg.absolute_tol);
+                bool converged_abs = (cfg.absolute_tol > 0.0) &&
+                                     (curr_metric < std::max(cfg.absolute_tol, kl_level));
 
                 bool converged = false;
                 if (cfg.absolute_tol > 0.0) {

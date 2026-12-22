@@ -1,4 +1,4 @@
-test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall_kl convergence_reason", {
+test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall convergence_reason", {
   library(leafblower)
   set.seed(42)
   # Perfectly correlated data: a=1 <-> b=x, a=2 <-> b=y.
@@ -20,5 +20,5 @@ test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall_kl convergence_reason", {
   r <- attr(w, "result")
   expect_equal(r$status, 5L, label = "status must be RK_ERR_STALL=5")
   expect_equal(r$iterations, 40L)
-  expect_equal(r$convergence_used$convergence_reason, "stall_kl")
+  expect_equal(r$convergence_used$convergence_reason, "stall")
 })
