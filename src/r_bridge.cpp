@@ -486,7 +486,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     int    res_sor_n_resid_grew = 0;
     int    res_sor_n_monotone_cd = 0;
     double res_conv_objective          = 0.0;
-    int    res_conv_minimized_metric   = 0;
     /* SRAA scheduler-demotion flag (raking only; FALSE elsewhere).
        TRUE iff accelerate=TRUE AND greedy scheduler was demoted to round_robin. */
     int    res_sraa_demoted            = 0;
@@ -583,7 +582,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_conv_tol           = dres.convergence_tol;
         res_conv_iter          = dres.convergence_iter;
         res_conv_objective     = dres.convergence_solver_objective;
-        res_conv_minimized_metric = dres.convergence_minimized_metric;
         res_best_error         = dres.best_error;
         res_best_iter          = dres.best_iter;
         res_metric_first_check = dres.metric_first_check;
@@ -698,7 +696,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     std::vector<const double*>().swap(targets);
     std::vector<double>().swap(dres.best_weights);  // SC1: DispatchResult is dead past this point
 
-    // Build return list: list(weights=numeric[n], result=list(43 fields))
+    // Build return list: list(weights=numeric[n], result=list(42 fields))
     // PROTECT out first so wts/res_list/res_names sit above it on the stack;
     // each is UNPROTECTed immediately after adoption, in LIFO order.
     SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));  // owns wts + res_list below
@@ -706,8 +704,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 43;
-    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
+    constexpr int N_RESULT_FIELDS = 42;
+    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 6 convergence fields + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
     SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
     SET_STRING_ELT(res_names, 1, Rf_mkChar("iterations"));
@@ -792,26 +790,24 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res_list, 32, Rf_ScalarInteger(res_conv_rule));
     SET_VECTOR_ELT(res_list, 33, Rf_ScalarReal(res_conv_tol));
     SET_VECTOR_ELT(res_list, 34, Rf_ScalarInteger(res_conv_iter));
-    /* Elements 35-36: convergence_objective and convergence_minimized_metric (Task 1) */
+    /* Element 35: convergence_objective (Task 1) */
     SET_STRING_ELT(res_names, 35, Rf_mkChar("solver_objective"));
-    SET_STRING_ELT(res_names, 36, Rf_mkChar("convergence_minimized_metric"));
     SET_VECTOR_ELT(res_list,  35, Rf_ScalarReal(res_conv_objective));
-    SET_VECTOR_ELT(res_list,  36, Rf_ScalarInteger(res_conv_minimized_metric));
-    /* Element 37: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
-    SET_STRING_ELT(res_names, 37, Rf_mkChar("sraa_demoted"));
-    SET_VECTOR_ELT(res_list,  37, Rf_ScalarLogical(res_sraa_demoted));
-    /* Element 38: Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
-    SET_STRING_ELT(res_names, 38, Rf_mkChar("lm_mu_final"));
-    SET_VECTOR_ELT(res_list,  38, Rf_ScalarReal(res_lm_mu_final));
-    /* Element 39: first-check metric value (oris only; Inf elsewhere) */
-    SET_STRING_ELT(res_names, 39, Rf_mkChar("metric_first_check"));
-    SET_VECTOR_ELT(res_list,  39, Rf_ScalarReal(res_metric_first_check));
-    SET_STRING_ELT(res_names, 40, Rf_mkChar("metric_prev_check"));
-    SET_VECTOR_ELT(res_list,  40, Rf_ScalarReal(res_metric_prev_check));
-    SET_STRING_ELT(res_names, 41, Rf_mkChar("prev_check_iter"));
-    SET_VECTOR_ELT(res_list,  41, Rf_ScalarInteger(res_prev_check_iter));
-    SET_STRING_ELT(res_names, 42, Rf_mkChar("margin_kl"));
-    SET_VECTOR_ELT(res_list,  42, Rf_ScalarReal(res_margin_kl));
+    /* Element 36: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
+    SET_STRING_ELT(res_names, 36, Rf_mkChar("sraa_demoted"));
+    SET_VECTOR_ELT(res_list,  36, Rf_ScalarLogical(res_sraa_demoted));
+    /* Element 37: Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
+    SET_STRING_ELT(res_names, 37, Rf_mkChar("lm_mu_final"));
+    SET_VECTOR_ELT(res_list,  37, Rf_ScalarReal(res_lm_mu_final));
+    /* Element 38: first-check metric value (oris only; Inf elsewhere) */
+    SET_STRING_ELT(res_names, 38, Rf_mkChar("metric_first_check"));
+    SET_VECTOR_ELT(res_list,  38, Rf_ScalarReal(res_metric_first_check));
+    SET_STRING_ELT(res_names, 39, Rf_mkChar("metric_prev_check"));
+    SET_VECTOR_ELT(res_list,  39, Rf_ScalarReal(res_metric_prev_check));
+    SET_STRING_ELT(res_names, 40, Rf_mkChar("prev_check_iter"));
+    SET_VECTOR_ELT(res_list,  40, Rf_ScalarInteger(res_prev_check_iter));
+    SET_STRING_ELT(res_names, 41, Rf_mkChar("margin_kl"));
+    SET_VECTOR_ELT(res_list,  41, Rf_ScalarReal(res_margin_kl));
     Rf_setAttrib(res_list, R_NamesSymbol, res_names);
     UNPROTECT(1);  // res_names adopted by res_list
 

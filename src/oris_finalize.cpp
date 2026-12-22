@@ -43,7 +43,7 @@ KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>
     }
     std::vector<int> off;
     const int nc = build_cat_offset(st.K, st.cat_counts, off);
-    std::vector<double> dl(nc), s(M), y(M), S, s0, x0;
+    std::vector<double> dl(nc), s(M), y(M), step(M), S, s0, x0;
     const auto gap = [&](bool level) {
         margin_kl_slope(st, ct, off.data(), S.data(), n, level, dl.data(), s.data());
         for (int c = 0; c < M; c++) y[c] = r.X[c] > be.L[c] && r.X[c] < be.U[c] ? r.X[c] : 0.0;
@@ -82,8 +82,8 @@ KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>
         }
         if (r.steps == max_steps || eta < kEtaMin) break;
         r.steps++;
-        for (int c = 0; c < M; c++) y[c] = -eta * s[c];
-        bulk_exp_clipped(y.data(), y.data(), M, 600.0);
+        for (int c = 0; c < M; c++) step[c] = -eta * s[c];
+        bulk_exp_clipped(step.data(), y.data(), M, 600.0);
         // The floor lets a cell at 0 come back before the projection.
         for (int c = 0; c < M; c++) y[c] *= be.D[c] > 0.0 ? std::max({r.X[c], 1e-20 * be.D[c], DBL_MIN}) : 0.0;
         moved = be.score(y) && be.W > 0.0 && be.cm.marginal_kl < r.kl;
@@ -125,10 +125,9 @@ void oris_finalize(
     res.base.convergence_rule               = static_cast<int>(st.convergence_cfg.rule);
     res.base.convergence_tol = (absolute_tol_fired || !(st.convergence_cfg.pct_tol > 0.0))
         ? st.convergence_cfg.absolute_tol : st.convergence_cfg.pct_tol;
-    res.base.convergence_minimized_metric   = static_cast<int>(st.convergence_cfg.metric);
 
     // GH #1 T4b: the ONE status classification of oris; the first match wins.
-    // INFEAS (the loop) > 1 overflow > 0 met > 4 budget spent > 6 stopped early. "Met" needs
+    // 1 overflow > 0 met > 4 budget spent > 6 stopped early. "Met" needs
     // the selected metric of the returned weights under its tolerance AND the user's own
     // criterion: a history rule decides when it is the only criterion or "all" needs it.
     // RK_OK on entry means that the loop's rule fired.
@@ -140,11 +139,10 @@ void oris_finalize(
                          selected_ret < convergence_abs_tol(cfg, st.tol_abs) &&
                          (!history_gate || res.base.status == RK_OK);
         const bool budget_spent = res.base.iterations >= st.inner_max_iter;
-        if (res.base.status != RK_ERR_INFEAS)
-            res.base.status = log_overflow ? RK_ERR_NOCONV
-                            : met          ? RK_OK
-                            : budget_spent ? RK_ERR_BUDGET
-                                           : RK_ERR_BEST_REACHED;
+        res.base.status = log_overflow ? RK_ERR_NOCONV
+                        : met          ? RK_OK
+                        : budget_spent ? RK_ERR_BUDGET
+                                       : RK_ERR_BEST_REACHED;
         // convergence_iter is the sweep where the rule fired; without one, the winner's sweep.
         if (res.base.status != RK_OK)            res.base.convergence_iter = -1;
         else if (res.base.convergence_iter < 0)  res.base.convergence_iter = res.base.best_iter;
@@ -175,7 +173,6 @@ void oris_finalize(
         const char* status_label =
             (res.base.status == RK_OK)         ? "converged" :
             (res.base.status == RK_ERR_NOCONV) ? "log-factor overflow" :
-            (res.base.status == RK_ERR_INFEAS) ? "infeasible" :
             (res.base.status == RK_ERR_BUDGET) ? "budget spent" : "best reached";
         char msg[256];
         std::snprintf(msg, sizeof(msg),

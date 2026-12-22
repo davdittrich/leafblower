@@ -201,9 +201,18 @@ test_that("a subnormal linear factor moves oris to the log path (T, R28)", {
     log_run <- f6_run(f6_fx$R28, m, scheduler = s, path = "log", convergence = cv)
     expect_identical(r$min_alpha_seen, 1, label = paste("R28", m, s))
     # The first linear sweep and the log sweeps fit equally well, and the first one stays the
-    # best. Its c00 weight is exact; the log path clips log masses at -700 (3.7e-304, 1.6e-300).
+    # best.
     expect_lte(max(abs(r$w - log_run$w)), 1e-12, label = paste("R28", m, s))
     expect_lte(r$best_error, log_run$best_error, label = paste("R28", m, s))
+  }
+})
+
+test_that("the oris log path keeps a cell mass below exp(-700) exact (R28)", {
+  # GH1-F72. No cap binds on the first two cells, so their weights keep the ratio of their targets.
+  for (s in c("round_robin", "greedy")) {
+    w <- f6_run(f6_fx$R28, "oris", path = "log", scheduler = s, convergence = list(metric = "max_err"))$w
+    expect_lte(abs(w[1] / 2^-1008 / w[2] - 1), 1e-11, label = s)
+    expect_equal(w[1] / 3.674961e-304, 1, tolerance = 1e-6, label = s)
   }
 })
 

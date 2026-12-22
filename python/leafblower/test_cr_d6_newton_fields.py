@@ -2,7 +2,7 @@
 set whether reached via explicit RK_ALG_NEWTON_KL or via the AUTO fallback.
 
 Before the fix the explicit c_api branch omitted mean_error/kl/chi2/l1_weight_change/
-grake_norm/convergence_solver_objective/convergence_minimized_metric (leaving
+grake_norm/convergence_solver_objective (leaving
 convergence_solver_objective at its Inf sentinel), and the AUTO-fallback branch
 dropped grake_norm and left the abandoned ORIS primary's sor_*/homotopy_*
 diagnostics stale. Both c_api paths now route through the shared
@@ -54,10 +54,11 @@ def _assert_complete_newton_fields(r, label):
         f"{label}: convergence_solver_objective must be finite (was Inf/omitted "
         f"pre-D6), got {r['convergence_solver_objective']}"
     )
-    for k in ("mean_error", "kl", "chi2", "l1_weight_change", "grake_norm",
-              "convergence_minimized_metric"):
+    for k in ("mean_error", "kl", "chi2", "l1_weight_change", "grake_norm"):
         assert k in r, f"{label}: missing base field {k}"
         assert np.isfinite(r[k]), f"{label}: base field {k} not finite: {r[k]}"
+    # GH #1 F89: no result names a "minimized metric".
+    assert "convergence_minimized_metric" not in r, label
     # ORIS-only diagnostics at documented non-ORIS defaults (no stale ORIS state).
     for k, v in ORIS_DEFAULTS.items():
         assert r[k] == v, f"{label}: ORIS-only {k}={r[k]}, expected default {v}"
@@ -80,6 +81,8 @@ def test_explicit_newton_kl_populates_complete_fields():
     # harvest() nests the sor_* fields; the raw c_api result below keeps them flat.
     flat = {**r, **{f"sor_{k}": v for k, v in r["sor"].items()}}
     _assert_complete_newton_fields(flat, "explicit")
+    assert "minimized_metric" not in r["convergence_used"]
+    assert "objective" in r["convergence_used"]
 
 
 def test_auto_fallback_newton_kl_via_c_api_zeroes_oris_extras():

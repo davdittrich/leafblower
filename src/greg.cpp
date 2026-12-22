@@ -34,7 +34,6 @@ GregResult greg_solve(CalibState& st) {
     res.base.status = RK_ERR_NOCONV;
     res.base.convergence_rule = 0;
     res.base.convergence_tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
-    res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::CHI2);
     CellTable ct;
     std::vector<double> d, L, U;
     double hi_eff;

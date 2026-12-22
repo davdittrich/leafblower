@@ -20,7 +20,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     res.base.convergence_rule             = 0;
     res.base.convergence_tol             = 0.0;
     res.base.convergence_iter             = -1;
-    res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::CHI2);
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
     res.base.best_iter                    = 1;
 

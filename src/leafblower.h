@@ -148,7 +148,7 @@ typedef struct {
     int    sor_n_resid_grew; /* ORIS only; gate-6 fallback count; non-ORIS = 0 */
     int    sor_n_monotone_cd;/* ORIS only; gate-10 cooldown count; non-ORIS = 0 */
     double convergence_solver_objective;  /* solver's mathematical objective at best_iter */
-    int    convergence_minimized_metric; /* CalibMetric: which metric was minimized */
+    int    _reserved_minimized_metric;    /* removed GH #1 F89: ABI slot kept; always 0 */
     /* removed GH #1 F64 (oris_soft diagnostics): ABI slots kept; always 0 */
     double          _reserved_alm_capacity_mu_final;
     int             _reserved_alm_n_growth_events;

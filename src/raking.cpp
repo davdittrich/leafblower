@@ -585,7 +585,6 @@ RakingResult raking_solve(CalibState& st) {
     // optimum with binding capacity constraints, not an infeasibility error.
     // True structural INFEAS (lower bounds exceed target) is caught at validation.
 
-    res.base.convergence_minimized_metric = static_cast<int>(st.convergence_cfg.metric);
     // Status 0 only when the selected metric on the returned weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
         lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped),

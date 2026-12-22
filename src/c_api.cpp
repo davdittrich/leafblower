@@ -52,7 +52,6 @@ static void pack_solver_result(rk_result_t* dst, const R& src, rk_algorithm_t al
     dst->convergence_tol              = src.base.convergence_tol;
     dst->convergence_iter             = src.base.convergence_iter;
     dst->convergence_solver_objective        = src.base.convergence_solver_objective;
-    dst->convergence_minimized_metric = src.base.convergence_minimized_metric;
     dst->best_error                   = src.base.best_error;
     dst->best_iter                    = src.base.best_iter;
     dst->mean_error                   = src.base.mean_error;
@@ -95,7 +94,6 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
     dst->convergence_tol              = dres.convergence_tol;
     dst->convergence_iter             = dres.convergence_iter;
     dst->convergence_solver_objective = dres.convergence_solver_objective;
-    dst->convergence_minimized_metric = dres.convergence_minimized_metric;
     dst->best_error                   = dres.best_error;
     dst->best_iter                    = dres.best_iter;
     dst->metric_first_check           = dres.metric_first_check;
@@ -186,7 +184,6 @@ void rk_result_init(rk_result_t* r) {
     r->convergence_rule                 = 1;      /* IMPROVEMENT */
     r->convergence_tol                  = 0.001;
     r->convergence_iter                 = -1;     /* -1 = did not converge */
-    r->convergence_minimized_metric     = 0;
     r->metric_first_check  = std::numeric_limits<double>::infinity();  /* Inf sentinel: not yet captured */
     r->metric_prev_check   = std::numeric_limits<double>::infinity();  /* Inf sentinel: not yet captured */
     r->prev_check_iter     = -1;                                       /* -1: not yet captured */

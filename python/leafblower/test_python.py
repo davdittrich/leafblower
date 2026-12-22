@@ -472,7 +472,6 @@ def test_per_method_default_metric():
             "convergence_metric": params["metric"], "convergence_rule": params["rule"],
             "convergence_tol": params["pct_tol"], "convergence_iter": 1,
             "convergence_solver_objective": 0.0,
-            "convergence_minimized_metric": params["metric"],
             "best_error": 0.0, "best_iter": 1,
             "sor_min_omega": 1.0, "sor_n_damped": 0,
             "metric_first_check": 0.0, "metric_prev_check": 0.0, "prev_check_iter": 0,
