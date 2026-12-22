@@ -392,7 +392,7 @@ def test_per_method_default_metric():
         ("raking",      _METRIC_MAP["kl"]),
         ("greenkhorn",  _METRIC_MAP["kl"]),
         ("sinkhorn",    _METRIC_MAP["kl"]),
-        ("newton_kl",   _METRIC_MAP["kl"]),
+        ("newton_kl",   _METRIC_MAP["marginal_kl"]),
         ("greg",        _METRIC_MAP["chi2"]),
         ("chebyshev",   _METRIC_MAP["max_err"]),
         ("logit",       _METRIC_MAP["max_err"]),

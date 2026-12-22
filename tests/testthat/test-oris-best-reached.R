@@ -96,32 +96,30 @@ test_that("Test 6: homotopy levels share one max_iterations allowance", {
 })
 
 test_that("Test 7: auto keeps the newton_kl retry only when it is usable and better", {
-  # (a) the retry fails at the start weights: the primary stays.
-  f <- .crd5()
-  a <- .br_run(f$d, f$tg, "auto", 8L, max_weight = 5, min_weight = 0, verbose = 1L)
-  o <- .br_run(f$d, f$tg, "oris", 8L, max_weight = 5, min_weight = 0)
+  # (a) the retry has the larger grake_norm (1.60 against 1.32): the primary stays.
+  f <- gh1_k5(4); conv <- list(metric = "grake_norm")
+  a <- .br_run(f$d, f$tg, "auto", 50L, max_weight = 10, min_weight = 0, convergence = conv, verbose = 1L)
+  o <- .br_run(f$d, f$tg, "oris", 50L, max_weight = 10, min_weight = 0, convergence = conv)
   expect_true(any(grepl("retrying with newton_kl", a$log)))
   expect_true(any(grepl("newton_kl retry not kept", a$log)))
   expect_identical(a$alg, "oris"); expect_identical(a$w, o$w)
-  # (b) the retry leaves the caps.
+  # (b) the retry stays within the caps where the cap binds, and fits better.
   k <- gh1_k5(1)
   a <- .br_run(k$d, k$tg, "auto", 200L, max_weight = 10, min_weight = 0)
-  expect_identical(a$alg, "oris"); expect_lte(max(a$w), 10 + 1e-8)
-  # (c) the retry fits worse than the primary.
-  for (s in c(5, 6)) {
-    k <- gh1_k5(s)
-    a <- .br_run(k$d, k$tg, "auto", 50L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
-    o <- .br_run(k$d, k$tg, "oris", 50L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
-    expect_identical(a$alg, "oris", label = paste("seed", s)); expect_identical(a$w, o$w)
-  }
+  o <- .br_run(k$d, k$tg, "oris", 200L, max_weight = 10, min_weight = 0)
+  expect_identical(a$alg, "newton_kl"); expect_lte(max(a$w), 10 + 1e-8)
+  expect_lt(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(o$w, k$d, k$tg))
   # (d) a status-6 primary fires the retry too.
   g <- gh1_gen_small()
+  o <- .br_run(g$d, g$tg, "oris", 2000L, max_weight = 4, min_weight = 0)
   a <- .br_run(g$d, g$tg, "auto", 2000L, max_weight = 4, min_weight = 0, verbose = 1L)
+  expect_identical(o$status, 6L)
   expect_true(any(grepl("retrying with newton_kl", a$log)))
-  expect_identical(a$alg, "oris"); expect_identical(a$status, 6L)
+  expect_identical(a$alg, "newton_kl"); expect_identical(a$status, 5L)
+  expect_lt(gh1_mkl_solver(a$w, g$d, g$tg), gh1_mkl_solver(o$w, g$d, g$tg))
   # (e) guard: a better retry inside the caps is kept, and its ORIS-only fields hold the
   # documented non-ORIS defaults.
-  for (s in c(8, 12)) {
+  for (s in c(5, 6, 8, 12)) {
     k <- gh1_k5(s)
     a <- .br_run(k$d, k$tg, "auto", 50L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
     o <- .br_run(k$d, k$tg, "oris", 50L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
@@ -145,9 +143,9 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
   for (s in c(130, 235)) {
     k <- gh1_k5(s)
     a <- .br_run(k$d, k$tg, "auto", 30L, max_weight = 130, min_weight = 0, convergence = .br_thr("l1_weight"))
-    n <- .br_run(k$d, k$tg, "newton_kl", 30L, max_weight = 130, min_weight = 0, convergence = .br_thr("l1_weight"))
-    expect_identical(a$alg, "oris", label = paste("l1 seed", s))
-    expect_lte(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(n$w, k$d, k$tg))
+    o <- .br_run(k$d, k$tg, "oris", 30L, max_weight = 130, min_weight = 0, convergence = .br_thr("l1_weight"))
+    expect_identical(a$alg, "newton_kl", label = paste("l1 seed", s))
+    expect_lt(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(o$w, k$d, k$tg))
   }
 })
 

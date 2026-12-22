@@ -24,7 +24,7 @@ test_that("WH-g: AUTO routes severe-skew K>=5 to oris", {
   })
   # Primary route and retry are asserted separately from the verbose log: plain ORIS
   # misses its criterion here, so the retry runs. AUTO keeps it only when it fits better by
-  # the selected metric (GH #1 T4b); here ORIS fits better.
+  # the selected metric (GH #1 T4b); here newton_kl fits better.
   r <- NULL
   msgs <- capture.output(type = "output",
     r <- suppressWarnings(
@@ -34,8 +34,10 @@ test_that("WH-g: AUTO routes severe-skew K>=5 to oris", {
     label = "WH-g severe-skew K=5: primary route is oris")
   expect_true(any(grepl("retrying with newton_kl", msgs)),
     label = "WH-g severe-skew K=5: a missed criterion triggers the retry")
-  expect_true(any(grepl("newton_kl retry not kept", msgs)))
-  expect_equal(attr(r, "algorithm"), "oris",
+  o <- suppressWarnings(harvest(df, tgt, method = "oris", max_weight = 10, min_weight = 0,
+                                max_iterations = 200L, attach_weights = FALSE))
+  expect_lt(gh1_mkl_solver(as.numeric(r), df, tgt), gh1_mkl_solver(as.numeric(o), df, tgt))
+  expect_equal(attr(r, "algorithm"), "newton_kl",
     label = "WH-g severe-skew K=5: final algorithm is the better fit's")
 })
 

@@ -2,8 +2,7 @@
 # finalize_weights_buf returns cell means within [min_weight, max_weight] and sum n.
 # Every fixture has one design weight per cell, so the cell mean is each weight of the
 # cell and the bound check is per weight, with no tolerance.
-# newton_kl is not here: it does not end in finalize_weights_buf (its bounds are a
-# 5%-of-rows status gate). logit rejects targets outside its reachable range before it
+# logit rejects targets outside its reachable range before it
 # solves, so it runs only on the fixture whose targets are reachable.
 
 cap_fixtures <- function() {
@@ -30,7 +29,8 @@ cap_fixtures <- function() {
   )
 }
 
-cap_methods <- c("raking", "greg", "sinkhorn", "oris", "oris_soft", "chebyshev", "greenkhorn")
+cap_methods <- c("raking", "greg", "sinkhorn", "oris", "oris_soft", "chebyshev", "greenkhorn",
+                 "newton_kl")
 
 test_that("cell mode returns weights within the bounds and sum n for every solver", {
   for (nm in names(cap_fixtures())) {

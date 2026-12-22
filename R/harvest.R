@@ -466,7 +466,7 @@ harvest <- function(
       "raking"      = "kl",
       "greenkhorn"  = "kl",
       "sinkhorn"    = "kl",
-      "newton_kl"   = "kl",
+      "newton_kl"   = "marginal_kl",
       # chi2 minimizer -- use its actual objective.
       "greg"        = "chi2",
       # Remaining (chebyshev minimizes L-inf = max_err; logit has no natural KL):
@@ -817,7 +817,7 @@ harvest <- function(
       "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
       calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
   if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(grepl("^(newton_kl: eigenvalue solver failed|chebyshev: numerical failure|logit: numerical failure|non-finite weights:|log-factor overflow:)", calib_result$message)))
+    if (isTRUE(grepl("^(chebyshev: numerical failure|logit: numerical failure|non-finite weights:|log-factor overflow:)", calib_result$message)))
       warning("leafblower: ", calib_result$message)
     else
       warning("leafblower: did not converge (status 1: numerical failure or rejected result)")

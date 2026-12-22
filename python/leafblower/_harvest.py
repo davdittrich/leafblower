@@ -406,7 +406,7 @@ def harvest(
         _method_metric = {
             "oris": "marginal_kl", "oris_soft": "marginal_kl",
             "raking": "kl", "greenkhorn": "kl",
-            "sinkhorn": "kl", "newton_kl": "kl",
+            "sinkhorn": "kl", "newton_kl": "marginal_kl",
             "greg": "chi2",
             # chebyshev: omitted — max_err is its natural objective (L-inf)
             # logit: omitted — no natural KL objective, keep max_err
@@ -666,8 +666,7 @@ def harvest(
     if result_dict["status"] == 1:
         native = result_dict.get("message", "")
         warnings.warn(
-            f"leafblower: {native}" if native.startswith(("newton_kl: eigenvalue solver failed",
-                                                   "chebyshev: numerical failure", "logit: numerical failure",
+            f"leafblower: {native}" if native.startswith(("chebyshev: numerical failure", "logit: numerical failure",
                                                    "non-finite weights:",
                                                    "log-factor overflow:")) else
             f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",

@@ -55,7 +55,7 @@ test_that("GH1-F16: a positive design weight stays positive; DBL_MAX does not ov
                                         method = "newton_kl", design_weights = d,
                                         max_weight = 100, attach_weights = FALSE))
   expect_gt(one(c(TINY, 7.8, .1, .1))[1], 0)
-  expect_identical(one(rep(BIG, 4)), rep(1 - 2^-53, 4))
+  expect_lte(max(abs(one(rep(BIG, 4)) - 1)), 4 * 2^-53)
 })
 
 test_that("GH1-F16: design_effect is scale-free in the weights", {

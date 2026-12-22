@@ -40,8 +40,7 @@ def _sqrt_exact_kl(w, df):
 
 @pytest.mark.parametrize("method", [
     "raking", "greenkhorn", "sinkhorn", "greg", "chebyshev", "logit", "oris", "oris_soft",
-    pytest.param("newton_kl", marks=pytest.mark.xfail(
-        strict=True, reason="newton_kl never sets kl; leafblower-l73k (GH1-F8) fixes it"))])
+    "newton_kl"])
 def test_reported_kl_is_the_kl_of_the_returned_weights(method):
     rng = np.random.default_rng(9)
     df = pd.DataFrame({f"m{k}": rng.choice(list("abcde"), 300) for k in range(5)})
