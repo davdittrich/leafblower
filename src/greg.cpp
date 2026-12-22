@@ -23,7 +23,7 @@ GregResult greg_solve(CalibState& st) {
     static constexpr double kTry     = 1e-6;   // eps of the first step: one step solves a problem without active bounds
     static constexpr double kPenalty = 1e-1;   // first eps when bounds are active
     static constexpr double kShrink  = 1e-2;   // eps of the next round, while a round gains less than a factor of 10
-    static constexpr double kNear    = 1e-1;   // the same once curved: that quadratic holds only near its point
+    static constexpr double kNear    = 0.15;   // the same once curved: that quadratic holds only near its point
     static constexpr double kSolved  = 1e-16;  // a round is solved: squared residual relative to the squared shift
     static constexpr double kSearch  = 1e-6;   // line search: part of the first slope that may be left
     static constexpr double kKeep    = 0.1;    // a shorter step hit a bound at once: the matrix keeps the old free cells
@@ -234,9 +234,11 @@ GregResult greg_solve(CalibState& st) {
             }
             const bool exact = bound <= kRound * n;                   // no more digits in the margins
             const bool met   = be.best.best_metric < res.base.convergence_tol;
-            // The smallest chi2 is at least gap - 2 bound > 0: no x meets t. A margin without weight in its
-            // categories has no D, so the bound says nothing about it.
-            if (any_na && !curved && !met && gap > kRound * n && bound < 0.25 * gap && all_weighted()) {
+            // bound is the most that e'(z - X) reaches, and a z that meets t needs e'(z - X) = gap: bound < gap
+            // proves that none exists (.7: room for rounding; .9 was no faster). A late switch costs
+            // time: the rounds before it aim at another point, and a small eps makes them slow. A margin
+            // without weight in its categories has no D, so the bound says nothing about it.
+            if (any_na && !curved && !met && gap > kRound * n && bound < 0.7 * gap && all_weighted()) {
                 curved = true;
                 last_gap = last_bound = kInf;
                 continue;

@@ -154,3 +154,16 @@ test_that("greg returns the smallest reported chi2 when a margin has missing row
     expect_equal(sum(w), 17, tolerance = 1e-12, label = mode)
   }
 })
+
+test_that("greg aims at the reported chi2 as soon as the targets are proved out of reach", {
+  # A later switch solves rounds that aim at another point (65 steps).
+  set.seed(32)
+  draw <- function() rexp(40) + .05
+  df <- data.frame(a = factor(sample(40, 5000, TRUE, prob = draw()), 1:40),
+                   b = factor(sample(40, 5000, TRUE, prob = draw()), 1:40))
+  df$b[seq(1, 5000, 7)] <- NA
+  tg <- lapply(df, function(x) { p <- draw(); setNames(p / sum(p), levels(x)) })
+  w <- suppressWarnings(harvest(df, tg, method = "greg", min_weight = 0, max_weight = 5, attach_weights = FALSE))
+  expect_identical(attr(w, "result")$status, 5L)
+  expect_lt(attr(w, "result")$iterations, 45L)
+})
