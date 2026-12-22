@@ -69,7 +69,7 @@ test_that("A6: stepstone best-iterate within 5% of reference", {
   expect_lte(result$best_error, ref * 1.05)
 })
 
-test_that("z8wx: best_weights sum=n and best_error<=max_error with homotopy_levels=3", {
+test_that("z8wx: best_weights sum=n and best_error<=max_error", {
   set.seed(77)
   n <- 800
   data <- data.frame(
@@ -82,8 +82,6 @@ test_that("z8wx: best_weights sum=n and best_error<=max_error with homotopy_leve
   )
   w <- leafblower::harvest(data, target, max_weight = 2, method = "oris",
                            max_iterations = 300,
-                           homotopy_levels = 3L,
-                           homotopy_start_factor = 4.0,
                            convergence = list(absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")

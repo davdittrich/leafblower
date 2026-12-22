@@ -43,7 +43,6 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     const int M = ct.M_cell, K = st.K;
     const size_t nn = nct;
     const double n_d = st.n;
-    res.M_cell = M;
     off.push_back(nct);
 
     std::vector<double> t(nct), na(K);

@@ -6,6 +6,41 @@
   random problems the error fell by more than 1% in half of the runs without a solution; in one run it rose,
   by .03%.
 
+* `"oris"`, `"raking"`, `"sinkhorn"` and `"greenkhorn"` no longer stop early on some problems that
+  weights within the caps can solve. This happened when a target needs a cell with a tiny design
+  weight, because the fit stays the same for many steps while that cell grows. The rules
+  `"improvement"` and `"plateau"` now also ask whether the run still moves toward the targets. Of
+  340 random problems with tiny design weights and a solution, `"sinkhorn"` now solves 171 and not
+  102, and `"oris"` 277 and not 251. Such runs take more steps, and some now end with status 4: give
+  them a larger `max_iterations`. Problems with ordinary design weights take the same steps as
+  before, apart from a few runs.
+
+  With `accelerate = TRUE`, `"raking"` goes on with plain steps when the accelerated ones repeat.
+  `"sinkhorn"` no longer skips a category whose weight is below 1e-300.
+
+* `"oris"` no longer damps its steps. The damping acted only when the targets contradict each other
+  or a category has almost no weight, and it did not help there. The arguments `eta_schedule`,
+  `eta_start`, `eta_end` and `eta_schedule_power`, the result fields `min_alpha_seen`,
+  `final_alpha` and `eta_final`, and the environment variable `LBW_ORIS_FORCE_DAMPING` are gone.
+
+* `"oris"` solves at `max_weight` only. The arguments `homotopy_levels`, `homotopy_start_factor` and
+  `homotopy_budget_p`, which first solved with a looser cap, and the result fields
+  `homotopy_levels_used` and `homotopy_final_factor` are gone. At least 400 of 420 test problems kept
+  the same fit, and the levels took 1.8 to 5.4 times the run time on 100,000 rows. For the smallest
+  `max_err` when the targets cannot be met, use `"chebyshev"`. In R, the arguments after
+  them move forward, so give them by name. The C struct `rk_homotopy_cfg_t` is gone, and
+  `rk_params_t` keeps its slot.
+
+* `scheduler = "greedy"` is now an option of `"raking"` only. Every other method stops with an error.
+  In `"oris"` it changed the fit in 18 of 420 test problems, 9 for the better and 9 for the worse,
+  and it took 1.5 to 4.3 times the run time on 100,000 rows. The other methods ignored it. The result
+  field `greedy_sweeps_taken` is gone.
+
+* The result fields `metric_first_check`, `metric_prev_check`, `prev_check_iter` and (R only)
+  `sraa_demoted` are gone. The first three were filled for `"oris"` only, and nothing used them
+  there. `sraa_demoted` was always `FALSE`. The warning of status 4 no longer has a text about an
+  asymptotic rate, which could never appear. The C struct keeps reserved slots.
+
 * `"oris"` needs far fewer sweeps when margins overlap or caps bind. Between two sweeps it now takes
   one longer step, and only when this step cannot move it away from the solution. It also stops as
   soon as it can prove that no weights within the caps meet the targets. On 4,500 random
@@ -73,6 +108,10 @@
   Pearson chi-square of the margins, with a proof and status 5. On the stepstone data
   (1.58 million rows) this value falls at `max_weight = 5` from 19241 to 11341, in 1.2 instead of
   2.5 seconds.
+
+  This holds for the chi-square that `greg` reports, also on data with missing values. There it
+  stops when the value is proved to be at most .1% above the smallest one, or when it no longer
+  falls. The second is no proof: with extreme targets the value can be higher.
 
   Rows of a category with target 0 stay at `min_weight`, unless all other rows are at
   `max_weight`. This can make the chi-square larger than before. For `max_err` without a

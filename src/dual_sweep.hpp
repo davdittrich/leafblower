@@ -38,7 +38,6 @@ struct DualSweep {
     std::vector<double> L, U;                  // the box; U = L for a held cell
     std::vector<double> lf, lf_in;             // log factors now and at the start of the sweep
     std::vector<double> X;                     // D exp(sum lf) before the bounds; 0 for a held cell
-    std::vector<int> streak;                   // sweeps in a row in which a category with a target had no mass
     bool in_range = true;                      // every live X of the last sweep lies in [kMinLive, kMaxLive]
     bool unreachable = false;                  // proven: no masses within the box meet the targets
     int kp = -1;                               // margin whose factors f still wait for X
@@ -55,7 +54,6 @@ struct DualSweep {
         }
         C = off[st.K];
         for (auto* v : {&t, &T, &lf, &lf_in, &d}) v->assign(C, 0.0);
-        streak.assign(C, 0);
         f.assign(nj_max + 1, 1.0);
         sums.assign(static_cast<std::size_t>(kLanes) * (nj_max + 1), 0.0);
         ends.assign(static_cast<std::size_t>(kHist + 1) * C, 0.0);
@@ -78,14 +76,8 @@ struct DualSweep {
             if (hold[c]) X[c] = 0.0;
             n_live += X[c] > 0.0;
         }
-    }
-
-    // A new box starts a new history: the steps of another box do not describe this one.
-    void set_cap(double max_weight) {
-        compute_cell_bounds(ct, st.min_weight, max_weight, st.bounds_mode, L, U);
+        compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
         for (int c = 0; c < M; c++) if (hold[c]) U[c] = L[c];
-        n_hist = 0;
-        unreachable = false;
     }
 };
 
@@ -148,25 +140,20 @@ inline double log_ratio(double T, double S) noexcept {
          : r > 0.0 && r <= DBL_MAX  ? std::log(r) : std::log(T) - std::log(S);
 }
 
-/// One margin step, lf_j += alpha log(T_j / S_j), S = the bounded masses. A bounded cell moves at most
+/// One margin step, lf_j += log(T_j / S_j), S = the bounded masses. A bounded cell moves at most
 /// as much as its factor, so S_j ends between its old value and T_j, and h does not fall. The factors
 /// reach X with the next pass. A category is empty only at mass 0.
-inline void margin_step(DualSweep& s, int k, double alpha) {
+inline void margin_step(DualSweep& s, int k) {
     margin_sums(s, k);
     const int nj = s.st.cat_counts[k], a0 = s.off[k];
     const double *S = s.sums.data(), *t = s.t.data() + a0, *T = s.T.data() + a0;
     NamedMass nm{};
-    if (s.ct.has_na[k] && !named_mass(t, S, nj, S[nj], s.B, nm)) {
-        for (int j = 0; j < nj; j++) s.streak[a0 + j] += T[j] > 0.0;
-        return;  // such a margin steps as a whole or not at all
-    }
+    if (s.ct.has_na[k] && !named_mass(t, S, nj, S[nj], s.B, nm)) return;  // such a margin steps as a whole or not at all
     double d_na = 0.0;
     for (int j = 0; j < nj; j++) {
         s.f[j] = 1.0;
-        if (!(T[j] > 0.0)) continue;
-        if (!(S[j] > 0.0 && S[j] <= DBL_MAX)) { s.streak[a0 + j]++; continue; }
-        s.streak[a0 + j] = 0;
-        const double dj = alpha * log_ratio(s.ct.has_na[k] ? t[j] * nm.c : T[j], S[j]);
+        if (!(T[j] > 0.0 && S[j] > 0.0 && S[j] <= DBL_MAX)) continue;
+        const double dj = log_ratio(s.ct.has_na[k] ? t[j] * nm.c : T[j], S[j]);
         d_na += t[j] * dj;
         s.lf[a0 + j] += dj;
         s.f[j] = std::exp(dj);
@@ -195,28 +182,25 @@ inline void rebuild(DualSweep& s) {
 
 /// Ends a sweep: applies the waiting factors and writes the bounded masses to Y. When a live mass left
 /// the safe range, X comes from lf again, so a flushed cell returns with its exact mass before the score.
-/// n_cap: the cells that a bound moved.
-inline void end_sweep(DualSweep& s, std::vector<double>& Y, int& n_cap) {
+inline void end_sweep(DualSweep& s, std::vector<double>& Y) {
     for (bool rebuilt = false;; rebuilt = true) {
-        int pos = 0, cap = 0;
+        int pos = 0;
         double lo = DBL_MAX, hi = 0.0;
         for (int b = 0; b < s.M; b += DualSweep::kBlock) {
             const int m = std::min(DualSweep::kBlock, s.M - b);
             apply_factors(s, b, m);
             const double *x = s.X.data() + b, *l = s.L.data() + b, *h = s.U.data() + b;
             double* yb = Y.data() + b;
-#pragma omp simd reduction(+:pos, cap) reduction(min:lo) reduction(max:hi)
+#pragma omp simd reduction(+:pos) reduction(min:lo) reduction(max:hi)
             for (int c = 0; c < m; c++) {
-                const double v = x[c], u = std::min(std::max(v, l[c]), h[c]);
-                yb[c] = u;
+                const double v = x[c];
+                yb[c] = std::min(std::max(v, l[c]), h[c]);
                 pos += v > 0.0;
-                cap += v > 0.0 && u != v;
                 lo = std::min(lo, v > 0.0 ? v : DBL_MAX);
                 hi = std::max(hi, v);
             }
         }
         s.kp = -1;
-        n_cap = cap;
         s.in_range = pos == s.n_live && lo >= DualSweep::kMinLive && hi <= DualSweep::kMaxLive;
         if (s.in_range || rebuilt) return;
         rebuild(s);

@@ -204,14 +204,6 @@ def test_xxyy_oris_reports_best():
                                                        rel=1e-10, abs=1e-14)
 
 
-@pytest.mark.parametrize("levels", [3, 5])
-@pytest.mark.parametrize("method", ["oris"])
-def test_1e_homotopy_meets_targets(method, levels):
-    o = _run1e(method, homotopy_levels=levels, homotopy_start_factor=2.0)
-    _expect_1e_met(o, method, 0.0)
-    assert int(o[1]["homotopy_levels_used"]) == levels
-
-
 def test_raw_inf_max_weight_reaches_preentry_as_inf():
     # max_weight = +Inf reaches preentry as Inf, not as the 1e300 sentinel
     df = pd.DataFrame({"g": pd.Categorical(["x", "x", "y", "y"])})
@@ -367,8 +359,8 @@ def _change_at_most(r, kept):
 
 @pytest.mark.parametrize("conv", [_T1C, _T2C])
 def test_f13_sraa_reverted_step_is_dropped(conv):
-    r = _f13_8(conv)[1]
-    assert r["status"] == 5 and r["iterations"] == 13
+    r = _f13_8(conv, 13)[1]  # the revert is in the 13 steps
+    assert r["status"] == 4 and r["iterations"] == 13
     _change_at_most(r, 0.0017744451)
 
 
@@ -386,16 +378,15 @@ def test_f13_sraa_best_error_pairs_with_kept_weights():
 
 
 def test_f13_sraa_adaptive_sor_adapts_from_kept_sweeps_only():
-    _, r, _, _ = _f13_8(_T1C, sor={"auto": True})
-    assert r["status"] == 5 and r["iterations"] == 13
+    _, r, _, _ = _f13_8(_T1C, 13, sor={"auto": True})
+    assert r["status"] == 4 and r["iterations"] == 13
     _change_at_most(r, 0.002163383735)
-    _, r, _, _ = _f13_8(_T2C, sor={"auto": True})
-    assert r["status"] == 5 and r["iterations"] == 71
+    _, r, _, _ = _f13_8(_T2C, 71, sor={"auto": True})
+    assert r["status"] == 4 and r["iterations"] == 71
     _change_at_most(r, 0.001669160874)
 
 
-# GH #1 F18: homotopy_end_factor is removed; the last level is exactly max_weight and
-# the preentry capacity check reads max_weight.
+# GH #1 F18: the preentry capacity check reads max_weight.
 def _f18_data(n=300):
     rng = np.random.default_rng(5)
     df = pd.DataFrame({
@@ -412,33 +403,8 @@ def test_f18_capacity_below_n_stops_at_preentry(method):
     df, tg = _f18_data()
     with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum\(U_c\)=240\.00000000000006 < n=300"):
         warnings.simplefilter("ignore")
-        harvest(df, tg, method=method, max_weight=0.8, homotopy_levels=3,
-                homotopy_start_factor=2.0, attach_weights=False)
+        harvest(df, tg, method=method, max_weight=0.8, attach_weights=False)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        out = harvest(df, tg, method="oris", max_weight=1.2, homotopy_levels=3,
-                      homotopy_start_factor=2.0, attach_weights=False)
+        out = harvest(df, tg, method="oris", max_weight=1.2, attach_weights=False)
     assert out["result"]["status"] == 0
-
-
-def test_f18_last_level_is_exactly_max_weight():
-    df, tg = _f18_data()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        out = harvest(df, tg, method="oris", max_weight=3.0, homotopy_levels=3,
-                      homotopy_start_factor=49.0, attach_weights=False)
-    assert out["result"]["homotopy_final_factor"] == 1.0
-
-
-def test_f18_end_factor_argument_removed():
-    df, tg = _f18_data()
-    with pytest.raises(TypeError, match="homotopy_end_factor"):
-        harvest(df, tg, method="oris", max_weight=3.0, homotopy_levels=3,
-                homotopy_end_factor=1.5, attach_weights=False)
-
-
-def test_f18_min_weight_above_tightest_level_rejected():
-    df, tg = _f18_data()
-    with pytest.raises(ValueError, match="invalid arguments"):
-        harvest(df, tg, method="oris", min_weight=0.9, max_weight=3.0, homotopy_levels=3,
-                homotopy_start_factor=0.2, attach_weights=False)

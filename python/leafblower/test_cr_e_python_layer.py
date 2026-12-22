@@ -107,18 +107,6 @@ def test_add_na_proportion_disabled_values(val):
     assert out["weights"].shape[0] == 6
 
 
-# ── 5ye4.8: 6 previously-dropped result fields now marshalled ───────────────
-def test_marshalled_result_fields():
-    df, tgts = _simple()
-    out = harvest(df, tgts, attach_weights=False)
-    res = out["result"]
-    for f in ("homotopy_levels_used", "homotopy_final_factor", "greedy_sweeps_taken",
-              "eta_final", "min_alpha_seen", "final_alpha"):
-        assert f in res, f"missing marshalled field {f}"
-    # single-pass default n_levels=1 → homotopy_levels_used == 1 (NOT 0)
-    assert res["homotopy_levels_used"] == 1
-
-
 # ── 5ye4.9: pandas is now a hard requirement (no fiction) ────────────────────
 def test_pandas_available_flag_gone():
     assert not hasattr(H, "_PANDAS_AVAILABLE"), \

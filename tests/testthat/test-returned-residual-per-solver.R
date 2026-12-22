@@ -183,15 +183,13 @@ test_that("xxyy unit cap 1.5: ORIS reports its best", {
   .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg), m)
 })
 
-# --- homotopy: each level refills the box through the owner -----------------
-
-test_that("1e unit mode: ORIS homotopy (start 2) meets the targets at 3 and 5 levels", {
-  m <- "oris"
-  for (lv in c(3L, 5L)) {
-    o <- .run1e(m, homotopy_levels = lv, homotopy_start_factor = 2)
-    .expect_1e_met(o, m, zero_at = 0)
-    expect_identical(as.integer(o$r$homotopy_levels_used), lv, label = paste(m, lv))
-  }
+test_that("oris: a capacity below n at max_weight stops at preentry", {
+  df <- withr::with_seed(5, data.frame(a = factor(sample(c("x", "y"), 300L, TRUE)), b = factor(sample(c("p", "q"), 300L, TRUE)),
+                                       cc = factor(sample(c("m", "o"), 300L, TRUE))))
+  tg <- list(a = c(x = .5, y = .5), b = c(p = .5, q = .5), cc = c(m = .5, o = .5))
+  expect_error(.hq(df, tg, method = "oris", max_weight = 0.8, attach_weights = FALSE), "sum\\(U_c\\)=240 < n=300")
+  # feasible control: capacity 1.2 n
+  expect_identical(attr(.hq(df, tg, method = "oris", max_weight = 1.2, attach_weights = FALSE), "result")$status, 0L)
 })
 
 test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentinel", {
@@ -221,14 +219,13 @@ test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentin
 test_that("F13 gate: status 0 needs the last weight change under the tolerance", {
   m <- "oris"
   # GH #1 T4b: after 10 sweeps the smallest change of one sweep is above the tolerance,
-  # after 500 it is below, on the final level too.
+  # after 500 it is below.
   r <- .f13(m, .f13_pct, 2, 10L)
   expect_identical(r$status, 4L, label = m)
   expect_gt(r$l1_weight_change, 1e-6, label = m)
-  r3 <- .f13(m, .f13_pct, 2, homotopy_levels = 3L)
-  expect_identical(as.integer(r3$homotopy_levels_used), 3L, label = m)
-  expect_identical(r3$status, 0L, label = paste(m, "3 levels"))
-  expect_lt(r3$l1_weight_change, 1e-6, label = paste(m, "3 levels"))
+  r <- .f13(m, .f13_pct, 2)
+  expect_identical(r$status, 0L, label = m)
+  expect_lt(r$l1_weight_change, 1e-6, label = m)
   r <- .f13("auto", .f13_pct, 2, 10L)
   expect_identical(r$status, 5L)  # the newton_kl retry fits better; no fit meets the targets at cap 2
   expect_identical(r$algorithm_used, "newton_kl")
@@ -329,9 +326,9 @@ test_that("F13 invariant: status 0 implies the metric's tolerance on the returne
 }
 
 test_that("F13 SRAA T1/T2: a reverted step is dropped, not judged", {
-  for (cv in list(.t1c, .t2c)) {
-    r <- .f13_8run(cv)$r
-    expect_identical(r$status, 5L)
+  for (cv in list(.t1c, .t2c)) {  # the revert is in the 13 steps
+    r <- .f13_8run(cv, 13L)$r
+    expect_identical(r$status, 4L)
     expect_identical(r$iterations, 13L)
     .expect_change_at_most(r, 0.0017744451)
   }
@@ -377,19 +374,18 @@ test_that("F13 SRAA T3: best_error pairs with the kept weights after an AA rejec
 })
 
 test_that("F13 SRAA: adaptive SOR adapts from the kept sweeps only", {
-  o <- .f13_8run(.t1c, sor = list(auto = TRUE))      # Tsor_rej
-  expect_identical(o$r$status, 5L); expect_identical(o$r$iterations, 13L)
+  o <- .f13_8run(.t1c, 13L, sor = list(auto = TRUE))      # Tsor_rej
+  expect_identical(o$r$status, 4L); expect_identical(o$r$iterations, 13L)
   .expect_change_at_most(o$r, 0.002163383735)
-  o <- .f13_8run(.t2c, sor = list(auto = TRUE))      # Tsor_rev
-  expect_identical(o$r$status, 5L); expect_identical(o$r$iterations, 71L)
+  o <- .f13_8run(.t2c, 71L, sor = list(auto = TRUE))      # Tsor_rev
+  expect_identical(o$r$status, 4L); expect_identical(o$r$iterations, 71L)
   .expect_change_at_most(o$r, 0.001669160874)
 })
 
 test_that("F13 SRAA guards: nothing discarded, nothing changes", {
   o <- .f13_8run(list(metric = "max_err", rule = "threshold", tol = 1e-9))
-  expect_identical(o$r$status, 5L); expect_identical(o$r$iterations, 8L)
-  expect_identical(o$r$best_iter, 1L)
-  expect_equal(o$r$best_error, 0.038102793, tolerance = 1e-6)
+  expect_identical(o$r$status, 0L)  # GH1-F38: the best fit was sweep 1 of 8, and the factors still moved
+  expect_lt(o$r$best_error, 1e-9)
   r <- .f13("raking", .f13_l1, 5, 500L, accelerate = TRUE)
   expect_identical(r$iterations, 12L)
   expect_equal(r$best_error, 4.9562e-08, tolerance = 1e-4)

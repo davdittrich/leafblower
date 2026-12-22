@@ -5,12 +5,12 @@
 TINY <- 2^-1074
 BIG  <- .Machine$double.xmax
 
-# 32-argument C_rk_calibrate payload (mirrors R/harvest.R; see test-cr-wave10-call-guards.R).
+# 25-argument C_rk_calibrate payload (mirrors R/harvest.R; see test-cr-wave10-call-guards.R).
 .call_solve <- function(method, d, cap, gid, cats, tgt, max_iter = 500L) {
   .Call(leafblower:::C_rk_calibrate, gid, cats, tgt, length(d),
         0.0, cap, method, 0L, max_iter, d,
-        1e-6, 0L, 1L, 1.0, 0.5,
-        "round_robin", "fixed", 1.0, 1.0, 0.5,
+        1e-6, 0L,
+        "round_robin",
         0.001, 0.0, 0L, 1L, 0L, 0L, 0L, 1.0, 0.3, -1.0,
         0L, 0.0)
 }

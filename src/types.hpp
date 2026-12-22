@@ -11,29 +11,9 @@
 
 namespace lbw {
 
-// ── Overlay config structs ──────────────────────────────────────────────────
-struct HomotopyConfigLbw {
-    int    n_levels        = 1;     // 1 = disabled (single level = current behaviour)
-    double start_factor    = 1.0;   // starting max_weight multiplier
-    double budget_split_p  = 0.5;   // Chizat-inspired budget split
-    // enabled is derived: (n_levels > 1) — no separate field to desync
-};
-
-enum class SchedulerMode   : int { ROUND_ROBIN = 0, GREEDY = 1 };
-enum class EtaScheduleMode : int { FIXED = 0, TANG_DYNAMIC = 1 };
-
-struct SchedulerConfigLbw {
-    SchedulerMode mode                     = SchedulerMode::ROUND_ROBIN;
-    double        residual_recheck_fraction = 0.1;  // internal; not exposed to ABI or R
-};
-
-struct EtaScheduleConfigLbw {
-    EtaScheduleMode mode          = EtaScheduleMode::FIXED;
-    double          eta_start     = 1.0;
-    double          eta_end       = 1.0;
-    double          schedule_power = 0.5;
-};
-// ── End overlay config structs ─────────────────────────────────────────────
+// ── Overlay config ──────────────────────────────────────────────────
+enum class SchedulerMode : int { ROUND_ROBIN = 0, GREEDY = 1 };
+// ── End overlay config ─────────────────────────────────────────────
 
 enum class CalibMetric : int {
     MAX_ERR    = 0,
@@ -75,7 +55,7 @@ struct CalibSorCfg {
 
 // ── CalibResult: shared base fields present in every solver result struct ────
 // Solver structs embed CalibResult and add solver-specific extras (message,
-// M_cell, n_factorizations, ORIS internals, etc.).
+// n_factorizations, ORIS internals, etc.).
 // Invariant: no ORIS-private diagnostics here.
 struct CalibResult {
     int    status              = RK_ERR_NOCONV;
@@ -93,9 +73,6 @@ struct CalibResult {
     int    convergence_iter    = -1;
     double best_error          = std::numeric_limits<double>::infinity();
     int    best_iter           = 0;
-    double metric_first_check  = std::numeric_limits<double>::infinity();
-    double metric_prev_check   = std::numeric_limits<double>::infinity();
-    int    prev_check_iter     = -1;
     std::vector<double> best_weights;
     double convergence_solver_objective = std::numeric_limits<double>::infinity();
 };
@@ -116,9 +93,7 @@ struct CalibState {
     bool oris_auto_selected   = false;  // true iff AUTO routing selected ORIS; used for verbose prefix
     rk_bounds_mode_t bounds_mode = RK_BOUNDS_CELL;  /* P3.1: per-obs vs cell-aggregate bounds */
     // ── Overlay config ──
-    HomotopyConfigLbw    homotopy;
-    SchedulerConfigLbw   scheduler;
-    EtaScheduleConfigLbw eta_schedule;
+    SchedulerMode        scheduler = SchedulerMode::ROUND_ROBIN;  // margin order of raking
     CalibConvergenceCfg  convergence_cfg;
     CalibSorCfg          sor_cfg;
     bool                 accelerate = false;  // SQUAREM outer loop for raking

@@ -231,6 +231,8 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     double prev_metric = std::numeric_limits<double>::infinity(), prev_best = prev_metric;
     int& steps = res.base.iterations;  // greedy steps; with accelerate, evaluations of F
     bool last_steps = false;
+    // The category factors: their change since the last check. The factor of the total moves no two cells apart.
+    std::vector<double> moved(n_cats_total), lam_check(n_cats_total, 0.0);
     for (int iter = 1; steps < st.inner_max_iter; iter++) {
         // An evaluation is K steps, so the accelerated loop checks at every history window.
         const bool check = iter % (accel ? lbw::kSRAAm : kErrCheckInterval) == 0;
@@ -250,18 +252,25 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         // loop also waits until the best fit is flat: on 16 large problems that gives an 8% lower KL
         // and is still faster than before GH1-N2. With accelerate the wait costs 2.7 times the time
         // for 2%, so the proof is enough. A flat fit alone is no reason, as in logit.
-        const bool met  = lbw::check_convergence(st, be.cm, prev_metric);
+        for (int i = 0; i < n_cats_total; i++) moved[i] = lam[i] - lam_check[i];
+        std::copy(lam.begin(), lam.begin() + n_cats_total, lam_check.begin());
+        const bool met  = lbw::check_convergence(st, be.cm, prev_metric, [&] {
+            return lbw::still_moving(st, ct, cat_offset, moved,
+                                     accel ? lbw::kSRAAm : double(kErrCheckInterval) / K, L_cell, U_cell); });
         const bool flat = !(be.best.best_metric < prev_best * (1.0 - 1e-6));
         prev_best = be.best.best_metric;
-        if (!met && !last_steps &&
-            !((accel || flat) && lbw::proven_out_of_reach(st, ct, cat_offset, lam, L_cell, U_cell))) continue;
+        const bool proof = !met && !last_steps && (accel || flat) &&
+                           lbw::proven_out_of_reach(st, ct, cat_offset, lam, L_cell, U_cell);
+        if (!met && !last_steps && !proof) continue;
         if (met || be.best.best_metric < tol)
             lbw::mark_converged(res, st.convergence_cfg, steps, st.tol_abs);
         if (!accel || be.best.best_metric < tol) break;
         // The accelerated run ends without a fit: the first plain steps from the start weights are
         // candidates too, so it does not end at a worse fit than they do.
         accel = false;
-        last_steps = true;
+        last_steps = proof;  // without the proof the plain steps go on until the rule stops them
+        prev_metric = prev_best = std::numeric_limits<double>::infinity();
+        std::fill(lam_check.begin(), lam_check.end(), 0.0);
         res.base.status = RK_ERR_NOCONV;
         std::fill(lam.begin(), lam.end(), 0.0);
         rebuild();
