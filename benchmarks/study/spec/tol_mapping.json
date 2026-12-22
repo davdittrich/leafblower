@@ -7,10 +7,10 @@
   "leafblower_solvers": {
     "leafblower_oris": {
       "registry_ids": ["leafblower_oris_r", "leafblower_oris_py"],
-      "native_param": "rk_params_t.absolute_tol (via CalibConvergenceCfg.absolute_tol), consumed by lbw::check_convergence()/apply_rule() -- flat-loop and SRAA/accelerate paths both call it (SRAA site: src/oris.cpp:1183), mark_converged() at src/oris.cpp:1255 (final homotopy level only)",
+      "native_param": "rk_params_t.absolute_tol (via CalibConvergenceCfg.absolute_tol), consumed by lbw::check_convergence()/apply_rule() -- flat-loop and SRAA/accelerate paths both call it (SRAA site: src/oris.cpp:1183)",
       "bounded_quantity": "margin L-infinity proportion error (CellMetrics.errRp from compute_cell_metrics(), src/calib_dispatch.hpp:247-282), THRESHOLD rule: errRp < tol",
       "default_if_tol_not_overridden": "R/harvest.R metric default for method='oris'/'auto' is 'marginal_kl' (SUM over margins of per-margin KL, src/calib_dispatch.hpp CellMetrics.marginal_kl), rule='improvement', tol=0.001 -- a relative-improvement KL criterion, not an absolute margin bound. src/oris.cpp:1170-1181 comment (CR-B3/y2ks.3) confirms select_metric/check_convergence read cm.marginal_kl directly with no remap, so SRAA (accelerate=TRUE) and flat (accelerate=FALSE) paths rank convergence on the identical objective.",
-      "caveat": "Homotopy (multi-level continuation, rk_params_t.homotopy.n_levels>1): only the FINAL level (lvl==N_levels-1) uses the user tol as tol_lvl=st.tol_abs; every intermediate level uses a fixed named constant kHomotopyIntermediateTol regardless of the shared tol (src/oris.cpp:580, comment: 'Loose intermediate tol until final level, enables warm-jump mid-level exit'). SRAA path allows early exit at intermediate levels via cm.errRp < tol_lvl (src/oris.cpp:1192-1193) mirroring the flat path.",
+      "caveat": "oris runs one loop at max_weight, so the shared tol applies to the whole run.",
       "citation": "src/oris.cpp:1183,1192-1193,1255,580,1170-1181; src/calib_dispatch.hpp:204-226 (check_convergence); R/harvest.R:426-434"
     },
     "leafblower_raking": {

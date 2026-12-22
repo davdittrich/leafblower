@@ -61,7 +61,6 @@ test_that("cap-inactive: loose bounds produce no active cap", {
   tgt <- list(a = c(x = 0.4, y = 0.3, z = 0.3))
   res <- harvest(df, tgt, method = "oris", max_weight = 10, min_weight = 0,
                  convergence = list(absolute = 1e-6))
-  # n_cap_active accessible via attr; if not wired, skip
   # Loose bound means all weights should be in interior of [0, 10]
   expect_true(max(res$weights) < 10 - 1e-6)
   expect_true(min(res$weights) > 0 + 1e-6)

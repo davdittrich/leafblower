@@ -47,8 +47,6 @@ is concave with gradient `T − S`, so no margin step lowers it.
 
 *Missing rows:* the cells without a category in margin `k` form one more slot. Its log factor is kept at `Σ_j t_kj lf_kj`, and the step uses the target `t_kj · c` that solves the margin together with the fixed total. With this slot, every statement on this page about `h` holds for such margins too.
 
-*Damping:* the step is multiplied by `α = 1/(1 + β·stress)`. `stress` counts the sweeps in a row in which a category with a target had no mass at all, so `α` is 1 in ordinary runs.
-
 ### Over-relaxed step (`over_relax`)
 
 From the third sweep on, ORIS tries one longer step `d` before each sweep. It recombines the last six sweeps so that the step of the next sweep would be smallest (Anderson extrapolation over five differences, least squares weighted by the target shares).
@@ -63,11 +61,11 @@ B · Σ_kj t_kj d_kj − Σ_c X_c(lf + d) · e_c  ≥  its own rounding bound   
 
 **Stop proof.** Masses `X` within the box that meet the targets satisfy `B · Σ t_kj d_kj = Σ_c X_c e_c` for every `d`. When the left side is larger than the largest possible right side, no such masses exist. ORIS tests this on every longer step, and on the last sweep when a log factor moved by more than 1. After the proof it takes no longer steps. With `marginal_kl`, the refinement starts there and the sweeps end.
 
-**When it helps.** It helps when the plain iteration needs many sweeps, because margins overlap or caps bind. When the plain iteration needs few sweeps, both cost about the same. The greedy scheduler has no fixed sweep, so it takes no longer steps.
+**When it helps.** It helps when the plain iteration needs many sweeps, because margins overlap or caps bind. When the plain iteration needs few sweeps, both cost about the same.
 
 ### Refinement (`kl_refine`, metric `marginal_kl` only)
 
-When no capped solution exists, the clamped sweeps stall at a point that is not the lowest margin KL. Every 10 sweeps ORIS looks at the best margin KL so far. At the first check where it misses the tolerance and fell by less than .1%, or where the stop rule fired, the refinement starts from the best cell masses. It also starts after the sweep where the stop proof above holds. Neither choice reads `max_iterations`. In a homotopy run only the last level does this.
+When no capped solution exists, the clamped sweeps stall at a point that is not the lowest margin KL. Every 10 sweeps ORIS looks at the best margin KL so far. At the first check where it misses the tolerance and fell by less than .1%, or where the stop rule fired, the refinement starts from the best cell masses. It also starts after the sweep where the stop proof above holds. Neither choice reads `max_iterations`.
 
 Each step is an entropic mirror-descent step on the margin KL itself:
 
@@ -102,9 +100,8 @@ flowchart TD
 ```
 
 - **Core loop**: `oris_solve` in `src/oris.cpp` (kept in one TU — it is the hot path; cold code lives in `oris_finalize.cpp` / `oris_trajectory.cpp`, see no-LTO note in `CLAUDE.md`).
-- **Scheduler**: round-robin or greedy (largest per-margin residual first).
+- **Margin order**: every sweep takes the margins in the order of the targets.
 - **Acceleration**: built in (see *Over-relaxed step*) and always on, so `accelerate = TRUE` is an error, and so is `sor`.
-- **Homotopy**: optional multi-level cascade over `max_weight` multipliers (`rk_homotopy_cfg_t`); the outer driver iterates these levels. The last level always solves at `max_weight` (the option `homotopy_end_factor` was removed).
 - **Finalize**: `finalize_weights_buf` (`calib_dispatch.hpp`) enforces Σw = n, then keeps the cell masses in the cell box `[L_c, U_c]` at total n in both modes (`bound_cell_mass`), then expands (cell = one factor per cell; unit = per-cell water-fill onto the bounded mass; the unit box `U_c` counts only rows with design weight above 0 at `max_weight`, a design-weight-0 row sits at `min_weight`).
 
 ## ORIS vs. Sinkhorn (+Dykstra)
@@ -115,7 +112,7 @@ Both solve the **same KL/IPF fixed point on the margins** — without caps, the 
 |------|---------------------|--------------------------|
 | **Box constraint `[L_c,U_c]`** | Every margin sum reads each cell within its box. The total can differ from `n` until the exit. | Enforced **jointly each iteration** by **Dykstra** correction vectors `q[c]` + `kl_box_project_all`, the exact projection onto the capacity box in KL geometry. |
 | **State carried between iterations** | The log factors `lf`, and the last six sweeps for the longer step. | The Dykstra correction `a[c]` is iterate-history ⇒ **stateful, not SRAA-able**. |
-| **Step control** | Plain step on the bounded masses, and one guarded longer step per sweep; homotopy on bounds. **No proximal term.** | Plain Sinkhorn step + Dykstra; no over-relaxation. |
+| **Step control** | Plain step on the bounded masses, and one guarded longer step per sweep. **No proximal term.** | Plain Sinkhorn step + Dykstra; no over-relaxation. |
 | **Mass `Σw`** | Re-scaled to `n` at finalize (normalize→bounds order). | `Σ = n` after each capacity step (projection onto total `n`). |
 | **No capped solution** | A refinement lowers the margin KL after the stall and proves that no solution exists. | See [sinkhorn.md](sinkhorn.md). |
 | **Stopping** | metric-improvement / plateau, or the proof. | fixed point, no improvement rule (`convergence_rule = 0`). |
@@ -141,7 +138,7 @@ ORIS, the [Sinkhorn](sinkhorn.md) solver, and [Greenkhorn](greenkhorn.md) are **
 | Scheme | Per step | Selection |
 |--------|----------|-----------|
 | **Sinkhorn** (2-marginal) | normalise *all* rows, then *all* columns | full parallel within a margin, strict alternation between the two |
-| **Cyclic / Gauss–Seidel IPF = ORIS core** | normalise margins one at a time, round-robin (or greedy-priority) over the K margins | one margin block per step, sweep order matters (Gauss–Seidel) |
+| **Cyclic / Gauss–Seidel IPF = ORIS core** | normalise margins one at a time, round-robin over the K margins | one margin block per step, sweep order matters (Gauss–Seidel) |
 | **Greenkhorn** | normalise only the **single worst-violated** margin (`argmax_k errRp[k]`) | greedy coordinate descent on the dual |
 
 In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margins they differ in sweep structure. Greenkhorn (Altschuler–Weed–Rigollet 2017 [altschuler2017greenkhorn]) trades the full sweep for a greedy single-coordinate pick and proves the **same asymptotic linear rate** as Sinkhorn with a better near-linear-time constant on sparse problems.
@@ -151,7 +148,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 **Differences in short.**
 
 - **vs. Sinkhorn (+Dykstra)**: the same fixed point. ORIS takes a longer step between sweeps and reads each cell within its box. Sinkhorn projects onto the box and the total `n` in every iteration. (Full table under *ORIS vs. Sinkhorn* above.)
-- **vs. Greenkhorn**: both can take the margin with the largest error first (`scheduler = "greedy"` in ORIS). ORIS takes no longer steps then.
+- **vs. Greenkhorn**: Greenkhorn takes the margin with the largest error first. ORIS takes all margins in a fixed order, which makes the longer steps possible.
 
 ## Advantages
 

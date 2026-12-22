@@ -9,12 +9,14 @@
   `homotopy_budget_p`, which first solved with a looser cap, and the result fields
   `homotopy_levels_used` and `homotopy_final_factor` are gone. At least 400 of 420 test problems kept
   the same fit, and the levels took 1.8 to 5.4 times the run time on 100,000 rows. For the smallest
-  `max_err` when the targets cannot be met, use `"chebyshev"`. The C struct `rk_homotopy_cfg_t` is
-  gone, and `rk_params_t` keeps its slot.
+  `max_err` when the targets cannot be met, use `"chebyshev"`. In R, the arguments after
+  them move forward, so give them by name. The C struct `rk_homotopy_cfg_t` is gone, and
+  `rk_params_t` keeps its slot.
 
 * `scheduler = "greedy"` is now an option of `"raking"` only. Every other method stops with an error.
   In `"oris"` it changed the fit in 18 of 420 test problems, 9 for the better and 9 for the worse,
-  and it took 1.5 to 4.3 times the run time on 100,000 rows. The other methods ignored it. The result field `greedy_sweeps_taken` is gone.
+  and it took 1.5 to 4.3 times the run time on 100,000 rows. The other methods ignored it. The result
+  field `greedy_sweeps_taken` is gone.
 
 * The result fields `metric_first_check`, `metric_prev_check`, `prev_check_iter` and (R only)
   `sraa_demoted` are gone. The first three were filled for `"oris"` only, and nothing used them
