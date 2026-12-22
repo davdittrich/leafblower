@@ -18,7 +18,8 @@
 * `"greg"` now returns the calibrated weights when the targets can be met within the bounds. Before,
   cells could change between their bounds for the whole run, or the run could stop early. On 1,447
   small random problems with a solution, 772 ended with status 0; now all do. A category with a
-  very small design weight or target no longer blocks the method.
+  very small design weight or target no longer blocks the method. On 15,000 solvable problems
+  with very small targets and very light cells, 14,992 end with status 0 (before 14,979).
 
   When no weights within the bounds meet the targets, it returns the weights with the smallest
   Pearson chi-square of the margins, with a proof and status 5. On the stepstone data
@@ -111,6 +112,10 @@
   weights can change. `convergence_used` reports the rule `"threshold"` and the tolerance used.
   A numerical failure inside a step now gives status 1 and the best weights reached, not an error.
 
+  A variable with missing values whose other rows have very small design weights no longer slows the
+  steps to almost 0: design weights of 1e-12, 2e-12 and 3, with the third value missing, used all
+  of 5,000 steps; now 4 steps meet the targets.
+
 * `"sinkhorn"` now empties a category with target 0. Before, such a category kept its rows' mass.
   On 300 rows with targets .6 / .4 / 0, the third category kept a share of .002 at status 4;
   now 0 at status 0. On 200,000 rows with 8 margins and `max_weight = 4`, a solvable problem
@@ -197,6 +202,7 @@
 
 * `"chebyshev"` no longer stops with an "infeasible" error when its interior-point steps break
   down. It returns the best weights it reached with status 1, and the warning names the cause.
+  A run with missing values that reaches the best fit rounding allows now ends with status 5, not 1.
 
 * `sor` has one meaning in R and Python. `omega` runs at that fixed factor, with or without
   `auto = TRUE`, in `"oris"`, `"oris_soft"` and `"raking"`; before, Python ignored it and

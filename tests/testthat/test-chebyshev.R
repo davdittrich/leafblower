@@ -235,3 +235,31 @@ test_that("the margin KL decides between candidates of equal max_err", {
     expect_lt(gh1_mkl_solver(as.numeric(w), f$df, f$tg), .1618, label = m)
   }
 })
+
+# GH1-F94: at the end of a run the weights of the cells reach 1e13 and the matrix loses its last digits.
+test_that("chebyshev reports the best fit, not a failure, when rounding ends the run", {
+  run <- function(d, tg, ...) attr(suppressWarnings(harvest(d, tg, method = "chebyshev", ...,
+    max_iterations = 500L, attach_weights = FALSE, convergence = list(metric = "max_err", absolute = 1e-9))), "result")
+  # The dual bound proves a max_error of at least 6.9e-5.
+  r <- run(data.frame(a = c(NA, "b", "c", NA, NA, "b", NA, NA, "e", "d", "e", "b")),
+           list(a = c(b = .3745, c = .2505, d = .1748, e = .2002)), min_weight = .8, max_weight = 2)
+  expect_identical(r$status, 5L); expect_lte(r$max_error, 1.12e-4)
+  problem <- function(seed) withr::with_seed(seed, {
+    K <- sample(6, 1); n <- sample(c(6, 12, 30, 100), 1); v <- letters[1:K]
+    lo <- sample(c(0, .2, .5, .8), 1); hi <- sample(c(1.05, 1.2, 1.4, 2, 4, Inf), 1)
+    d <- as.data.frame(setNames(lapply(v, function(k) sample(letters[seq_len(sample(2:6, 1))], n, TRUE)), v))
+    for (k in v) if (runif(1) < .8) d[[k]][sample(n, ceiling(runif(1, .05, .9) * n))] <- NA
+    tg <- lapply(d, function(x) {
+      l <- sort(unique(x)); t <- rexp(length(l))^sample(c(1, 3, 8), 1)
+      if (runif(1) < .2 && length(l) > 1) t[1] <- 0
+      setNames(t / sum(t), l) })
+    list(d = d, tg = tg, lo = lo, hi = hi, dw = exp(rnorm(n, 0, sample(c(0, .5, 2, 6), 1)))) })
+  limit <- c("2885" = .4475, "6055" = .409, "7229" = 1.04e-4, "7512" = .0404, "26837" = .187, "26257" = .0169)
+  for (s in names(limit)) {
+    p <- problem(as.integer(s))
+    r <- run(p$d, p$tg, min_weight = p$lo, max_weight = p$hi, design_weights = p$dw,
+             bounds_mode = if (as.integer(s) %% 2) "cell" else "unit")
+    expect_identical(r$status, 5L, label = paste("seed", s))
+    expect_lte(r$max_error, limit[[s]], label = paste("seed", s))
+  }
+})

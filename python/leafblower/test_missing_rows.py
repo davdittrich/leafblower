@@ -130,3 +130,13 @@ def test_r_python_parity_with_missing_rows(tmp_path):
             np.testing.assert_allclose(_fit(df, tg, m, design_weights=dw, add_na_proportion=pin)[0], r[key][i],
                                        rtol=1e-6, atol=1e-12, err_msg=f"{m} {key}")
     np.testing.assert_allclose(diagnose_weights(df, tg, dw)["error_weighted"], r["error"], rtol=1e-9, atol=1e-14)
+
+
+@pytest.mark.parametrize("e, cap", [(1e-12, 10), (1e-310, 3)])
+def test_logit_meets_the_targets_of_light_rows_next_to_a_heavy_missing_row(e, cap):
+    w, r = _fit(pd.DataFrame({"a": ["a", "b", None]}), {"a": {"a": .5, "b": .5}}, "logit", max_weight=cap,
+                design_weights=np.array([e, 2 * e, 3.]))
+    assert r["status"] == 0
+    assert min(w[0], w[1]) > 0
+    np.testing.assert_allclose(w[0], w[1], rtol=1e-7)
+    assert w.sum() == pytest.approx(3, rel=1e-12)
