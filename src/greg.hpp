@@ -7,9 +7,8 @@ namespace lbw {
 struct GregResult {
     CalibResult base;
     // ── GREG-specific extras ──
-    // GREG defaults differ from CalibResult: set in greg.cpp init block.
-    //   convergence_rule=0, convergence_tol=0.0, convergence_iter=1,
-    //   convergence_metric=CHI2, convergence_minimized_metric=CHI2, best_iter=1
+    // Set in greg.cpp: convergence_rule=0, convergence_minimized_metric=CHI2, and
+    // convergence_solver_objective = the design distance sum (x - d)^2 / d of the returned weights.
     int    M_cell                       = 0;
     char   message[256]                 = {};
     // CR-D11 (j7x8.11): cell-mode per-obs bound-violation diagnostic (count-only)
@@ -19,9 +18,9 @@ struct GregResult {
     // ── End extras ──
 };
 
-// Newton QP for chi2 calibration (GREG — Deville-Sarnal 1992).
-// Minimizes sum_c (X[c] - X_init[c])^2 / X_init[c] subject to margin constraints + capacity.
-// One Newton iteration (exact when no bounds active). Active-set for bounds: up to max_iterations steps.
+// Linear calibration (GREG, Deville and Sarndal 1992): the cell masses nearest to the design in
+// sum (x - d)^2 / d that meet the targets within the bounds, by Newton steps on an augmented Lagrangian.
+// When no masses in the bounds meet the targets: the smallest Pearson chi2 of the margins (status 5).
 GregResult greg_solve(CalibState& st);
 
 } // namespace lbw

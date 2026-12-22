@@ -1,5 +1,24 @@
 # leafblower 0.1.2
 
+* `"greg"` now returns the calibrated weights when the targets can be met within the bounds. Before,
+  cells could change between their bounds for the whole run, or the run could stop early. On 1,447
+  small random problems with a solution, 772 ended with status 0; now all do. A category with a
+  very small design weight or target no longer blocks the method.
+
+  When no weights within the bounds meet the targets, it returns the weights with the smallest
+  Pearson chi-square of the margins, with a proof and status 5. On the stepstone data
+  (1.58 million rows) this value falls at `max_weight = 5` from 19241 to 11341, in 1.2 instead of
+  2.5 seconds.
+
+  Rows of a category with target 0 stay at `min_weight`, unless all other rows are at
+  `max_weight`. This can make the chi-square larger than before. For `max_err` without a
+  solution, `greg` still minimizes the chi-square, so its `max_error` can be higher than before.
+  A few runs that stopped early take longer now.
+
+  Cells with less than 1e-13 of the total design weight share a target equally. `ridge_lambda` no
+  longer has an effect on `"greg"`. `convergence_used$solver_objective` is now the chi-square
+  distance to the design weights. The warning "greg converged but max_err" is gone.
+
 * `"newton_kl"` now keeps every weight within the bounds. Before, its steps ignored them: up to 5% of the
   rows could break the cap under status 0, and above 5% the result was the design weights with
   status 1. Twenty rows with one row of category x, target .147 and `max_weight = 2` in unit mode

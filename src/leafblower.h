@@ -103,7 +103,7 @@ typedef struct {
     double          alm_penalty;        /* ALM penalty coefficient (st.alm.mu); 0.0 = inactive */
     double          ridge_lambda;       /* Tikhonov ridge on dual λ; 0.0 = off.
                                           * newton_kl: added to the Hessian diagonal before scaling and Cholesky.
-                                          * greg: N_factored[j,j] += ridge_lambda before Cholesky. */
+                                          * No other solver reads it. */
 } rk_params_t;
 
 /* ── Result ── */

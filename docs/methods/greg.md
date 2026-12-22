@@ -1,99 +1,110 @@
-# GREG — Generalized Regression Estimator (Active-Set Newton, χ² / linear method)
+# GREG — Generalized Regression Estimator (linear method)
 
 > Enum: `RK_ALG_GREG = 6`
 > Source: `src/greg.cpp`, `src/greg.hpp`
 
 ## Overview
 
-The **linear (chi-square distance) calibration estimator of Deville & Särndal (1992)** — the classical GREG / generalized regression estimator — solved by **active-set Newton** with hard box constraints. The "distance" minimised is quadratic (χ²) rather than KL, which gives the well-known linear calibration formula `w = d·(1 + xᵀλ)`. Bounds are handled by an active set: cells that would leave `[L_c, U_c]` are fixed at the bound and the normal equations are refactorised only on active-set changes.
+`greg` is the linear calibration estimator of Deville & Särndal (1992) with bounds. It returns the weights nearest to the design weights in the chi-square distance that meet the targets. Without active bounds this is the known formula `w = d (1 + xᵀλ)`.
+
+When no weights within the bounds meet the targets, it returns the weights with the smallest Pearson chi² of the margins and status 5.
 
 ## Mathematical formulation
 
-### Objective
+Cells `c` have design mass `d_c`, bounds `L_c`, `U_c` and mass `x_c`. `S_a` is the mass of category `a` and `t_a = n T_a` its target.
 
 ```
-min_X   Σ_c ( X[c] − X_init[c] )² / X_init[c]            (chi-square / GREG distance)
-s.t.    Σ_{c∈(k,j)} X[c] = T_kj    ∀ k,j
-        L_c ≤ X[c] ≤ U_c           ∀ c
+targets can be met:     min  Σ_c (x_c − d_c)² / d_c      s.t.  S = t,  Σ x = n,  L ≤ x ≤ U
+targets cannot be met:  min  Σ_a (S_a − t_a)² / t_a      s.t.  Σ x = n,  L ≤ x ≤ U
+                        and among these x the one nearest to d
 ```
 
-### Newton / KKT solve (verified, `greg.cpp`)
-
-For free cells `D_eff[c] = X_init[c]`. Build and factor the normal equations, solve for the per-category duals `λ`, then the linear calibration update:
+The solution has the form
 
 ```
-N = Aᵀ D_eff A           (normal matrix; A = margin incidence)
-b = Aᵀ D_eff (T − S)     (RHS)
-solve  LDLᵀ(N) λ = b
-X_new[c] = X_init[c] · ( 1 + Σ_k λ[k, g_k(c)] )           # Deville–Särndal linear form
+x_c = clamp( d_c (1 + Σ_k λ[k, g_k(c)] + ν), L_c, U_c )
 ```
 
-Active-set handling:
+with one multiplier `λ` for each category and one scalar `ν` for the total.
 
-```
-if X_new[c] < L_c:  X[c]=L_c, fixed_lo[c]=true, mark_refactor
-if X_new[c] > U_c:  X[c]=U_c, fixed_hi[c]=true, mark_refactor
-KKT release: if a fixed cell's multiplier has the wrong sign → unfix, refactor
-```
+### Method
 
-Optional **Tikhonov ridge** `st.ridge_lambda` adds `τI` to `N` before Cholesky for ill-conditioned designs.
+The augmented Lagrangian method solves both problems with one loop (Chiche and Gilbert 2016). A round finds the change `a` of `λ` with a penalty `ε/2 Σ t a²`. It does so by Newton steps with an exact line search (Li and Swetits 1997).
+
+- **Total**: each evaluation of `x` solves for `ν`, a piecewise linear equation in one unknown. Thus every iterate has the total `n` and is inside the bounds.
+- **Matrix**: `N = A D Aᵀ + ε diag(t)` over the free cells, scaled to a unit diagonal, then a Cholesky factorization. No fixed shift is added, so categories with a small mass keep their digits.
+- **Penalty**: `ε` starts at 1e-6. A few steps then solve a problem without active bounds. If bounds are active, the solver starts again at 0.1 and divides `ε` by 100 after each round that gains less than a factor of 10, down to 1e-14.
+- **Light cells**: at the last `ε`, a round moves the multiplier of a light cell by a small amount, always in the same direction. When a round no longer improves the fit, the solver does one line search along that direction without the penalty.
+
+### Stop
+
+After each round the solver computes an upper bound for the distance to the smallest chi² of the margins (a linear program over the bounds, solved in closed form). The run ends when
+
+- this bound is at most 1e-9 of the present chi², or
+- the bound is at rounding level and the selected metric meets its tolerance or the fit no longer improves, or
+- the fit no longer improves at the last `ε` and the bound is at most 1e-3 of the present chi².
+
+A bound below the present chi² proves that no weights meet the targets. A problem with a solution therefore never ends with status 5 because of a slow phase. It ends with status 0, or with status 4 when `max_iterations` is spent.
+
+A run does not stop at the first step that meets the tolerance. It continues to the exact weights.
+
+### Targets of 0
+
+Rows of a category with target 0 stay at their lower bound. They hold more only when all other rows are at the upper bound.
+
+### Limits
+
+- Cells with less than 1e-13 of the total design weight share a target equally, not in the ratio of their design weights. Margins, bounds and total stay exact. A limit of 1e-14 was measured on 15,000 small problems with light cells: 13 instead of 3 miss the smallest chi², with 60% more steps.
+- In `bounds_mode = "unit"` the loop uses the bounds of the cells. The row bounds come after the loop.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[c_api] --> B[greg solve]
-    B --> C[D_eff = X_init for free cells]
-    C --> D[compute_normal_equations N,b]
-    D --> E[optional Tikhonov ridge]
-    E --> F[LDLT factor + solve lambda]
-    F --> G[X = X_init*(1+sum lambda)]
-    G --> H[clamp to box -> set fixed_lo/hi]
-    H --> I[KKT release pass]
-    I --> J{active set changed?}
-    J -- yes --> D
-    J -- no --> K[finalize_weights_buf]
+    A[design masses, clamped at total n] --> B[margins and residual]
+    B --> C{round solved?}
+    C -- no --> F[Newton direction]
+    C -- yes --> D{bound small?}
+    D -- yes --> K[return_best]
+    D -- no --> E[smaller penalty, or go on in the last direction]
+    E --> F
+    F --> G[exact line search, total n in each trial]
+    G --> B
 ```
 
-- **Refactor cache (R1)**: `compute_normal_equations` written directly into the factored buffer; refactor only when the active set changes.
-- **Objective**: chi² of the returned weights (`convergence_solver_objective`).
-- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights and every Newton step. Each is scored on the weights the exit would return for it.
-- **Convergence**: no active-set change in an iteration ⇒ KKT optimum.
+- **Factorization**: only when a cell changed its piece or `ε` changed.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the design weights clamped to the bounds at total `n`, and every step. Each is scored on the weights the exit would return for it.
+- **`convergence_solver_objective`**: `Σ (x − d)² / d` of the returned weights.
 
 ## Advantages
 
-- **Closed-form-ish linear update** (`w = d(1+xᵀλ)`) — the canonical, interpretable calibration estimator with a long survey-statistics pedigree.
-- **Second-order**: Newton on a quadratic ⇒ exact in one step *absent bounds*; active-set adds only a few refactors.
-- **Refactor caching** makes the constrained solve cheap once the active set settles.
-- χ² distance yields weights that are an explicit linear function of the auxiliaries — easy variance estimation.
+- The weights are a linear function of the auxiliaries inside the bounds, which makes variance estimation easy.
+- A few steps solve a problem without active bounds.
+- The result is defined and proved in both cases, with and without a solution.
 
 ## Drawbacks
 
-- χ² weights **can go negative / explode** without bounds — the box + active set are essential, and tight boxes cause many refactors.
-- Quadratic distance is less robust to extreme adjustments than KL (KL keeps weights positive automatically; χ² does not).
-- Forms/factorises the normal equations — O(K²·M) per refactor; expensive for many categories.
-- Ridge `τ` (if used) biases the estimator — a bias/conditioning trade-off.
+- Without a lower bound the chi-square distance allows negative weights. `min_weight` is at least 0, so the solver never returns one.
+- The method minimizes the chi² of the margins for every selected metric. For `max_err` or `marginal_kl` without a solution, another method can fit better.
+- Each factorization costs O(M K²) to build and O(C³) to factor, for M cells, K margins and C categories.
 
 ## Mathematical guarantees and proofs
 
 | Claim | Status | Basis |
 |-------|--------|-------|
-| Unconstrained χ² calibration has the closed-form GREG solution | **Strong** | Deville & Särndal (1992), *JASA* — the foundational calibration paper. |
-| Active-set Newton converges to the constrained KKT optimum | **Strong** | The problem is a convex QP; active-set methods converge finitely for strictly convex QPs (Nocedal–Wright). |
-| Termination (finite active-set changes) | **Moderate** | True for non-degenerate QPs; cycling possible under degeneracy (not specifically anti-cycling-guarded in source). |
-| Positivity of weights | **Weak** | Not guaranteed by χ² itself — only the explicit `[L,U]` box enforces it. |
-
-**Appraisal: Strong.** GREG is the textbook calibration estimator with a rigorous closed-form and convex-QP convergence theory. The only caveats are degenerate-cycling (mild) and the intrinsic non-positivity of χ² distance (handled by the box).
+| Without bounds, the solution is the closed-form GREG estimator | **Strong** | Deville & Särndal (1992) |
+| The rounds converge to the solution, or to the closest margins when none exists | **Strong** | Chiche & Gilbert (2016), convex quadratic programs |
+| The Newton steps of a round are finite in exact arithmetic | **Strong** | Li & Swetits (1997), piecewise quadratic function with exact line search |
+| The stop bound is an upper bound of the distance to the smallest chi² | **Strong** | convexity: linear minorant over the bounds (Frank–Wolfe gap) |
+| The same in floating point for design weights down to 1e-20 | **Measured** | random problems against Clarabel |
 
 ## Code references
 
 | Component | File | Key symbols |
 |-----------|------|-------------|
-| Newton/active-set loop | `src/greg.cpp` | `D_eff`, `fixed_lo`, `fixed_hi`, `need_refactor` |
-| Normal equations | `src/greg.cpp` / `src/calib_linalg.cpp` | `compute_normal_equations`, `N_factored` |
-| Linear update | `src/greg.cpp` | `X = X_init*(1 + Σ lambda)` |
-| Ridge | `src/greg.cpp` | `st.ridge_lambda` |
-| Objective | `src/greg.cpp` | `convergence_solver_objective` = chi² of the returned weights |
+| Step loop | `src/greg.cpp` | `evaluate`, `accept`, `eps`, `ray` |
+| Stop bound | `src/greg.cpp` | `bound`, `exact`, `flat` |
+| Normal equations | `src/calib_linalg.cpp` | `compute_normal_equations`, `cholesky_factor_upper` |
 
 ---
 
@@ -225,37 +236,24 @@ unconstrained or bounded linear calibration problem with one of two approaches:
 - **Bounded (any distance):** Newton-Raphson iterating on the dual `λ` until
   the calibration residual is below tolerance.
 
-**leafblower uses active-set Newton instead of Newton-Raphson on the dual.**
-Concretely:
+leafblower also works on the dual `λ`, with these differences:
 
-| Property | Standard Newton-Raphson (survey/sampling) | leafblower active-set |
-|---------|------------------------------------------|----------------------|
-| Solve target | Dual variables `λ` via iterative NR on `∇ℓ(λ) = 0` | Primal cell weights `X[c]` directly |
-| Bound handling | Projection or clipping after each NR step; may oscillate | Hard active set: clamped cells removed from factorisation |
-| Factorisation reuse | Full refactor every NR iteration | Refactor only on active-set change (R1 cache) |
-| Convergence criterion | Calibration-residual norm below tol | No active-set change in one full sweep = KKT optimum |
-| Degeneracy / cycling | No anti-cycling guard in NR; can oscillate near bounds | No anti-cycling guard; cycling theoretically possible for degenerate QPs |
-| Ridge | Not standard; implemented ad hoc in some packages | `st.ridge_lambda` adds `τI` to `N` before Cholesky |
-
-**Where active-set is better:** the refactor cache makes repeated solves cheap
-once the active set stabilises — typical in practice when few cells are at bounds.
-The KKT termination criterion gives an exact convex-QP certificate rather than a
-residual-norm approximation.
-
-**Where active-set is worse:** active-set Newton works at the cell (aggregate)
-level, not the observation level. The number of cells `M_cell` is the problem
-dimension, not `n`. For designs with very many fine cells and many cells at
-bounds simultaneously, the repeated LDLᵀ factorisations of the normal matrix
-(O(K²·M) per refactor) are expensive. Standard NR on the dual is O(K³) per
-iteration independent of `M`, which is cheaper when `M ≫ K`.
-
-The ridge term (`st.ridge_lambda`) introduces estimator bias; the caller is
-responsible for choosing `τ` appropriately. This parallels the known bias/variance
-trade-off in ridge calibration discussed in the literature.
+| Property | Newton-Raphson (survey, sampling) | leafblower |
+|---------|-----------------------------------|------------|
+| Bounds | Clipped after each step; can oscillate near the bounds | Part of the function; the line search is exact, so each step lowers the same objective |
+| Total | One more equation | Exact in each iterate, through one scalar |
+| Collinear margins | Generalized inverse or failure | The penalty keeps the matrix positive definite and vanishes at the solution |
+| No solution | Error or a warning with the last iterate | The smallest chi² of the margins, with a proof and status 5 |
 
 ---
 
 ## References
+
+[chichegilbert2016] Chiche, A. and Gilbert, J. C. (2016). How the augmented Lagrangian algorithm can deal
+with an infeasible convex quadratic optimization problem. *Journal of Convex Analysis*, **23**(2), 425–459.
+
+[liswetits1997] Li, W. and Swetits, J. (1997). A new algorithm for solving strictly convex quadratic
+programs. *SIAM Journal on Optimization*, **7**(3), 595–619.
 
 [devillesarndal1992] Deville, J.-C. and Särndal, C.-E. (1992). Calibration
 estimators in survey sampling. *Journal of the American Statistical Association*,

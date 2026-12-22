@@ -238,9 +238,8 @@ those variables are merged into \code{"__other__"}), independent of
 scale: the core scales them to sum n. Length must equal \code{nrow(data)}.}
 
 \item{ridge_lambda}{Tikhonov ridge penalty on the dual lambda (default 0.0 = off).
-Adds \code{ridge_lambda} to the diagonal of the Hessian (newton_kl) or
-normal-equations matrix (greg) before factorization. Hardens near-singular
-systems from cell-level sparseness. Ignored by all other solvers.}
+Only \code{"newton_kl"} reads it: it adds \code{ridge_lambda} to the diagonal of
+the Hessian before factorization. All other methods ignore it.}
 
 \item{...}{Additional arguments ignored.}
 }

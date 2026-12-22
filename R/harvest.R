@@ -149,9 +149,8 @@
 #'   multipliers besides the log factors, so its iteration is not a fixed-point map
 #'   of the log factors alone; it has no accelerated path.
 #' @param ridge_lambda Tikhonov ridge penalty on the dual lambda (default 0.0 = off).
-#'   Adds \code{ridge_lambda} to the diagonal of the Hessian (newton_kl) or
-#'   normal-equations matrix (greg) before factorization. Hardens near-singular
-#'   systems from cell-level sparseness. Ignored by all other solvers.
+#'   Only \code{"newton_kl"} reads it: it adds \code{ridge_lambda} to the diagonal of
+#'   the Hessian before factorization. All other methods ignore it.
 #' @param add_na_proportion Logical (default FALSE). When TRUE, NA observations
 #'   in each margin column are encoded as an explicit \code{"NA"} bin: existing
 #'   targets are renormalized by \code{(1 - na_frac)} and an \code{"NA"} target
@@ -836,19 +835,6 @@ harvest <- function(
 
   # algorithm_used is emitted as a character string by C++ (single source of truth).
   alg_used <- calib_result$algorithm_used
-
-  # Quality-check warning: greg may be unreliable when max_err > 5%
-  if (alg_used == "greg" &&
-      !is.null(calib_result$max_error) &&
-      is.finite(calib_result$max_error) &&
-      calib_result$max_error > 0.05) {
-    warning(sprintf(
-      paste0("greg converged but max_err=%.4g (>5%%). ",
-             "greg may be unreliable for K=%d margins or tight bounds ",
-             "(max_weight=%.4g). Consider method='raking' or 'oris'."),
-      calib_result$max_error, length(target), max_weight),
-      call. = FALSE)
-  }
 
   # Tier-1/2 calibration quality metrics.
   # Computed post-solver at O(nK) cost via helper: margin_kl (Tier 1),
