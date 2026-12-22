@@ -1,45 +1,52 @@
 #include "cell_table.hpp"
 #include <algorithm>
 #include <numeric>
-#include <unordered_set>
 
 namespace lbw {
 
-namespace {
-inline int bits_needed(int n_vals) {
-    int bits = 0;
-    int vv = n_vals - 1;
-    while (vv > 0) { bits++; vv >>= 1; }
-    return (bits < 1) ? 1 : bits;
-}
-}
+/// The ONE grouping rule: rows with equal category tuples form a cell, and a missing category
+/// (-1) sorts after the last one. Fills cell_of and returns the number of cells. Stable counting
+/// passes from the first margin to the last, so cells are in order of the last margin first,
+/// then the one before it, and so on. After each pass cell_of holds the cells of the margins so
+/// far. Time O(n * K + sum of cat_counts), no comparison sort.
+static int group_rows(int n, int K, const int32_t* const* group_ids, const int* cat_counts,
+                      std::vector<int>& cell_of) {
+    // Small margins share a pass while their joint categories fit the buckets; a larger margin
+    // gets its own pass. The upper limit keeps the buckets in the L2 cache.
+    const int64_t max_buckets = std::clamp(n, 1024, 65536);
+    std::vector<int> order(n), next(n), digit(n), start;
+    std::iota(order.begin(), order.end(), 0);
+    cell_of.assign(n, 0);
+    int cells = 1;
+    for (int k = 0; k < K;) {
+        std::fill(digit.begin(), digit.end(), 0);
+        int64_t buckets = 1;
+        do {
+            const int32_t* g = group_ids[k];
+            const int na = cat_counts[k], stride = static_cast<int>(buckets);
+            for (int i = 0; i < n; i++) digit[i] += stride * (g[i] < 0 ? na : g[i]);
+            buckets *= int64_t{na} + 1;
+            k++;
+        } while (k < K && buckets * (int64_t{cat_counts[k]} + 1) <= max_buckets);
 
-// Pack (g_1, ..., g_K) into a 64-bit key when feasible.
-// Layout: low-order bits = margin 0, higher bits = later margins.
-// NA (-1) encoded as cat_counts[k].
-static bool pack_key_fits(int K, const int* cat_counts) {
-    if (K > 8) return false;
-    uint64_t total_bits = 0;
-    for (int k = 0; k < K; k++) {
-        total_bits += bits_needed(cat_counts[k] + 1);
-        if (total_bits > 64) return false;
-    }
-    return true;
-}
+        start.assign(buckets + 1, 0);
+        for (int d : digit) start[d + 1]++;
+        std::partial_sum(start.begin(), start.end(), start.begin());
+        for (int i : order) next[start[digit[i]]++] = i;
+        order.swap(next);
 
-static uint64_t pack_key_compute(int K,
-                                  const int32_t* const* group_ids, int i,
-                                  const int* cat_counts,
-                                  const int* bit_widths) {
-    uint64_t key = 0;
-    int shift = 0;
-    for (int k = 0; k < K; k++) {
-        int g = group_ids[k][i];
-        int encoded = (g == -1) ? cat_counts[k] : g;
-        key |= (uint64_t)encoded << shift;
-        shift += bit_widths[k];
+        cells = 0;
+        int prev_digit = -1, prev_cell = -1;
+        for (int i : order) {
+            if (digit[i] != prev_digit || cell_of[i] != prev_cell) {
+                cells++;
+                prev_digit = digit[i];
+                prev_cell = cell_of[i];
+            }
+            cell_of[i] = cells - 1;
+        }
     }
-    return key;
+    return cells;
 }
 
 int build_cell_table(int n, int K,
@@ -50,81 +57,16 @@ int build_cell_table(int n, int K,
     if (K > K_MAX) return -1;
     if (K <= 0 || n <= 0) return -1;
 
-    // Build keys for each observation.
-    const bool use_packed = pack_key_fits(K, cat_counts);
-
-    // Indices sorted by key.
-    std::vector<int> idx(n);
-    std::iota(idx.begin(), idx.end(), 0);
-
-    if (use_packed) {
-        std::vector<int> bit_widths(K);
-        for (int k = 0; k < K; k++) bit_widths[k] = bits_needed(cat_counts[k] + 1);
-        std::vector<uint64_t> keys(n);
-        for (int i = 0; i < n; i++)
-            keys[i] = pack_key_compute(K, group_ids, i, cat_counts, bit_widths.data());
-        std::sort(idx.begin(), idx.end(),
-                  [&](int a, int b) { return keys[a] < keys[b]; });
-        // Scan to identify cells.
-        out.cell_of.resize(n);
-        out.n_per_cell.clear();
-        out.g_per_cell.assign(K, std::vector<int>());
-        int current_cell = -1;
-        uint64_t current_key = 0;
-        for (int r = 0; r < n; r++) {
-            int i = idx[r];
-            uint64_t k = keys[i];
-            if (current_cell == -1 || k != current_key) {
-                current_cell++;
-                current_key = k;
-                out.n_per_cell.push_back(0);
-                for (int m = 0; m < K; m++) out.g_per_cell[m].push_back(group_ids[m][i]);  // NA stays -1
-            }
-            out.cell_of[i] = current_cell;
-            out.n_per_cell[current_cell]++;
-        }
-        out.M_cell = current_cell + 1;
-    } else {
-        // General path: sort by tuple directly.
-        auto tuple_less = [&](int a, int b) {
-            for (int k = 0; k < K; k++) {
-                int ga = group_ids[k][a];
-                int gb = group_ids[k][b];
-                int ea = (ga == -1) ? cat_counts[k] : ga;
-                int eb = (gb == -1) ? cat_counts[k] : gb;
-                if (ea != eb) return ea < eb;
-            }
-            return false;
-        };
-        std::sort(idx.begin(), idx.end(), tuple_less);
-        out.cell_of.resize(n);
-        out.n_per_cell.clear();
-        out.g_per_cell.assign(K, std::vector<int>());
-        int current_cell = -1;
-        auto tuples_equal = [&](int a, int b) {
-            for (int k = 0; k < K; k++) {
-                int ga = group_ids[k][a];
-                int gb = group_ids[k][b];
-                int ea = (ga == -1) ? cat_counts[k] : ga;
-                int eb = (gb == -1) ? cat_counts[k] : gb;
-                if (ea != eb) return false;
-            }
-            return true;
-        };
-        int prev_i = -1;
-        for (int r = 0; r < n; r++) {
-            int i = idx[r];
-            if (current_cell == -1 || !tuples_equal(i, prev_i)) {
-                current_cell++;
-                out.n_per_cell.push_back(0);
-                for (int m = 0; m < K; m++) out.g_per_cell[m].push_back(group_ids[m][i]);  // NA stays -1
-            }
-            out.cell_of[i] = current_cell;
-            out.n_per_cell[current_cell]++;
-            prev_i = i;
-        }
-        out.M_cell = current_cell + 1;
+    out.M_cell = group_rows(n, K, group_ids, cat_counts, out.cell_of);
+    out.n_per_cell.assign(out.M_cell, 0);
+    std::vector<int> row_of(out.M_cell);  // one row of each cell
+    for (int i = 0; i < n; i++) {
+        out.n_per_cell[out.cell_of[i]]++;
+        row_of[out.cell_of[i]] = i;
     }
+    out.g_per_cell.assign(K, std::vector<int>(out.M_cell));
+    for (int k = 0; k < K; k++)
+        for (int c = 0; c < out.M_cell; c++) out.g_per_cell[k][c] = group_ids[k][row_of[c]];  // NA stays -1
 
     out.has_na.assign(K, 0);
     for (int k = 0; k < K; k++)
@@ -150,21 +92,9 @@ int estimate_M_cell(int n, int K,
         }
         return static_cast<int>(prod);
     }
-    if (!pack_key_fits(K, cat_counts)) return n;
-
-    std::vector<int> bit_widths(K);
-    for (int k = 0; k < K; k++) bit_widths[k] = bits_needed(cat_counts[k] + 1);
-
-    std::unordered_set<uint64_t> seen;
-    // Pre-allocate up to 1M buckets when n is large; the set may still grow
-    // beyond this if distinct cell count exceeds the hint (insert is unbounded).
-    // The hint just avoids rehash thrash for typical n; it does NOT cap count.
-    seen.reserve(static_cast<size_t>(std::min(n, 1 << 20)));
-    for (int i = 0; i < n; i++)
-        seen.insert(pack_key_compute(K, group_ids, i, cat_counts, bit_widths.data()));
-    return static_cast<int>(seen.size());
+    std::vector<int> cell_of;
+    return group_rows(n, K, group_ids, cat_counts, cell_of);
 }
-
 
 std::vector<std::vector<std::vector<int>>>
 build_cells_per_cat(const CellTable& ct, int K, const int* cat_counts)

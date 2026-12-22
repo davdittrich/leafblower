@@ -1,5 +1,13 @@
 # leafblower 0.1.2
 
+* Every method starts faster on large data, because rows are now grouped into cells without a sort.
+  At 300,000 rows with 2 to 20 margins, a call took 34% to 85% of the time it took before. With 9 or
+  more margins, or when the category combinations of the margins need more than 64 bits, the cells
+  have a new order. Weights then differ by rounding, and `"chebyshev"` and `"greg"` can take a
+  different number of iterations. In 60 test problems with 9 to 12 margins whose targets cannot be
+  met, `"oris"` weights moved by more than 1e-5 in 6 (at most 0.26). In these problems the largest
+  margin error moved by less than 5e-5 and the margin KL by -0.1% to +1.3%.
+
 * `"chebyshev"` now returns the smallest `max_err` that it reports (proven within a factor of 1.00001 where
   rounding allows) when a variable has missing values and no weights meet the targets. Before, it minimized
   the error relative to the total weight, not relative to the non-missing weight of the variable. On 7,200
