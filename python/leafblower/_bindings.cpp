@@ -138,17 +138,9 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.homotopy.start_factor = params_dict["homotopy_start_factor"].cast<double>();
             if (params_dict.contains("homotopy_budget_p"))
                 p.homotopy.budget_split_p = params_dict["homotopy_budget_p"].cast<double>();
-            // Scheduler / eta (PY-1)
+            // Scheduler (PY-1)
             if (params_dict.contains("scheduler"))
                 p.scheduler = (rk_scheduler_t)params_dict["scheduler"].cast<int>();
-            if (params_dict.contains("eta_mode"))
-                p.eta_mode = (rk_eta_mode_t)params_dict["eta_mode"].cast<int>();
-            if (params_dict.contains("eta_start"))
-                p.eta_start = params_dict["eta_start"].cast<double>();
-            if (params_dict.contains("eta_end"))
-                p.eta_end = params_dict["eta_end"].cast<double>();
-            if (params_dict.contains("eta_schedule_power"))
-                p.eta_schedule_power = params_dict["eta_schedule_power"].cast<double>();
             // SRAA (PY-2)
             if (params_dict.contains("accelerate"))
                 p.accelerate = params_dict["accelerate"].cast<int>();
@@ -211,14 +203,11 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["prev_check_iter"]     = result.prev_check_iter;
             // CR-E8 (5ye4.8): solver-outcome fields present in R (r_bridge.cpp) but
             // previously dropped by the Python binding, despite harvest() accepting
-            // homotopy_levels/scheduler/eta params that drive them. Flat rk_result_t
+            // homotopy_levels/scheduler params that drive them. Flat rk_result_t
             // fields (leafblower.h) — snake_case names match R's exposure.
             result_dict["homotopy_levels_used"]  = result.homotopy_levels_used;
             result_dict["homotopy_final_factor"] = result.homotopy_final_factor;
             result_dict["greedy_sweeps_taken"]   = result.greedy_sweeps_taken;
-            result_dict["eta_final"]             = result.eta_final;
-            result_dict["min_alpha_seen"]        = result.min_alpha_seen;
-            result_dict["final_alpha"]           = result.final_alpha;
 
             return py::make_tuple(rc, weights_out, result_dict);
         },

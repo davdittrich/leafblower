@@ -119,10 +119,13 @@ test_that("raking's KL objective counts the mass of subnormal cells (F)", {
 })
 
 test_that("no category loses its mass on a capped fit (L, V)", {
-  runs <- list(L = f6_run(f6_big(20000, .99), "oris", max_iterations = 300),
-               L10 = f6_run(f6_big(10000, .99), "oris", max_iterations = 300),
-               V = f6_run(f6_big(20000, 4e-155), "oris", max_iterations = 50))
-  for (i in names(runs)) expect_identical(runs[[i]]$min_alpha_seen, 1, label = i)
+  runs <- list(L = list(f6_big(20000, .99), 300), L10 = list(f6_big(10000, .99), 300),
+               V = list(f6_big(20000, 4e-155), 50))
+  for (i in names(runs)) {
+    fx <- runs[[i]][[1]]
+    w <- f6_run(fx, "oris", max_iterations = runs[[i]][[2]])$w
+    for (v in names(fx$df)) expect_gt(min(tapply(w, fx$df[[v]], sum)), 0, label = paste(i, v))
+  }
 })
 
 test_that("a capped cell of design mass 1e-310 leaves finite oris weights (S5)", {

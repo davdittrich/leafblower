@@ -18,7 +18,6 @@ test_that("all overlays default-off: baseline identical to defaulted", {
     data, target, max_weight = 3, method = "oris",
     homotopy_levels = 1,
     scheduler      = "round_robin",
-    eta_schedule   = "fixed",
     convergence = list(absolute = 1e-6),
     attach_weights = FALSE
   )
@@ -44,14 +43,8 @@ test_that("overlay args are accepted and produce identity behaviour", {
     c(common, list(homotopy_levels = 3, homotopy_start_factor = 5)))
   b_only <- do.call(leafblower::harvest,
     c(common, list(scheduler = "greedy")))
-  e_only <- do.call(leafblower::harvest,
-    c(common, list(homotopy_levels = 3, homotopy_start_factor = 5,
-                   eta_schedule = "tang_dynamic",
-                   eta_start = 5, eta_end = 1)))
   expect_true(max(as.numeric(a_only)) <= 3 + 1e-10)
   expect_true(max(as.numeric(b_only)) <= 3 + 1e-10)
-  expect_true(max(as.numeric(e_only)) <= 3 + 1e-10)
   expect_equal(as.numeric(a_only), as.numeric(baseline), tolerance = 1e-12)
   expect_equal(as.numeric(b_only), as.numeric(baseline), tolerance = 1e-12)
-  expect_equal(as.numeric(e_only), as.numeric(baseline), tolerance = 1e-12)
 })

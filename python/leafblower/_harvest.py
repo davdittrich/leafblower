@@ -216,10 +216,6 @@ def harvest(
     homotopy_start_factor: float = 1.0,
     homotopy_budget_p: float = 0.5,
     scheduler: str = "round_robin",
-    eta_schedule: str = "fixed",
-    eta_start: float = 1.0,
-    eta_end: float = 1.0,
-    eta_schedule_power: float = 0.5,
     accelerate: bool = False,
     add_na_proportion: bool = False,
     auto_collapse: bool = False,
@@ -405,12 +401,6 @@ def harvest(
         raise ValueError(f"scheduler must be 'round_robin' or 'greedy', got {scheduler!r}")
     _scheduler_int = _scheduler_map[scheduler]
 
-    # eta_schedule: str → int (maps to C field eta_mode)
-    _eta_map = {"fixed": 0, "tang_dynamic": 1}
-    if eta_schedule not in _eta_map:
-        raise ValueError(f"eta_schedule must be 'fixed' or 'tang_dynamic', got {eta_schedule!r}")
-    _eta_mode_int = _eta_map[eta_schedule]
-
     # CR-C15 (kxna.15): reject max_iterations < 1, mirroring R harvest.R. R's wrapper
     # already guards this; Python bypassed it, so max_iterations=0 collapsed the solver
     # loop to zero iterations and (for logit) returned all-zero weights with STALL — a
@@ -503,12 +493,8 @@ def harvest(
         "homotopy_levels":       homotopy_levels,
         "homotopy_start_factor": homotopy_start_factor,
         "homotopy_budget_p":     homotopy_budget_p,
-        # Scheduler / eta (PY-1)
+        # Scheduler (PY-1)
         "scheduler":             _scheduler_int,
-        "eta_mode":              _eta_mode_int,
-        "eta_start":             eta_start,
-        "eta_end":               eta_end,
-        "eta_schedule_power":    eta_schedule_power,
         # SRAA (PY-2)
         "accelerate":            int(accelerate),
         "ridge_lambda":          ridge_lambda,

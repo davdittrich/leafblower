@@ -120,11 +120,6 @@
 #' @param homotopy_budget_p Budget split fraction across homotopy levels (default 0.5).
 #' @param scheduler Margin sweep scheduler: "round_robin" (default) or "greedy"
 #'   (Greenkhorn priority).
-#' @param eta_schedule Schedule of the damping factor across homotopy levels, for \code{"oris"}
-#'   with \code{homotopy_levels} > 1: "fixed" (default) or "tang_dynamic".
-#' @param eta_start Multiplier of the damping at the first level (default 1.0).
-#' @param eta_end Multiplier of the damping at the last level (default 1.0).
-#' @param eta_schedule_power Power for Tang-eta schedule interpolation (default 0.5).
 #' @param accelerate Logical. Enable Safeguarded Regularized Anderson Acceleration
 #'   (SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.
 #'   Default \code{FALSE}. Setting \code{accelerate = TRUE} for any other method
@@ -276,10 +271,6 @@ harvest <- function(
   homotopy_start_factor = 1.0,
   homotopy_budget_p     = 0.5,
   scheduler             = c("round_robin", "greedy"),
-  eta_schedule          = c("fixed", "tang_dynamic"),
-  eta_start             = 1.0,
-  eta_end               = 1.0,
-  eta_schedule_power    = 0.5,
   # --- end new ---
   accelerate       = FALSE,
   add_na_proportion = FALSE,
@@ -418,8 +409,7 @@ harvest <- function(
   bounds_mode_int  <- match(bounds_mode_char, c("cell", "unit")) - 1L
 
   # Overlay arg resolution
-  scheduler    <- match.arg(scheduler)
-  eta_schedule <- match.arg(eta_schedule)
+  scheduler <- match.arg(scheduler)
   # R8: raking-only guard. Greedy re-sorts within each F_eval for raking (non-stationary).
   # greenkhorn sorts ONCE at F_eval entry (stationary); scheduler param irrelevant to it.
   if (accelerate_bool && method == "raking" && scheduler == "greedy")
@@ -456,10 +446,6 @@ harvest <- function(
                as.double(homotopy_start_factor),
                as.double(homotopy_budget_p),
                as.character(scheduler),
-               as.character(eta_schedule),
-               as.double(eta_start),
-               as.double(eta_end),
-               as.double(eta_schedule_power),
                ## Convergence config (WU-A)
                as.double(conv$pct_tol),
                as.double(conv$absolute_tol),

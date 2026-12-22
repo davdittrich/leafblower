@@ -106,8 +106,7 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
     expect_gte(o$r$homotopy_levels_used, 1L)
     expect_identical(a$r$homotopy_levels_used, 0L)
     expect_identical(a$r$greedy_sweeps_taken, 0L)
-    for (fld in c("min_alpha_seen", "final_alpha", "homotopy_final_factor")) expect_identical(a$r[[fld]], 1)
-    expect_identical(a$r$eta_final, 0)
+    expect_identical(a$r$homotopy_final_factor, 1)
   }
   # (f) both runs are exact fits: their marginal_kl is their real KL, not rounding noise near
   # 1e-16 (GH1-F62), so the run that meets the tolerance wins.

@@ -106,8 +106,7 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
 }
 
 // Plan 02-05 (leafblower-rywn SC1): oris-only diagnostic fields
-// (homotopy_*/min_alpha_seen/
-// final_alpha/greedy_sweeps_taken/eta_final). rk_result_t already carries all
+// (homotopy_*/greedy_sweeps_taken). rk_result_t already carries all
 // of these (pack_oris_result_c wrote them before this migration); the shared
 // pack_dispatch_result_c deliberately does NOT touch them so every OTHER
 // migrated solver keeps rk_result_init's memset/1.0 defaults untouched.
@@ -115,12 +114,9 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
 // immediately after pack_dispatch_result_c.
 static void pack_dispatch_oris_extras_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
     if (!dst) return;
-    dst->min_alpha_seen        = dres.min_alpha_seen;
-    dst->final_alpha           = dres.final_alpha;
     dst->homotopy_levels_used  = dres.homotopy_levels_used;
     dst->homotopy_final_factor = dres.homotopy_final_factor;
     dst->greedy_sweeps_taken   = dres.greedy_sweeps_taken;
-    dst->eta_final             = dres.eta_final;
 }
 
 extern "C" {
@@ -143,10 +139,6 @@ void rk_params_init(rk_params_t* p) {
     p->homotopy.start_factor   = 1.0;
     p->homotopy.budget_split_p = 0.5;
     p->scheduler               = RK_SCHED_ROUND_ROBIN;
-    p->eta_mode                = RK_ETA_FIXED;
-    p->eta_start               = 1.0;
-    p->eta_end                 = 1.0;
-    p->eta_schedule_power      = 0.5;
     p->pct_tol                 = 0.001;
     p->absolute_tol            = 0.0;
     p->metric                  = 0;  /* MAX_ERR */
@@ -284,12 +276,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.scheduler.mode           = (p->scheduler == RK_SCHED_GREEDY)
                                     ? lbw::SchedulerMode::GREEDY
                                     : lbw::SchedulerMode::ROUND_ROBIN;
-    st.eta_schedule.mode        = (p->eta_mode == RK_ETA_TANG_DYNAMIC)
-                                    ? lbw::EtaScheduleMode::TANG_DYNAMIC
-                                    : lbw::EtaScheduleMode::FIXED;
-    st.eta_schedule.eta_start     = p->eta_start;
-    st.eta_schedule.eta_end       = p->eta_end;
-    st.eta_schedule.schedule_power = p->eta_schedule_power;
     st.convergence_cfg.pct_tol      = p->pct_tol;
     st.convergence_cfg.absolute_tol = p->absolute_tol;
     st.convergence_cfg.metric       = static_cast<lbw::CalibMetric>(p->metric);
@@ -370,8 +356,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         // instead of calling lbw::newton_calibrate + pack_newton_result_c
         // directly. Reusing pack_dispatch_oris_extras_c here (rather than a near-duplicate
         // "newton extras" packer) is exact: DispatchResult's default-
-        // constructed ORIS-only-field values (min_alpha_seen=1.0,
-        // final_alpha=1.0, homotopy_final_factor=1.0, all others 0/0.0) are
+        // constructed ORIS-only-field values (homotopy_final_factor=1.0, all others 0) are
         // byte-identical to what pack_newton_result_c hardcoded, and the
         // new RK_ALG_NEWTON_KL dispatch arm deliberately leaves those fields
         // untouched — so this reproduces the pre-migration reset exactly.

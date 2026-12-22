@@ -1,0 +1,25 @@
+# GH1-F52 (leafblower-5gyp.54): oris runs one loop. Its old options and result fields are gone.
+
+.f52 <- withr::with_seed(55, list(
+  df = data.frame(a = sample(letters[1:3], 500L, TRUE), b = sample(letters[1:3], 500L, TRUE)),
+  tg = list(a = c(a = .33, b = .33, c = .34), b = c(a = .33, b = .33, c = .34))))
+.f52_run <- function(...) harvest(.f52$df, .f52$tg, max_weight = 5, min_weight = 0, attach_weights = FALSE, ...)
+
+test_that("the result has no field of a removed option", {
+  gone <- c("min_alpha_seen", "final_alpha", "eta_final")
+  for (m in c("oris", "newton_kl"))
+    expect_identical(intersect(names(attr(.f52_run(method = m), "result")), gone), character(), label = m)
+})
+
+test_that("harvest() names a removed option as unknown", {
+  gone <- list(eta_schedule = "tang_dynamic", eta_start = 5, eta_end = 1, eta_schedule_power = 1)
+  for (o in names(gone))
+    expect_warning(do.call(.f52_run, c(list(method = "oris"), gone[o])),
+                   paste0("unknown argument(s) ignored: ", o), fixed = TRUE)
+})
+
+test_that("LBW_ORIS_FORCE_DAMPING does not change the weights", {
+  a <- .f52_run(method = "oris")
+  b <- withr::with_envvar(c(LBW_ORIS_FORCE_DAMPING = "on"), .f52_run(method = "oris"))
+  expect_identical(as.numeric(b), as.numeric(a))
+})

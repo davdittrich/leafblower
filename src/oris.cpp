@@ -9,8 +9,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <deque>
 #include <limits>
 #include <numeric>
@@ -27,7 +25,6 @@ ORISResult oris_solve(CalibState& st) {
     // Intermediate homotopy levels stop early once errRp drops below this loose
     // threshold; only the final level uses the user's tol_abs for full precision.
     constexpr double kHomotopyIntermediateTol = 1e-5;
-    constexpr double kAlphaBeta          = 0.5;   // P2.1 stress→alpha mapping: alpha = 1/(1+β·stress)
 
     ORISResult res;
     res.base.status = RK_ERR_NOCONV;
@@ -35,8 +32,6 @@ ORISResult oris_solve(CalibState& st) {
     res.base.max_error = 1.0;
     res.M_cell = 0;
     res.n_cap_active = 0;
-    res.min_alpha_seen = 1.0;
-    res.final_alpha = 1.0;
     res.n_bounds_violated = 0;
     res.n_bounds_clamped  = 0;
 
@@ -99,33 +94,6 @@ ORISResult oris_solve(CalibState& st) {
         st.log(msg);
     }
 
-    constexpr int kInfeasPersistence = 5;  // the streak that damps most
-    // P2.1 adaptive damping schedule. alpha = 1 / (1 + β · stress); stress = the most sweeps in a row
-    // in which a category with a target had no mass. β = 0.5: at stress=2, alpha=0.5. It recovers when
-    // the streaks reset and keeps alpha in (0, 1].
-    // β is mutable so eta_schedule can vary it per homotopy level.
-    double beta  = kAlphaBeta;
-    double alpha = 1.0;
-    // Test-only override: "on"|"off"|unset.
-    // Always compiled; microsecond getenv cost. Enables falsifiable
-    // min_alpha_seen assertion (spec §7, CTO B5).
-    const char* force_damp = std::getenv("LBW_ORIS_FORCE_DAMPING");
-    bool force_damping_on  = (force_damp != nullptr && std::strcmp(force_damp, "on")  == 0);
-    bool force_damping_off = (force_damp != nullptr && std::strcmp(force_damp, "off") == 0);
-    auto compute_alpha = [&]() -> double {
-        if (force_damping_on)  return 0.5;
-        if (force_damping_off) return 1.0;
-        int stress = 0;
-        for (int v : s.streak) stress = std::max(stress, v);
-        if (stress == 0) return 1.0;
-        // Cap stress at kInfeasPersistence to prevent unbounded streak growth from
-        // driving alpha to near-zero on inputs with long transient infeasibility.
-        // At stress=kInfeasPersistence/2=2 (original trigger point), alpha=0.5;
-        // at stress=kInfeasPersistence=5, alpha≈0.29. Bounded, recoverable.
-        int capped = std::min(stress, kInfeasPersistence);
-        return 1.0 / (1.0 + beta * static_cast<double>(capped));
-    };
-
     // Trajectory probe state (internal-only; driven by LBW_TRAJECTORY_AT env var).
     // Probe deque + samples are shared across homotopy levels so iter counts are global.
     const std::vector<int> probe_targets = parse_trajectory_iters();
@@ -158,8 +126,7 @@ ORISResult oris_solve(CalibState& st) {
     // max_weight from start_factor*max_weight down to max_weight (factor 1) over
     // N levels with Chizat-inspired budget split (∝ (lvl+1)^p).
     // Drive homotopy from n_levels alone; enabled is derived from n_levels in the
-    // bridge and checking it here is tautological (and creates a latent inconsistency
-    // if callers query enabled independently, e.g. eta_schedule N>1 branch).
+    // bridge and checking it here is tautological.
     const int    N_levels = (st.homotopy.n_levels > 1)
                             ? st.homotopy.n_levels : 1;
     const double k_start  = st.homotopy.start_factor;
@@ -212,19 +179,6 @@ ORISResult oris_solve(CalibState& st) {
         // Loose intermediate tol until final level (enables warm-jump mid-level exit).
         const double tol_lvl = (lvl == N_levels - 1) ? st.tol_abs : kHomotopyIntermediateTol;
 
-        // Tang 2024 (arxiv:2403.05054 §4) dynamic-eta schedule.
-        // Geometric interpolation: eta_i = eta_start * (eta_end/eta_start)^(frac^power).
-        // frac=0 at lvl=0 → eta_i=eta_start; frac=1 at lvl=N-1 → eta_i=eta_end.
-        // It scales the damping β, so early levels apply stronger per-step smoothing and the
-        // final level uses β=0.5.
-        if (st.eta_schedule.mode == EtaScheduleMode::TANG_DYNAMIC && N_levels > 1) {
-            const double scaled_frac = std::pow(frac, st.eta_schedule.schedule_power);
-            const double eta_i = st.eta_schedule.eta_start *
-                std::pow(st.eta_schedule.eta_end / st.eta_schedule.eta_start, scaled_frac);
-            res.eta_final = eta_i;
-            beta = 0.5 * eta_i;
-        }
-
         s.set_cap(resolve_hi(current_max_weight));
 
         res.homotopy_levels_used  = lvl + 1;
@@ -263,8 +217,6 @@ ORISResult oris_solve(CalibState& st) {
             s.lf_in = s.lf;
         }
         res.base.iterations = iter;
-        alpha = compute_alpha();
-        if (alpha < res.min_alpha_seen) res.min_alpha_seen = alpha;
 
         if (greedy) {
             double sum = 0.0;
@@ -272,7 +224,7 @@ ORISResult oris_solve(CalibState& st) {
             const double stop_threshold = st.scheduler.residual_recheck_fraction * sum;
             for (int step = 0; step < st.K; step++) {
                 const int k = static_cast<int>(std::max_element(margin_err.begin(), margin_err.end()) - margin_err.begin());
-                margin_step(s, k, alpha);
+                margin_step(s, k);
                 res.greedy_sweeps_taken++;
                 margin_err[k] = margin_error(k);
                 sum = 0.0;
@@ -280,7 +232,7 @@ ORISResult oris_solve(CalibState& st) {
                 if (sum < stop_threshold) break;
             }
         } else {
-            for (int k = 0; k < st.K; k++) margin_step(s, k, alpha);
+            for (int k = 0; k < st.K; k++) margin_step(s, k);
         }
         end_sweep(s, X, res.n_cap_active);
 
@@ -401,10 +353,7 @@ ORISResult oris_solve(CalibState& st) {
                     (converged || b > (1.0 - 1e-3) * best_prev)) {
                     mark = iter;
                     ref  = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - mark);
-                    if (ref.out_of_reach) {  // the targets cannot be met: the sweeps end, no rule fired
-                        res.final_alpha = alpha;
-                        break;
-                    }
+                    if (ref.out_of_reach) break;  // the targets cannot be met: the sweeps end, no rule fired
                 }
                 best_prev = b;
 
@@ -424,12 +373,10 @@ ORISResult oris_solve(CalibState& st) {
                         // (robust if any post-convergence work advances the counter).
                         res.base.convergence_iter = res.base.iterations;
                     }
-                    res.final_alpha = alpha;
                     break;
                 }
             }
         }
-        res.final_alpha = alpha;
     }  // end for (iter_in_lvl)
         total_iters = res.base.iterations;  // global iter counter; picks up partial level
         if (level_converged && lvl == N_levels - 1) {

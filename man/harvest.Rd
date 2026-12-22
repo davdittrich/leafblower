@@ -22,10 +22,6 @@ harvest(
   homotopy_start_factor = 1,
   homotopy_budget_p = 0.5,
   scheduler = c("round_robin", "greedy"),
-  eta_schedule = c("fixed", "tang_dynamic"),
-  eta_start = 1,
-  eta_end = 1,
-  eta_schedule_power = 0.5,
   accelerate = FALSE,
   add_na_proportion = FALSE,
   auto_collapse = FALSE,
@@ -173,15 +169,6 @@ across n levels. The last level always solves at \code{max_weight}.}
 
 \item{scheduler}{Margin sweep scheduler: "round_robin" (default) or "greedy"
 (Greenkhorn priority).}
-
-\item{eta_schedule}{Schedule of the damping factor across homotopy levels, for \code{"oris"}
-with \code{homotopy_levels} > 1: "fixed" (default) or "tang_dynamic".}
-
-\item{eta_start}{Multiplier of the damping at the first level (default 1.0).}
-
-\item{eta_end}{Multiplier of the damping at the last level (default 1.0).}
-
-\item{eta_schedule_power}{Power for Tang-eta schedule interpolation (default 0.5).}
 
 \item{accelerate}{Logical. Enable Safeguarded Regularized Anderson Acceleration
 (SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.

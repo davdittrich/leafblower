@@ -35,12 +35,9 @@ RK_ALG_AUTO = 0
 # newton_kl owns none of these, so both the explicit and fallback paths must
 # report exactly these values.
 ORIS_DEFAULTS = {
-    "min_alpha_seen": 1.0,
-    "final_alpha": 1.0,
     "homotopy_final_factor": 1.0,
     "homotopy_levels_used": 0,
     "greedy_sweeps_taken": 0,
-    "eta_final": 0.0,
 }
 
 

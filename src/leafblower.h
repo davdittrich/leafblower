@@ -16,7 +16,6 @@ typedef enum {
 
 /* ── Overlay enums ── */
 typedef enum { RK_SCHED_ROUND_ROBIN = 0, RK_SCHED_GREEDY = 1 } rk_scheduler_t;
-typedef enum { RK_ETA_FIXED = 0, RK_ETA_TANG_DYNAMIC = 1 } rk_eta_mode_t;
 
 /* Homotopy config (default = single level = identity).
  * enabled is derived: (n_levels > 1) — callers must not rely on an enabled field. */
@@ -75,10 +74,11 @@ typedef struct {
     /* ── Overlay knobs ── */
     rk_homotopy_cfg_t homotopy;         /* default: n_levels=1 (enabled iff n_levels>1) */
     rk_scheduler_t    scheduler;        /* default RK_SCHED_ROUND_ROBIN */
-    rk_eta_mode_t     eta_mode;         /* default RK_ETA_FIXED */
-    double            eta_start;
-    double            eta_end;
-    double            eta_schedule_power;
+    /* removed GH #1 F52 (damping schedule of oris): ABI slots kept; zeroed by rk_params_init, never read */
+    int               _reserved_eta_mode;
+    double            _reserved_eta_start;
+    double            _reserved_eta_end;
+    double            _reserved_eta_schedule_power;
     /* ── End overlay knobs ── */
     /* ── Convergence config ── */
     double pct_tol;          /* threshold for IMPROVEMENT/PLATEAU rules (default 0.001) */
@@ -114,15 +114,16 @@ typedef struct {
     rk_algorithm_t  algorithm_used;  /* actual algorithm run (never RK_ALG_AUTO) */
     char            message[256];    /* null-terminated status message */
     int             _reserved_n_xcur_writes;  /* removed GH #1 F78: ABI slot kept; always 0 */
-    double          min_alpha_seen;                 /* P2.1: min alpha over all sweeps; 1.0 if never damped */
-    double          final_alpha;                    /* P2.1: alpha at solver exit */
+    /* removed GH #1 F52 (damping of oris): ABI slots kept; always 0 */
+    double          _reserved_min_alpha_seen;
+    double          _reserved_final_alpha;
     int             n_bounds_violated;  /* cell-mode diagnostic: count of w_i outside bounds (no action) */
     int             n_bounds_clamped;   /* unit-mode action: count of w_i the box projection moved to a bound */
     /* ── Overlay diagnostics ── */
     int             homotopy_levels_used;   /* actual levels run; 1 for single-pass (n_levels=1), not 0 */
     double          homotopy_final_factor;  /* max_weight multiplier at last level */
     int             greedy_sweeps_taken;    /* greedy scheduler sweeps per last inner pass */
-    double          eta_final;             /* eta of the last homotopy level; 0.0 = N/A */
+    double          _reserved_eta_final;    /* removed GH #1 F52: ABI slot kept; always 0 */
     /* ── End overlay diagnostics ── */
     /* ── Extended quality metrics ── */
     double mean_error;       /* L1-over-margins */
@@ -269,6 +270,7 @@ static_assert(sizeof(rk_result_t) == EXPECTED_RK_RESULT_BYTES,
  * GH #1 F12: newton_tsvd_ratio removed, slot kept as _reserved_tsvd_ratio; 264B unchanged.
  * GH #1 F78: sor_omega_max, sor_burnin and sor_omega_mode_id removed, slots kept as _reserved_*; 264B unchanged.
  * GH #1 F64: capacity_penalty and alm_penalty removed, slots kept as _reserved_*; 264B unchanged.
+ * GH #1 F52: eta_mode, eta_start, eta_end and eta_schedule_power removed, slots kept as _reserved_*; 264B unchanged.
  * m02h.3: - gk_omega/sk_omega/sk_omega_mode_id/_pad_e65t4_3 (3×8B+pad removed); → 264B. */
 #define EXPECTED_RK_PARAMS_BYTES 264
 static_assert(sizeof(rk_params_t) == EXPECTED_RK_PARAMS_BYTES,

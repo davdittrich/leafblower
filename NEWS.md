@@ -1,5 +1,10 @@
 # leafblower 0.1.2
 
+* `"oris"` no longer damps its steps. The damping acted only when the targets contradict each other
+  or a category has almost no weight, and it did not help there. The arguments `eta_schedule`,
+  `eta_start`, `eta_end` and `eta_schedule_power`, the result fields `min_alpha_seen`,
+  `final_alpha` and `eta_final`, and the environment variable `LBW_ORIS_FORCE_DAMPING` are gone.
+
 * `"oris"` needs far fewer sweeps when margins overlap or caps bind. Between two sweeps it now takes
   one longer step, and only when this step cannot move it away from the solution. It also stops as
   soon as it can prove that no weights within the caps meet the targets. On 4,500 random

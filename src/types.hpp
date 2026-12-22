@@ -19,19 +19,11 @@ struct HomotopyConfigLbw {
     // enabled is derived: (n_levels > 1) — no separate field to desync
 };
 
-enum class SchedulerMode   : int { ROUND_ROBIN = 0, GREEDY = 1 };
-enum class EtaScheduleMode : int { FIXED = 0, TANG_DYNAMIC = 1 };
+enum class SchedulerMode : int { ROUND_ROBIN = 0, GREEDY = 1 };
 
 struct SchedulerConfigLbw {
     SchedulerMode mode                     = SchedulerMode::ROUND_ROBIN;
     double        residual_recheck_fraction = 0.1;  // internal; not exposed to ABI or R
-};
-
-struct EtaScheduleConfigLbw {
-    EtaScheduleMode mode          = EtaScheduleMode::FIXED;
-    double          eta_start     = 1.0;
-    double          eta_end       = 1.0;
-    double          schedule_power = 0.5;
 };
 // ── End overlay config structs ─────────────────────────────────────────────
 
@@ -118,7 +110,6 @@ struct CalibState {
     // ── Overlay config ──
     HomotopyConfigLbw    homotopy;
     SchedulerConfigLbw   scheduler;
-    EtaScheduleConfigLbw eta_schedule;
     CalibConvergenceCfg  convergence_cfg;
     CalibSorCfg          sor_cfg;
     bool                 accelerate = false;  // SQUAREM outer loop for raking

@@ -22,7 +22,6 @@ test_that("AUTO keeps the ORIS result and its diagnostics when the retry fits wo
   expect_true(any(grepl("retrying with newton_kl", msgs)))    # retry fired
   expect_true(any(grepl("newton_kl retry not kept", msgs)))
   expect_equal(L$algorithm_used, "oris")
-  for (f in c("status", "iterations", "best_iter", "best_error", "homotopy_levels_used",
-              "final_alpha"))
+  for (f in c("status", "iterations", "best_iter", "best_error", "homotopy_levels_used"))
     expect_identical(L[[f]], oris_primary[[f]], label = f)
 })

@@ -74,8 +74,8 @@ def _r28(**kw):
 
 
 def test_oris_category_of_a_subnormal_target_keeps_its_mass():
-    _, res = _r28()
-    assert res["min_alpha_seen"] == 1
+    w, _ = _r28()
+    assert np.all(w > 0)
 
 
 def test_oris_keeps_a_mass_below_exp_minus_700():

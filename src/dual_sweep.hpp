@@ -38,7 +38,6 @@ struct DualSweep {
     std::vector<double> L, U;                  // the box; U = L for a held cell
     std::vector<double> lf, lf_in;             // log factors now and at the start of the sweep
     std::vector<double> X;                     // D exp(sum lf) before the bounds; 0 for a held cell
-    std::vector<int> streak;                   // sweeps in a row in which a category with a target had no mass
     bool in_range = true;                      // every live X of the last sweep lies in [kMinLive, kMaxLive]
     bool unreachable = false;                  // proven: no masses within the box meet the targets
     int kp = -1;                               // margin whose factors f still wait for X
@@ -55,7 +54,6 @@ struct DualSweep {
         }
         C = off[st.K];
         for (auto* v : {&t, &T, &lf, &lf_in, &d}) v->assign(C, 0.0);
-        streak.assign(C, 0);
         f.assign(nj_max + 1, 1.0);
         sums.assign(static_cast<std::size_t>(kLanes) * (nj_max + 1), 0.0);
         ends.assign(static_cast<std::size_t>(kHist + 1) * C, 0.0);
@@ -148,25 +146,20 @@ inline double log_ratio(double T, double S) noexcept {
          : r > 0.0 && r <= DBL_MAX  ? std::log(r) : std::log(T) - std::log(S);
 }
 
-/// One margin step, lf_j += alpha log(T_j / S_j), S = the bounded masses. A bounded cell moves at most
+/// One margin step, lf_j += log(T_j / S_j), S = the bounded masses. A bounded cell moves at most
 /// as much as its factor, so S_j ends between its old value and T_j, and h does not fall. The factors
 /// reach X with the next pass. A category is empty only at mass 0.
-inline void margin_step(DualSweep& s, int k, double alpha) {
+inline void margin_step(DualSweep& s, int k) {
     margin_sums(s, k);
     const int nj = s.st.cat_counts[k], a0 = s.off[k];
     const double *S = s.sums.data(), *t = s.t.data() + a0, *T = s.T.data() + a0;
     NamedMass nm{};
-    if (s.ct.has_na[k] && !named_mass(t, S, nj, S[nj], s.B, nm)) {
-        for (int j = 0; j < nj; j++) s.streak[a0 + j] += T[j] > 0.0;
-        return;  // such a margin steps as a whole or not at all
-    }
+    if (s.ct.has_na[k] && !named_mass(t, S, nj, S[nj], s.B, nm)) return;  // such a margin steps as a whole or not at all
     double d_na = 0.0;
     for (int j = 0; j < nj; j++) {
         s.f[j] = 1.0;
-        if (!(T[j] > 0.0)) continue;
-        if (!(S[j] > 0.0 && S[j] <= DBL_MAX)) { s.streak[a0 + j]++; continue; }
-        s.streak[a0 + j] = 0;
-        const double dj = alpha * log_ratio(s.ct.has_na[k] ? t[j] * nm.c : T[j], S[j]);
+        if (!(T[j] > 0.0 && S[j] > 0.0 && S[j] <= DBL_MAX)) continue;
+        const double dj = log_ratio(s.ct.has_na[k] ? t[j] * nm.c : T[j], S[j]);
         d_na += t[j] * dj;
         s.lf[a0 + j] += dj;
         s.f[j] = std::exp(dj);
