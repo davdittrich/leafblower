@@ -58,10 +58,11 @@ _TINY = {**{f"S5 {d}": ([d, 4/3, 4/3, 4/3], 1.3, [1.1, 1.3, .9, .7]) for d in (1
 @pytest.mark.parametrize("metric", ["max_err", "marginal_kl"])
 @pytest.mark.parametrize("fx", _TINY)
 def test_oris_lifts_a_tiny_capped_cell_to_its_solution_value(fx, metric):
-    # GH1-F35 (leafblower-5gyp.37)
+    # GH1-F35 (leafblower-5gyp.37). A category that counts as empty before its mass is 0 delays TINY
+    # beyond 60 iterations.
     d, cap, want = _TINY[fx]
     x, r = _run(pd.DataFrame({"a": ["a1", "a1", "a2", "a2"], "b": ["b1", "b2", "b1", "b2"]}),
-                {"a": {"a1": .6, "a2": .4}, "b": {"b1": .5, "b2": .5}}, 5000, design_weights=np.array(d),
+                {"a": {"a1": .6, "a2": .4}, "b": {"b1": .5, "b2": .5}}, 60 if fx.startswith("TINY") else 5000, design_weights=np.array(d),
                 max_weight=cap, convergence={"metric": metric, "rule": "threshold", "tol": 1e-9})
     assert r["status"] == 0
     assert np.abs(x - want).max() <= (1e-6 if metric == "max_err" else 1e-3)

@@ -1,9 +1,10 @@
 # GH1-F35 (leafblower-5gyp.37): oris takes each step from the present masses within the caps, so a tiny
 # capped cell rises to its solution value, whatever its design mass. 2 x 2 table (a1,b1), (a1,b2),
-# (a2,b1), (a2,b2), targets a = (.6, .4), b = (.5, .5).
-tm_run <- function(d, cap, metric) {
+# (a2,b1), (a2,b2), targets a = (.6, .4), b = (.5, .5). TINY gets 60 iterations: a category that counts
+# as empty before its mass is 0 delays it beyond that.
+tm_run <- function(d, cap, metric, iter) {
   df <- data.frame(a = factor(c("a1", "a1", "a2", "a2")), b = factor(c("b1", "b2", "b1", "b2")))
-  .br_run(df, list(a = c(a1 = .6, a2 = .4), b = c(b1 = .5, b2 = .5)), "oris", 5000L, design_weights = d,
+  .br_run(df, list(a = c(a1 = .6, a2 = .4), b = c(b1 = .5, b2 = .5)), "oris", iter, design_weights = d,
           min_weight = 0, max_weight = cap, convergence = .br_thr(metric, 1e-9))
 }
 .tm_fx <- c(
@@ -15,7 +16,7 @@ tm_run <- function(d, cap, metric) {
 
 test_that("oris lifts a tiny capped cell to its solution value (GH1-F35)", {
   for (f in names(.tm_fx)) for (metric in c("max_err", "marginal_kl")) {
-    x <- tm_run(.tm_fx[[f]]$d, .tm_fx[[f]]$cap, metric)
+    x <- tm_run(.tm_fx[[f]]$d, .tm_fx[[f]]$cap, metric, if (startsWith(f, "TINY")) 60L else 5000L)
     expect_identical(x$status, 0L, label = paste(f, metric, "status"))
     expect_lte(max(abs(x$w - .tm_fx[[f]]$w)), if (metric == "max_err") 1e-6 else 1e-3,
                label = paste(f, metric, "distance to the solution"))
