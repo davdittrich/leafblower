@@ -243,36 +243,28 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     // with algorithm=AUTO + NULL pointers segfaulted here; pybind pre-validates but
     // other FFI callers do not). On a failed guard we fall through to the else and
     // let validate_inputs reject the NULL/invalid inputs with RK_ERR_BADARG.
-    rk_algorithm_t alg;
+    // GH1-F75: a number that names no method is an error, never a silent AUTO run.
+    const int requested = static_cast<int>(p->algorithm);
+    if (requested != RK_ALG_AUTO &&
+        (requested < 0 || requested >= lbw::kAlgNamesLen || lbw::kAlgNames[requested][0] == '\0')) {
+        if (result) {
+            result->status = RK_ERR_BADARG;
+            std::snprintf(result->message, sizeof(result->message),
+                "algorithm %d names no method", requested);
+        }
+        return RK_ERR_BADARG;
+    }
+    rk_algorithm_t alg = p->algorithm;
     bool auto_selected = false;
     int m_cell_est_cache = -1;  // SC1 (plan 07): in/out cache for lbw::route_auto
-    if (cat_counts && group_ids && targets && K > 0 && n > 0) {
-        switch (p->algorithm) {
-            case RK_ALG_RAKING:   alg = RK_ALG_RAKING; break;
-            case RK_ALG_ORIS:      alg = RK_ALG_ORIS;      break;
-            case RK_ALG_ORIS_SOFT: alg = RK_ALG_ORIS_SOFT; break;
-            case RK_ALG_SINKHORN:   alg = RK_ALG_SINKHORN;   break;
-            case RK_ALG_GREG:    alg = RK_ALG_GREG; break;
-            case RK_ALG_CHEBYSHEV:   alg = RK_ALG_CHEBYSHEV;   break;
-            case RK_ALG_GREENKHORN:  alg = RK_ALG_GREENKHORN;  break;
-            case RK_ALG_LOGIT:       alg = RK_ALG_LOGIT;       break;
-            case RK_ALG_NEWTON_KL:   alg = RK_ALG_NEWTON_KL;   break;
-            case RK_ALG_AUTO:
-            default: {
-                // SC1 (leafblower-rywn): the routing DECISION now lives in the
-                // single lbw::route_auto() (calib_dispatch.hpp, plan 07),
-                // shared with r_bridge.cpp's "auto" branch. This switch's job
-                // is now only to apply the decision (alg / auto_selected),
-                // not to compute it.
-                lbw::AutoRouteResult route = lbw::route_auto(
-                    n, K, group_ids, cat_counts, targets, m_cell_est_cache);
-                alg           = route.algorithm;
-                auto_selected = true;  // route_auto ran
-                break;
-            }
-        }
-    } else {
-        alg = p->algorithm;
+    if (alg == RK_ALG_AUTO && cat_counts && group_ids && targets && K > 0 && n > 0) {
+        // SC1 (leafblower-rywn): the routing DECISION lives in the single
+        // lbw::route_auto() (calib_dispatch.hpp, plan 07), shared with
+        // r_bridge.cpp's "auto" branch.
+        lbw::AutoRouteResult route = lbw::route_auto(
+            n, K, group_ids, cat_counts, targets, m_cell_est_cache);
+        alg           = route.algorithm;
+        auto_selected = true;  // route_auto ran
     }
 
     int rc = validate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result, alg);
