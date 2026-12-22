@@ -303,7 +303,8 @@ def harvest(
         Note: method="chebyshev" ignores "rule" (and "metric"/"stop_when"); its
         interior-point solver stops on its own complementarity-gap criterion,
         falling back to the "pct"/"absolute" tolerance on the max marginal error.
-    sor : dict for SOR adaptive under-relaxation (ORIS and raking). None disables SOR. Keys:
+    sor : dict for SOR adaptive under-relaxation (ORIS and raking; raking applies it only when
+        a weight bound is active). None, {} and False disable SOR. Keys:
         "auto" (bool, default True), "omega_min" (float, default 0.3),
         "omega" (float) for fixed omega, "burnin" (int, default 20).
     bounds_mode : str, "cell" (default) or "unit". "cell": per-cell aggregate bounds —

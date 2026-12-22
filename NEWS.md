@@ -1,5 +1,10 @@
 # leafblower 0.1.2
 
+* `sor` has one meaning in R and Python. `omega` runs at that fixed factor, with or without
+  `auto = TRUE`, in `"oris"`, `"oris_soft"` and `"raking"`; before, Python ignored it and
+  `"raking"` never read it. An `sor` without `omega` adapts unless `auto = FALSE`; before, R
+  adapted only for `auto = TRUE`. `list()` and `FALSE` disable SOR.
+
 * `"newton_kl"` prints nothing at `verbose = 0`. At `verbose >= 1` a degenerate spectrum prints
   one line per run. A failure of the LAPACK eigenvalue solver is named in the result message.
 
