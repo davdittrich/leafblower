@@ -102,7 +102,6 @@ struct CalibResult {
     int    prev_check_iter     = -1;
     std::vector<double> best_weights;
     double convergence_solver_objective = std::numeric_limits<double>::infinity();
-    int    convergence_minimized_metric = 0;
 };
 // ── End CalibResult ───────────────────────────────────────────────────────────
 

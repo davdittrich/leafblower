@@ -567,7 +567,6 @@ def harvest(
         "tol":           result_dict.get("convergence_tol", 0.001),
         "fired_at_iter": result_dict.get("convergence_iter", -1),
         "objective":         result_dict.get("convergence_solver_objective", float("inf")),
-        "minimized_metric":  _safe_metric_name(result_dict.get("convergence_minimized_metric", 0)),
         "convergence_reason": {
             0: "criterion", 1: "failed", 4: "budget", 5: "stall", 6: "best_reached",
         }.get(result_dict["status"]),

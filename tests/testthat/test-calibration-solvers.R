@@ -10,7 +10,7 @@ test_that("T1a: chebyshev is implemented; grake is removed", {
   )
 })
 
-test_that("T1b: convergence_used$solver_objective and $minimized_metric present", {
+test_that("T1b: convergence_used has $solver_objective and no $minimized_metric", {
   set.seed(1)
   data <- data.frame(a=factor(sample(c("1","2"),200,TRUE)))
   target <- list(a=c("1"=0.5,"2"=0.5))
@@ -18,7 +18,7 @@ test_that("T1b: convergence_used$solver_objective and $minimized_metric present"
                            attach_weights=FALSE)
   r <- attr(w, "result")
   expect_true("solver_objective" %in% names(r$convergence_used))
-  expect_true("minimized_metric" %in% names(r$convergence_used))
+  expect_false("minimized_metric" %in% names(r$convergence_used))
   expect_true(is.finite(r$convergence_used$solver_objective))
 })
 

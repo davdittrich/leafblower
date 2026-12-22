@@ -150,7 +150,6 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter)
         res.base.status = RK_ERR_BUDGET;
 
-    res.base.convergence_minimized_metric = static_cast<int>(st.convergence_cfg.metric);
     // Status 0 only when the selected metric on the returned weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
         lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped),

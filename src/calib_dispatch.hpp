@@ -1510,7 +1510,6 @@ struct DispatchResult {
     double          convergence_tol              = 0.001;
     int             convergence_iter             = -1;
     double          convergence_solver_objective = 0.0;
-    int             convergence_minimized_metric = 0;
     double          best_error                   = std::numeric_limits<double>::infinity();
     int             best_iter                    = 0;
     double          metric_first_check           = std::numeric_limits<double>::infinity();
@@ -1652,7 +1651,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
             out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
             out.metric_first_check           = res.base.metric_first_check;
@@ -1681,7 +1679,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
             out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
             out.metric_first_check           = res.base.metric_first_check;
@@ -1710,7 +1707,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
             out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
             out.metric_first_check           = res.base.metric_first_check;
@@ -1739,7 +1735,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
             out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
             out.metric_first_check           = res.base.metric_first_check;
@@ -1794,7 +1789,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
             out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
             out.metric_first_check           = res.base.metric_first_check;
@@ -1829,7 +1823,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
             out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
             out.metric_first_check           = res.base.metric_first_check;
@@ -1867,7 +1860,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
             out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
             out.metric_first_check           = res.base.metric_first_check;
@@ -1913,7 +1905,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
             out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.convergence_minimized_metric = res.base.convergence_minimized_metric;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
             out.metric_first_check           = res.base.metric_first_check;
