@@ -126,7 +126,20 @@ Both solve the **same KL/IPF fixed point on the margins** — without caps, the 
 - **Thibault, Chizat, Dossal & Papadakis (2021)** [thibault2021overrelaxed] over-relax Sinkhorn with two margins and get global convergence by ensuring that a Lyapunov function falls at each step. The guard of ORIS plays that role for any number of margins and with caps.
 - **Tibshirani (2017)** [tibshirani2017dykstra] shows that Dykstra's algorithm is block coordinate descent on the dual. The margin steps are such dual steps. The caps need no blocks of their own here, because every sum reads the masses within the box.
 
-One factor `ω` per sweep [lehmann2022overrelaxation] is not used. Its optimal value is known for two alternating margins only. The best single `ω` per problem, chosen after the fact, saved 23% of the sweeps with a cap and 4% without one.
+**What is proven, and what is measured.**
+
+- *Proven:* no accepted step lowers the dual `h` (see *Guard*), for any number of margins and with caps.
+- *Measured only:* the speed. No theorem gives the rate of the longer step, and it is not proven to be optimal.
+- *The name:* classic over-relaxation raises each factor to one power `ω`. ORIS extrapolates from earlier sweeps instead, which has the same purpose.
+
+**Why not the optimal `ω`.** `ω = 2/(1 + √(1 − ϑ₂))` gives the fastest local rate for two margins without caps [lehmann2022overrelaxation, Theorem 1]. With more margins or with binding caps, that theorem does not apply. On 65 small problems with the exact `ϑ₂`, the sweeps to a largest share error of 1e-10 were:
+
+| Problems | Plain sweeps | Optimal `ω` of the theorem | ORIS |
+|---|---|---|---|
+| 2 margins, no caps | 300 | 240 | 220 |
+| 3 margins, no caps | 170 | 160 | 100 |
+| 5 margins, no caps | 440 | 500 | 240 |
+| 2, 3 and 5 margins, caps | 2,310 | 1,570 | 710 |
 
 > **Not the iEPPA paper.** The solver was originally (mis)named "iEPPA" after Chu, Liang, Toh & Yang, *"An efficient implementable inexact entropic proximal point algorithm…"* (arXiv:2011.14312) [chu2022ieppa]. That paper's **headline contribution — an outer inexact entropic-proximal-point loop with a re-centered Bregman term to solve a transport-cost LP (`min⟨C,X⟩`) without `ε → 0` blow-up — is NOT implemented here.** Survey calibration has no transport cost (`C = 0`), at which the outer proximal loop is mathematically inert (it scales the objective but does not move the argmin); only the paper's *inner* Sinkhorn-style scaling sweep survives, and that inner sweep is just IPF. So citing arXiv:2011.14312 as the basis over-claims a contribution the code does not contain. It remains a valid *optimal-transport-context* reference (it wraps the same Sinkhorn/algBCD inner loop), but the canonical sources for what ORIS actually does are the papers above plus the classical IPF/I-projection lineage. The rename `iEPPA → ORIS` records exactly this correction; see the design-history note in `docs/superpowers/specs/2026-04-23-ieppa-faithful-design.md` (historical).
 
