@@ -226,7 +226,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
                 // Backstop: reject a still-pathological λ0 (min-norm should not trip
                 // this on consistent problems) — lambda stays zero, Armijo handles it.
                 double max_lambda_init = 0.0;
-                for (double lj : lam0) max_lambda_init = std::max(max_lambda_init, std::abs(lj));
+                for (double lj : lam0) max_nan(max_lambda_init, std::abs(lj));
                 if (max_lambda_init <= kLambdaInitRejectAbs) lambda = std::move(lam0);
             }
         }
@@ -310,7 +310,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
 
         // Track initial residual for post-loop status
         double max_b = 0.0;
-        for (double bj : b) max_b = std::max(max_b, std::abs(bj));
+        for (double bj : b) max_nan(max_b, std::abs(bj));
         if (iter == 0) initial_resid = max_b;
         if (max_b < best_resid) {
             best_resid = max_b;
@@ -321,7 +321,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // Capture ||b_current||² before cholesky_solve overwrites b with delta_lambda
         double resid_sq_0 = 0.0;
         double max_b_mag  = 0.0;
-        for (double bj : b) { resid_sq_0 += bj * bj; max_b_mag = std::max(max_b_mag, std::abs(bj)); }
+        for (double bj : b) { resid_sq_0 += bj * bj; max_nan(max_b_mag, std::abs(bj)); }
 
         // (3) Build N = A*diag(D_eff)*A^T and solve N*delta_lambda = b
         std::fill(N.begin(), N.end(), 0.0);
@@ -456,7 +456,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
                 double target = st.targets[k][j] * static_cast<double>(st.n);
                 double S_kj = 0.0;
                 for (int c : cells_per_cat[k][j]) S_kj += w[c];
-                max_abs_resid = std::max(max_abs_resid, std::fabs(target - S_kj));
+                max_nan(max_abs_resid, std::fabs(target - S_kj));
             }
         }
         // CR-C7 (kxna.7): incorporate the POST-step residual into best-iterate
@@ -507,13 +507,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     // iterate was returned unscaled → Σw≠n on BUDGET/STALL exit (measured 802/800), and the
     // reported cell best_error diverged from the residual the RETURNED weights realize.
     res.base.best_weights.resize(st.n);
-    for (int i = 0; i < st.n; i++) {
-        int c = ct.cell_of[i];
-        res.base.best_weights[i] = (X_init[c] > 0.0)
-            ? st.weights[i] * w_best[c] / X_init[c]
-            : st.weights[i];
-    }
-    lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct,
+    lbw::finalize_weights_buf(w_best.data(), X_init.data(), st.weights,
+                              res.base.best_weights.data(), st, ct,
                               res.n_bounds_violated, res.n_bounds_clamped);
 
     // Final metrics — computed from the RETURNED weights (finalized obs weights remassed to
@@ -545,10 +540,10 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             double S_kj = 0.0;
             for (int c : cells_per_cat[k][j]) S_kj += w_ret[c];
             double r_kj = std::fabs(pop - S_kj);
-            if (r_kj > max_k)   max_k = r_kj;
-            if (r_kj > abs_max) abs_max = r_kj;
+            max_nan(max_k, r_kj);
+            max_nan(abs_max, r_kj);
             double nm = r_kj / (1.0 + std::fabs(pop));
-            if (nm > abs_grake) abs_grake = nm;
+            max_nan(abs_grake, nm);
         }
         abs_mean_sum += max_k;
     }

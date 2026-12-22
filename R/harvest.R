@@ -827,8 +827,12 @@ harvest <- function(
   if (!is.null(calib_result$status) && calib_result$status == 5L && !isTRUE(accelerate_bool))
     warning("leafblower: loss function plateau -- at constrained optimum given bounds; ",
             "weights are valid; no further improvement is achievable")
-  if (!is.null(calib_result$status) && calib_result$status == 1L)
-    warning("leafblower: did not converge (legacy status code from solver not yet updated)")
+  if (!is.null(calib_result$status) && calib_result$status == 1L) {
+    if (isTRUE(startsWith(calib_result$message, "non-finite weights:")))
+      warning("leafblower: ", calib_result$message)
+    else
+      warning("leafblower: did not converge (legacy status code from solver not yet updated)")
+  }
 
   # Stall detection: PCT converged (status=0) but max_error >> pct_tol
   # signals infeasible problem. Threshold: 10x pct_tol.

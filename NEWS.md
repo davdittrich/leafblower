@@ -1,5 +1,45 @@
 # leafblower 0.1.2
 
+* Tiny design weights, down to the smallest double (2^-1074), now give finite weights that
+  carry the solved cell totals. All methods share one expansion from cell totals to rows,
+  and it has no absolute cutoff. Before, a cell with a design total below 1e-10 kept its
+  design weights in `"raking"`, `"sinkhorn"`, `"greg"` and `"chebyshev"`, and a subnormal
+  total could return `Inf` or `NaN`. Example: 200 rows of design weight 1 and 200 of
+  1e-320, two margins at 0.5 / 0.5, `min_weight = 0.1`. `"oris"` returned 200 `Inf`
+  weights; all weights are now finite. `"raking"` returned finite weights, but
+  `best_weights` held 200 non-finite values and the reported objective was 0; both are
+  now correct. `"newton_kl"` and `"greenkhorn"` no longer round a supported tiny row to 0,
+  and the `max_error` of `"newton_kl"` stays finite when the rows with a known category
+  have a tiny total.
+
+  `"chebyshev"` no longer returns a negative weight (about -1e-14, at worst -2e-4 on 1,500
+  random inputs) when the caps are too low for the targets.
+
+  A run that returns `NaN` or `Inf` in the weights or in `best_weights` now ends with
+  status 1, and `harvest()` (R and Python) warns with the number of such weights. Before,
+  it could report status 0.
+
+  In `bounds_mode = "unit"`, a cell with a row outside the bounds is now filled from the
+  design weights up to the total that the solver fitted. Example: design weights
+  `(3.75, 2^-1074, .125, .125)` on `x x y y`, targets .375 / .625, `max_weight = 1.25`:
+  the `x` rows were `(1.25, 0)` with status 5; they are now `(1.25, 0.25)` with status 0.
+
+  `"oris"` and `"oris_soft"` hold the rows of a zero-target category at `min_weight` on
+  every path, exactly 0 when `min_weight` is 0, and count that mass in the other margins.
+  The linear path now changes to the log path when a factor becomes too small to divide
+  by. The log path now reads the correct multiplier for a capped cell with an extreme
+  ratio; before, it could treat the category as empty and damp its steps.
+
+  Without rows in zero-target categories, the weights of all methods change in the last
+  bits (largest relative change 8e-14 on 240 test runs); status and iteration counts of
+  these runs do not change. With such rows, the log path of `"oris"` and `"oris_soft"` now
+  starts without their mass, so a run that stops early can end at a slightly different
+  fit. Largest change on a data set with 1.6 million rows: `scheduler = "greedy"` at
+  `max_weight = 5` gives `margin_kl` .010744 (before .010734) and `max_error` .003725
+  (before .003727). A
+  `"chebyshev"` run that ends with status 1 because no weights meet the targets can return
+  a different result, because its iteration is sensitive to the last bits of its start.
+
 * Results no longer depend on the scale of the design weights. The core scales them to
   sum n before every solve, in the C API as in `harvest()`, so `d` and `2 * d` give the
   same weights and status. Very small and very large totals are now valid: `harvest()`

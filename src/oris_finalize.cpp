@@ -16,10 +16,9 @@
 namespace lbw {
 
 // GH #1 S2b: the ONE ORIS exit. Writes to w the weights for cell masses X: the
-// oris_soft ALM projection (oris_alm_project, X in place), the obs expansion
-// w_i = d_i * X_c / X_init_c with d = st.weights (w may alias st.weights), then
-// finalize_weights_buf (normalize, then bounds_mode). Check scores are its cell
-// sums (oris_exit_cells).
+// oris_soft ALM projection (oris_alm_project, X in place), then finalize_weights_buf
+// (scale to n, bounds_mode, one expansion) with d = st.weights (w may alias
+// st.weights). Check scores are its cell sums (oris_exit_cells).
 static void oris_exit(const CalibState& st, const CellTable& ct, std::vector<double>& X,
                       const std::vector<double>& X_init, const std::vector<double>& L_cell,
                       const std::vector<double>& U_cell, bool alm_active, double* w,
@@ -28,18 +27,12 @@ static void oris_exit(const CalibState& st, const CellTable& ct, std::vector<dou
         std::vector<int> idx(ct.M_cell);
         oris_alm_project(X, idx, L_cell, U_cell, st.n);
     }
-    std::vector<double> mult(ct.M_cell);
-    for (int c = 0; c < ct.M_cell; c++) {
-        mult[c] = (X_init[c] > 0.0) ? X[c] / X_init[c] : 0.0;
-    }
-    for (int i = 0; i < st.n; i++) {
-        w[i] = st.weights[i] * mult[ct.cell_of[i]];
-    }
-    // Sanctioned order: normalize (Σw=n) → bounds dispatch; no rescale after it. Unit
+    // Sanctioned order: scale to n → bounds dispatch; no rescale after it. Unit
     // mode: a cell with no room keeps its bounds (GH #1 N1). Cell mode: bound_cell_mass
     // keeps every cell mass within [L_c, U_c] (GH #1 T4a), which also catches the
     // rounding of the oris_soft projection above.
-    finalize_weights_buf(w, st.n, st, ct, n_bounds_violated, n_bounds_clamped);
+    finalize_weights_buf(X.data(), X_init.data(), st.weights, w, st, ct,
+                         n_bounds_violated, n_bounds_clamped);
 }
 
 void oris_finalize(
@@ -101,7 +94,7 @@ void oris_finalize(
         res.alm_capacity_mu_final = capacity_mu_adaptive;
         double max_dual = 0.0;
         for (int c = 0; c < ct.M_cell; c++)
-            max_dual = std::max(max_dual, std::abs(lambda_cell[c]));
+            max_nan(max_dual, std::abs(lambda_cell[c]));
         res.alm_max_dual_norm = max_dual;
         // alm_n_growth_events populated incrementally above.
     }

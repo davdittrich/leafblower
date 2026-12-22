@@ -6,6 +6,7 @@
 #include "leafblower.h"
 #include "oris_internal.hpp"
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -175,6 +176,20 @@ ORISResult oris_solve(CalibState& st) {
         }
     }
 
+    // Zero-target categories (zt) and their cells (zc). The scaled target decides, not T: a
+    // positive T can round to 0 here. A zero target never becomes a log factor. The sweeps
+    // skip the category, and the capacity step holds its cells at the lower cap.
+    std::vector<char> zt(total_cats, 0), zc(ct.M_cell, 0);
+    for (int k = 0; k < st.K; k++) {
+        for (int j = 0; j < st.cat_counts[k]; j++) {
+            const int idx = cat_offset[k] + j;
+            if (st.targets[k][j] * ct.W_input > 0.0) continue;
+            zt[idx] = 1;
+            for (int c : cells_by_margin_cat[idx])
+                if (X_init[c] > 0.0) zc[c] = 1;
+        }
+    }
+
     // Targets (user-provided, positive marginals per (k, j)).
     // Note: st.targets[k] has cat_counts[k] entries (no NA slot).
     // Paper: margin sum τ_{k,j} × W_total should match S_kj for j in [0, cat_counts[k]).
@@ -232,6 +247,9 @@ ORISResult oris_solve(CalibState& st) {
     // At this point, f_lin geometric mean = sqrt(trip); product f_lin^K = trip^(K/2),
     // leaving sqrt(trip) multiplicative headroom before the trip fires.
     const double kLinearOverflowThreshold = std::sqrt(kLinearOverflowTrip);
+    // Range of a factor the linear sweep divides by: at or above DBL_MIN its reciprocal is
+    // finite and it keeps full precision. Both writers of f_lin (sweep, T1.B rebuild) test it.
+    auto lin_ok = [&](double f) { return f >= DBL_MIN && f <= kLinearOverflowTrip; };
     const double kLogOverflowThreshold = std::log(kLinearOverflowThreshold);
 
     // Linear-space Sinkhorn factors (mirror of lf[], but in linear domain).
@@ -509,6 +527,15 @@ ORISResult oris_solve(CalibState& st) {
                 eff_omega = sor_omega[k];
             }
             for (int j = 0; j < nj; j++) {
+                if (zt[off + j]) {
+                    // Factor 0 holds the cells at 0; a positive floor needs the log path,
+                    // which holds them at the floor.
+                    if (st.min_weight > 0.0 && S_lin[j] != 0.0) return true;
+                    record_empty(k, j);
+                    f_lin[off + j] = 0.0;
+                    rescale_lin[j] = 0.0;
+                    continue;
+                }
                 // S_lin > 0 keeps a zero-mass bucket empty under any cutoff (no 0/0 below).
                 if (!(S_lin[j] > 0.0 && S_lin[j] >= empty_threshold_abs) ||
                     !std::isfinite(S_lin[j])) {
@@ -549,44 +576,40 @@ ORISResult oris_solve(CalibState& st) {
                               * std::pow(naive, net);
                     }
                 }
-                if (!std::isfinite(new_f) || new_f > kLinearOverflowTrip) {
-                    return true;
-                }
+                if (!lin_ok(new_f)) return true;
                 rescale_lin[j] = new_f * inv_f_old_lin[j];
                 f_lin[off + j] = new_f;
-                // T1.B: update lf shadow and propagate delta to cell_lf.
-                // new_f > 0 guaranteed: empty buckets continue before reaching here,
-                // and the overflow check above ensures isfinite(new_f).
-                // Guard new_f > 0 (not 1e-300) to keep lf consistent even for subnormals —
-                // log(subnormal) is finite and correct; skipping lf update would diverge
-                // cell_lf from Σ lf[k][g_k(c)] after an over-correction.
-                if (new_f > 0.0) {
-                    double lf_new = std::log(new_f);
-                    double delta = lf_new - lf[off + j];
-                    lf[off + j] = lf_new;
-                    if (std::fabs(delta) > 1e-12) {
-                        if (delta > 0.0) {
-                            // Positive delta: update cell_lf and high-water mark together.
-                            for (int c : cells_by_margin_cat[off + j]) {
-                                cell_lf[c] += delta;
-                                double val = cell_lf[c] + log_X_init[c];
-                                if (std::isfinite(val) && val > cell_lf_hwm)
-                                    cell_lf_hwm = val;
-                            }
-                        } else {
-                            for (int c : cells_by_margin_cat[off + j])
-                                cell_lf[c] += delta;
+                // T1.B: update lf shadow and propagate delta to cell_lf (lin_ok: new_f is
+                // a positive normal number, so its log is finite).
+                double lf_new = std::log(new_f);
+                double delta = lf_new - lf[off + j];
+                lf[off + j] = lf_new;
+                if (std::fabs(delta) > 1e-12) {
+                    if (delta > 0.0) {
+                        // Positive delta: update cell_lf and high-water mark together.
+                        for (int c : cells_by_margin_cat[off + j]) {
+                            cell_lf[c] += delta;
+                            double val = cell_lf[c] + log_X_init[c];
+                            if (std::isfinite(val) && val > cell_lf_hwm)
+                                cell_lf_hwm = val;
                         }
+                    } else {
+                        for (int c : cells_by_margin_cat[off + j])
+                            cell_lf[c] += delta;
                     }
                 }
             }
             // X_cur scatter-multiply: contiguous write, gather read — SIMD-safe.
             // Guards converted to blend to avoid branch in vectorized loop.
+            // Raw pointers: a vector index with -D_GLIBCXX_ASSERTIONS (a distribution default)
+            // keeps this loop scalar, 20% of a solve.
+            const double *x0 = X_init.data(), *rescale = rescale_lin.data();
+            double* x = X_cur.data();
 #pragma omp simd
             for (int c = 0; c < ct.M_cell; c++) {
                 const int j = gk[c];
-                if (j >= 0 && j < nj && X_init[c] > 0.0)
-                    X_cur[c] *= rescale_lin[j];
+                if (j >= 0 && j < nj && x0[c] > 0.0)
+                    x[c] *= rescale[j];
             }
             return false;
         };
@@ -603,9 +626,9 @@ ORISResult oris_solve(CalibState& st) {
             }
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 const auto& cells = cells_by_margin_cat[cat_offset[k] + j];
-                // lf == -Inf marks a zeroed category: every s below would be -Inf - (-Inf).
-                if (cells.empty() ||
-                    lf[cat_offset[k] + j] == -std::numeric_limits<double>::infinity()) {
+                // A zero target keeps its factor: log 0 has no finite value to spread
+                // through cell_lf, and the other margins must see the held mass.
+                if (cells.empty() || zt[cat_offset[k] + j]) {
                     record_empty(k, j);
                     continue;
                 }
@@ -613,7 +636,7 @@ ORISResult oris_solve(CalibState& st) {
                 double lv_max = -std::numeric_limits<double>::infinity();
                 for (size_t r = 0; r < cells.size(); r++) {
                     int c = cells[r];
-                    if (X_init[c] <= 0.0 || W[c] <= 0.0) continue;
+                    if (X_init[c] <= 0.0) continue;
                     // pdzx: O(K) inner loop replaced by cell_lf shadow + 1 subtraction.
                     // cell_lf[c] = Σ_m lf[cat_offset[m] + g_per_cell[m][c]] (g>=0 only).
                     // We need Σ_{m!=k} that sum, so subtract margin-k's contribution
@@ -635,15 +658,11 @@ ORISResult oris_solve(CalibState& st) {
                     continue;
                 }
                 record_nonempty(k, j);
-                // The scaled target, not T, decides: a positive T can round to 0 here.
-                const double scaled_target = st.targets[k][j] * ct.W_input;
-                const double log_target = (scaled_target > 0.0)
-                    ? std::log(scaled_target) : -std::numeric_limits<double>::infinity();
+                const double log_target = std::log(st.targets[k][j] * ct.W_input);  // > 0: not zt
                 // in log-space, SOR applies as a fractional step:
                 // lf_new = lf_old + net*(log_target - log_S_kj), where net = alpha * eff_omega_log.
                 // alpha=1 && eff_omega_log=1 → lf_new = log_target - log_S_kj (fast path, no change).
                 double net_log = alpha * eff_omega_log;
-                if (net_log == 0.0) continue;  // a zero step leaves lf; 0 * -Inf would be NaN
                 {
                     double lf_old = lf[cat_offset[k] + j];
                     double lf_new = (net_log == 1.0)
@@ -724,7 +743,7 @@ ORISResult oris_solve(CalibState& st) {
             double err = 0.0;
             for (int j = 0; j < nj; j++) {
                 double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
-                if (e > err) err = e;
+                max_nan(err, e);
             }
             return err;
         };
@@ -741,7 +760,7 @@ ORISResult oris_solve(CalibState& st) {
                 double Skj = 0.0;
                 for (int c : cells) Skj += X_tilde[c];
                 double e = std::fabs(Skj / W_total - st.targets[k][j]);
-                if (e > err) err = e;
+                max_nan(err, e);
             }
             return err;
         };
@@ -819,6 +838,10 @@ ORISResult oris_solve(CalibState& st) {
                 // Reset to lowest so hwm repopulates honestly from next positive delta,
                 // avoiding spurious re-trigger when true max is exactly at threshold.
                 cell_lf_hwm = std::numeric_limits<double>::lowest();
+                // The shift can push a small factor below the normal range.
+                for (int k = 0; k < st.K && !overflow_trip; k++)
+                    for (int i = cat_offset[k]; i < cat_offset[k] + st.cat_counts[k]; i++)
+                        if (!zt[i] && !lin_ok(f_lin[i])) { overflow_trip = true; break; }
                 if (st.use_admm_capacity) std::fill(u.begin(), u.end(), 0.0);
                 if (alm_active) std::fill(lambda_cell.begin(), lambda_cell.end(), 0.0);
                 if (st.verbose >= 2) {
@@ -850,7 +873,7 @@ ORISResult oris_solve(CalibState& st) {
                     s_buf[c] = (X_init[c] <= 0.0) ? -kLogClip : log_X_init[c] + cell_lf[c];
                 lbw::bulk_exp_clipped(s_buf.data(), X_tilde.data(), ct.M_cell, kLogClip);
                 for (int c = 0; c < ct.M_cell; c++)
-                    if (X_init[c] <= 0.0) X_tilde[c] = 0.0;
+                    if (X_init[c] <= 0.0 || zc[c]) X_tilde[c] = 0.0;
                 for (int k = 0; k < st.K; k++)
                     per_margin_err[k] = compute_margin_errRp_log(k);
                 double initial_sum = 0.0;
@@ -871,7 +894,7 @@ ORISResult oris_solve(CalibState& st) {
                         s_buf[c] = (X_init[c] <= 0.0) ? -kLogClip : log_X_init[c] + cell_lf[c];
                     lbw::bulk_exp_clipped(s_buf.data(), X_tilde.data(), ct.M_cell, kLogClip);
                     for (int c = 0; c < ct.M_cell; c++)
-                        if (X_init[c] <= 0.0) X_tilde[c] = 0.0;
+                        if (X_init[c] <= 0.0 || zc[c]) X_tilde[c] = 0.0;
                     per_margin_err[k_star] = compute_margin_errRp_log(k_star);
                     double total_err = 0.0;
                     for (int k = 0; k < st.K; k++) total_err += per_margin_err[k];
@@ -985,14 +1008,15 @@ ORISResult oris_solve(CalibState& st) {
                 // T2.A: single-stream exp via cell_lf (was K=20 DRAM streams)
                 const bool active = (X_init[c] > 0.0);
                 const double s = active ? (log_X_init[c] + cell_lf[c]) : -kLogClip;
-                if (active && s > max_log_X_tilde) max_log_X_tilde = s;
-                if (active && s > kLogClip && U_cell[c] >= 1e299) overflow_detected = true;
+                const bool moves = active && !zc[c];  // a held zero-target cell has no iterate
+                if (moves && s > max_log_X_tilde) max_log_X_tilde = s;
+                if (moves && s > kLogClip && U_cell[c] >= 1e299) overflow_detected = true;
                 s_buf[c] = s;
             }
             // Pass 2: vectorized exp with clipping.
             lbw::bulk_exp_clipped(s_buf.data(), X_tilde.data(), ct.M_cell, kLogClip);
             for (int c = 0; c < ct.M_cell; c++)
-                if (X_init[c] <= 0.0) X_tilde[c] = 0.0;
+                if (X_init[c] <= 0.0 || zc[c]) X_tilde[c] = 0.0;
             if (overflow_detected) {
                 res.base.status = RK_ERR_NOCONV;
                 res.base.max_error = std::numeric_limits<double>::infinity();
@@ -1035,6 +1059,17 @@ ORISResult oris_solve(CalibState& st) {
             res.n_cap_active = n_cap;
             // S2: precompute log_W for next iteration's apply_single_margin_log calls.
             lbw::bulk_log(W.data(), log_W.data(), ct.M_cell);
+            // The sweep reads log X_init + log W + cell_lf, so log W must be log X - s there.
+            // bulk_log(W) misses that for a held zero-target cell (X_tilde = 0) and for a
+            // cell a bound moved whose X_tilde was clipped or whose W left the normal range.
+            // |error| <= 2^-52 |log X| + 2^-53 |log X - s|. Cells no bound moved keep log 1.
+            for (int c = 0; c < ct.M_cell; c++) {
+                if (!(X_init[c] > 0.0)) continue;
+                if (!zc[c] && !(X[c] != X_tilde[c] &&
+                                (!std::isnormal(W[c]) || std::fabs(s_buf[c]) > kLogClip))) continue;
+                log_W[c] = (X[c] == 0.0) ? -std::numeric_limits<double>::infinity()  // never log(0)
+                                         : std::log(X[c]) - s_buf[c];
+            }
         }
 
         // ALM adaptive mu growth: if max bound violation persists above tolerance,
@@ -1171,7 +1206,7 @@ ORISResult oris_solve(CalibState& st) {
                         double errRp_k = 0.0;
                         for (int j = 0; j < nj_k; j++) {
                             double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
-                            if (e > errRp_k) errRp_k = e;
+                            max_nan(errRp_k, e);
                         }
                         bool decreasing = (errRp_k < sor_prev_errRp[k]);
                         bool sign_flip  = !decreasing && sor_prev_decreasing[k];

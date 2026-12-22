@@ -643,7 +643,9 @@ def harvest(
     }
 
     if result_dict["status"] == 1:
+        native = result_dict.get("message", "")
         warnings.warn(
+            f"leafblower: {native}" if native.startswith("non-finite weights:") else
             f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",
             UserWarning, stacklevel=2
         )

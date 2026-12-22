@@ -152,7 +152,8 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 
 - **Simple, cheap iterations**: each sweep is O(non-zero cell incidences); no linear solve.
 - **Robust default**: converges on severely skewed dual landscapes where interior-point/Newton methods stall (see comment in `c_api.cpp`).
-- **Log-space fallback** prevents overflow/underflow on extreme compression.
+- **Log-space fallback** prevents overflow/underflow on extreme compression. The linear sweep falls back when a factor leaves the range from 2^-1022 to the overflow trip, at the sweep or after a rebuild of the factors.
+- **Zero targets** never become a factor on the log path. The cells of such a category sit at the lower bound (exactly 0 when `min_weight` is 0), and the other margins count that mass. The linear path runs them only when `min_weight` is 0.
 - **SOR** gives a super-linear-ish empirical speed-up while keeping the cheap-iteration structure.
 
 ## Drawbacks

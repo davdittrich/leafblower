@@ -1073,7 +1073,9 @@ test_that("T_sraa_grk: greenkhorn+AA max_err <= plain and converges faster", {
   me_plain <- attr(r_plain, "result")$max_error
   iters_aa    <- attr(r_aa,    "result")$iterations
   iters_plain <- attr(r_plain, "result")$iterations
-  expect_lte(me_aa, me_plain * 1.001,
+  # Both runs end at the exact solution, so each max_error is only the rounding of the
+  # row sums (about 1e-15, either order). 1e-12 separates that noise from a worse fit.
+  expect_lte(me_aa, me_plain * 1.001 + 1e-12,
     label=sprintf("AA (%.2e) must not exceed plain (%.2e)", me_aa, me_plain))
   # CR-C19 (kxna.19): greenkhorn-SRAA now reports iterations in FUNCTION EVALUATIONS
   # (aligned with raking-SRAA), not the former K*f_evals unit — so the old

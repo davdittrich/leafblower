@@ -42,7 +42,7 @@ scale[j] = T_kj · W / S_kj ,      X[c] *= scale[ cat(c) ]
 
 **Dykstra correction**: after projecting, the log-residual is accumulated into `a[c]` so the next pass corrects the previous projection's distortion — this is what makes the combined iteration converge to the *joint* KL projection rather than oscillating.
 
-`Σ X[c] = n` is preserved by the Sinkhorn + bisection structure, so **no final renormalisation is needed** (source comment, `sinkhorn.cpp`).
+`Σ X[c] = n` is preserved by the Sinkhorn + bisection structure, so the exit scale of the shared `finalize_weights` changes the cell masses by rounding only.
 
 ## Architecture
 

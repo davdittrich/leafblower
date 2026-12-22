@@ -155,11 +155,9 @@ GregResult greg_solve(CalibState& st) {
         res.base.best_error = m.chi2;
     }
 
-    // CR-D11 (j7x8.11): obs expansion with NO per-obs clamp; finalize_weights
-    // enforces Σw=n + the bounds_mode contract (cell: cell-mass bounds; unit:
-    // water-fill). Clamping per-obs here distorts marginals (measured 13pp).
-    lbw::expand_obs(ct, X, X_init, st.n, st.weights);
-    lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
+    // CR-D11 (j7x8.11): NO per-obs clamp here (it distorts marginals, measured 13pp);
+    // finalize_weights enforces Σw=n + the bounds_mode contract.
+    lbw::finalize_weights(st, ct, X, X_init, res.n_bounds_violated, res.n_bounds_clamped);
     // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
     // Status 0 only when the selected metric on those weights meets its tolerance.

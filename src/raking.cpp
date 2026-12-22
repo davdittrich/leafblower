@@ -244,7 +244,7 @@ RakingResult raking_solve(CalibState& st) {
                 double ek = 0.0;
                 for (int j = 0; j < st.cat_counts[k]; j++) {
                     double e = std::fabs(bucket[j] / W_total - st.targets[k][j]);
-                    if (e > ek) ek = e;
+                    max_nan(ek, e);
                 }
                 if (sor_prev_errRp[k] < ek)
                     sor_omega[k] = std::max(omega_min, sor_omega[k] * 0.7);
@@ -281,7 +281,7 @@ RakingResult raking_solve(CalibState& st) {
                 }
                 for (int j = 0; j < nj; j++) {
                     double e = std::fabs(bucket[j] / W_fast - st.targets[k][j]);
-                    if (e > errRp_fast) errRp_fast = e;
+                    max_nan(errRp_fast, e);
                 }
             }
         }
@@ -603,49 +603,24 @@ RakingResult raking_solve(CalibState& st) {
     // optimum with binding capacity constraints, not an infeasibility error.
     // True structural INFEAS (lower bounds exceed target) is caught at validation.
 
-    // Post-loop: normalize sum to n (water-filling already enforces bounds)
-    {
-        double s_post = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) s_post += X[c];
-        if (s_post > 0.0) {
-            const double sc_post = static_cast<double>(st.n) / s_post;
-            for (int c = 0; c < ct.M_cell; c++) X[c] *= sc_post;
-        }
-    }
-
     // G8b: expand best.best_weights (cell-level X snapshot) to obs-level.
     res.base.convergence_solver_objective = best.best_objective;
     res.base.convergence_minimized_metric = static_cast<int>(st.convergence_cfg.metric);
     res.base.best_error = best.best_metric;
     res.base.best_iter  = best.best_iter;
     if (best.has_best()) {
-        // Normalize cell snapshot, then expand to obs.
-        std::vector<double> w_snap = best.best_weights;  // copy — normalize in place
-        double s = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) s += w_snap[c];
-        if (s > 0.0) {
-            const double sc = static_cast<double>(st.n) / s;
-            for (int c = 0; c < ct.M_cell; c++) w_snap[c] *= sc;
-        }
-        res.base.best_weights.resize(st.n);
-        for (int i = 0; i < st.n; i++) {
-            int c = ct.cell_of[i];
-            double mult = (X_init[c] > 0.0) ? w_snap[c] / X_init[c] : 1.0;
-            res.base.best_weights[i] = st.weights[i] * mult;   // no per-obs clamp
-        }
-        // CR-D11 (j7x8.11): Σw=n + bounds_mode dispatch via the canonical
-        // finalize_weights contract (cell: cell-mass bounds; unit: water-fill).
         int b_nbv = 0, b_nbc = 0;
-        lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct, b_nbv, b_nbc);
+        res.base.best_weights.resize(st.n);
+        lbw::finalize_weights_buf(best.best_weights.data(), X_init.data(), st.weights,
+                                  res.base.best_weights.data(), st, ct, b_nbv, b_nbc);
     } else {
         res.base.best_weights.assign(st.n, 0.0);
     }
 
-    // CR-D11 (j7x8.11): obs expansion with NO per-obs clamp; finalize_weights
-    // enforces Σw=n and the bounds_mode contract (cell mode leaves per-obs
-    // violations as a diagnostic; clamping here distorts marginals — measured).
-    lbw::expand_obs(ct, X, X_init, st.n, st.weights);
-    lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
+    // CR-D11 (j7x8.11): NO per-obs clamp here; finalize_weights enforces Σw=n and the
+    // bounds_mode contract (clamping here distorts marginals — measured). It runs after
+    // the best snapshot, which reads the design weights it overwrites.
+    lbw::finalize_weights(st, ct, X, X_init, res.n_bounds_violated, res.n_bounds_clamped);
     // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
     // Status 0 only when the selected metric on those weights meets its tolerance.
