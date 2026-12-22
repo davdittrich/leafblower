@@ -12,6 +12,9 @@
   With `accelerate = TRUE`, `"raking"` goes on with plain steps when the accelerated ones repeat.
   `"sinkhorn"` no longer skips a category whose weight is below 1e-300.
 
+* `"oris"` now meets the targets in more problems with tiny design weights.
+    * It uses weights below 1e-285 in every step. Before, it took them for 0 within a sweep.
+
 * `"oris"` no longer damps its steps. The damping acted only when the targets contradict each other
   or a category has almost no weight, and it did not help there. The arguments `eta_schedule`,
   `eta_start`, `eta_end` and `eta_schedule_power`, the result fields `min_alpha_seen`,

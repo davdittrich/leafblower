@@ -35,7 +35,7 @@ With `B` the total mass, `T_kj = t_kj · B`, and `X[c]` the mass of cell `c` wit
 lf_kj ← lf_kj + log( T_kj / S_kj )        S_kj = Σ_{c∈(k,j)} min( max( X_init[c]·exp(Σ_k lf), L[c] ), U[c] )
 ```
 
-The margins take turns, each one on the masses that the margin before it left. Without caps this is exactly IPF. A category counts as empty only when its mass is 0. A category with target 0 has no factor: its cells sit at the lower bound.
+The margins take turns, each one on the masses that the margin before it left. Without caps this is exactly IPF. A category counts as empty only when its mass is 0. When a factor would overflow, the whole step is shortened to a largest factor of `exp(709)`; the next sweep takes the rest. A category with target 0 has no factor: its cells sit at the lower bound.
 
 A cell at a bound moves at most as much as its factor, so `S_kj` ends between its old value and `T_kj`. The dual
 
@@ -57,7 +57,7 @@ From the third sweep on, ORIS tries one longer step `d` before each sweep. It re
 B · Σ_kj t_kj d_kj − Σ_c X_c(lf + d) · e_c  ≥  its own rounding bound        e_c = Σ_k d[k, g_kc]
 ```
 
-`h` is concave, so this proves `h(lf + d) ≥ h(lf)`. No difference of two values of `h` is formed, so nothing cancels. A plain sweep follows every longer step. On a problem with a solution, the sweeps thus end at the same weights as the plain iteration.
+The bound covers subnormal values too. `h` is concave, so this proves `h(lf + d) ≥ h(lf)`. No difference of two values of `h` is formed, so nothing cancels. A plain sweep follows every longer step. On a problem with a solution, the sweeps thus end at the same weights as the plain iteration.
 
 **Stop proof.** Masses `X` within the box that meet the targets satisfy `B · Σ t_kj d_kj = Σ_c X_c e_c` for every `d`. When the left side is larger than the largest possible right side, no such masses exist. ORIS tests this on every longer step, and on the last sweep when a log factor moved by more than 1. After the proof it takes no longer steps. With `marginal_kl`, the refinement starts there and the sweeps end.
 

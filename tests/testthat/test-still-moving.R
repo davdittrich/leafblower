@@ -81,3 +81,49 @@ test_that("F38: accelerated raking goes on with plain sweeps when its reverts re
   expect_identical(o$r$status, 0L)
   expect_lt(o$r$max_error, 1e-5)
 })
+
+.f106_na <- c("a", "b", NA)
+test_that("F106: a sweep keeps a mass below 1e-285 (W)", {
+  df <- data.frame(p = c("a", "a", "b"), q = c("x", "y", "y"))
+  for (t in c(.001, .01)) for (e in c(1e-290, 1e-300)) {
+    o <- .f38("oris", df, list(p = c(a = .5, b = .5), q = c(x = t, y = 1 - t)), c(e, 1, 2))
+    expect_identical(o$r$status, 0L)
+    expect_lt(max(abs(o$w - 3 * c(t, .5 - t, .5))), 1e-9)
+    expect_lte(o$r$iterations, 20)
+  }
+})
+
+test_that("F106: a factor stays finite for a subnormal mass (OVF)", {
+  df <- expand.grid(p = c("a", "b"), q = c("a", "b"), r = c("a", "b"), stringsAsFactors = FALSE)
+  tg <- list(p = c(a = .4, b = .6), q = c(a = .45, b = .55), r = c(a = .3, b = .7))
+  o  <- .f38("oris", df, tg, ifelse(df$p == "a", 1e-310, 1))
+  expect_identical(o$r$status, 0L)
+  expect_lt(max(abs(o$w - 8 * tg$p[df$p] * tg$q[df$q] * tg$r[df$r])), 1e-9)
+})
+
+test_that("F106: subnormal masses next to a missing row", {
+  # The closest weights keep the missing row near 3 and share the rest .01/.99.
+  o <- .f38("oris", data.frame(g = .f106_na), list(g = c(a = .01, b = .99)), c(2^-1074, 1e-6, 3 - 1e-6),
+            convergence = list(metric = "max_err", rule = "threshold", tol = 1e-6))
+  expect_identical(o$r$status, 0L)
+  expect_lt(abs(o$w[1] / o$w[2] * 99 - 1), 1e-4)
+  o <- .f38("oris", data.frame(g = .f106_na), list(g = c(a = .1, b = .9)), c(2^-1074, 2^-1074, 3))
+  expect_true(all(is.finite(o$w)))
+  expect_equal(sum(o$w), 3, tolerance = 1e-12)
+})
+
+test_that("F106: RS at 1e-300 needs at most 850 sweeps", {
+  df <- data.frame(p = c("a", "b", "a", "b"), q = c("x", "y", "y", "z"))
+  o  <- .f38("oris", df, list(p = c(a = .75, b = .25), q = c(x = .5, y = .375, z = .125)), c(1e-300, 1e-300, 3, 1),
+             20, 3000L, convergence = list(metric = "marginal_kl", rule = "threshold", tol = 1e-12))
+  expect_identical(o$r$status, 0L)
+  expect_lte(o$r$iterations, 850)
+})
+
+test_that("F106: a mass that rounds to 0 within a sweep comes back", {
+  # The first step takes the first row from 2^-1074 to 0; the answer needs 1.5 there.
+  df <- data.frame(g = c("a", "a", "b", "b"), h = c("x", "y", "y", "y"))
+  o  <- .f38("oris", df, list(g = c(a = .5, b = .5), h = c(x = .375, y = .625)), c(2^-1074, 16 / 3, 1, 1))
+  expect_identical(o$r$status, 0L)
+  expect_lt(max(abs(o$w - c(1.5, .5, 1, 1))), 1e-9)
+})
