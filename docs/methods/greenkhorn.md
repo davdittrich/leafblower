@@ -45,7 +45,7 @@ flowchart TD
     D --> E[exact step on each category of k*]
     E --> F{total off n?}
     F -- yes --> G[exact step on the total]
-    F -- no --> H{success, or flat fit and proof?}
+    F -- no --> H{success, or proof?}
     G --> H
     H -- no --> C
     H -- yes --> I[return_best]
@@ -53,7 +53,7 @@ flowchart TD
 ```
 
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, steps 1 to 10 and every 10th step (scoring every step costs about 20% more time); with `accelerate`, every evaluation. Each is scored on the weights the exit would return for it.
-- **Stop**: every 10 steps the solver tests for success. When the best fit is flat since the last test, it also tries to prove with `λ` that no masses in the box meet the targets (`proven_out_of_reach`, shared with logit). Flat and proven gives status 5. Flat alone does not stop the run.
+- **Stop**: every 10 steps the solver tests for success. When the best fit is flat since the last test, it also tries to prove with `λ` that no masses in the box meet the targets (`proven_out_of_reach`, shared with logit). Flat and proven gives status 5. Flat alone does not stop the run. With `accelerate = TRUE` the proof alone is enough.
 - **`accelerate`**: Anderson acceleration works on `λ`; its safeguard compares the selected metric. The tests run every 5 accelerated steps. A run that ends without a fit adds the first 10 plain steps as candidates.
 
 ## Advantages

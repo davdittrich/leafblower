@@ -193,13 +193,15 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         if (!check && steps < st.inner_max_iter) continue;
         if (accel) rebuild();  // the last evaluation can be a rejected trial
         if (accel || !check) be.score(X);
-        // Stop on success, or when the best fit is flat since the last check and the factors prove
-        // that the targets are out of reach. Neither alone is a reason, as in logit.
+        // Stop on success, or when the factors prove that the targets are out of reach. The plain
+        // loop also waits until the best fit is flat: on 16 large problems that gives an 8% lower KL
+        // and is still faster than before GH1-N2. With accelerate the wait costs 2.7 times the time
+        // for 2%, so the proof is enough. A flat fit alone is no reason, as in logit.
         const bool met  = lbw::check_convergence(st, be.cm, prev_metric);
         const bool flat = !(be.best.best_metric < prev_best * (1.0 - 1e-6));
         prev_best = be.best.best_metric;
         if (!met && !last_steps &&
-            !(flat && lbw::proven_out_of_reach(st, ct, cat_offset, lam, L_cell, U_cell))) continue;
+            !((accel || flat) && lbw::proven_out_of_reach(st, ct, cat_offset, lam, L_cell, U_cell))) continue;
         if (met || be.best.best_metric < tol)
             lbw::mark_converged(res, st.convergence_cfg, steps, st.tol_abs);
         if (!accel || be.best.best_metric < tol) break;
