@@ -63,10 +63,10 @@
     },
     "leafblower_greg": {
       "registry_ids": ["leafblower_greg_r", "leafblower_greg_py"],
-      "native_param": "NONE -- tol_abs is read nowhere in src/greg.cpp (grep confirms 0 occurrences). GREG's Newton loop halts purely on active-set stationarity: !any_clamped after the per-iteration KKT-release pass (src/greg.cpp lines ~131-140), i.e. no cell's box constraint changed active/inactive status this iteration. Budget-only fallback: kMaxNewtonIters=50 (hardcoded).",
+      "native_param": "NONE -- tol_abs is read nowhere in src/greg.cpp (grep confirms 0 occurrences). GREG's Newton loop halts purely on active-set stationarity: !any_clamped after the per-iteration KKT-release pass (src/greg.cpp lines ~131-140), i.e. no cell's box constraint changed active/inactive status this iteration. Budget-only fallback: max_iterations.",
       "bounded_quantity": "NONE. The shared tol parameter has NO EFFECT on when leafblower_greg halts. res.base.convergence_metric is set to CHI2 as a pure REPORTING LABEL (src/greg.cpp: res.base.convergence_metric = static_cast<int>(CalibMetric::CHI2)); it is never compared against tol_abs or any convergence_cfg field.",
       "default_if_tol_not_overridden": "same -- convergence_cfg is entirely unused by greg_solve()",
-      "caveat": "FLAG: this is the one leafblower solver where the harness's tol->native-param translation is a NO-OP. The adapter/driver WU should record this explicitly (e.g. by NOT exposing a tol argument to the leafblower_greg call, or by documenting that any tol value produces identical iterate behavior) rather than silently implying tol has an effect. Convergence quality is entirely a function of the active-set Newton QP reaching a KKT point (or the 50-iteration budget).",
+      "caveat": "FLAG: this is the one leafblower solver where the harness's tol->native-param translation is a NO-OP. The adapter/driver WU should record this explicitly (e.g. by NOT exposing a tol argument to the leafblower_greg call, or by documenting that any tol value produces identical iterate behavior) rather than silently implying tol has an effect. Convergence quality is entirely a function of the active-set Newton QP reaching a KKT point (or the max_iterations budget).",
       "citation": "src/greg.cpp (grep 'tol_abs': 0 matches; halt test: !any_clamped, lines ~131-140)"
     },
     "leafblower_chebyshev": {

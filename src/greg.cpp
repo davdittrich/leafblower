@@ -47,13 +47,12 @@ GregResult greg_solve(CalibState& st) {
     std::vector<double> b(static_cast<size_t>(n_cats_total));
     const double n_total = static_cast<double>(st.n);
 
-    static constexpr int kMaxNewtonIters = 50;
     static constexpr double kEps = 1e-10;
 
     bool need_refactor = true; // R1: refactor only when active set changes
     bool kkt_dirty = false;
 
-    for (int newton_iter = 0; newton_iter < kMaxNewtonIters; newton_iter++) {
+    for (int newton_iter = 0; newton_iter < st.inner_max_iter; newton_iter++) {
         kkt_dirty = false;
         res.base.iterations = newton_iter + 1;
 
@@ -135,10 +134,10 @@ GregResult greg_solve(CalibState& st) {
         }
     }
 
-    if (res.base.status == RK_ERR_NOCONV) {
+    if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter) {
+        res.base.status = RK_ERR_BUDGET;
         std::snprintf(res.message, sizeof(res.message),
-                      "greg: no convergence after %d Newton steps; active set budget exceeded",
-                      kMaxNewtonIters);
+                      "greg: budget exhausted after %d Newton steps", res.base.iterations);
     }
 
     // Compute 6 metrics at exit
@@ -162,7 +161,7 @@ GregResult greg_solve(CalibState& st) {
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
     // Status 0 only when the selected metric on those weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, st.weights, res.base));
+        lbw::report_returned_metrics(st, ct, st.weights, res.base), res.base.iterations);
 
     res.base.best_weights.resize(st.n);
     std::copy(st.weights, st.weights + st.n, res.base.best_weights.begin());

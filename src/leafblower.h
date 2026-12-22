@@ -30,8 +30,7 @@ typedef struct {
 
 /* ── Return codes ── */
 #define RK_OK           0  /* Converged: improvement criterion satisfied */
-#define RK_ERR_NOCONV   1  /* Emitted by: chebyshev.cpp, greenkhorn.cpp, newton_calib.cpp,
-                              sinkhorn.cpp, logit_calib.cpp, greg.cpp, oris.cpp */
+#define RK_ERR_NOCONV   1  /* Numerical failure or a rejected result; never a spent budget */
 #define RK_ERR_INFEAS   2  /* Infeasible: empty cell with positive target */
 #define RK_ERR_BADARG   3  /* Invalid argument */
 #define RK_ERR_BUDGET   4  /* max_iterations spent before the convergence criterion was met */
@@ -58,10 +57,9 @@ typedef enum {
 typedef struct {
     double          min_weight;      /* default 0.0; must be finite and >= 0 */
     double          max_weight;      /* default 5.0 */
-    int             inner_max_iter;  /* inner BCD cap per outer iter, default 500 */
-    int             outer_max_iter;  /* outer EPP max iters, default 50.
-                                       * Note: R bridge sets outer_max_iter = inner_max_iter;
-                                       * independent control requires direct C API use. */
+    int             inner_max_iter;  /* step cap of every solver, the oris warm-start sweeps of
+                                       * chebyshev included; >= 1, default 500 */
+    int             _reserved_outer_max_iter; /* was outer_max_iter; kept for ABI compat; ignored */
     double          tol_abs;         /* convergence tolerance, default 1e-6.
                                        * ORIS: max absolute primal error max_k max_j |S_kj/W - tau_kj|.
                                        * (L-BFGS-B reference removed) */

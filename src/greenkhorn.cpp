@@ -108,7 +108,6 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     // Convergence state
     std::vector<double> bucket_scratch(max_cats, 0.0);
     double prev_metric = std::numeric_limits<double>::infinity();
-    double first_errRp = -1.0;  // B5: captured at first convergence check for stall/budget classify
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
     constexpr int    kErrCheckInterval   = 10;
     constexpr double kEmptyBucketThreshold = 1e-15;
@@ -190,7 +189,8 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
 
         if (st.accelerate && K > 0) {
             grk_sraa.F_cur = X;  // seed F_cur with current X before each sraa_step call
-            auto r = lbw::sraa_step(f_eval_sraa, X, L_cell, U_cell, grk_sraa);
+            auto r = lbw::sraa_step(f_eval_sraa, X, L_cell, U_cell, grk_sraa,
+                                    st.inner_max_iter - grk_f_evals);
             // Rebuild W and S_flat from the accepted X (f_eval_sraa swaps back on exit)
             W = 0.0;
             std::fill(S_flat.begin(), S_flat.end(), 0.0);
@@ -208,7 +208,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             // sweeps, and report f_evals (was K*f_evals, a ~2K x inflated unit). Each
             // greenkhorn f_eval is one full K-margin sweep = one raking f_eval, so f_evals
             // is the common cross-method budget unit. The f_eval-budget break at the loop
-            // tail exits when the budget is spent; post-loop classifies BUDGET/STALL.
+            // tail exits when the budget is spent.
             grk_f_evals += r.f_evals;              // B6: f_evals=1 (plain) or 2 (AA attempted)
             res.base.iterations = grk_f_evals;
         } else {
@@ -253,8 +253,8 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             }
         } else { outer_stall_count = 0; }
 
-        // Convergence check every kErrCheckInterval iters
-        if ((iter + 1) % kErrCheckInterval == 0 || iter == st.inner_max_iter - 1) {
+        // Convergence check every kErrCheckInterval iters and at the spent budget
+        if ((iter + 1) % kErrCheckInterval == 0 || res.base.iterations >= st.inner_max_iter) {
             // CR-C4 (kxna.4): rebuild W from scratch instead of trusting the running
             // W += delta accumulated since iter 0. compute_cell_metrics divides by W;
             // FP drift in the incremental sum would corrupt every derived metric (and
@@ -264,7 +264,6 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             for (int c = 0; c < M; c++) W += X[c];
             lbw::CellMetrics m = lbw::compute_cell_metrics(st, ct, X, W, bucket_scratch);
             double current_errRp = max_errRp();
-            if (first_errRp < 0.0) first_errRp = current_errRp;  // B5: capture at first check
             // CXX.2: track best-iterate on the configured convergence metric
             // (matches every other solver via select_metric), not the errRp
             // fast proxy. For cfg.metric==MAX_ERR this equals current_errRp, so
@@ -309,16 +308,11 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     res.base.best_error = best.best_metric;
     res.base.best_iter  = best.best_iter;
 
-    // Post-loop status
-    if (res.base.status == RK_ERR_NOCONV) {
-        double final_errRp = max_errRp();
-        // B5: compare against first_errRp (initial error), not prev_metric (last update = final error)
-        res.base.status = (first_errRp > 0.0 && final_errRp < first_errRp * 0.999)
-            ? RK_ERR_BUDGET : RK_ERR_STALL;
-        if (res.base.status == RK_ERR_STALL) res.base.stall_kind = 2;  // KL plateau (Sinkhorn-class)
+    // GH1-F14: the loop ends without a status only when the step counter is spent.
+    if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter) {
+        res.base.status = RK_ERR_BUDGET;
         std::snprintf(res.message, sizeof(res.message),
-            "greenkhorn: %s after %d steps; best err=%.4e",
-            res.base.status == RK_ERR_BUDGET ? "budget exhausted" : "stall",
+            "greenkhorn: budget exhausted after %d steps; best err=%.4e",
             res.base.iterations, res.base.best_error);
     }
 
@@ -338,7 +332,8 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     // best-iterate expansion; unit mode: the per-obs water-fill, kxna.20). best_error
     // stays on the configured-metric (KL) scale; the two are distinct fields (CXX.2).
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, res.base.best_weights.data(), res.base));
+        lbw::report_returned_metrics(st, ct, res.base.best_weights.data(), res.base),
+        res.base.iterations);
 
     return res;
 }

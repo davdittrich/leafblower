@@ -148,7 +148,6 @@ void rk_params_init(rk_params_t* p) {
     p->min_weight    = 0.0;
     p->max_weight    = 5.0;
     p->inner_max_iter = lbw::kDefaultMaxIter;
-    p->outer_max_iter = 50;
     p->tol_abs       = 1e-6;
     p->algorithm     = RK_ALG_AUTO;
     p->verbose       = 0;
@@ -301,7 +300,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.max_weight    = p->max_weight;
     st.tol_abs       = p->tol_abs;
     st.inner_max_iter = p->inner_max_iter;
-    st.outer_max_iter = p->outer_max_iter;
     st.verbose       = p->verbose;
     // types.hpp: "true iff AUTO routing selected ORIS" — precise per-algorithm
     // semantics (R's pre-existing, fixture-pinned behavior). Plan 07 found this
@@ -440,17 +438,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         return dres_nk.status;
     } else {
         if (alg == RK_ALG_CHEBYSHEV) {
-            // kxna.23: reject inner_max_iter < 1 BEFORE the ~5-iter ORIS warm-start
-            // below (the shared-table solver arm guards this too, but only AFTER
-            // the wasted warm-start solve). Mirror the solver's exact message.
-            if (st.inner_max_iter < 1) {
-                lbw::ChebyshevResult r;
-                r.base.status = RK_ERR_BADARG;
-                std::snprintf(r.message, sizeof(r.message),
-                    "chebyshev: inner_max_iter (%d) must >= 1", st.inner_max_iter);
-                pack_solver_result(result, r, alg);
-                return r.base.status;
-            }
             // SC1 (leafblower-rywn): routed through the shared dispatch table
             // instead of running the oris warm-start + solver call +
             // pack_solver_result inline. best_weights is deliberately NOT copied into the

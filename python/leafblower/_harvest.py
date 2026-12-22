@@ -281,7 +281,9 @@ def harvest(
     method : str, one of "oris" (default), "raking", "sinkhorn",
         "chebyshev", "greg", "oris_soft", "greenkhorn", "logit", "newton_kl"
     verbose : int, 0=silent, 1=progress, 2=debug
-    max_iterations : int, inner BCD max sweeps per outer iter (default 500)
+    max_iterations : int, largest number of steps of every method: sweeps, Newton steps or
+        interior-point steps; the "oris" warm start of "chebyshev" counts toward it. A run
+        that spends it without meeting its tolerance returns status 4 (default 500)
     start_weights : optional 1D float64 array of initial weights (any positive
         scale; the core scales them to sum n)
     attach_weights : if True, return DataFrame with weights column appended
@@ -332,7 +334,7 @@ def harvest(
     pd.DataFrame (if attach_weights=True, diagnostics in .attrs) or a dict with
     "weights" (np.ndarray) and "result". result["status"]:
         0 = the convergence criterion is met on the returned weights;
-        1 = numerical failure or no convergence (a log-space overflow of "oris" or
+        1 = numerical failure or rejected result (a log-space overflow of "oris" or
             "oris_soft" returns the best weights reached before it);
         4 = max_iterations spent before the criterion was met;
         5 = stopped early without progress, the metric misses its tolerance;
@@ -583,7 +585,6 @@ def harvest(
         "min_weight":     min_weight,
         "max_weight":     max_weight,
         "inner_max_iter": max_iterations,
-        "outer_max_iter": max_iterations,  # mirrors R bridge: outer = inner = max_iterations
         # legacy tol_abs: use absolute_tol when set, else fall back to 1e-6 for old C path
         "tol_abs":        absolute_tol if absolute_tol > 0.0 else 1e-6,
         "verbose":        verbose,
@@ -662,7 +663,8 @@ def harvest(
     if result_dict["status"] == 1:
         native = result_dict.get("message", "")
         warnings.warn(
-            f"leafblower: {native}" if native.startswith(("newton_kl: eigenvalue solver failed", "non-finite weights:",
+            f"leafblower: {native}" if native.startswith(("newton_kl: eigenvalue solver failed",
+                                                   "chebyshev: numerical failure", "non-finite weights:",
                                                    "log-factor overflow:")) else
             f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",
             UserWarning, stacklevel=2

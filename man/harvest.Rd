@@ -82,7 +82,9 @@ equivalent to \code{autumn::calibrate()}).}
 
 \item{verbose}{Integer verbosity: 0=silent, 1=progress, 2=debug.}
 
-\item{max_iterations}{Maximum inner BCD iterations per outer step. Default 500.
+\item{max_iterations}{Largest number of steps of every method: sweeps, Newton steps or
+interior-point steps. The \code{"oris"} warm start of \code{"chebyshev"} counts toward
+it. A run that spends it without meeting its tolerance returns status 4. Default 500.
 Under \code{accelerate = TRUE} (SRAA) the budget is denominated consistently in
 FUNCTION EVALUATIONS across \code{raking} and \code{greenkhorn} (CR-C19): each
 accelerated step spends ~1-2 f_evals, one f_eval is a full margin sweep, and the
@@ -258,7 +260,7 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
         \item \code{status}: integer status code. 0=converged (RK_OK): the run's
           selected convergence metric, computed on the returned weights, meets its
           tolerance, and the \code{convergence} rule is met;
-          1=numerical failure or no convergence (RK_ERR_NOCONV). When a log-space
+          1=numerical failure or rejected result (RK_ERR_NOCONV). When a log-space
           overflow stops \code{"oris"} or \code{"oris_soft"}, the best weights
           reached before it are returned;
           2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);

@@ -13,17 +13,15 @@ namespace lbw {
 
 ChebyshevResult chebyshev_ipm(
     CalibState& st,
-    const std::vector<double>& w_warm_obs)
+    const std::vector<double>& w_warm_obs,
+    int warm_sweeps)
 {
-    static constexpr int    kMaxIpm    = 500;   // hard cap; K=9 overlapping margins don't converge
-                                                // regardless of budget — Mehrotra needs LP stability
-                                                // improvements for ill-conditioned systems (follow-on)
     static constexpr double kSigma     = 0.1;    // centering parameter
     static constexpr double kTolMu     = 1e-6;   // complementarity gap convergence threshold
     static constexpr double kEps       = 1e-14;  // strict interior buffer
     static constexpr double kEpsCholesky   = 1e-10;  // LDLT perturbation
     static constexpr double kStepScale = 0.99;   // line search safety factor
-    static constexpr int    kInfeasPersistence = 5;  // consecutive negative-slack iters before INFEAS
+    static constexpr int    kNegSlackPersistence = 5;  // consecutive negative-slack steps before the IPM stops
     static constexpr double kWarmStartRelEps       = 1e-8;   // fractional shift off bound for strict-interior warm start
     static constexpr double kWarmStartAbsEps        = 1e-10; // absolute floor when gap is tiny
     static constexpr double kPrimalMachinePrecConv  = 1e-8;  // Mehrotra: accept when best errRp at machine precision
@@ -34,19 +32,6 @@ ChebyshevResult chebyshev_ipm(
     res.base.convergence_tol             = 0.0;
     res.base.best_iter                    = 1;
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
-
-    // CR-C16 (kxna.16): reject a non-positive inner iteration budget up front, BEFORE
-    // any mutation of the caller-owned st (side-effect-free reject). Otherwise
-    // max_ipm = min(kMaxIpm, inner_max_iter) <= 0 runs the IPM loop zero times and
-    // returns the interior-shifted init as X_best with best_error=inf, NOCONV and an
-    // empty message. Matches the public-wrapper guard (max_iterations>=1, kxna.15) and
-    // logit's low-level BADARG for the same misconfiguration (kxna.21).
-    if (st.inner_max_iter < 1) {
-        res.base.status = RK_ERR_BADARG;
-        std::snprintf(res.message, sizeof(res.message),
-            "chebyshev: inner_max_iter (%d) must be >= 1", st.inner_max_iter);
-        return res;
-    }
 
     CellTable ct;
     std::vector<double> X_init;
@@ -222,9 +207,12 @@ ChebyshevResult chebyshev_ipm(
     std::vector<double> X_best(X);
     int slack_violations = 0;  // consecutive iterations with negative s_up or s_dn
 
-    const int max_ipm = std::min(kMaxIpm, st.inner_max_iter);
-    for (int iter = 0; iter < max_ipm; iter++) {
-        res.base.iterations = iter+1;
+    // GH1-F14: the warm-start sweeps and the IPM steps share max_iterations.
+    const int max_ipm = st.inner_max_iter - warm_sweeps;
+    int iter = 0;
+    for (; iter < max_ipm; iter++) {
+        const int step = warm_sweeps + iter + 1;
+        res.base.iterations = step;
         // CR-H9 (xc1s.9): the loop-top compute_S(X, S) was removed as redundant. The
         // primal X IS updated each iteration (Mehrotra step below), but the compute_S at
         // the END of the loop body (post-primal-update) already refreshes S from the new X,
@@ -251,15 +239,12 @@ ChebyshevResult chebyshev_ipm(
             bool x_ok = true;
             for (int c = 0; c < ct.M_cell && x_ok; c++) x_ok = x_ok && std::isfinite(X[c]);
             if (x_ok) {
-                best_errRp = cm.errRp; res.base.best_iter = iter+1;
+                best_errRp = cm.errRp; res.base.best_iter = step;
                 // The slack floor kEps lets X drift past a bound, below 0 when L_cell is 0.
                 // The exit gives a negative mass NaN weights, so the snapshot stays in the box.
                 for (int c = 0; c < ct.M_cell; c++) X_best[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
             }
         }
-        // If X has gone NaN (numerical drift in ill-conditioned system), stop iterating.
-        // Use whatever X_best was saved before NaN propagated.
-        if (!std::isfinite(cm.errRp)) break;
         // CR-H9 (xc1s.9): six per-iteration locals (errRp/mean_err/kl_max/chi2_total/
         // grake_norm/l1_weight) were copied out of cm and never read — removed; cm is
         // consulted directly (via select_metric) below.
@@ -282,7 +267,7 @@ ChebyshevResult chebyshev_ipm(
             // Tertiary:     best_errRp < 1e-8 — Mehrotra drives primal to machine precision while
             //               μ stays large (degenerate complementarity).
             // Quarternary:  best_errRp < pct_tol — IPM stalled but primal quality meets user
-            //               tolerance. For tight K≥3 problems μ may not reach 1e-6 within kMaxIpm
+            //               tolerance. For tight K≥3 problems μ may not reach 1e-6 within the budget
             //               while the calibration objective (max marginal error) is already met.
             bool converged = (mu < kTolMu) || (iter > 0 && best_errRp < kPrimalMachinePrecConv);
             if (have_abs) converged = converged || converged_abs;
@@ -290,7 +275,7 @@ ChebyshevResult chebyshev_ipm(
                 converged = (best_errRp < cfg.pct_tol);
 
             if (converged) {
-                lbw::mark_converged(res, cfg, iter+1, st.tol_abs);
+                lbw::mark_converged(res, cfg, step, st.tol_abs);
                 break;
             }
         }
@@ -649,6 +634,13 @@ ChebyshevResult chebyshev_ipm(
             {
                 double W_upd = 0.0;
                 for (int c = 0; c < ct.M_cell; c++) W_upd += X[c];
+                // GH1-F14: each iterate is checked where it is formed, the last one included.
+                if (!std::isfinite(W_upd)) {
+                    res.base.status = RK_ERR_NOCONV;
+                    std::snprintf(res.message, sizeof(res.message),
+                                  "%s, non-finite iterate at step %d", kIpmFailTag, step);
+                    break;
+                }
                 int viol_this_iter = 0;
                 for (int m = 0; m < nct; m++) {
                     double raw_sup = T_flat[m]*W_upd + n_d*delta - S[m];
@@ -659,11 +651,13 @@ ChebyshevResult chebyshev_ipm(
                 }
                 if (viol_this_iter > 0) {
                     slack_violations++;
-                    if (slack_violations > kInfeasPersistence) {
+                    // Numerical failure, not infeasibility: a large enough delta meets every
+                    // margin row, so the minimax problem has a solution in the cell box.
+                    if (slack_violations > kNegSlackPersistence) {
                         std::snprintf(res.message, sizeof(res.message),
-                                      "chebyshev: %d consecutive iters with negative slacks — INFEAS",
-                                      slack_violations);
-                        res.base.status = RK_ERR_INFEAS;
+                                      "%s, %d consecutive steps with negative slacks",
+                                      kIpmFailTag, slack_violations);
+                        res.base.status = RK_ERR_NOCONV;
                         break;
                     }
                 } else {
@@ -699,6 +693,7 @@ ChebyshevResult chebyshev_ipm(
             if (delta < best_delta) { best_delta = delta; }
         }  // end Mehrotra predictor-corrector block
     }
+    if (iter == max_ipm) res.base.status = RK_ERR_BUDGET;
 
 finalize:
     // Single exit: early failure returns (RK_ERR_INFEAS/RK_ERR_BADARG) jump here so
@@ -730,7 +725,7 @@ finalize:
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
     // Status 0 only when the selected metric on those weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, st.weights, res.base));
+        lbw::report_returned_metrics(st, ct, st.weights, res.base), res.base.iterations);
 
     res.base.best_weights.resize(st.n);
     std::copy(st.weights, st.weights+st.n, res.base.best_weights.begin());

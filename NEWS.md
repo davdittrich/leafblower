@@ -1,5 +1,8 @@
 # leafblower 0.1.2
 
+* `"chebyshev"` no longer stops with an "infeasible" error when its interior-point steps break
+  down. It returns the best weights it reached with status 1, and the warning names the cause.
+
 * `sor` has one meaning in R and Python. `omega` runs at that fixed factor, with or without
   `auto = TRUE`, in `"oris"`, `"oris_soft"` and `"raking"`; before, Python ignored it and
   `"raking"` never read it. An `sor` without `omega` adapts unless `auto = FALSE`; before, R
@@ -33,6 +36,20 @@
   retry always replaced the first result: one run returned `marginal_kl` .996 for .057, another
   a weight of 121 over `max_weight = 10`. The retry also runs after status 6, and never takes
   more steps than `max_iterations`.
+
+* `max_iterations` alone caps every method, and a run that spends it without meeting its
+  tolerance returns status 4. Before, `"sinkhorn"`, `"greg"`, `"chebyshev"` and `"newton_kl"`
+  returned 1, and `"greenkhorn"`, `"logit"` and a stop of `"raking"` on the last allowed sweep
+  could return 5. Status 1 now means a numerical failure or a rejected result.
+
+  `"greg"` and `"logit"` stopped after 50 steps, `"chebyshev"` after 500, and `"newton_kl"` in R
+  ran up to 50 steps for any `max_iterations`. All four now run up to `max_iterations`. The
+  `"oris"` warm start of `"chebyshev"` counts toward it, and accelerated `"raking"` and
+  `"greenkhorn"` never spend one evaluation too many. `method = "auto"` now also retries a
+  `"raking"` run that stops on its last allowed sweep.
+
+  The C function `rk_calibrate()` rejects `inner_max_iter` below 1 for every method, and the
+  field `outer_max_iter` of `rk_params_t` is now `_reserved_outer_max_iter` and ignored.
 
 * Warnings for status 4, 5 and 6 state what happened and give no advice. They no longer say
   "constrained optimum" or "fixed point". In Python, `convergence_used` has the new key

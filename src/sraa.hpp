@@ -97,18 +97,25 @@ struct SRAAState {
 //   Modifies Xv in-place (K steps), returns max_errRp.
 //   INVARIANT: must receive state.F_cur or state.scratch, NEVER the outer X.
 // X is updated in-place via std::swap (O(1)).
+// evals_left: f_evals the caller may still spend (>= 1); the step never takes more.
 template<typename FEval>
 SRAAStepResult sraa_step(
     FEval& f_eval,
     std::vector<double>& X,
     const std::vector<double>& L_cell,
     const std::vector<double>& U_cell,
-    SRAAState& state)
+    SRAAState& state,
+    int evals_left)
 {
     const int M = state.M;
 
     // --- Step 1: F(X_k) -> F_cur; compute R_k into scratch; compute norm ---
     double err_plain = f_eval(state.F_cur);
+    // GH1-F14: the AA trial is a second f_eval; with one left the step stays plain.
+    if (evals_left < 2) {
+        std::swap(X, state.F_cur);
+        return {false, 1, err_plain};
+    }
     double norm_k = 0.0;
     for (int c = 0; c < M; c++) {
         double rk = state.F_cur[c] - X[c];

@@ -29,7 +29,7 @@ def _inputs(n=200):
 def test_chebyshev_rejects_zero_inner_budget():
     n, gid, cc, tg, w = _inputs()
     p = {"algorithm": RK_ALG_CHEBYSHEV, "min_weight": 0.1, "max_weight": 5.0,
-         "inner_max_iter": 0, "outer_max_iter": 0, "tol_abs": 1e-6}
+         "inner_max_iter": 0, "tol_abs": 1e-6}
     status, _w, r = calibrate(n, 1, w.copy(), gid, cc, tg, p, None)
     assert r["status"] == RK_ERR_BADARG
     assert "inner_max_iter" in r["message"]
@@ -38,6 +38,6 @@ def test_chebyshev_rejects_zero_inner_budget():
 def test_chebyshev_positive_inner_budget_still_converges():
     n, gid, cc, tg, w = _inputs()
     p = {"algorithm": RK_ALG_CHEBYSHEV, "min_weight": 0.1, "max_weight": 5.0,
-         "inner_max_iter": 50, "outer_max_iter": 50, "tol_abs": 1e-6}
+         "inner_max_iter": 50, "tol_abs": 1e-6}
     status, _w, r = calibrate(n, 1, w.copy(), gid, cc, tg, p, None)
     assert r["status"] == RK_OK

@@ -34,7 +34,7 @@ namespace lbw {
 // Each margin step applies project_cat() — exact KL box projection onto
 // {Σ_c Xv[c]=T_kj, L_c≤Xv[c]≤U_c} (Csiszar-Tusnady 1984; autumn single_adjust).
 // No Dykstra correction vectors; stateless F enables SRAA-m Anderson Acceleration.
-// inner_max_iter is the single iteration budget; outer_max_iter is unused.
+// inner_max_iter is the single iteration budget.
 RakingResult raking_solve(CalibState& st) {
     static constexpr int    kErrCheckInterval     = 10;
     static constexpr int    kMaxNoImprove         = 5;
@@ -52,7 +52,7 @@ RakingResult raking_solve(CalibState& st) {
     static constexpr double kRakingFeasTol        = 1e-2;  // 1 percentage point
 
     RakingResult res;
-    res.base.status     = RK_ERR_BUDGET;  // initial; overwritten by criterion/stall; remains if budget exhausted
+    res.base.status     = RK_ERR_NOCONV;
     res.base.iterations = 0;
     res.base.max_error  = 1.0;
 
@@ -317,7 +317,8 @@ RakingResult raking_solve(CalibState& st) {
         };
         while (f_evals_used + 1 <= f_eval_budget) {
             rk_sraa.F_cur = X;  // seed F_cur with current X before each sraa_step call
-            auto r = lbw::sraa_step(F_step, X, L_cell, U_cell, rk_sraa);
+            auto r = lbw::sraa_step(F_step, X, L_cell, U_cell, rk_sraa,
+                                    f_eval_budget - f_evals_used);
             // A rejected or NaN trial returns X = F(X_k): its metrics and SOR state are the
             // plain sweep's, not the trial's.
             if (!r.aa_accepted && r.f_evals == 2) {
@@ -427,7 +428,7 @@ RakingResult raking_solve(CalibState& st) {
             } else {
                 n_no_improve++;
             }
-            if (n_no_improve >= kMaxNoImprove) {
+            if (n_no_improve >= kMaxNoImprove && f_evals_used < f_eval_budget) {
                 res.base.status     = RK_ERR_STALL;
                 res.base.stall_kind = 1;  // errRp/SRAA-path plateau (wchange family)
                 if (st.verbose >= 1) {
@@ -551,7 +552,7 @@ RakingResult raking_solve(CalibState& st) {
                     n_no_improve++;
                 }
 
-                if (n_no_improve >= kMaxNoImprove) {
+                if (n_no_improve >= kMaxNoImprove && iter < st.inner_max_iter) {
                     res.base.status           = RK_ERR_STALL;
                     res.base.stall_kind       = 2;  // kl: metric/loss plateau (plain-IPF path)
                     // leafblower-8eod: stall_kind=2 (kl) on this !st.accelerate branch;
@@ -569,6 +570,8 @@ RakingResult raking_solve(CalibState& st) {
             }
         }
     }  // end else flat loop
+    if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter)
+        res.base.status = RK_ERR_BUDGET;
 
     // leafblower-236s: propagate chi2 from last full-metrics eval.
     // leafblower-24f7 audit (false-positive): this assignment is always fresh.
@@ -624,7 +627,7 @@ RakingResult raking_solve(CalibState& st) {
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
     // Status 0 only when the selected metric on those weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, st.weights, res.base));
+        lbw::report_returned_metrics(st, ct, st.weights, res.base), res.base.iterations);
 
     return res;
 }

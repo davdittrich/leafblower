@@ -57,7 +57,7 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
     # GH1-F15: the zero row sits at 0, so x holds 1.5 of the 2 it needs and the problem is
     # infeasible in the box. Each solver reports its own best (no common value).
     .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg, m), m)
-    expect_true(r$status %in% c(5L, 1L), label = paste(m, "status"))
+    expect_true(r$status %in% c(5L, 4L), label = paste(m, "status"))
     expect_lte(max(w), 1.5 + 1e-9, label = m)
     expect_equal(as.numeric(w)[2], 0, label = m)
   }

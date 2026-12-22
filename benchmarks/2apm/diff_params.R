@@ -63,7 +63,7 @@ py_params <- parse_py_dump(py_txt)
 # ---- Canonical param name mapping: R slot name → C struct field name ----
 # R sends positional args that map to C field names via r_bridge.cpp
 PARAM_MAP <- data.frame(
-  c_field        = c("min_weight","max_weight","inner_max_iter","outer_max_iter","tol_abs",
+  c_field        = c("min_weight","max_weight","inner_max_iter","tol_abs",
                       "verbose","algorithm","epsilon","bounds_mode",
                       "pct_tol","absolute_tol","metric","rule","stop_when",
                       "sor_enabled","sor_auto","sor_omega_init","sor_omega_min","sor_omega_fixed","sor_burnin",
@@ -71,7 +71,7 @@ PARAM_MAP <- data.frame(
                       "scheduler","eta_mode","eta_start","eta_end","eta_schedule_power",
                       "capacity_penalty","alm_penalty",
                       "accelerate","newton_tsvd_ratio","ridge_lambda"),
-  r_slot_name    = c("min_weight","max_weight","max_iterations","max_iterations","tol_abs",
+  r_slot_name    = c("min_weight","max_weight","max_iterations","tol_abs",
                       "verbose","method","method","bounds_mode",
                       "pct_tol","absolute_tol","metric","rule","stop_when",
                       "sor_enabled","sor_auto","sor_omega_init","sor_omega_min","sor_omega_fixed","sor_burnin",
@@ -79,7 +79,7 @@ PARAM_MAP <- data.frame(
                       "scheduler","eta_schedule","eta_start","eta_end","eta_schedule_power",
                       "capacity_penalty","alm_penalty",
                       "accelerate","newton_tsvd_ratio","ridge_lambda"),
-  py_dict_key    = c("min_weight","max_weight","inner_max_iter","outer_max_iter","tol_abs",
+  py_dict_key    = c("min_weight","max_weight","inner_max_iter","tol_abs",
                       "verbose","algorithm","epsilon","bounds_mode",
                       "pct_tol","absolute_tol","metric","rule","stop_when",
                       "sor_enabled","sor_auto","sor_omega_init","sor_omega_min","sor_omega_fixed","sor_burnin",
@@ -105,7 +105,7 @@ R_VALS <- list(
   max_weight          = 5.0,
   algorithm           = "chebyshev (string; r_bridge.cpp decodes → RK_ALG_CHEBYSHEV=5)",
   verbose             = 0L,
-  inner_max_iter      = 3000L,   # R sends max_iterations to inner; outer_max_iter = inner for non-newton_kl
+  inner_max_iter      = 3000L,   # R sends max_iterations
   sw_vec              = "REALSXP len=n or NULL → uniform 1.0 (start_weights=NULL default)",
   tol_abs             = 1e-6,    # absolute_tol=0.0 → fallback 1e-6 (harvest.R:460)
   bounds_mode         = 0L,      # "cell" → 0
@@ -189,7 +189,7 @@ CONVERGENCE_INIT_PARAMS <- c(
 
 # ---- Build TOON rows ----
 # 39 positional SEXP args to C_rk_calibrate (r_bridge.cpp:177-201), in call order.
-# Removed: outer_max_iter (not a SEXP; bridge derives from inner), epsilon (not a SEXP; rk_params_t ABI field only).
+# Removed: epsilon (not a SEXP; rk_params_t ABI field only).
 # Added: group_ids_r, cat_counts_r, targets_r (pos 1-3), n_obs (pos 4), sw_vec (pos 10).
 rows <- list()
 params_in_order <- c(

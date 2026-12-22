@@ -56,17 +56,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             st.min_weight, st.max_weight);
         return res;
     }
-    // CR-C15b (kxna.21): defense-in-depth for the low-level/direct-c_api path — the
-    // R/Python wrappers guard max_iterations>=1, but a direct caller with
-    // inner_max_iter=0 makes kMaxNewtonIters=min(50,0)=0, the loop never runs, and
-    // w_best stays value-initialized (all zeros) => degenerate all-zero weights + STALL.
-    // Reject up front (consistent with the wrapper semantics and chebyshev kxna.16).
-    if (st.inner_max_iter < 1) {
-        res.base.status = RK_ERR_BADARG;
-        std::snprintf(res.message, sizeof(res.message),
-            "logit: inner_max_iter (%d) must be >= 1", st.inner_max_iter);
-        return res;
-    }
 
     CellTable ct;
     std::vector<double> X_init;
@@ -126,13 +115,11 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     std::vector<double> bucket_scratch(max_cats, 0.0);
     std::vector<double> w_best;
 
-    double initial_resid = std::numeric_limits<double>::infinity();
-    double best_resid    = std::numeric_limits<double>::infinity();
+    double best_resid = std::numeric_limits<double>::infinity();
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
     // GH1-F13: the stricter of the legacy tol_abs and the configured tolerance.
     const double tol_eff = std::min(st.tol_abs, lbw::convergence_abs_tol(cfg, st.tol_abs));
 
-    const int kMaxNewtonIters = std::min(50, st.inner_max_iter);
     constexpr double kDeffFloor = 1e-6;  // floor prevents D_eff→0 when sig saturates (sig→0 or 1)
     // Rationale: D_eff[c] = max(kDeffFloor*range, range*sig*(1-sig)).
     // At saturation (|z|→∞, sig→0 or 1), sig*(1-sig)→0 and D_eff→0 without this floor,
@@ -258,7 +245,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     std::vector<double> D_eff_cached(M, 0.0);
     bool wDeff_cache_valid = false;
 
-    for (int iter = 0; iter < kMaxNewtonIters; iter++) {
+    for (int iter = 0; iter < st.inner_max_iter; iter++) {
         res.base.iterations = iter + 1;
 
         // (1) Compute w[c] and D_eff[c] from lambda
@@ -308,10 +295,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             }
         }
 
-        // Track initial residual for post-loop status
         double max_b = 0.0;
         for (double bj : b) max_nan(max_b, std::abs(bj));
-        if (iter == 0) initial_resid = max_b;
         if (max_b < best_resid) {
             best_resid = max_b;
             w_best = w;
@@ -462,8 +447,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // CR-C7 (kxna.7): incorporate the POST-step residual into best-iterate
         // tracking. The iter-top update (pre-step max_b) lags by one iteration and
         // never sees the FINAL accepted step's improvement, so on BUDGET/STALL exits
-        // that step was silently discarded (logit returns w_best) and the stale
-        // best_resid biased the BUDGET-vs-STALL classification. max_abs_resid is the
+        // that step was silently discarded (logit returns w_best). max_abs_resid is the
         // fresh post-step absolute-count residual.
         if (max_abs_resid < best_resid) {
             best_resid = max_abs_resid;
@@ -489,14 +473,10 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         }
     }
 
-    // Post-loop status
-    if (res.base.status == RK_ERR_NOCONV) {
-        res.base.status = (best_resid < initial_resid * 0.999) ? RK_ERR_BUDGET : RK_ERR_STALL;
-        if (res.base.status == RK_ERR_STALL) res.base.stall_kind = 2;  // KL/metric plateau (BCD-class)
+    if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter) {
+        res.base.status = RK_ERR_BUDGET;
         std::snprintf(res.message, sizeof(res.message),
-            "logit: %s after %d Newton steps",
-            res.base.status == RK_ERR_BUDGET ? "budget exhausted" : "stall",
-            res.base.iterations);
+            "logit: budget exhausted after %d Newton steps", res.base.iterations);
     }
 
     if (w_best.empty()) w_best = w;
@@ -586,7 +566,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     // kxna.20 (CR-C7c), GH #1 S2c: re-gate RK_OK on the RETURNED margin error
     // (abs/n_d, proportion, post-finalize at L553) in either bounds_mode; the
     // tolerance is the stricter of the legacy tol_abs and the configured one.
-    lbw::regate_status(res.base, res.base.max_error, tol_eff);
+    lbw::regate_status(res.base, res.base.max_error, tol_eff,
+                       lbw::unmet_status(res.base.iterations, st));
 
     return res;
 }

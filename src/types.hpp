@@ -127,7 +127,6 @@ struct CalibState {
     double max_weight;
     double tol_abs;
     int inner_max_iter;
-    int outer_max_iter;
     int verbose;
     bool oris_auto_selected   = false;  // true iff AUTO routing selected ORIS; used for verbose prefix
     bool use_admm_capacity    = false;  // oris_soft: ADMM P1.1; default false = hard clamp

@@ -1,6 +1,6 @@
 """CR-C15b (leafblower-kxna.21): the low-level path (direct c_api / raw calibrate)
-bypasses the R/Python wrapper max_iterations>=1 guards. logit with inner_max_iter=0
-made kMaxNewtonIters=min(50,0)=0, the Newton loop never ran, and w_best stayed
+bypasses the R/Python wrapper max_iterations>=1 guards. With inner_max_iter=0 the
+Newton loop of logit never ran, and w_best stayed
 value-initialized -> degenerate all-zero weights + STALL. The core now rejects it
 with BADARG (consistent with the wrapper semantics and chebyshev CR-C16)."""
 
@@ -29,7 +29,7 @@ def _inputs(n=200):
 def test_logit_rejects_zero_inner_budget_not_zero_weights():
     n, gid, cc, tg, w = _inputs()
     p = {"algorithm": RK_ALG_LOGIT, "min_weight": 0.1, "max_weight": 5.0,
-         "inner_max_iter": 0, "outer_max_iter": 0, "tol_abs": 1e-6}
+         "inner_max_iter": 0, "tol_abs": 1e-6}
     _s, w_out, r = calibrate(n, 1, w.copy(), gid, cc, tg, p, None)
     assert r["status"] == RK_ERR_BADARG
     assert "inner_max_iter" in r["message"]
@@ -40,6 +40,6 @@ def test_logit_rejects_zero_inner_budget_not_zero_weights():
 def test_logit_positive_inner_budget_still_converges():
     n, gid, cc, tg, w = _inputs()
     p = {"algorithm": RK_ALG_LOGIT, "min_weight": 0.1, "max_weight": 5.0,
-         "inner_max_iter": 50, "outer_max_iter": 50, "tol_abs": 1e-6}
+         "inner_max_iter": 50, "tol_abs": 1e-6}
     _s, _w, r = calibrate(n, 1, w.copy(), gid, cc, tg, p, None)
     assert r["status"] == RK_OK

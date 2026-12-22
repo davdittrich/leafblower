@@ -53,9 +53,9 @@ flowchart TD
   - Status 2 (infeasible), before the first step: the pre-entry check finds the problem infeasible (for example, cell capacity is below `n`), or one margin category cannot reach its target within the cell bounds.
   - Status 2 (infeasible), during a step: the normal equations cannot be built or factorised.
   - Status 0: only if every margin count residual, divided by `n`, is within tolerance, also on the returned weights. The tolerance is the stricter of `tol_abs` and the configured one.
-  - Status 4 (budget) or 5 (stall): every other run that ends without status 0.
+  - Status 4 (budget): `max_iterations` Newton steps are spent and the tolerance is not met.
+  - Status 5 (stall): a step before the last allowed one met the count residual, but the returned weights miss the tolerance.
 - **D_eff cache**: `w` and `D_eff` recomputed post-step so the convergence check sees post-step weights.
-- **stall_kind**: logit-specific classification on `RK_ERR_STALL`.
 
 ## Advantages
 
