@@ -631,94 +631,100 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
     return n_clamp;
 }
 
-/// kl_box_project over a whole array, in vector passes: semismooth Newton on
-/// phi(g) = sum clamp(g v, lo, hi) = S from g = g0. A pass sorts every entry by its trial g v
-/// and solves the linear piece for the next g. phi is nondecreasing, and a pass with
-/// phi(g) = S (up to the rounding of S) has the projection's multiplier. An entry v <= 0 goes
-/// to lo.
-/// No fixed point (S outside the range, a non-finite entry, a cycle) goes to kl_box_project,
-/// which always ends (idx: m scratch; prior: see there). g0 returns the multiplier (1 without a
-/// fixed point), a start for the next, similar input: it saves passes and moves the result by
-/// rounding only.
-inline void kl_box_project_all(double* x, int* idx, int m, double S, const double* lo,
-                               const double* hi, double& g0, const double* prior = nullptr) noexcept {
-    double g = g0;
-    bool solved = false;
-    for (int pass = 0; pass < 12 && !solved; ++pass) {
-        double C = 0.0, sv = 0.0;
+/// One pass of kl_box_project_all: sorts every entry by its trial g v. C = the mass on a bound,
+/// sv = sum v of the free entries, so phi(g) = C + g sv. Write also stores y = clamp(g v, lo, hi).
+/// A function of its own: gcc then keeps the loop in vector form at every call site.
+template <bool Write>
+inline void box_pass(const double* x, double* y, int m, double g, const double* lo,
+                     const double* hi, double& C_out, double& sv_out) noexcept {
+    double C = 0.0, sv = 0.0;
 #pragma omp simd reduction(+:C, sv)
-        for (int i = 0; i < m; ++i) {
-            const double v = x[i], l = lo[i], h = hi[i], t = g * v;
-            const bool pos = v > 0.0, over = pos && t > h, under = pos && t < l;
-            C  += (over ? h : (under ? l : (pos ? 0.0 : l))) + 0.0 * v;  // NaN if v is not finite
-            sv += (pos && !over && !under) ? v : 0.0;
-        }
+    for (int i = 0; i < m; ++i) {
+        const double v = x[i], l = lo[i], h = hi[i], t = g * v;
+        const bool pos = v > 0.0, over = pos && t > h, under = pos && t < l;
+        C  += (over ? h : (under ? l : (pos ? 0.0 : l))) + 0.0 * v;  // NaN if v is not finite
+        sv += (pos && !over && !under) ? v : 0.0;
+        // min and max, not branches: gcc vectorizes only this form.
+        if constexpr (Write) y[i] = std::max(l, std::min(pos ? t : l, h));
+    }
+    C_out = C;
+    sv_out = sv;
+}
+
+/// kl_box_project over a whole array, in vector passes: y = the projection of s * x onto sum S,
+/// by semismooth Newton on phi(g) = sum clamp(g v, lo, hi) = S over v = x. The multiplier takes
+/// s in, so s * x is never formed. A pass (box_pass) gives phi(g) and the linear piece for the
+/// next g. phi is nondecreasing, and a pass with phi(g) = S (up to the rounding of S) has the
+/// projection's multiplier. An entry v <= 0 goes to lo. y must not overlap x.
+/// No fixed point (S outside the range, a non-finite entry, a cycle) goes to kl_box_project,
+/// which always ends (idx: m scratch; prior: see there). g0 is the multiplier of s * x (1 without
+/// a fixed point), a start for the next, similar input: it saves passes and moves the result by
+/// rounding only.
+inline void kl_box_project_all(const double* x, double s, double* y, int* idx, int m, double S,
+                               const double* lo, const double* hi, double& g0,
+                               const double* prior = nullptr) noexcept {
+    double g = g0 * s;
+    bool solved = false, near = false;
+    for (int k = 0; k < 12 && !solved; ++k) {
+        double C = 0.0, sv = 0.0;
+        if (near) box_pass<true>(x, y, m, g, lo, hi, C, sv);
+        else      box_pass<false>(x, y, m, g, lo, hi, C, sv);
         // C >= S: the entries on a bound hold too much, so g is too large.
         const double next = (C < S) ? (S - C) / sv : 0.5 * g;
         if (!(sv > 0.0 && next > 0.0 && next <= DBL_MAX)) break;
         // (next - g) sv = S - phi(g). S scales the test: S - C has the rounding error of S, and
-        // an entry on its bound can flip. When sv is tiny, rounding can move next far from g, and a
-        // flipped entry would lose its mass: a solved pass then keeps the g that it summed.
-        solved = C < S && std::fabs(next - g) * sv <= 4.0 * DBL_EPSILON * S;
-        if (!solved || std::fabs(next - g) <= 4.0 * DBL_EPSILON * g) g = next;
+        // an entry on its bound can flip. A solved pass keeps the g that it summed and wrote.
+        solved = near && C < S && std::fabs(next - g) * sv <= 4.0 * DBL_EPSILON * S;
+        // The step is small: the next pass is likely the last, so it writes y too.
+        near = std::fabs(next - g) <= 1e-5 * g;
+        if (!solved) g = next;
     }
-    g0 = solved ? g : 1.0;
+    g0 = solved ? g / s : 1.0;
     if (!solved) {
+        for (int i = 0; i < m; ++i) y[i] = s * x[i];
         std::iota(idx, idx + m, 0);
-        kl_box_project(x, idx, m, S, [=](int i) { return lo[i]; }, [=](int i) { return hi[i]; }, prior);
-        return;
-    }
-#pragma omp simd
-    for (int i = 0; i < m; ++i) {
-        // min and max, not branches: gcc vectorizes only this form.
-        const double l = lo[i], t = x[i] > 0.0 ? g * x[i] : l;
-        x[i] = std::max(l, std::min(t, hi[i]));
+        kl_box_project(y, idx, m, S, [=](int i) { return lo[i]; }, [=](int i) { return hi[i]; }, prior);
     }
 }
 
-/// GH #1 T4a, GH1-F20: the ONE owner of the cell-mass bounds rule, in both bounds modes. T
-/// holds cell masses that the caller has already scaled to sum n (normalize, then bounds); L
-/// and U hold the cell box of the mode (compute_cell_bounds); D holds the design cell masses.
-/// If every cell is inside [L_c, U_c], T stays unchanged and the return is false: the
-/// normalize output stands, byte for byte (a NaN cell counts as inside and surfaces in
-/// check_returned_weights). Else T becomes the exact KL box projection of T onto sum n
-/// (kl_box_project_all) and the return is true. A zero cell takes its lower bound; when the
-/// other cells cannot hold n, the zero cells share the rest in the shape of D. A cell with
-/// D_c = 0 has the box [0, 0] and stays at 0 (cell_box, preentry check 3b).
+/// GH #1 T4a, GH1-F20: the ONE owner of the exit cell masses, in both bounds modes: scale to
+/// sum n, then bound. X holds cell masses, D the design cell masses, L and U the cell box of
+/// the mode (compute_cell_bounds). Y must not overlap X or D.
+/// A cell without design mass counts as 0 in the total (its rows cannot carry mass; X * 0 keeps
+/// a non-finite X visible as NaN). A total that is not finite or not above kMinSafeTotalWeight
+/// leaves Y unscaled and returns false; check_returned_weights then stops it.
+/// If every scaled cell s * X_c, s = n / total, is inside [L_c, U_c], Y = s * X. Else Y is the
+/// exact KL box projection of s * X onto sum n (kl_box_project_all). A zero cell takes its lower
+/// bound; when the other cells cannot hold n, the zero cells share the rest in the shape of D. A
+/// cell with D_c = 0 has the box [0, 0] and goes to 0 (cell_box, preentry check 3b).
 /// idx: M scratch. g: the multiplier's start and result (kl_box_project_all).
-inline bool bound_cell_mass(std::vector<double>& T, std::vector<int>& idx,
-                            const std::vector<double>& L, const std::vector<double>& U,
-                            const double* D, double n, double& g) noexcept {
-    const int M = static_cast<int>(T.size());
-    const double *x = T.data(), *lo = L.data(), *hi = U.data();  // unchecked index: hot in oris
+inline bool bound_cell_mass(const double* X, const double* D, int M, int n, const double* L,
+                            const double* U, std::vector<int>& idx, double& g, double* Y) noexcept {
+    double W = 0.0;
+#pragma omp simd reduction(+:W)
+    for (int c = 0; c < M; c++) W += (D[c] > 0.0) ? X[c] : X[c] * 0.0;
+    const bool scaled = std::isfinite(W) && W > kMinSafeTotalWeight;
+    if (!scaled) {
+        for (int c = 0; c < M; c++) Y[c] = (D[c] > 0.0) ? X[c] : X[c] * 0.0;
+        return false;
+    }
+    const double s = static_cast<double>(n) / W;
     bool inside = true;
     for (int c = 0; c < M && inside; c++)
-        inside = !(x[c] < lo[c] || x[c] > hi[c]);
-    if (inside) return false;
-    kl_box_project_all(T.data(), idx.data(), M, n, lo, hi, g, D);
-    return true;
-}
-
-/// The ONE exit scale: Y = X scaled to sum n, with a cell without design mass at 0 (its rows
-/// cannot carry mass; X * 0 keeps a non-finite X visible as NaN). A total that is not finite
-/// or not above kMinSafeTotalWeight leaves Y unscaled and returns false. Y may alias X.
-inline bool scale_cell_masses(const double* X, const double* D, int M, int n, double* Y) noexcept {
-    double W = 0.0;
-    for (int c = 0; c < M; c++) {
-        Y[c] = (D[c] > 0.0) ? X[c] : X[c] * 0.0;
-        W += Y[c];
+        inside = !(s * X[c] < L[c] || s * X[c] > U[c]);
+    if (inside) {
+        for (int c = 0; c < M; c++) Y[c] = s * X[c];
+    } else {
+        kl_box_project_all(X, s, Y, idx.data(), M, static_cast<double>(n), L, U, g, D);
     }
-    if (!(std::isfinite(W) && W > kMinSafeTotalWeight)) return false;
-    const double s = static_cast<double>(n) / W;
-    for (int c = 0; c < M; c++) Y[c] *= s;
     return true;
 }
 
 /// Exit-time weight finalization shared by solvers: cell masses X (design masses D) and
 /// design weights d to row weights w. The order is scale, bounds, one expansion:
-/// (1) scale_cell_masses scales the cell masses to sum n, BEFORE the bounds step; nothing
-///     rescales after it. A degenerate total stays unscaled and fails check_returned_weights.
-/// (2) bound_cell_mass, both modes: the cell masses go to the cell box of the mode at total n.
+/// (1) and (2) bound_cell_mass, both modes: the cell masses go to total n, then into the cell
+///     box of the mode at total n; nothing rescales after it. A degenerate total stays
+///     unscaled and fails check_returned_weights.
 ///     Preentry admits only boxes that can hold n, so Σw = n within sum_n_slack.
 /// (3) bounds_mode==CELL (cell mean within the bounds): expand_obs
 ///     shares each mass out by design weight, so the within-cell shape stays (no per-obs
@@ -738,16 +744,13 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
                                  int& n_bounds_violated, int& n_bounds_clamped) {
     const int n = st.n, M = ct.M_cell;
     std::vector<double> Y(M);
-    const bool scaled = scale_cell_masses(X, D, M, n, Y.data());
     n_bounds_violated = 0;
     n_bounds_clamped  = 0;
-    if (scaled) {
-        std::vector<double> L, U;
-        compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
-        std::vector<int> idx(M);
-        double g = 1.0;
-        bound_cell_mass(Y, idx, L, U, D, static_cast<double>(n), g);
-    }
+    std::vector<double> L, U;
+    compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
+    std::vector<int> cell_idx(M);
+    double g = 1.0;
+    const bool scaled = bound_cell_mass(X, D, M, n, L.data(), U.data(), cell_idx, g, Y.data());
 
     if (st.bounds_mode == RK_BOUNDS_CELL) {
         std::vector<char> one_w(M, 2);  // obs of a cell: 2 none yet, 1 one shared design weight, 0 mixed

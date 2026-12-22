@@ -384,7 +384,7 @@ ORISResult oris_solve(CalibState& st) {
     // box (max_weight, never a homotopy level's wider box), fixed for the whole solve.
     std::vector<double> X_score(ct.M_cell);
     std::vector<int> score_idx(ct.M_cell);
-    double g_alm = 1.0, g_box = 1.0;  // oris_exit_cells: multipliers of the last score
+    double g_box = 1.0;  // oris_exit_cells: multiplier of the last score
     std::vector<double> L_exit, U_exit;
     compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L_exit, U_exit);
 
@@ -395,7 +395,7 @@ ORISResult oris_solve(CalibState& st) {
     // cell sums). A total <= 0 has no shares: the metrics stay 0 and the caller tests W.
     auto score_exit = [&](const std::vector<double>& Z, CellMetrics& cm) -> double {
         const double W = oris_exit_cells(st, ct, Z, X_init, L_exit, U_exit, alm_active,
-                                         X_score, score_idx, g_alm, g_box);
+                                         X_score, score_idx, g_box);
         if (!(W <= 0.0)) cm = compute_cell_metrics(st, ct, X_score, W, S_lin, score_extra);
         return W;
     };

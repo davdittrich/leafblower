@@ -14,9 +14,9 @@ constexpr int kNCatsTotalMax = 2048;
 /// GH1-F20: the ONE tolerance of "a total is n" (capacity at entry, returned weights at exit):
 /// n * gamma_{4n+17}, gamma_k = k u / (1 - k u), u = 2^-53 (Higham 2002, Lemmas 3.1 and 3.3).
 /// Every summed term is >= 0. Relative errors of a returned total, M cells, at most n_c rows in
-/// a cell: scale to n gamma_{M+1}; bound_cell_mass gamma_{2M+11} (kl_box_project gamma_{2M+5},
-/// kl_box_project_all gamma_{M+11}); expand_obs gamma_{n_c+1}; unit fill gamma_{2 n_c+2}; the
-/// check's own sum gamma_{n-1}. n_c <= n - M + 1 gives 4n + 17.
+/// a cell: bound_cell_mass, scale to n gamma_{M+1} and box gamma_{2M+11} (kl_box_project
+/// gamma_{2M+5}, kl_box_project_all gamma_{M+11}); expand_obs gamma_{n_c+1}; unit fill
+/// gamma_{2 n_c+2}; the check's own sum gamma_{n-1}. n_c <= n - M + 1 gives 4n + 17.
 inline double sum_n_slack(int n) noexcept {
     const double u = 0.5 * DBL_EPSILON, k = 4.0 * n + 17.0;
     return n * (k * u / (1.0 - k * u));
