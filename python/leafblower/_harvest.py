@@ -341,7 +341,8 @@ def harvest(
         6 = best reached ("oris" and "oris_soft"): stopped before max_iterations, the
             best weights reached miss the tolerance.
     Status 2 (infeasible) raises RuntimeError and 3 (bad argument) raises ValueError.
-    result["convergence_used"]["convergence_reason"] names the status in words.
+    result["convergence_used"]["convergence_reason"] names the status in words:
+    "criterion" (0), "failed" (1), "budget" (4), "stall" (5), "best_reached" (6).
     """
     # Removed autumn legacy params — raise TypeError with migration hint
     _REMOVED_PARAMS = {
@@ -652,11 +653,8 @@ def harvest(
         "fired_at_iter": result_dict.get("convergence_iter", -1),
         "objective":         result_dict.get("convergence_solver_objective", float("inf")),
         "minimized_metric":  _safe_metric_name(result_dict.get("convergence_minimized_metric", 0)),
-        # Status 5: the C result has no stall kind; 3 = RK_ALG_RAKING, the one SRAA stall.
         "convergence_reason": {
-            0: "criterion", 1: "legacy", 2: "infeasible", 3: "error", 4: "budget",
-            5: "stall_wchange" if accelerate and result_dict["algorithm_used"] == 3 else "stall_kl",
-            6: "best_reached",
+            0: "criterion", 1: "failed", 4: "budget", 5: "stall", 6: "best_reached",
         }.get(result_dict["status"]),
     }
 

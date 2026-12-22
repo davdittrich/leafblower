@@ -58,6 +58,10 @@
   "constrained optimum" or "fixed point". In Python, `convergence_used` has the new key
   `convergence_reason`, as in R.
 
+* `convergence_reason` has one word per status, the same in R and Python: `"criterion"` (0),
+  `"failed"` (1, before `"legacy"`), `"budget"` (4), `"stall"` (5, before `"stall_kl"` or
+  `"stall_wchange"`) and `"best_reached"` (6).
+
 * The 4-argument `design_effect()` is now accurate to rounding. `deff_H` no longer depends
   on the unit or the location of the outcome: before, `1e-8 * y` returned `deff_K`, and on
   a test set of 300 rows `1e8 + y` returned 45.94 where 1.0808 is correct. Light categories and light rows in

@@ -551,7 +551,7 @@ test_that("status-budget: budget exhausted emits status=4, not status=1", {
                label = "budget exhausted must return status=4 (RK_ERR_BUDGET)")
 })
 
-test_that("status-stall: wkl plateau emits status=5 with convergence_reason='stall_kl'", {
+test_that("status-stall: wkl plateau emits status=5 with convergence_reason='stall'", {
   # Constrained problem — all cells at U_cell in some categories.
   # KL plateau fires before budget (max_iterations=1000) → status=5.
   # RED before implementation: raking_solve still emits status=1.
@@ -570,8 +570,8 @@ test_that("status-stall: wkl plateau emits status=5 with convergence_reason='sta
   res <- attr(r, "result")
   expect_equal(res$status, 5L,
                label = "KL plateau must return status=5 (RK_ERR_STALL)")
-  expect_equal(res$convergence_used$convergence_reason, "stall_kl",
-               label = "convergence_reason must be 'stall_kl' for flat loop KL stall")
+  expect_equal(res$convergence_used$convergence_reason, "stall",
+               label = "convergence_reason must be 'stall' for flat loop KL stall")
 })
 
 test_that("status-perfect: perfect calibration exits status=0 not status=5", {
