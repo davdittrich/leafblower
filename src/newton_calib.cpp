@@ -103,19 +103,8 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         for (int c = 0; c < M; c++) u[c] += nu0 + base[c];
         bulk_exp_clipped(u.data(), e.data(), M, 700.0);
         for (int i = 0; i < m; i++) v[i] = d[i] > 0.0 ? std::max(d[i] * e[unit ? ct.cell_of[i] : i], kTiny) : 0.0;
-        g = 1.0;
-        kl_box_project_all(v.data(), 1.0, p.x.data(), idx.data(), m, n_d, lo.data(), hi.data(), g);
-        // kl_box_project_all does not return its multiplier in every branch: x / v of the largest free
-        // unit, or, when no unit is free, the value nearest 1 that keeps every unit on its bound.
-        double top = 0.0, g_lo = 0.0, g_hi = DBL_MAX;
-        for (int i = 0; i < m; i++) {
-            if (!(v[i] > 0.0)) continue;
-            const double x = p.x[i], r = x / v[i];
-            if (x > lo[i] && x < hi[i]) { if (x > top) { top = x; g = r; } }
-            else if (x >= hi[i]) g_lo = std::max(g_lo, r);
-            else g_hi = std::min(g_hi, r);
-        }
-        if (top == 0.0) g = std::max(g_lo, std::min(1.0, g_hi));
+        double g0 = 1.0;
+        kl_box_project_all(v.data(), 1.0, p.x.data(), idx.data(), m, n_d, lo.data(), hi.data(), g0, nullptr, &g);
         g = std::clamp(g, DBL_MIN, DBL_MAX);
         p.nu = nu0 + std::log(g);
         sum_cells(p.x, p.X);
