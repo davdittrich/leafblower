@@ -1,5 +1,17 @@
 # leafblower 0.1.2
 
+* `"oris"`, `"raking"`, `"sinkhorn"` and `"greenkhorn"` no longer stop early on some problems that
+  weights within the caps can solve. This happened when a target needs a cell with a tiny design
+  weight, because the fit stays the same for many steps while that cell grows. The rules
+  `"improvement"` and `"plateau"` now also ask whether the run still moves toward the targets. Of
+  340 random problems with tiny design weights and a solution, `"sinkhorn"` now solves 171 and not
+  102, and `"oris"` 277 and not 251. Such runs take more steps, and some now end with status 4: give
+  them a larger `max_iterations`. Problems with ordinary design weights take the same steps as
+  before, apart from a few runs.
+
+  With `accelerate = TRUE`, `"raking"` goes on with plain steps when the accelerated ones repeat.
+  `"sinkhorn"` no longer skips a category whose weight is below 1e-300.
+
 * `"oris"` no longer damps its steps. The damping acted only when the targets contradict each other
   or a category has almost no weight, and it did not help there. The arguments `eta_schedule`,
   `eta_start`, `eta_end` and `eta_schedule_power`, the result fields `min_alpha_seen`,

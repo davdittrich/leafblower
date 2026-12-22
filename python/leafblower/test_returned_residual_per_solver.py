@@ -359,8 +359,8 @@ def _change_at_most(r, kept):
 
 @pytest.mark.parametrize("conv", [_T1C, _T2C])
 def test_f13_sraa_reverted_step_is_dropped(conv):
-    r = _f13_8(conv)[1]
-    assert r["status"] == 5 and r["iterations"] == 13
+    r = _f13_8(conv, 13)[1]  # the revert is in the 13 steps
+    assert r["status"] == 4 and r["iterations"] == 13
     _change_at_most(r, 0.0017744451)
 
 
@@ -378,11 +378,11 @@ def test_f13_sraa_best_error_pairs_with_kept_weights():
 
 
 def test_f13_sraa_adaptive_sor_adapts_from_kept_sweeps_only():
-    _, r, _, _ = _f13_8(_T1C, sor={"auto": True})
-    assert r["status"] == 5 and r["iterations"] == 13
+    _, r, _, _ = _f13_8(_T1C, 13, sor={"auto": True})
+    assert r["status"] == 4 and r["iterations"] == 13
     _change_at_most(r, 0.002163383735)
-    _, r, _, _ = _f13_8(_T2C, sor={"auto": True})
-    assert r["status"] == 5 and r["iterations"] == 71
+    _, r, _, _ = _f13_8(_T2C, 71, sor={"auto": True})
+    assert r["status"] == 4 and r["iterations"] == 71
     _change_at_most(r, 0.001669160874)
 
 

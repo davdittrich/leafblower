@@ -58,6 +58,7 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
 
     std::vector<double> bucket(max_cats);
     std::vector<double> scale(max_cats + 1);
+    std::vector<double> r(n_cats_total, 0.0);  // the log factors of the last checked sweep
     std::vector<double> X_q(ct.M_cell), X_proj(ct.M_cell);
     std::vector<int> idx(ct.M_cell);  // scratch of the projection
     double g = 1.0;                   // its multiplier, the start of the next one
@@ -67,8 +68,10 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     for (int iter = 1; iter <= st.inner_max_iter; iter++) {
         res.base.iterations = iter;
         const bool candidate = iter <= kErrCheckInterval || iter % kErrCheckInterval == 0;
+        const bool check = iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter;
         if (candidate && be.l1) be.X_prev = X;  // the change of this one sweep
 
+        if (check) std::fill(r.begin(), r.end(), 0.0);  // a skipped margin adds no factor
         // The start (entry scaling) and every projection have the total n.
         for (int k = 0; k < st.K; k++) {
             lbw::aggregate_to_margin(ct, X, k, st.cat_counts[k], bucket.data());
@@ -82,12 +85,13 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
                 for (int c = 0; c < ct.M_cell; c++) if (ct.g_per_cell[k][c] < 0) X[c] *= m.na_factor;
             }
             for (int j = 0; j < st.cat_counts[k]; j++) {
-                // With missing rows m.c is near the category masses, so no ratio overflows.
-                if (bucket[j] < (ct.has_na[k] ? DBL_TRUE_MIN : 1e-300)) continue;
-                double ratio = st.targets[k][j] * m.c / bucket[j];
+                if (!(bucket[j] > 0.0)) continue;
+                // A ratio above DBL_MAX: this sweep takes a part of it, the next one the rest.
+                double ratio = std::min(st.targets[k][j] * m.c / bucket[j], DBL_MAX);
                 if (ratio <= 0.0) continue;  // target 0: the capacity step empties these cells
                 scale[j] = ratio;
             }
+            if (check) for (int j = 0; j < st.cat_counts[k]; j++) r[cat_offset[k] + j] = std::log(scale[j]);
             for (int c = 0; c < ct.M_cell; c++) {
                 int g = ct.g_per_cell[k][c];
                 if (g >= 0 && g < st.cat_counts[k]) X[c] *= scale[g];
@@ -124,7 +128,7 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
 
         if (candidate) be.offer(X, iter);
 
-        if (iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter) {
+        if (check) {
             // B10: recompute W after the capacity step — X mass may have shifted
             double W_current = 0.0;
             for (int c = 0; c < ct.M_cell; ++c) W_current += X[c];
@@ -139,7 +143,8 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
             res.base.l1_weight_change = m.l1;
             for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
 
-            if (lbw::check_convergence(st, m, prev_metric_for_rule)) {
+            if (lbw::check_convergence(st, m, prev_metric_for_rule, [&] {
+                    return lbw::still_moving(st, ct, cat_offset, r, 1.0, L_cell, U_cell); })) {
                 lbw::mark_converged(res, st.convergence_cfg, iter, st.tol_abs);
                 break;
             }

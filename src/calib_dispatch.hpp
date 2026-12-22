@@ -278,6 +278,20 @@ inline bool check_convergence(
     return curr < std::max(convergence_abs_tol(cfg, st.tol_abs), level);  // abs-only or fallback
 }
 
+/// check_convergence for the sweep methods: a history rule ends no run that misses its tolerance while
+/// moving() holds (still_moving). The metric of a run is flat while a cell with a tiny design mass
+/// grows, or while the log factors move cells that stay at their bounds. moving() runs only when a rule fired.
+template <class Moving>
+inline bool check_convergence(const CalibState& st, const CellMetrics& m, double& prev_metric, Moving&& moving) {
+    if (!check_convergence(st, m, prev_metric)) return false;
+    const CalibConvergenceCfg& cfg = st.convergence_cfg;
+    const double curr = select_metric(cfg.metric, m);
+    if (curr < std::max(convergence_abs_tol(cfg, st.tol_abs), kl_rounding_level(cfg.metric, st.n, st.K)) ||
+        !moving()) return true;
+    prev_metric = curr;
+    return false;
+}
+
 // GH1-F8: a target is a share of the weight that has a category in its margin. In a margin with
 // missing rows (CellTable::has_na) the constraint of category j is S_j = t_j D, D = the sum of the
 // S_j; the missing mass is free. The five functions below are the only owners of that rule.
@@ -1144,48 +1158,95 @@ inline int max_cats_count(int K, const int* cat_counts) noexcept {
 // the maximum changes by at most U_c times that (0 <= L <= U). The product, the rounding of U_c
 // and the M-term sum add (M + 2) u (G_c + |nu|) U_c; nu n and that sum add (M + 3) u |nu| n.
 // The factor (M + nct + K + 4) eps is at least the total in every term, and the factor 2 in
-// eps = 2 u covers the second-order terms and the rounding of the bound itself. U = Inf or an
-// overflow makes the bound Inf or NaN: no proof.
+// eps = 2 u covers the second-order terms and the rounding of the bound itself. A subnormal product
+// or target errs by up to 2^-1075 = u DBL_MIN, so the terms of size are at least DBL_MIN. An overflow
+// makes the bound Inf or NaN: no proof.
+// A solution holds at most n in a cell and only L in a cell of a zero-target category, so U is at most that.
+// or_empty also returns true when r leaves a margin with missing rows almost no mass in its categories:
+// every such cell with room above L has g_c <= nu - b, so a u that meets the targets has at most
+// (right side - r'T) / b above L there. The limit is n / 1000. The run then only moves mass to the missing rows.
 inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
                                 const std::vector<int>& cat_offset, const std::vector<double>& r,
-                                const std::vector<double>& L, const std::vector<double>& U) {
+                                const std::vector<double>& L, const std::vector<double>& U,
+                                bool or_empty = false) {
     const int M = ct.M_cell;
     const double n = static_cast<double>(st.n);
-    std::vector<double> g(M, 0.0), G(M, 0.0), q(r);
+    std::vector<double> g(M, 0.0), G(M, 0.0), q(r), cap(M);
+    for (int c = 0; c < M; c++) cap[c] = std::min(U[c], n);  // no cell can hold more than n
     row_multipliers(st, ct, cat_offset.data(), q.data());
-    double rT = 0.0, size = 0.0;
+    double rT = 0.0, size = n * DBL_MIN;
     for (int k = 0; k < st.K; k++) {
         const double *rk = q.data() + cat_offset[k], *r0 = r.data() + cat_offset[k];
         double R = 0.0;  // with missing rows: the bound of the terms of row_multipliers, and the right side is 0
         for (int j = 0; j < st.cat_counts[k]; j++) {
             if (ct.has_na[k]) { R += st.targets[k][j] * std::fabs(r0[j]); continue; }
-            const double t = rk[j] * (st.targets[k][j] * n);
-            rT += t;
-            size += std::fabs(t);
+            const double T = st.targets[k][j] * n;
+            rT += rk[j] * T;
+            size += std::fabs(rk[j]) * std::max(T, DBL_MIN);
         }
         for (int c = 0; c < M; c++) {
             const int j = ct.g_per_cell[k][c];
-            if (j >= 0 && j < st.cat_counts[k]) { g[c] += rk[j]; G[c] += std::fabs(r0[j]) + R; }
+            if (j < 0 || j >= st.cat_counts[k]) continue;
+            g[c] += rk[j];
+            G[c] += std::fabs(r0[j]) + R;
+            if (st.targets[k][j] == 0.0) cap[c] = L[c];  // a solution has no mass here
         }
     }
-    if (!std::isfinite(size)) return false;  // also keeps NaN out of the sort
+    if (!std::isfinite(size)) return false;  // also keeps NaN out of the selection
 
     std::vector<int> order(M);
     std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](int a, int b) { return g[a] > g[b]; });
-    double room = n, nu = g[order.back()];
+    double room = n;
     for (int c = 0; c < M; c++) room -= L[c];
-    for (int c : order) if ((room -= U[c] - L[c]) <= 0.0) { nu = g[c]; break; }
+    int first = 0;  // the cell of nu is in order[first, last)
+    for (int last = M; last - first > 1;) {
+        const int mid = first + (last - first) / 2;
+        std::nth_element(order.begin() + first, order.begin() + mid, order.begin() + last,
+                         [&](int a, int b) { return g[a] > g[b]; });
+        double fill = 0.0;
+        for (int i = first; i < mid; i++) fill += cap[order[i]] - L[order[i]];
+        if (fill >= room) last = mid;
+        else { first = mid; room -= fill; }
+    }
+    const double nu = g[order[first]];
 
     double support = nu * n;
     size += std::fabs(support);
     for (int c = 0; c < M; c++) {
         const double f = g[c] - nu;
-        support += f * (f > 0.0 ? U[c] : L[c]);
-        size += (G[c] + std::fabs(nu)) * U[c];
+        support += f * (f > 0.0 ? cap[c] : L[c]);
+        size += (G[c] + std::fabs(nu)) * cap[c];
     }
-    return rT - support > (static_cast<double>(M) + r.size() + st.K + 4.0) *
-                              std::numeric_limits<double>::epsilon() * size;
+    const double over  = rT - support;
+    const double round = (static_cast<double>(M) + r.size() + st.K + 4.0) *
+                         std::numeric_limits<double>::epsilon() * size;
+    if (over > round) return true;
+    for (int k = 0; or_empty && k < st.K; k++) {
+        if (!ct.has_na[k]) continue;
+        double below = HUGE_VAL;  // the smallest nu - g of a cell with a category
+        for (int c = 0; c < M; c++)
+            if (ct.g_per_cell[k][c] >= 0 && cap[c] > L[c]) below = std::min(below, nu - g[c]);
+        if (below < HUGE_VAL && round - over <= 1e-3 * below * n) return true;
+    }
+    return false;
+}
+
+/// A run is not at its best fit when the log factors r, which its last `sweeps` sweeps added, still move two
+/// cells apart by more than a factor 2 in 100 sweeps, and r does not prove that the targets are out of reach.
+inline bool still_moving(const CalibState& st, const CellTable& ct,
+                         const std::vector<int>& cat_offset, const std::vector<double>& r, double sweeps,
+                         const std::vector<double>& L, const std::vector<double>& U) {
+    std::vector<double> q(r), g(ct.M_cell, 0.0);
+    row_multipliers(st, ct, cat_offset.data(), q.data());
+    for (int k = 0; k < st.K; k++)
+        for (int c = 0; c < ct.M_cell; c++) {
+            const int j = ct.g_per_cell[k][c];
+            if (j >= 0) g[c] += q[cat_offset[k] + j];
+        }
+    double lo = HUGE_VAL, hi = -HUGE_VAL;
+    for (int c = 0; c < ct.M_cell; c++)
+        if (U[c] > L[c]) { lo = std::min(lo, g[c]); hi = std::max(hi, g[c]); }
+    return hi - lo > std::log(2.0) / 100.0 * sweeps && !proven_out_of_reach(st, ct, cat_offset, r, L, U, true);
 }
 
 /// The slope of the margin KL in the mass of a cell, times n, at the category sums S of a point with
