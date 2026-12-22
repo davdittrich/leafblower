@@ -88,14 +88,14 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
   list(w = as.numeric(w), r = attr(w, "result"), f = f)
 }
 
-.expect_1e_met <- function(o, m, zero_at, sum_tol = 1e-9) {
+.expect_1e_met <- function(o, m, zero_at) {
   d <- o$f$d
   expect_identical(o$r$status, 0L, label = paste(m, "status"))
   expect_lt(o$r$max_error, 1e-6, label = paste(m, "max_error"))
   expect_lt(.returned_resid(o$w, o$f$df, o$f$tg, m), 1e-6, label = paste(m, "returned residual"))
   expect_lte(max(o$w), 3 + 1e-9, label = paste(m, "cap"))
   expect_equal(o$w[d == 0], rep(zero_at, sum(d == 0)), tolerance = 1e-9, label = paste(m, "zero rows"))
-  expect_equal(sum(o$w), 20, tolerance = sum_tol, label = paste(m, "sum"))
+  expect_equal(sum(o$w), 20, tolerance = 1e-9, label = paste(m, "sum"))
 }
 
 .hq <- function(...) suppressWarnings(harvest(...))
@@ -172,7 +172,7 @@ test_that("newton_kl and every other method reject d = (2, 0, 1 x 18) at cap 1.0
   for (m in c(.methods, "auto")) {
     expect_error(.hq(df, tg, method = m, bounds_mode = "unit", design_weights = d,
                          max_weight = 1.02, min_weight = 0, attach_weights = FALSE),
-                 "sum\\(U_c\\)=19.38", label = m)
+                 "sum\\(U_c\\)=19\\.379999999999999 < n=20", label = m)
     w <- .hq(df, tg, method = m, bounds_mode = "cell", design_weights = d,
                  max_weight = 1.02, min_weight = 0, attach_weights = FALSE)
     expect_identical(attr(w, "result")$status, 0L, label = m)
@@ -201,8 +201,7 @@ test_that("xxyy unit cap 1.5: logit stops with its margin certificate, ORIS repo
 test_that("1e unit mode: ORIS homotopy (start 2) meets the targets at 3 and 5 levels", {
   for (m in c("oris", "oris_soft")) for (lv in c(3L, 5L)) {
     o <- .run1e(m, homotopy_levels = lv, homotopy_start_factor = 2)
-    # ORIS leaves sum(w) within its 1e-8 convergence band of n (measured: -2.6e-8 at 3 levels)
-    .expect_1e_met(o, m, zero_at = 0, sum_tol = 1e-7)
+    .expect_1e_met(o, m, zero_at = 0)
     expect_identical(as.integer(o$r$homotopy_levels_used), lv, label = paste(m, lv))
   }
 })

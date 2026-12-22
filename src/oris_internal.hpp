@@ -18,54 +18,49 @@
 
 namespace lbw {
 
-// oris_soft (ALM) exit projection: exact KL box projection of the cell masses X
-// onto sum X = n within [L_cell, U_cell] (kl_box_project_all, g its start). idx: M_cell scratch.
+// oris_soft (ALM) exit projection: X becomes the exact KL box projection of the cell masses X
+// onto sum X = n within [L_cell, U_cell] (kl_box_project_all).
 inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
                              const std::vector<double>& L_cell,
-                             const std::vector<double>& U_cell, int n, double& g) {
-    kl_box_project_all</*keep_zero=*/false>(X.data(), idx.data(), static_cast<int>(X.size()),
-                                            static_cast<double>(n), L_cell.data(), U_cell.data(), g);
+                             const std::vector<double>& U_cell, int n) {
+    const std::vector<double> V = X;
+    double g = 1.0;
+    kl_box_project_all(V.data(), 1.0, X.data(), idx.data(), static_cast<int>(X.size()),
+                       static_cast<double>(n), L_cell.data(), U_cell.data(), g);
 }
 
 // GH #1 S2b: cell sums of the weights oris_exit (oris_finalize.cpp) returns for
-// cell masses X, computed at cell level for a check score in O(M_cell): the ALM
-// projection, the exit scale to n (scale_cell_masses, cells with X_init = 0 at 0),
-// then the bounds step of finalize_weights_buf over the per-cell
-// ranges exit_lo/exit_hi (fixed per solve): in unit mode the post-fill cell total
-// kl_box_total (exit_lo/exit_hi: kl_box_range_add over the design weights), in
-// cell mode bound_cell_mass (exit_lo/exit_hi: the cell bounds). Equal to the
-// returned cell sums up to the rounding of the expansion: per cell at most n_c / 2 units of
-// 2^-1074 for subnormal rows and about n_c / 2 ulps of the largest row otherwise. Writes Y (M_cell), returns sum Y.
-// idx: M_cell scratch. g_alm, g_box: multipliers of the two projections, kept from one sweep
-// to the next as their start (kl_box_project_all).
+// cell masses X, computed at cell level for a check score in O(M_cell): bound_cell_mass
+// on the exit box L_exit/U_exit (fixed per solve), as in finalize_weights_buf in either
+// bounds mode. The ALM projection of oris_exit is the same projection, so one is enough here;
+// only a degenerate total, which bound_cell_mass leaves unscaled, needs it first. Equal to the
+// returned cell sums up to the rounding of the projection and of the expansion: per cell at
+// most n_c / 2 units of 2^-1074 for subnormal rows and about n_c / 2 ulps of the largest row
+// otherwise. Writes Y (M_cell), returns sum Y.
+// idx: M_cell scratch. g: multiplier of the projection, kept from one sweep to the next as
+// its start (kl_box_project_all).
 inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
                               const std::vector<double>& X,
                               const std::vector<double>& X_init,
-                              const std::vector<double>& L_cell,
-                              const std::vector<double>& U_cell, bool alm_active,
-                              const std::vector<double>& exit_lo,
-                              const std::vector<double>& exit_hi,
+                              const std::vector<double>& L_exit,
+                              const std::vector<double>& U_exit, bool alm_active,
                               std::vector<double>& Y, std::vector<int>& idx,
-                              double& g_alm, double& g_box) {
+                              double& g) {
     const int M = ct.M_cell;
-    if (alm_active) {
-        std::copy(X.begin(), X.end(), Y.begin());
-        oris_alm_project(Y, idx, L_cell, U_cell, st.n, g_alm);
-    }
-    const std::vector<double>& src = alm_active ? Y : X;
-    const bool scaled = scale_cell_masses(src.data(), X_init.data(), M, st.n, Y.data());
-    const bool unit = (st.bounds_mode == RK_BOUNDS_UNIT);
-    double* y = Y.data();
-    const double *lo = exit_lo.data(), *hi = exit_hi.data();
-    if (unit) for (int c = 0; c < M; c++) y[c] = kl_box_total(y[c], lo[c], hi[c]);
-    auto total = [y, M] {
-        double s = 0.0;
-#pragma omp simd reduction(+:s)
-        for (int c = 0; c < M; c++) s += y[c];
-        return s;
+    auto bound = [&](const std::vector<double>& Z) {
+        return bound_cell_mass(Z.data(), X_init.data(), M, st.n, L_exit.data(), U_exit.data(),
+                               idx, g, Y.data());
     };
-    if (!unit && scaled) bound_cell_mass(Y, idx, exit_lo, exit_hi, static_cast<double>(st.n), g_box);
-    return total();
+    if (!bound(X) && alm_active) {
+        std::vector<double> P = X;
+        oris_alm_project(P, idx, L_exit, U_exit, st.n);
+        bound(P);
+    }
+    const double* y = Y.data();
+    double s = 0.0;
+#pragma omp simd reduction(+:s)
+    for (int c = 0; c < M; c++) s += y[c];
+    return s;
 }
 
 // Trajectory diagnostics (driven by LBW_TRAJECTORY_AT / LBW_TRAJECTORY_OUT env

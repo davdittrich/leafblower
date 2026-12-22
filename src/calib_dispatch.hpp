@@ -542,28 +542,11 @@ inline double resolve_hi(const CalibState& st) noexcept {
 
 // The per-cell box owner is cell_box / compute_cell_bounds in cell_table.hpp.
 
-/// Adds one entry (input v, bounds [lo, hi]) to the reachable total range
-/// [sum_lo, cap] of a kl_box_project group: lo always; cap takes hi when v > 0
-/// and lo otherwise (a multiplicative projection cannot lift v <= 0 off lo).
-inline void kl_box_range_add(double v, double lo, double hi,
-                             double& sum_lo, double& cap) noexcept {
-    sum_lo += lo;
-    cap    += row_has_support(v) ? hi : lo;
-}
-
-/// Total mass kl_box_project leaves in a group with input total S and range
-/// [sum_lo, cap] (kl_box_range_add): S inside the range, else the violated bound.
-/// The ONE encoding of the post-projection group total: the kernel's infeasible
-/// branch and the ORIS unit-mode check score (oris_exit_cells) call it.
-inline double kl_box_total(double S, double sum_lo, double cap) noexcept {
-    return (S <= sum_lo) ? sum_lo : (S >= cap) ? cap : S;
-}
-
 /// Exact KL box projection: x_i <- clamp(g * v_i, lo_i, hi_i) with sum x = S,
 /// where v_i = x_i on entry. The ONE owner of every "fixed total under box
-/// bounds" projection (unit-mode finalize, raking category fill, oris_soft exit,
-/// Chebyshev warm start). Variable fixing (Bitran-Hax 1981; Kiwiel 2008, JOTA
-/// 136): per pass the trial is t_i = g * v_i with g = (S - C) / sum v (multiply
+/// bounds" projection (cell-mass bound (bound_cell_mass), unit-mode finalize, raking
+/// category fill, oris_soft exit, Chebyshev warm start). Variable fixing (Bitran-Hax
+/// 1981; Kiwiel 2008, JOTA 136): per pass the trial is t_i = g * v_i with g = (S - C) / sum v (multiply
 /// only); only when sum v or g is not finite (overflow) the free set is scaled
 /// by its max v, t_i = g' * (v_i / vmax), g' = (S - C) / sum(v_i / vmax). The
 /// violation side with the larger total excess (Up = sum(t_i - hi_i), Dn =
@@ -576,13 +559,20 @@ inline double kl_box_total(double S, double sum_lo, double cap) noexcept {
 /// infeasible S gives all lo (S <= sum lo) or the bounds at capacity (S >=
 /// sum hi over v > 0 plus lo over v = 0). A non-finite v_i makes the whole group
 /// NaN (a solver failure must surface, never a valid-looking bound).
+/// prior (GH1-F20, optional): when the entries v > 0 cannot hold S even at hi, they sit at hi
+/// and the entries with v <= 0 and prior > 0 share the rest in the shape of prior, within
+/// their bounds (the same projection, one level deep). Without prior they stay at lo.
 /// Writes only confirmed pins first and the free values last. Returns the number
 /// of entries returned at a bound that differs from their input (clamp actions).
 template <class LoF, class HiF>
 inline int kl_box_project(double* x, int* idx, int m, double S,
-                          LoF lo, HiF hi) noexcept {
+                          LoF lo, HiF hi, const double* prior = nullptr) noexcept {
     if (m <= 0) return 0;
     double sum_lo = 0.0, cap = 0.0;
+    // prior only: the shortfall r + rc = S - cap by Neumaier's sum, taken while positive. Cap
+    // terms are >= 0, so an S once covered stays covered, and rounding cannot hide a shortfall.
+    double r = S, rc = 0.0;
+    bool short_of_S = (prior != nullptr);
     for (int t = 0; t < m; ++t) {
         const double v = x[idx[t]];
         if (!std::isfinite(v)) {
@@ -590,7 +580,16 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
                 x[idx[u]] = std::numeric_limits<double>::quiet_NaN();
             return 0;
         }
-        kl_box_range_add(v, lo(idx[t]), hi(idx[t]), sum_lo, cap);
+        // A multiplicative projection cannot lift v <= 0 off lo.
+        const double l_t = lo(idx[t]), cap_t = row_has_support(v) ? hi(idx[t]) : l_t;
+        sum_lo += l_t;
+        cap    += cap_t;
+        if (short_of_S) {
+            const double s = r - cap_t;
+            rc += (std::fabs(r) >= cap_t) ? (r - s) - cap_t : (-cap_t - s) + r;
+            r = s;
+            short_of_S = (r + rc > 0.0);
+        }
     }
     int n_clamp = 0;
     auto pin = [&](int t, double b) {
@@ -598,10 +597,22 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
         if (xi != b) ++n_clamp;
         xi = b;
     };
+    if (short_of_S) {
+        double Sz = r + rc;  // the shortfall plus the lo of the entries that share it
+        int z = 0;
+        for (int t = 0; t < m; ++t) {
+            const int i = idx[t];
+            if (x[i] > 0.0)        { pin(t, hi(i)); continue; }
+            if (!(prior[i] > 0.0)) { pin(t, lo(i)); continue; }
+            Sz += lo(i);
+            x[i] = prior[i];
+            std::swap(idx[t], idx[z++]);
+        }
+        return n_clamp + kl_box_project(x, idx, z, Sz, lo, hi);
+    }
     if (S <= sum_lo || S >= cap) {
-        // Infeasible S: the group takes the bound total kl_box_total names (all
-        // lo at sum_lo; at cap, hi where v > 0). When sum_lo == cap both give it.
-        const bool at_lo = (kl_box_total(S, sum_lo, cap) == sum_lo);
+        // Infeasible S: all lo at sum_lo; at cap, hi where v > 0. When sum_lo == cap both give it.
+        const bool at_lo = (S <= sum_lo || cap == sum_lo);
         for (int t = 0; t < m; ++t) {
             const int i = idx[t];
             pin(t, (at_lo || !(x[i] > 0.0)) ? lo(i) : hi(i));
@@ -663,95 +674,102 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
     return n_clamp;
 }
 
-/// kl_box_project over a whole array, in vector passes: semismooth Newton on
-/// phi(g) = sum clamp(g v, lo, hi) = S from g = g0. A pass sorts every entry by its trial g v
-/// and solves the linear piece for the next g. phi is nondecreasing, and a pass with
-/// phi(g) = S (up to the rounding of S) has the projection's multiplier. An entry v <= 0 goes
-/// to lo, or keeps v when keep_zero.
-/// No fixed point (S outside the range, a non-finite entry, a cycle) goes to kl_box_project,
-/// which always ends (idx: m scratch). g0 returns the multiplier (1 without a fixed point), a
-/// start for the next, similar input: it saves passes and moves the result by rounding only.
-template <bool keep_zero>
-inline void kl_box_project_all(double* x, int* idx, int m, double S,
-                               const double* lo, const double* hi, double& g0) noexcept {
-    double g = g0;
-    bool solved = false;
-    for (int pass = 0; pass < 12 && !solved; ++pass) {
-        double C = 0.0, sv = 0.0;
+/// One pass of kl_box_project_all: sorts every entry by its trial g v. C = the mass on a bound,
+/// sv = sum v of the free entries, so phi(g) = C + g sv. Write also stores y = clamp(g v, lo, hi).
+/// A function of its own: gcc then keeps the loop in vector form at every call site.
+template <bool Write>
+inline void box_pass(const double* x, double* y, int m, double g, const double* lo,
+                     const double* hi, double& C_out, double& sv_out) noexcept {
+    double C = 0.0, sv = 0.0;
 #pragma omp simd reduction(+:C, sv)
-        for (int i = 0; i < m; ++i) {
-            const double v = x[i], l = lo[i], h = hi[i], t = g * v;
-            const bool pos = v > 0.0, over = pos && t > h, under = pos && t < l;
-            C  += (over ? h : (under ? l : (pos ? 0.0 : (keep_zero ? v : l)))) + 0.0 * v;  // NaN if v is not finite
-            sv += (pos && !over && !under) ? v : 0.0;
-        }
+    for (int i = 0; i < m; ++i) {
+        const double v = x[i], l = lo[i], h = hi[i], t = g * v;
+        const bool pos = v > 0.0, over = pos && t > h, under = pos && t < l;
+        C  += (over ? h : (under ? l : (pos ? 0.0 : l))) + 0.0 * v;  // NaN if v is not finite
+        sv += (pos && !over && !under) ? v : 0.0;
+        // min and max, not branches: gcc vectorizes only this form.
+        if constexpr (Write) y[i] = std::max(l, std::min(pos ? t : l, h));
+    }
+    C_out = C;
+    sv_out = sv;
+}
+
+/// kl_box_project over a whole array, in vector passes: y = the projection of s * x onto sum S,
+/// by semismooth Newton on phi(g) = sum clamp(g v, lo, hi) = S over v = x. The multiplier takes
+/// s in, so s * x is never formed. A pass (box_pass) gives phi(g) and the linear piece for the
+/// next g. phi is nondecreasing, and a pass with phi(g) = S (up to the rounding of S) has the
+/// projection's multiplier. An entry v <= 0 goes to lo. y must not overlap x.
+/// No fixed point (S outside the range, a non-finite entry, a cycle) goes to kl_box_project,
+/// which always ends (idx: m scratch; prior: see there). g0 is the multiplier of s * x (1 without
+/// a fixed point), a start for the next, similar input: it saves passes and moves the result by
+/// rounding only.
+inline void kl_box_project_all(const double* x, double s, double* y, int* idx, int m, double S,
+                               const double* lo, const double* hi, double& g0,
+                               const double* prior = nullptr) noexcept {
+    double g = g0 * s;
+    bool solved = false, near = false;
+    for (int k = 0; k < 12 && !solved; ++k) {
+        double C = 0.0, sv = 0.0;
+        if (near) box_pass<true>(x, y, m, g, lo, hi, C, sv);
+        else      box_pass<false>(x, y, m, g, lo, hi, C, sv);
         // C >= S: the entries on a bound hold too much, so g is too large.
         const double next = (C < S) ? (S - C) / sv : 0.5 * g;
         if (!(sv > 0.0 && next > 0.0 && next <= DBL_MAX)) break;
         // (next - g) sv = S - phi(g). S scales the test: S - C has the rounding error of S, and
-        // an entry on its bound can flip.
-        solved = C < S && std::fabs(next - g) * sv <= 4.0 * DBL_EPSILON * S;
-        g = next;
+        // an entry on its bound can flip. A solved pass keeps the g that it summed and wrote.
+        solved = near && C < S && std::fabs(next - g) * sv <= 4.0 * DBL_EPSILON * S;
+        // The step is small: the next pass is likely the last, so it writes y too.
+        near = std::fabs(next - g) <= 1e-5 * g;
+        if (!solved) g = next;
     }
-    g0 = solved ? g : 1.0;
+    g0 = solved ? g / s : 1.0;
     if (!solved) {
+        for (int i = 0; i < m; ++i) y[i] = s * x[i];
         std::iota(idx, idx + m, 0);
-        kl_box_project(x, idx, m, S,
-                       [=](int i) { return (keep_zero && !(x[i] > 0.0)) ? x[i] : lo[i]; },
-                       [=](int i) { return hi[i]; });
-        return;
-    }
-#pragma omp simd
-    for (int i = 0; i < m; ++i) {
-        const double v = x[i], l = lo[i], h = hi[i], t = g * v;
-        const double y = t > h ? h : (t < l ? l : t);
-        x[i] = v > 0.0 ? y : (keep_zero ? v : l);
+        kl_box_project(y, idx, m, S, [=](int i) { return lo[i]; }, [=](int i) { return hi[i]; }, prior);
     }
 }
 
-/// GH #1 T4a: the ONE owner of the cell-mode bounds rule. T holds cell masses that the
-/// caller has already scaled to sum n (normalize, then bounds); L and U hold the cell
-/// bounds n_c * min_weight and n_c * max_weight. If every cell with positive mass is
-/// inside [L_c, U_c], T stays unchanged and the return is false: the normalize output
-/// stands, byte for byte. Else T becomes the exact KL box projection of T onto sum n
-/// (kl_box_project_all) and the return is true; if the bounds cannot hold sum n, the bounds
-/// win. A cell without positive mass keeps its mass (its lower bound is its mass): the
-/// expansion shares a cell's mass out by design weight, which cannot lift a zero cell.
+/// GH #1 T4a, GH1-F20: the ONE owner of the exit cell masses, in both bounds modes: scale to
+/// sum n, then bound. X holds cell masses, D the design cell masses, L and U the cell box of
+/// the mode (compute_cell_bounds). Y must not overlap X or D.
+/// A cell without design mass counts as 0 in the total (its rows cannot carry mass; X * 0 keeps
+/// a non-finite X visible as NaN). A total that is not finite or not above kMinSafeTotalWeight
+/// leaves Y unscaled and returns false; check_returned_weights then stops it.
+/// If every scaled cell s * X_c, s = n / total, is inside [L_c, U_c], Y = s * X. Else Y is the
+/// exact KL box projection of s * X onto sum n (kl_box_project_all). A zero cell takes its lower
+/// bound; when the other cells cannot hold n, the zero cells share the rest in the shape of D. A
+/// cell with D_c = 0 has the box [0, 0] and goes to 0 (cell_box, preentry check 3b).
 /// idx: M scratch. g: the multiplier's start and result (kl_box_project_all).
-inline bool bound_cell_mass(std::vector<double>& T, std::vector<int>& idx,
-                            const std::vector<double>& L, const std::vector<double>& U,
-                            double n, double& g) noexcept {
-    const int M = static_cast<int>(T.size());
-    const double *x = T.data(), *lo = L.data(), *hi = U.data();  // unchecked index: hot in oris
+inline bool bound_cell_mass(const double* X, const double* D, int M, int n, const double* L,
+                            const double* U, std::vector<int>& idx, double& g, double* Y) noexcept {
+    double W = 0.0;
+#pragma omp simd reduction(+:W)
+    for (int c = 0; c < M; c++) W += (D[c] > 0.0) ? X[c] : X[c] * 0.0;
+    const bool scaled = std::isfinite(W) && W > kMinSafeTotalWeight;
+    if (!scaled) {
+        for (int c = 0; c < M; c++) Y[c] = (D[c] > 0.0) ? X[c] : X[c] * 0.0;
+        return false;
+    }
+    const double s = static_cast<double>(n) / W;
     bool inside = true;
     for (int c = 0; c < M && inside; c++)
-        inside = !(x[c] > 0.0 && (x[c] < lo[c] || x[c] > hi[c]));
-    if (inside) return false;
-    kl_box_project_all</*keep_zero=*/true>(T.data(), idx.data(), M, n, lo, hi, g);
-    return true;
-}
-
-/// The ONE exit scale: Y = X scaled to sum n, with a cell without design mass at 0 (its rows
-/// cannot carry mass; X * 0 keeps a non-finite X visible as NaN). A total that is not finite
-/// or not above kMinSafeTotalWeight leaves Y unscaled and returns false. Y may alias X.
-inline bool scale_cell_masses(const double* X, const double* D, int M, int n, double* Y) noexcept {
-    double W = 0.0;
-    for (int c = 0; c < M; c++) {
-        Y[c] = (D[c] > 0.0) ? X[c] : X[c] * 0.0;
-        W += Y[c];
+        inside = !(s * X[c] < L[c] || s * X[c] > U[c]);
+    if (inside) {
+        for (int c = 0; c < M; c++) Y[c] = s * X[c];
+    } else {
+        kl_box_project_all(X, s, Y, idx.data(), M, static_cast<double>(n), L, U, g, D);
     }
-    if (!(std::isfinite(W) && W > kMinSafeTotalWeight)) return false;
-    const double s = static_cast<double>(n) / W;
-    for (int c = 0; c < M; c++) Y[c] *= s;
     return true;
 }
 
 /// Exit-time weight finalization shared by solvers: cell masses X (design masses D) and
 /// design weights d to row weights w. The order is scale, bounds, one expansion:
-/// (1) scale_cell_masses scales the cell masses to sum n, BEFORE the bounds step; nothing
-///     rescales after it.
-/// (2) bounds_mode==CELL: bound_cell_mass bounds the cell masses to
-///     [n_c*min_weight, n_c*max_weight] (cell mean within the bounds). expand_obs then
+/// (1) and (2) bound_cell_mass, both modes: the cell masses go to total n, then into the cell
+///     box of the mode at total n; nothing rescales after it. A degenerate total stays
+///     unscaled and fails check_returned_weights.
+///     Preentry admits only boxes that can hold n, so Σw = n within sum_n_slack.
+/// (3) bounds_mode==CELL (cell mean within the bounds): expand_obs
 ///     shares each mass out by design weight, so the within-cell shape stays (no per-obs
 ///     clamp: that distorts marginals). A cell whose obs share one design weight gets that
 ///     weight clamped to the bounds (it is the cell mean; the clamp removes rounding only).
@@ -759,35 +777,33 @@ inline bool scale_cell_masses(const double* X, const double* D, int M, int n, do
 ///     or when its cell has no positive mass; n_bounds_violated counts those obs.
 ///     bounds_mode==UNIT: expand_obs, then each cell with a row outside
 ///     [min_weight, max_weight] is projected (kl_box_project) from its DESIGN weights onto
-///     its scaled mass Y_c, the total oris_exit_cells scores. The design weights decide
+///     its bounded mass Y_c, the total oris_exit_cells scores. The design weights decide
 ///     which rows can reach the cap (cell_box), so a supported row that the expansion
-///     rounds to 0 keeps its capacity. The other cells keep the expansion's bits. The fill
-///     keeps Σw=n while every cell mass lies in the reachable range; a cell outside it takes
-///     its bounds and Σw may differ from n. n_bounds_clamped counts the rows the fill moved
-///     to a bound.
+///     rounds to 0 keeps its capacity, and the rows can hold Y_c. The other cells keep the
+///     expansion's bits. n_bounds_clamped counts the rows the fill moved to a bound.
 /// w may alias d (the final iterate, st.weights); best snapshots pass their own buffer.
 inline void finalize_weights_buf(const double* X, const double* D, const double* d, double* w,
                                  const CalibState& st, const CellTable& ct,
                                  int& n_bounds_violated, int& n_bounds_clamped) {
     const int n = st.n, M = ct.M_cell;
     std::vector<double> Y(M);
-    const bool scaled = scale_cell_masses(X, D, M, n, Y.data());
     n_bounds_violated = 0;
     n_bounds_clamped  = 0;
+    std::vector<double> L, U;
+    compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
+    std::vector<int> cell_idx(M);
+    double g = 1.0;
+    const bool scaled = bound_cell_mass(X, D, M, n, L.data(), U.data(), cell_idx, g, Y.data());
 
     if (st.bounds_mode == RK_BOUNDS_CELL) {
         std::vector<char> one_w(M, 2);  // obs of a cell: 2 none yet, 1 one shared design weight, 0 mixed
         if (scaled) {
-            std::vector<double> d1(M), L, U;
+            std::vector<double> d1(M);
             for (int i = 0; i < n; i++) {
                 const int c = ct.cell_of[i];
                 if (one_w[c] == 2) { d1[c] = d[i]; one_w[c] = 1; }
                 else if (d[i] != d1[c]) one_w[c] = 0;
             }
-            compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
-            std::vector<int> idx(M);
-            double g = 1.0;
-            bound_cell_mass(Y, idx, L, U, static_cast<double>(n), g);
         }
         expand_obs(ct, Y.data(), D, d, w, n);
         // In a positive cell whose obs share one weight, that weight IS the cell mean:
@@ -1107,6 +1123,8 @@ struct DispatchResult {
     int             n_bounds_violated            = 0;
     int             n_bounds_clamped             = 0;
     char            solver_message[256]          = {};
+    /* SUPERSET-ONLY: status 1, 4 or 6 before the returned-total check (auto_retry_newton_kl). */
+    bool            auto_retry                   = false;
     /* SUPERSET-ONLY (no rk_result_t field, Task 1 inventory): newton_kl diagnostics. */
     int             n_projected_dims             = 0;
     double          lm_mu_final                  = 0.0;
@@ -1169,13 +1187,14 @@ inline bool names_noconv_cause(const char* msg) noexcept {
            std::strncmp(msg, kLogOverflowTag, sizeof(kLogOverflowTag) - 1) == 0;
 }
 
-struct BufScan { int nonfinite = 0; bool all_zero = true; };
+struct BufScan { int nonfinite = 0; bool all_zero = true; double total = 0.0; };
 
 inline BufScan scan_weights(const double* w, int n) noexcept {
     BufScan b;
     for (int i = 0; i < n; ++i) {
         if (!std::isfinite(w[i])) ++b.nonfinite;
         if (w[i] != 0.0) b.all_zero = false;  // NaN != 0: a NaN buffer is not the sentinel
+        b.total += w[i];
     }
     return b;
 }
@@ -1185,6 +1204,8 @@ inline BufScan scan_weights(const double* w, int n) noexcept {
 /// best_weights (both bridges copy it when its size is n); every other method returns
 /// st.weights. A distinct best_weights snapshot is published too, so it is scanned as well.
 /// An all-zero snapshot is the "no best" sentinel. INFEAS and BADARG return no weights.
+/// GH1-F20: a total that is not n (total_off_n; finite entries can still overflow it) gives
+/// status 2 and a message with the total.
 inline void check_returned_weights(rk_algorithm_t alg, const CalibState& st, DispatchResult& out) {
     if (out.status == RK_ERR_INFEAS || out.status == RK_ERR_BADARG) return;
     const bool have_best = static_cast<int>(out.best_weights.size()) == st.n;
@@ -1193,9 +1214,20 @@ inline void check_returned_weights(rk_algorithm_t alg, const CalibState& st, Dis
     const bool have_snap = have_best && !best_returned;
     BufScan snap;
     if (have_snap) snap = scan_weights(out.best_weights.data(), st.n);
-    // Slot for GH1-F20 (leafblower-5gyp.22): the returned-total check (reads ret and snap).
-    if (ret.nonfinite == 0 && snap.nonfinite == 0) return;
-    out.status = RK_ERR_NOCONV;
+    const bool finite = ret.nonfinite == 0 && snap.nonfinite == 0;
+    if (!finite) out.status = RK_ERR_NOCONV;
+    out.auto_retry = out.status == RK_ERR_NOCONV || out.status == RK_ERR_BUDGET ||
+                     out.status == RK_ERR_BEST_REACHED;
+    if (finite) {
+        const bool ret_off = total_off_n(ret.total, st.n);
+        if (!ret_off && (snap.all_zero || !total_off_n(snap.total, st.n))) return;
+        out.status = RK_ERR_INFEAS;
+        out.convergence_iter = -1;
+        std::snprintf(out.solver_message, sizeof(out.solver_message),
+            "the %s weights sum to %.17g, not n = %d", ret_off ? "returned" : "best-iterate",
+            ret_off ? ret.total : snap.total, st.n);
+        return;
+    }
     out.convergence_iter = -1;
     if (have_snap)
         std::snprintf(out.solver_message, sizeof(out.solver_message),
@@ -1685,7 +1717,7 @@ inline AutoRouteResult route_auto(int n, int K,
     return out;
 }
 
-/// True when w is a usable result: finite, positive total, inside the bounds of st.bounds_mode
+/// True when w is a usable result: finite, total n, inside the bounds of st.bounds_mode
 /// (relative slack 1e-9; unit: each row; cell: each cell mass).
 inline bool weights_usable(const CalibState& st, const CellTable& ct, const double* w) {
     std::vector<double> X(ct.M_cell, 0.0);
@@ -1695,7 +1727,7 @@ inline bool weights_usable(const CalibState& st, const CellTable& ct, const doub
         X[ct.cell_of[i]] += w[i];
         total += w[i];
     }
-    if (!(std::isfinite(total) && total > 0.0)) return false;
+    if (total_off_n(total, st.n)) return false;
     constexpr double kSlack = 1e-9;
     auto inside = [](double v, double lo, double hi) {
         return v >= lo * (1.0 - kSlack) && v <= hi * (1.0 + kSlack);
@@ -1713,16 +1745,14 @@ inline bool weights_usable(const CalibState& st, const CellTable& ct, const doub
 }
 
 /// GH #1 T4b: the ONE newton_kl retry of AUTO, for both bridges. st.weights holds the result of
-/// `primary` (status `status`), `design` the design weights. The retry runs when the primary
-/// ended with 1, 4 or 6, on the primary's allowance. It is kept (returns true, st.weights and
-/// `out` hold it) only when it is usable and the primary is not, or when its selected metric is
-/// strictly lower. l1_weight does not measure fit, so marginal_kl ranks those runs. Otherwise
+/// `primary`, `design` the design weights. The retry runs when the primary ended with 1, 4 or 6
+/// before the returned-total check (`eligible`, its DispatchResult::auto_retry), on the
+/// primary's allowance. It is kept (returns true, st.weights and `out` hold it) only when it is
+/// usable and the primary is not, or when its selected metric is strictly lower. l1_weight does not measure fit, so marginal_kl ranks those runs. Otherwise
 /// st.weights is restored and `out` must be dropped.
-inline bool auto_retry_newton_kl(CalibState& st, rk_algorithm_t primary, int status,
+inline bool auto_retry_newton_kl(CalibState& st, rk_algorithm_t primary, bool eligible,
                                  const std::vector<double>& design, DispatchResult& out) {
-    if (primary == RK_ALG_NEWTON_KL ||
-        (status != RK_ERR_NOCONV && status != RK_ERR_BUDGET && status != RK_ERR_BEST_REACHED))
-        return false;
+    if (primary == RK_ALG_NEWTON_KL || !eligible) return false;
     if (st.verbose >= 1) st.log("auto: primary did not meet its criterion; retrying with newton_kl");
     // Read before the dispatch: newton_kl overwrites an l1_weight metric with max_err.
     const CalibMetric requested = st.convergence_cfg.metric;

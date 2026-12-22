@@ -1,4 +1,5 @@
-"""GH #1 N1: ORIS in bounds_mode="unit" applies no rescale after the water-fill
+"""GH #1 N1: ORIS in bounds_mode="unit" bounds the cell masses at total n
+before the water-fill and applies no rescale after it
 (mirror of tests/testthat/test-oris-unit-no-rescale.R)."""
 
 import os
@@ -15,7 +16,7 @@ import pandas as pd
 from leafblower import harvest
 
 
-def test_unit_no_room_bounds_win():
+def test_unit_no_room_other_cell_takes_the_rest():
     df = pd.DataFrame({"x": ["a", "a", "b", "b"]})
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -23,10 +24,10 @@ def test_unit_no_room_bounds_win():
                     design_weights=np.array([2.55, .05, 1.35, .05]),
                     min_weight=.3, max_weight=1.1, bounds_mode="unit",
                     max_iterations=10, attach_weights=False)
-    # Same hand derivation as the R test: cell b has no room (both units at 1.1),
-    # cell a is the exact KL fill (.95, .3) of its mass 1.25; sum w = 3.45.
-    np.testing.assert_allclose(r["weights"], [.95, .3, 1.1, 1.1], rtol=1e-10)
-    np.testing.assert_allclose(r["weights"].sum(), 3.45, rtol=1e-10)
+    # Same hand derivation as the R test: cell b takes its cap 2.2 (both units at 1.1),
+    # cell a is the exact KL fill (1.1, .7) of the rest 1.8.
+    np.testing.assert_allclose(r["weights"], [1.1, .7, 1.1, 1.1], rtol=1e-10)
+    np.testing.assert_allclose(r["weights"].sum(), 4.0, rtol=1e-12)
     assert r["result"]["status"] == 4
 
 

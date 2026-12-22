@@ -177,11 +177,12 @@ def test_t12_the_retry_of_auto_after_a_last_sweep_stall_is_never_worse(B):
 
 
 def test_a_non_finite_chebyshev_iterate_is_status_1_and_names_its_cause():
-    df, target, d = _p()
+    # Breaks down for 40 of 40 warm starts that differ by one ulp per weight.
+    df = pd.DataFrame({"a": list("111211"), "b": ["1"] * 6})
     with pytest.warns(UserWarning, match="chebyshev: numerical failure, non-finite iterate at step"):
-        out = harvest(df, target, method="chebyshev", max_iterations=100, max_weight=1.5,
-                      min_weight=0., design_weights=d, convergence={"absolute": 1e-9},
-                      attach_weights=False)
+        out = harvest(df, {"a": {"1": .5, "2": .5}, "b": {"1": 1.}}, method="chebyshev",
+                      max_iterations=100, max_weight=3., min_weight=0., bounds_mode="unit",
+                      convergence={"absolute": 1e-9}, attach_weights=False)
     assert out["result"]["status"] == 1
     assert out["result"]["convergence_used"]["convergence_reason"] == "failed"
     assert np.isfinite(out["weights"]).all()

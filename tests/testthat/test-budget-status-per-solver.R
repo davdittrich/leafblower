@@ -136,11 +136,12 @@ test_that("T12: the retry of AUTO after a last-sweep raking stall is never worse
 
 test_that("a non-finite chebyshev iterate is status 1, names its cause and keeps finite weights", {
   skip_on_cran()  # the breakdown comes from rounding at a tiny barrier parameter
-  f <- .f14_P()
+  # Breaks down for 40 of 40 warm starts that differ by one ulp per weight.
+  df <- data.frame(a = factor(c(1, 1, 1, 2, 1, 1)), b = factor(rep(1, 6)))
   expect_warning(
-    w <- harvest(f$df, f$tg, method = "chebyshev", max_iterations = 100L, max_weight = 1.5,
-                 min_weight = 0, design_weights = f[["d"]], convergence = list(absolute = 1e-9),
-                 attach_weights = FALSE),
+    w <- harvest(df, list(a = c("1" = .5, "2" = .5), b = c("1" = 1)), method = "chebyshev",
+                 max_iterations = 100L, max_weight = 3, min_weight = 0, bounds_mode = "unit",
+                 convergence = list(absolute = 1e-9), attach_weights = FALSE),
     "chebyshev: numerical failure, non-finite iterate at step")
   expect_identical(attr(w, "result")$status, 1L)
   expect_identical(attr(w, "result")$convergence_used$convergence_reason, "failed")
@@ -150,13 +151,14 @@ test_that("a non-finite chebyshev iterate is status 1, names its cause and keeps
 test_that("negative chebyshev slacks are a numerical failure with weights, not an infeasible error", {
   skip_on_cran()  # the breakdown comes from rounding at a tiny barrier parameter
   f <- .f14_R20()
+  f$tg$a[] <- c(.4, rep(.15, 4))
   expect_warning(
-    w <- harvest(f$df, f$tg, method = "chebyshev", max_weight = 2, min_weight = 0,
+    w <- harvest(f$df, f$tg, method = "chebyshev", max_weight = 1.5, min_weight = 0,
                  bounds_mode = "unit", convergence = list(absolute = 1e-12),
                  attach_weights = FALSE),
     "chebyshev: numerical failure, 6 consecutive steps with negative slacks")
   expect_identical(attr(w, "result")$status, 1L)
   expect_identical(attr(w, "result")$convergence_used$convergence_reason, "failed")
-  expect_true(all(is.finite(w)))
-  expect_lte(max(w), 2)
+  .expect_total_n(w, 20)
+  expect_lte(max(w), 1.5)
 })

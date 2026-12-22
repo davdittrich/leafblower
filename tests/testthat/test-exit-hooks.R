@@ -100,7 +100,8 @@ test_that("the validator reads the buffer the method returns and its snapshot", 
   expect_identical(probe(ok, best_w = numeric(400))$status, 0L)  # all zero: "no best" sentinel
   r <- probe(numeric(400), abs_tol = .4)
   expect_identical(r$max_error, .5)
-  expect_identical(r$status, 5L)
+  expect_identical(r$status_regated, 5L)
+  expect_identical(r$status, 2L)  # a returned total of 0 is not n
 })
 
 test_that("greenkhorn's unreturned weight buffer does not change the status", {

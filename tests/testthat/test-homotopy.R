@@ -77,7 +77,7 @@ test_that("F18 capacity below n at max_weight stops at preentry under homotopy",
       suppressWarnings(harvest(df, tg, method = m, max_weight = 0.6, min_weight = 0.1,
         homotopy_levels = 4L, homotopy_start_factor = 2, max_iterations = 300L,
         attach_weights = FALSE)),
-      "sum\\(U_c\\)=1200 < n=2000")
+      "sum\\(U_c\\)=1199\\.9999999999998 < n=2000")
   }
   # feasible control: capacity 1.2 n at max_weight runs
   r <- attr(suppressWarnings(harvest(d$df, d$tg, method = "oris", max_weight = 1.2,

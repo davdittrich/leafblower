@@ -118,14 +118,14 @@ def _run1e(m, lo=0.0, mode="unit", **kw):
     return np.asarray(out["weights"], dtype=np.float64), out["result"], df, d, tg
 
 
-def _expect_1e_met(o, m, zero_at, sum_tol=1e-9):
+def _expect_1e_met(o, m, zero_at):
     w, r, df, d, tg = o
     assert r["status"] == 0, m
     assert r["max_error"] < 1e-6, m
     assert _returned_resid(w, df, tg, m) < 1e-6, m
     assert w.max() <= 3 + 1e-9, m
     np.testing.assert_allclose(w[d == 0], zero_at, atol=1e-9, rtol=0)
-    assert abs(w.sum() - 20) < 20 * sum_tol, m
+    assert abs(w.sum() - 20) < 20 * 1e-9, m
 
 
 MET_METHODS = ["raking", "sinkhorn", "oris", "oris_soft", "chebyshev", "logit"]
@@ -199,7 +199,7 @@ def test_newton_kl_class_entry_rejection(method):
     df = pd.DataFrame({"g": pd.Categorical(["x"] * 20)})
     tg = {"g": {"x": 1.0}}
     d = np.array([2., 0.] + [1.] * 18)
-    with pytest.raises(RuntimeError, match=r"sum\(U_c\)=19.38"):
+    with pytest.raises(RuntimeError, match=r"sum\(U_c\)=19\.379999999999999 < n=20"):
         _run(df, tg, method, "unit", d, 1.02)
     assert _run(df, tg, method, "cell", d, 1.02)["result"]["status"] == 0
 
@@ -223,8 +223,7 @@ def test_xxyy_logit_margin_certificate_and_oris_reports_best():
 @pytest.mark.parametrize("method", ["oris", "oris_soft"])
 def test_1e_homotopy_meets_targets(method, levels):
     o = _run1e(method, homotopy_levels=levels, homotopy_start_factor=2.0)
-    # ORIS leaves sum(w) within its 1e-8 convergence band of n (measured: -2.6e-8 at 3 levels)
-    _expect_1e_met(o, method, 0.0, sum_tol=1e-7)
+    _expect_1e_met(o, method, 0.0)
     assert int(o[1]["homotopy_levels_used"]) == levels
 
 
@@ -438,7 +437,7 @@ def _f18_data(n=300):
 @pytest.mark.parametrize("method", ["oris", "oris_soft"])
 def test_f18_capacity_below_n_stops_at_preentry(method):
     df, tg = _f18_data()
-    with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum\(U_c\)=240 < n=300"):
+    with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum\(U_c\)=240\.00000000000006 < n=300"):
         warnings.simplefilter("ignore")
         harvest(df, tg, method=method, max_weight=0.8, homotopy_levels=3,
                 homotopy_start_factor=2.0, attach_weights=False)

@@ -24,13 +24,11 @@ static void oris_exit(const CalibState& st, const CellTable& ct, std::vector<dou
                       int& n_bounds_violated, int& n_bounds_clamped) {
     if (alm_active) {
         std::vector<int> idx(ct.M_cell);
-        double g = 1.0;
-        oris_alm_project(X, idx, L_cell, U_cell, st.n, g);
+        oris_alm_project(X, idx, L_cell, U_cell, st.n);
     }
-    // Sanctioned order: scale to n → bounds dispatch; no rescale after it. Unit
-    // mode: a cell with no room keeps its bounds (GH #1 N1). Cell mode: bound_cell_mass
-    // keeps every cell mass within [L_c, U_c] (GH #1 T4a), which also catches the
-    // rounding of the oris_soft projection above.
+    // Sanctioned order: scale to n → bounds dispatch; no rescale after it.
+    // bound_cell_mass keeps every cell mass within the cell box of the mode at total n
+    // (GH #1 T4a, GH1-F20), which also catches the rounding of the oris_soft projection above.
     finalize_weights_buf(X.data(), X_init.data(), st.weights, w, st, ct,
                          n_bounds_violated, n_bounds_clamped);
 }

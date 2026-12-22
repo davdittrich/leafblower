@@ -88,16 +88,18 @@ ChebyshevResult chebyshev_ipm(
 
     // Warm-start override: aggregate oris obs-level weights → cell masses,
     // then project onto total_pre within [L_cell, U_cell] (exact KL box projection).
-    // A warm mass that is not finite and above 0 (ORIS's all-zero "no best" sentinel, a
-    // non-finite snapshot) keeps the design start.
+    // A warm vector whose total is not n (an all-zero or non-finite snapshot included) keeps
+    // the design start: check_returned_weights' predicate and summation order (GH1-F20).
     if (!w_warm_obs.empty() && static_cast<int>(w_warm_obs.size()) == st.n) {
         std::vector<double> X_warm(ct.M_cell, 0.0);
-        for (int i = 0; i < st.n; i++)
+        double W_warm = 0.0;
+        for (int i = 0; i < st.n; i++) {
             X_warm[ct.cell_of[i]] += w_warm_obs[i];
-
-        double total_pre = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) total_pre += X_warm[c];
-        if (std::isfinite(total_pre) && total_pre > 0.0) {
+            W_warm += w_warm_obs[i];
+        }
+        if (!total_off_n(W_warm, st.n)) {
+            double total_pre = 0.0;
+            for (int c = 0; c < ct.M_cell; c++) total_pre += X_warm[c];
             std::vector<int> cell_idx(ct.M_cell);
             std::iota(cell_idx.begin(), cell_idx.end(), 0);
             kl_box_project(X_warm.data(), cell_idx.data(), ct.M_cell, total_pre,

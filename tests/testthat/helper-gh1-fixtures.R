@@ -82,3 +82,9 @@ gh1_mkl_solver <- function(w, d, tg) sum(mapply(function(m, v)
 # Rounding bound of "never worse with budget" (leafblower-5gyp.11, section 3): the loop scores
 # cell masses, the exit expands them to n rows; each share moves by at most 8 (n + 4) 2^-53.
 gh1_slack <- function(n, K) 8 * K * (n + 4) * 2^-53
+
+# GH1-F20 (leafblower-5gyp.22): the returned total is n within n * gamma_{4n+17}, gamma_k = k u / (1 - k u),
+# u = 2^-53. Reduce() sums left to right in double like the C scan; sum() uses long double.
+.sum_n_slack <- function(n) { k <- 4 * n + 17; n * (k * 2^-53 / (1 - k * 2^-53)) }
+.expect_total_n <- function(w, n, label = NULL)
+  expect_lte(abs(Reduce(`+`, as.numeric(w)) - n), .sum_n_slack(n), label = paste(label, "|total - n|"))

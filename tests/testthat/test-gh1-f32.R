@@ -19,7 +19,7 @@
 
 test_that("Z1 stops at entry with the capacity error, both modes, all 9 methods", {
   for (mode in c("cell", "unit")) for (m in .f32_methods)
-    expect_error(.z1_run(m, mode, 0), "sum\\(U_c\\)=3.6 < n=4", label = paste(m, mode))
+    expect_error(.z1_run(m, mode, 0), "sum\\(U_c\\)=3\\.5999999999999996 < n=4", label = paste(m, mode))
 })
 
 test_that("zero-support cell with min_weight above 0 stops at check 3b, both modes", {
