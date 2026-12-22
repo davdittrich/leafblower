@@ -81,7 +81,9 @@ def test_explicit_newton_kl_populates_complete_fields():
         r = harvest(df, tg, method="newton_kl", max_iterations=50,
                     attach_weights=False)["result"]
     assert r["algorithm_used"] == RK_ALG_NEWTON_KL
-    _assert_complete_newton_fields(r, "explicit")
+    # harvest() nests the sor_* fields; the raw c_api result below keeps them flat.
+    flat = {**r, **{f"sor_{k}": v for k, v in r["sor"].items()}}
+    _assert_complete_newton_fields(flat, "explicit")
 
 
 def test_auto_fallback_newton_kl_via_c_api_zeroes_oris_extras():
