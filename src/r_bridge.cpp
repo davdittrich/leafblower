@@ -539,9 +539,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     int    res_alm_n_growth_events     = 0;
     double res_alm_max_dual_norm       = 0.0;
     double res_alm_sum_drift           = 0.0;
-    /* Acceleration (SRAA) diagnostic slot (retained for the result layout; always 0:
-       no solver accumulates it) */
-    int    res_aa_accepted_count       = 0;
     /* SRAA scheduler-demotion flag (raking only; FALSE elsewhere).
        TRUE iff accelerate=TRUE AND greedy scheduler was demoted to round_robin. */
     int    res_sraa_demoted            = 0;
@@ -677,7 +674,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_sor_n_conv_fb      = dres.sor_n_conv_fb;
         res_sor_n_resid_grew   = dres.sor_n_resid_grew;
         res_sor_n_monotone_cd  = dres.sor_n_monotone_cd;
-        res_aa_accepted_count  = dres.aa_accepted_count;
         res_sraa_demoted       = dres.sraa_demoted ? 1 : 0;
         // newton_kl-only diagnostics: same no-op-elsewhere argument.
         res_n_projected_dims   = dres.n_projected_dims;
@@ -773,8 +769,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 48;
-    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 4 ALM diagnostics + 1 SRAA diagnostic + 1 Newton-KL TSVD diagnostic + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
+    constexpr int N_RESULT_FIELDS = 47;
+    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 4 ALM diagnostics + 1 Newton-KL TSVD diagnostic + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
     SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
     SET_STRING_ELT(res_names, 1, Rf_mkChar("iterations"));
@@ -873,9 +869,9 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res_list,  38, Rf_ScalarInteger(res_alm_n_growth_events));
     SET_VECTOR_ELT(res_list,  39, Rf_ScalarReal(res_alm_max_dual_norm));
     SET_VECTOR_ELT(res_list,  40, Rf_ScalarReal(res_alm_sum_drift));
-    /* Element 41: SRAA acceleration diagnostic slot (retained; always 0) */
-    SET_STRING_ELT(res_names, 41, Rf_mkChar("aa_accepted_count"));
-    SET_VECTOR_ELT(res_list,  41, Rf_ScalarInteger(res_aa_accepted_count));
+    /* Element 41: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
+    SET_STRING_ELT(res_names, 41, Rf_mkChar("sraa_demoted"));
+    SET_VECTOR_ELT(res_list,  41, Rf_ScalarLogical(res_sraa_demoted));
     /* Element 42: Newton-KL TSVD diagnostic (newton_kl only; zero elsewhere) */
     SET_STRING_ELT(res_names, 42, Rf_mkChar("n_projected_dims"));
     SET_VECTOR_ELT(res_list,  42, Rf_ScalarInteger(res_n_projected_dims));
@@ -889,9 +885,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res_list,  45, Rf_ScalarReal(res_metric_prev_check));
     SET_STRING_ELT(res_names, 46, Rf_mkChar("prev_check_iter"));
     SET_VECTOR_ELT(res_list,  46, Rf_ScalarInteger(res_prev_check_iter));
-    /* Element 47: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
-    SET_STRING_ELT(res_names, 47, Rf_mkChar("sraa_demoted"));
-    SET_VECTOR_ELT(res_list,  47, Rf_ScalarLogical(res_sraa_demoted));
     Rf_setAttrib(res_list, R_NamesSymbol, res_names);
     UNPROTECT(1);  // res_names adopted by res_list
 

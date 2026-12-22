@@ -1331,12 +1331,6 @@ struct DispatchResult {
     int             sor_n_conv_fb                = 0;
     int             sor_n_resid_grew             = 0;
     int             sor_n_monotone_cd            = 0;
-    /* SUPERSET-ONLY: SRAA-m (Anderson Acceleration) diagnostic. No
-     * rk_result_t counterpart — aa_accepted_count is absent from
-     * leafblower.h and pack_oris_result_c never surfaced it either, a
-     * pre-existing gap flagged in plan 02-01 (bd comment on leafblower-rywn),
-     * not fixed by this migration. */
-    int             aa_accepted_count            = 0;
     /* ALM diagnostics (oris_soft only; zero elsewhere). */
     double          alm_capacity_mu_final        = 0.0;
     int             alm_n_growth_events          = 0;
@@ -1687,7 +1681,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.sor_n_conv_fb                = res.sor_n_conv_fb;
             out.sor_n_resid_grew             = res.sor_n_resid_grew;
             out.sor_n_monotone_cd            = res.sor_n_monotone_cd;
-            out.aa_accepted_count            = res.aa_accepted_count;
             out.sraa_demoted                 = res.sraa_demoted;
             // ORIS never sets alm_* (ALM only runs under oris_soft's
             // use_admm_capacity); leave DispatchResult's 0.0/0 defaults.
@@ -1748,7 +1741,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.sor_n_conv_fb                = res.sor_n_conv_fb;
             out.sor_n_resid_grew             = res.sor_n_resid_grew;
             out.sor_n_monotone_cd            = res.sor_n_monotone_cd;
-            out.aa_accepted_count            = res.aa_accepted_count;
             out.sraa_demoted                 = res.sraa_demoted;
             out.alm_capacity_mu_final        = res.alm_capacity_mu_final;
             out.alm_n_growth_events          = res.alm_n_growth_events;

@@ -35,8 +35,6 @@ struct ORISResult {
     int    sor_n_monotone_cd            = 0;
     // ── ORIS internal metrics ──
     double marginal_kl_at_iter          = 0.0;
-    // ── Retained result slot (ORIS has no Anderson step: always 0) ──
-    int    aa_accepted_count            = 0;
     // ── ALM diagnostics (oris_soft only; zero elsewhere) ──
     double alm_capacity_mu_final        = 0.0;
     int    alm_n_growth_events          = 0;
