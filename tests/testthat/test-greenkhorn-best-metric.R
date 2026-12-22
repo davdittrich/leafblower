@@ -26,18 +26,20 @@ feasible_targets <- function() {
 }
 
 test_that("CXX.2: greenkhorn default-metric feasible problem converges (no regression)", {
-  # Default convergence metric for greenkhorn is "kl"; on a fully feasible problem
-  # KL -> 0 as it converges, so best_error/max_error collapse to ~0 regardless of
-  # scale. This is a no-regression smoke test (status 0, tiny residual).
+  # The default convergence metric of greenkhorn and sinkhorn is "marginal_kl"; on a
+  # feasible problem it goes to 0, so best_error/max_error collapse to ~0.
+  for (method in c("greenkhorn", "sinkhorn")) {
   w <- harvest(make_feasible_df(), feasible_targets(),
-    method = "greenkhorn", max_iterations = 500L, attach_weights = FALSE)
+    method = method, max_iterations = 500L, attach_weights = FALSE)
   r <- attr(w, "result")
   expect_equal(r$status, 0L)
+  expect_equal(r$convergence_used$metric, "marginal_kl")
   # On a converged feasible problem both the errRp (max_error) and the KL
   # (best_error) collapse to ~0; assert each is tiny rather than cross-equal
   # (kxna.3: they now live on different scales).
   expect_lt(r$max_error, 1e-3)
   expect_lt(r$best_error, 1e-3)
+  }
 })
 
 test_that("CXX.2: greenkhorn metric=kl reports best_error on the KL scale", {

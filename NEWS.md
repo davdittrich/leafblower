@@ -1,5 +1,13 @@
 # leafblower 0.1.2
 
+* The C result and the Python result now have `margin_kl`, the sum of the margin KLs of the returned
+  weights, as the R result does. It uses a reserved slot of `rk_result_t`, so the size does not change.
+
+* The default convergence metric of `"sinkhorn"` and `"greenkhorn"` is now `"marginal_kl"`, the sum of the
+  margin KLs (before: `"kl"`, the largest one). Both methods take the same steps; the metric selects the step
+  they return and drives the stop. On 500 random problems, problems with a solution were solved as before.
+  Without a solution the margin KL fell far more often than it rose.
+
 * `"chebyshev"` now returns the smallest `max_err` that it reports (proven within a factor of 1.00001 where
   rounding allows) when a variable has missing values and no weights meet the targets. Before, it minimized
   the error relative to the total weight, not relative to the non-missing weight of the variable. On 7,200

@@ -33,43 +33,6 @@ static_assert(RK_ALG_ORIS == 1, "ORIS enum value frozen");  // slot 8 (was oris_
 // `message` free text) — converged on the canonical names below (see
 // 02-07-SUMMARY.md's observability finding).
 
-// CR-D11 (j7x8.11): void_t detection for a top-level n_bounds_violated field, so
-// the shared pack template surfaces the bound-violation diagnostic (parity with
-// r_bridge's has_n_bounds) instead of leaving Python/C callers at a stale 0 for
-// raking/greg/sinkhorn under the no-clamp cell contract.
-template <class T, class = void> struct has_n_bounds_c : std::false_type {};
-template <class T>
-struct has_n_bounds_c<T, std::void_t<decltype(std::declval<T&>().n_bounds_violated)>> : std::true_type {};
-
-template <typename R>
-static void pack_solver_result(rk_result_t* dst, const R& src, rk_algorithm_t alg) noexcept {
-    if (!dst) return;
-    dst->status                       = src.base.status;
-    dst->iterations                   = src.base.iterations;
-    dst->max_error                    = src.base.max_error;
-    dst->convergence_metric           = src.base.convergence_metric;
-    dst->convergence_rule             = src.base.convergence_rule;
-    dst->convergence_tol              = src.base.convergence_tol;
-    dst->convergence_iter             = src.base.convergence_iter;
-    dst->convergence_solver_objective        = src.base.convergence_solver_objective;
-    dst->best_error                   = src.base.best_error;
-    dst->best_iter                    = src.base.best_iter;
-    dst->mean_error                   = src.base.mean_error;
-    dst->kl                           = src.base.kl;
-    dst->chi2                         = src.base.chi2;
-    dst->grake_norm                   = src.base.grake_norm;
-    dst->l1_weight_change             = src.base.l1_weight_change;
-    dst->algorithm_used               = alg;
-    std::strncpy(dst->message, src.message, sizeof(dst->message) - 1);
-    dst->message[sizeof(dst->message) - 1] = '\0';  // CXX.4: strncpy may not NUL-terminate
-    // CR-D11 (j7x8.11): surface the bound-violation diagnostic for results that
-    // carry it (raking/greg/sinkhorn now do); oris keeps its manual set below.
-    if constexpr (has_n_bounds_c<R>::value) {
-        dst->n_bounds_violated = src.n_bounds_violated;
-        dst->n_bounds_clamped  = src.n_bounds_clamped;
-    }
-}
-
 // SC1 (leafblower-rywn): narrow the shared, unconstrained lbw::DispatchResult
 // (calib_dispatch.hpp) into the ABI-frozen rk_result_t. The superset-only
 // fields (lm_mu_final, plus the obs-level
@@ -83,6 +46,7 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
     dst->algorithm_used               = dres.alg_used;
     dst->mean_error                   = dres.mean_error;
     dst->kl                           = dres.kl;
+    dst->margin_kl                    = dres.marginal_kl;
     dst->chi2                         = dres.chi2;
     dst->l1_weight_change             = dres.l1_weight_change;
     dst->grake_norm                   = dres.grake_norm;
@@ -272,15 +236,13 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         max_error = dres_rk.max_error;
         used = RK_ALG_RAKING;
     } else if (alg == RK_ALG_SINKHORN) {
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::sinkhorn_solve + pack_solver_result directly.
+        // SC1 (leafblower-rywn): routed through the shared dispatch table.
         lbw::DispatchResult dres;
         lbw::dispatch_solver(alg, st, dres);
         pack_dispatch_result_c(result, dres);
         return dres.status;
     } else if (alg == RK_ALG_GREG) {
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::greg_solve + pack_solver_result directly.
+        // SC1 (leafblower-rywn): routed through the shared dispatch table.
         lbw::DispatchResult dres;
         lbw::dispatch_solver(alg, st, dres);
         pack_dispatch_result_c(result, dres);
@@ -288,8 +250,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     } else if (alg == RK_ALG_GREENKHORN) {
         /* validate_calibrate_inputs (above) already rejected min_weight < 0,
            non-finite min_weight and min_weight >= max_weight. */
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::greenkhorn_solve + pack_solver_result directly.
+        // SC1 (leafblower-rywn): routed through the shared dispatch table.
         lbw::DispatchResult dres_gk;
         lbw::dispatch_solver(alg, st, dres_gk);
         pack_dispatch_result_c(result, dres_gk);
@@ -300,8 +261,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     } else if (alg == RK_ALG_LOGIT) {
         /* validate_calibrate_inputs (above) already rejected min_weight < 0,
            non-finite min_weight and min_weight >= max_weight. */
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::logit_calibrate + pack_solver_result directly.
+        // SC1 (leafblower-rywn): routed through the shared dispatch table.
         lbw::DispatchResult dres_lg;
         lbw::dispatch_solver(alg, st, dres_lg);
         pack_dispatch_result_c(result, dres_lg);
@@ -320,9 +280,8 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         return dres_nk.status;
     } else {
         if (alg == RK_ALG_CHEBYSHEV) {
-            // SC1 (leafblower-rywn): routed through the shared dispatch table
-            // instead of running the oris warm-start + solver call +
-            // pack_solver_result inline. best_weights is deliberately NOT copied into the
+            // SC1 (leafblower-rywn): routed through the shared dispatch table.
+            // best_weights is deliberately NOT copied into the
             // caller's `weights` buffer here: the solver already mutates
             // st.weights (aliased to `weights`) in place on every path that
             // reaches it, matching sinkhorn/greg/raking's in-place contract;

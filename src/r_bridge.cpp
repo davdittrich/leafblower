@@ -440,12 +440,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // RAII convention (RESEARCH.md Pitfall 4).
     lbw::DispatchResult dres;
 
-    // SC1 (plan 07): pack_solver_result/pack_oris_result (the DRY lambdas
-    // that used to feed the AUTO branch's severe-skew/moderate-skew/
-    // compressed sub-branches) are retired — every AUTO outcome now flows
-    // through lbw::dispatch_solver + a direct dres.* -> res_* copy, same
-    // shape as every other already-migrated branch below. has_message/
-    // has_n_bounds (top of file) become unused with them.
+    // SC1 (plan 07): every AUTO outcome flows through lbw::dispatch_solver + a
+    // direct dres.* -> res_* copy, same shape as every branch below.
 
     std::string solver_error;
     {  // Rf_error longjmp skips C++ dtors; destroy all RAII objects before calling it (R-exts §5.5)

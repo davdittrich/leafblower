@@ -100,6 +100,28 @@ def test_returned_weights_realize_reported_metrics(method):
     assert abs(chi2   - r["chi2"])      < t[2], f"chi2 mismatch for {method}"
 
 
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("method", list(_TOL.keys()))
+def test_margin_kl_is_the_sum_over_the_margins_of_the_returned_weights(method, missing):
+    """GH #1 F104. Targets beyond the cap keep the sum far from 0 for a bounded method.
+    A margin counts the weight of the rows that have a category."""
+    df, _ = _fixture()
+    target = {"x": {"a": 0.6, "b": 0.3, "c": 0.1}, "y": {"p": 0.7, "q": 0.3}}
+    if missing:
+        df = df.astype(object)
+        df.loc[::7, "x"] = None
+        df.loc[::11, "y"] = None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, target, method=method, max_weight=1.3, attach_weights=False)
+    w = np.asarray(out["weights"], dtype=np.float64)
+    want = 0.0
+    for v, tv in target.items():
+        obs = np.array([w[(df[v] == c).to_numpy()].sum() for c in tv])
+        want += _kl(np.array(list(tv.values())), obs / obs.sum())
+    assert out["result"]["margin_kl"] == pytest.approx(want, rel=1e-8, abs=1e-12)
+
+
 def test_oris_reports_max_error_of_returned_weights():
     """GH #1 T1: with an absolute stop the reported max_error is the returned one."""
     df = pd.DataFrame({"g": pd.Categorical(["x", "y", "y", "y"])})

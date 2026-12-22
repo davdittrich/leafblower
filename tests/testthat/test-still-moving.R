@@ -51,8 +51,9 @@ test_that("F38: a problem without a solution still ends early", {
   df <- df[!(df$a == 1 & df$b == 1), ]
   tg <- list(a = c("1" = .6, "2" = .2, "3" = .2), b = c("1" = .6, "2" = .2, "3" = .1, "4" = .1),
              c = c("1" = .3, "2" = .3, "3" = .4))
+  # sinkhorn at cap 2: 40 since GH1-F83, whose default metric marginal_kl stops one check later than kl.
   most <- list("Inf" = c(oris = 44, raking = 60, sinkhorn = 20, greenkhorn = 30),
-               "2"   = c(oris = 18, raking = 60, sinkhorn = 30, greenkhorn = 20))
+               "2"   = c(oris = 18, raking = 60, sinkhorn = 40, greenkhorn = 20))
   for (cap in c(Inf, 2)) for (m in .f38_sweeps) {
     r <- .f38(m, df, tg, NULL, cap)$r
     expect_true(r$status %in% 5:6, label = paste(m, cap))

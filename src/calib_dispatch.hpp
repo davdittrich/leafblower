@@ -1572,7 +1572,7 @@ struct DispatchResult {
     rk_algorithm_t  alg_used                     = RK_ALG_ORIS;
     double          mean_error                   = 0.0;
     double          kl                           = 0.0;
-    /* SUPERSET-ONLY: the sum of the KL over the margins (result$margin_kl in R). */
+    /* The sum of the KL over the margins (margin_kl in R, C and Python). */
     double          marginal_kl                  = 0.0;
     double          chi2                         = 0.0;
     double          l1_weight_change             = 0.0;

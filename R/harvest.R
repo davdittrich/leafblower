@@ -71,10 +71,11 @@
 #'   \code{criterion}, \code{improvement}, \code{pct}, or \code{absolute} is set;
 #'   \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
 #'   \itemize{
-#'     \item \code{oris}, \code{auto}, \code{newton_kl}: \code{marginal_kl}
+#'     \item \code{oris}, \code{auto}, \code{newton_kl}, \code{greenkhorn},
+#'       \code{sinkhorn}: \code{marginal_kl}
 #'       (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj), each share plus
 #'       1e-10; a sum of terms that are never negative, exact also near a perfect fit).
-#'     \item \code{raking}, \code{greenkhorn}, \code{sinkhorn}: \code{kl}.
+#'     \item \code{raking}: \code{kl}.
 #'     \item \code{greg}: \code{chi2}.
 #'     \item \code{chebyshev}, \code{logit}: \code{max_err}.
 #'   }
@@ -338,11 +339,9 @@ harvest <- function(
       # KL minimizers -- marginal_kl is monotone across full sweeps (Csiszar-Tusnady).
       "oris"        = "marginal_kl",
       "auto"        = "marginal_kl",  # auto routes to oris in most cases
-      # Weight-KL minimizers -- kl monotone by Csiszar-Tusnady; marginal_kl not
-      # computed in raking/greenkhorn need_extra gate so cannot be used.
       "raking"      = "kl",
-      "greenkhorn"  = "kl",
-      "sinkhorn"    = "kl",
+      "greenkhorn"  = "marginal_kl",
+      "sinkhorn"    = "marginal_kl",
       "newton_kl"   = "marginal_kl",
       # chi2 minimizer -- use its actual objective.
       "greg"        = "chi2",

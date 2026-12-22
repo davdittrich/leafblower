@@ -248,8 +248,10 @@ def harvest(
     attach_weights : if True, return DataFrame with weights column appended
     weight_column : name of the weights column (default "weights")
     convergence : dict controlling the stopping criterion. Keys:
-        "metric" (str) — one of "max_err" (default), "mean_err", "kl", "chi2",
-            "grake_norm", "l1_weight", "marginal_kl". "l1_weight" is the weight
+        "metric" (str) — one of "max_err", "mean_err", "kl", "chi2",
+            "grake_norm", "l1_weight", "marginal_kl". The default depends on the method:
+            "marginal_kl" for "oris", "newton_kl", "sinkhorn" and "greenkhorn", "kl" for
+            "raking", "chi2" for "greg", "max_err" for "chebyshev" and "logit". "l1_weight" is the weight
             change of the solver from one step to the next; status 0 needs it below the
             tolerance. greg, chebyshev, greenkhorn and logit do not measure it, so
             "l1_weight" and "pct" raise ValueError for them.
@@ -372,8 +374,8 @@ def harvest(
     if not any(k in _conv for k in ("metric", "improvement", "pct", "absolute")):
         _method_metric = {
             "oris": "marginal_kl",
-            "raking": "kl", "greenkhorn": "kl",
-            "sinkhorn": "kl", "newton_kl": "marginal_kl",
+            "raking": "kl", "greenkhorn": "marginal_kl",
+            "sinkhorn": "marginal_kl", "newton_kl": "marginal_kl",
             "greg": "chi2",
             # chebyshev: omitted — max_err is its natural objective (L-inf)
             # logit: omitted — no natural KL objective, keep max_err

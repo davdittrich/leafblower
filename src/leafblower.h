@@ -142,8 +142,8 @@ typedef struct {
     int             _reserved_alm_n_growth_events;
     double          _reserved_alm_max_dual_norm;
     double          _reserved_alm_sum_drift;
+    double          margin_kl;       /* sum of the KL over all margins (metric marginal_kl) */
     /* removed GH #1 F52 (convergence health checks): ABI slots kept; always 0 */
-    double          _reserved_metric_first_check;
     double          _reserved_metric_prev_check;
     int             _reserved_prev_check_iter;
     /* ── End extended quality metrics ── */

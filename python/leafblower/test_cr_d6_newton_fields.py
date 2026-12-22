@@ -35,7 +35,7 @@ def _assert_complete_newton_fields(r, label):
         f"{label}: convergence_solver_objective must be finite (was Inf/omitted "
         f"pre-D6), got {r['convergence_solver_objective']}"
     )
-    for k in ("mean_error", "kl", "chi2", "l1_weight_change", "grake_norm"):
+    for k in ("mean_error", "kl", "margin_kl", "chi2", "l1_weight_change", "grake_norm"):
         assert k in r, f"{label}: missing base field {k}"
         assert np.isfinite(r[k]), f"{label}: base field {k} not finite: {r[k]}"
     # GH #1 F89: no result names a "minimized metric".
