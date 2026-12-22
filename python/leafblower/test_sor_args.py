@@ -33,8 +33,8 @@ def _fit(method, sor):
 
 
 @pytest.mark.parametrize("omega", [0.5, 1.5])
-@pytest.mark.parametrize("method", ["oris", "raking"])
-def test_given_omega_is_fixed_and_matches_r(method, omega):
+def test_given_omega_is_fixed_and_matches_r(omega):
+    method = "raking"
     w, iters = _fit(method, {"omega": omega})
     assert iters != _fit(method, None)[1]
     w_auto, iters_auto = _fit(method, {"omega": omega, "auto": True})
@@ -45,3 +45,20 @@ def test_given_omega_is_fixed_and_matches_r(method, omega):
     r = json.loads(proc.stdout)
     assert iters == r["iters"]
     np.testing.assert_allclose(w, r["w"], rtol=0, atol=1e-12)
+
+
+def test_sor_stops_for_oris():
+    # GH1-F78. "auto" is R-only.
+    method = "oris"
+    for sor in ({"auto": True}, {"omega": 1.5}):
+        with pytest.raises(ValueError, match='only "raking" uses it'):
+            _fit(method, sor)
+    w, iters = _fit(method, False)
+    w_none, iters_none = _fit(method, None)
+    assert iters == iters_none and np.array_equal(w, w_none)
+
+
+@pytest.mark.parametrize("key", ["omega_max", "burnin", "omega_mode_id"])
+def test_removed_sor_keys_are_unknown(key):
+    with pytest.raises(ValueError, match="Unknown sor key"):
+        _fit("raking", {key: 1})

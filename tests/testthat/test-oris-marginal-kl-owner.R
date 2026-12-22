@@ -4,18 +4,10 @@
 # Before this change oris_solve kept an inline loop that dropped bins with achieved
 # share S <= 1e-300, so a near-empty bin with a positive target contributed nothing.
 
-test_that("first-check marginal_kl counts a near-zero achieved bin", {
-  df <- data.frame(g = factor(c("a", "b", "b", "b")))
-  tg <- list(g = c(a = 0.1, b = 0.9))
-  # Start mass of bin a is 1e-100: the first check sees S_a ~ 3e-101, S_b = 1.
-  expected <- gh1_kl(c(0.1, 0.9), c(0, 1))
-  m <- "oris"
-  r <- suppressWarnings(harvest(df, tg, method = m,
-                                start_weights = c(1e-100, 4 / 3, 4 / 3, 4 / 3),
-                                convergence = list(metric = "marginal_kl"),
-                                attach_weights = FALSE))
-  first <- attr(r, "result")$metric_first_check
-  expect_equal(first, expected, tolerance = 1e-10, info = m)
+test_that("marginal_kl counts a near-zero achieved bin", {
+  x <- .Call(getNativeSymbolInfo("C_lbw_metric_probe", "leafblower")$address, list(c(0L, 1L, 1L, 1L)),
+             list(c(.1, .9)), c(1e-100, 4 / 3, 4 / 3, 4 / 3), 4, 0L, 1, numeric(0))
+  expect_equal(x$metrics[["marginal_kl"]], gh1_kl(c(.1, .9), c(0, 1)), tolerance = 1e-10)
 })
 
 test_that("R margin_kl of the returned weights equals the reported marginal_kl (K=3, no NA)", {

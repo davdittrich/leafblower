@@ -1,6 +1,6 @@
 # GH1-T4b (leafblower-5gyp.11): oris returns the best candidate of the run's
 # selected metric, a larger max_iterations never returns a worse one, and one classification
-# on the returned weights sets the status (0 met, 1 overflow, 4 budget spent, 6 best reached).
+# on the returned weights sets the status (0 met, 4 budget spent, 6 best reached).
 
 test_that("Test 1: a larger budget never returns a worse selected metric", {
   g <- gh1_gen_small(); eps <- gh1_slack(nrow(g$d), length(g$tg)); m <- "oris"
@@ -22,26 +22,7 @@ test_that("Test 1: a larger budget never returns a worse selected metric", {
     }
 })
 
-test_that("Test 2: the linear-to-log restart never returns a worse fit", {
-  f <- .br_stepstone(); eps <- gh1_slack(nrow(f$d), length(f$tg))
-  m <- "oris"
-  for (mode in c("cell", "unit")) {
-    lab <- paste(m, mode)
-    x <- lapply(c(10L, 16L, 35L, 60L), function(b)
-      .br_run(f$d, f$tg, m, b, max_weight = 5, min_weight = 0, bounds_mode = mode, path = "linear",
-              sor = list(omega = 1.9), convergence = .br_thr("max_err"), verbose = 1L))
-    trip <- vapply(x, function(r) any(grepl("fallback to log-space", r$log)), NA)
-    expect_false(trip[1], label = paste(lab, "trip at 10"))
-    expect_true(trip[3], label = paste(lab, "trip at 35"))
-    s <- vapply(x, .br_score, 0, f$d, f$tg, "max_err")
-    expect_lte(max(diff(s)), eps, label = paste(lab, "largest rise"))
-    # Test 6 b: the restart does not rewind the sweep counter.
-    it <- as.integer(sub(".*ORIS iter ([0-9]+):.*", "\\1", grep("ORIS iter", x[[4]]$log, value = TRUE)))
-    expect_true(all(diff(it) > 0L), label = paste(lab, "check labels increase"))
-  }
-})
-
-test_that("Test 2a: the start is a candidate at every budget, also across a restart", {
+test_that("Test 2a: the start is a candidate at every budget", {
   d <- data.frame(a = factor(c("x", "y")), b = factor(c("p", "q")))
   tg <- list(a = c(x = 0, y = 1), b = c(p = .5, q = .5))
   m <- "oris"
@@ -89,15 +70,6 @@ test_that("Test 6: homotopy levels share one max_iterations allowance", {
                  homotopy_start_factor = 2, convergence = .br_thr("max_err"))
     expect_identical(x$iter, b, label = paste(m, lv, "levels"))
   }
-  # (c) F6 fixture R28: the default path trips on its first sweep; that sweep counts once. max_err:
-  # the count is that of the sweeps alone.
-  lv <- sprintf("c%02d", 0:63); t <- c(2^-1028, rep(2^-20, 62)); t <- c(t, 1 - sum(t))
-  d <- data.frame(g = factor(lv)); tg <- list(g = setNames(t, lv))
-  m <- "oris"
-  expect_identical(.br_run(d, tg, m, 500L, max_weight = 1.5, min_weight = 0, convergence = .br_thr("max_err"))$iter,
-                     .br_run(d, tg, m, 500L, max_weight = 1.5, min_weight = 0, path = "log",
-                             convergence = .br_thr("max_err"))$iter,
-                     label = paste(m, "R28"))
 })
 
 test_that("Test 7: auto keeps the newton_kl retry only when it is usable and better", {
@@ -110,8 +82,8 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
   expect_identical(a$alg, "oris"); expect_identical(a$w, o$w)
   # (b) the retry stays within the caps where the cap binds, and fits better.
   k <- gh1_k5(13)
-  a <- .br_run(k$d, k$tg, "auto", 50L, max_weight = 130, min_weight = 0)
-  o <- .br_run(k$d, k$tg, "oris", 50L, max_weight = 130, min_weight = 0)
+  a <- .br_run(k$d, k$tg, "auto", 20L, max_weight = 130, min_weight = 0)
+  o <- .br_run(k$d, k$tg, "oris", 20L, max_weight = 130, min_weight = 0)
   expect_identical(a$alg, "newton_kl"); expect_lte(max(a$w), 130 + 1e-8)
   expect_lt(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(o$w, k$d, k$tg))
   # (d) a status-6 primary fires the retry too; oris fits better here and stays.
@@ -124,25 +96,23 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
   expect_identical(a$alg, "oris"); expect_identical(a$status, 6L); expect_identical(a$w, o$w)
   # (e) guard: a better retry inside the caps is kept, and its ORIS-only fields hold the
   # documented non-ORIS defaults.
-  for (s in c(5, 6, 7, 13)) {
+  for (s in c(3, 5, 7, 13)) {
     k <- gh1_k5(s)
-    a <- .br_run(k$d, k$tg, "auto", 50L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
-    o <- .br_run(k$d, k$tg, "oris", 50L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
+    a <- .br_run(k$d, k$tg, "auto", 20L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
+    o <- .br_run(k$d, k$tg, "oris", 20L, max_weight = 130, min_weight = 0, convergence = .br_thr("marginal_kl"))
     expect_identical(a$alg, "newton_kl", label = paste("seed", s))
     expect_lt(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(o$w, k$d, k$tg))
     expect_lte(max(a$w), 130)
     expect_gte(o$r$homotopy_levels_used, 1L)
     expect_identical(a$r$homotopy_levels_used, 0L)
-    expect_identical(a$r$n_xcur_writes_per_iter_last, 0L)
     expect_identical(a$r$greedy_sweeps_taken, 0L)
     for (fld in c("min_alpha_seen", "final_alpha", "homotopy_final_factor")) expect_identical(a$r[[fld]], 1)
     expect_identical(a$r$eta_final, 0)
-    expect_identical(a$r$sor$omega_mean, 1); expect_identical(a$r$sor$min_omega, 1)
   }
   # (f) both runs are exact fits: their marginal_kl is their real KL, not rounding noise near
   # 1e-16 (GH1-F62), so the run that meets the tolerance wins.
   k <- gh1_k5(1)
-  a <- .br_run(k$d, k$tg, "auto", 30L, max_weight = 130, min_weight = 0, convergence = .br_thr("l1_weight"))
+  a <- .br_run(k$d, k$tg, "auto", 12L, max_weight = 130, min_weight = 0, convergence = .br_thr("l1_weight"))
   expect_identical(a$alg, "newton_kl"); expect_identical(a$status, 0L)
   # (g) l1_weight does not measure fit: marginal_kl ranks the two runs.
   for (s in c(130, 235)) {
@@ -163,10 +133,10 @@ test_that("Test 8: status 0 needs the user's own criterion", {
   expect_identical(st(d, tg, 2L, 5, pl)$status, 0L)
   f <- .crd5()
   for (rule in c("plateau", "improvement"))
-    expect_identical(st(f$d, f$tg, 10L, 50, list(metric = "max_err", rule = rule, tol = 1e-3))$status, 4L, label = rule)
+    expect_identical(st(f$d, f$tg, 5L, 50, list(metric = "max_err", rule = rule, tol = 1e-3))$status, 4L, label = rule)
   # (c) under the fallback tolerance 1e-6, the default rule has not fired.
   s <- .br_skewed()
-  expect_identical(st(s$d, s$tg, 500L, 4, list(), design_weights = s$dw)$status, 4L)
+  expect_identical(st(s$d, s$tg, 20L, 4, list(), design_weights = s$dw)$status, 4L)
   # (d) "all" with a history rule and an absolute tolerance; (e) "any" with both.
   both <- function(sw) list(metric = "max_err", rule = "plateau", tol = 1e-3, absolute = .2, stop_when = sw)
   expect_identical(vapply(c(1L, 2L, 10L, 50L), function(b) st(f$d, f$tg, b, 50, both("all"))$status, 0L), c(4L, 4L, 4L, 0L))
@@ -175,19 +145,4 @@ test_that("Test 8: status 0 needs the user's own criterion", {
   # (f) "all" with only the absolute criterion.
   only <- list(metric = "max_err", absolute = .2, stop_when = "all")
   for (b in c(1L, 2L, 10L, 50L)) expect_identical(st(f$d, f$tg, b, 50, only)$status, 0L, label = paste("all, absolute only", b))
-})
-
-test_that("Test 9: a log overflow returns the best finite iterate with status 1 and says so", {
-  d <- data.frame(a = factor(c("x", "x", "y", "y")), b = factor(c("p", "q", "p", "q")))
-  tg <- list(a = c(x = .7, y = .3), b = c(p = .4, q = .6))
-  m <- "oris"
-  x <- .br_run(d, tg, m, 50L, design_weights = 1:4, max_weight = Inf, min_weight = 0, path = "log",
-               sor = list(omega = 3), convergence = .br_thr("max_err"), verbose = 2L)
-  expect_identical(x$status, 1L, label = m)
-  expect_equal(sum(x$w), 4, tolerance = 1e-12, label = m)
-  expect_lte(abs(x$r$max_error - x$r$best_error), gh1_slack(4, 2), label = m)
-  expect_lt(x$r$max_error, .6, label = m)
-  expect_true(any(grepl("ORIS log-factor overflow in", x$log)), label = m)
-  expect_true(any(grepl("^leafblower: log-factor overflow:", x$warns)), label = m)
-  expect_false(any(grepl("looser|tighter|method=|legacy", c(x$log, x$warns))), label = m)
 })

@@ -133,18 +133,3 @@ test_that("T9: the validator rejects a returned or best-iterate total off n", {
   expect_probe(probe(c(1, 1, 1, NaN), 0L), 1L, TRUE, "^non-finite weights:")
   expect_probe(probe(c(1e308, 1e308, 0, 0), 0L), 2L, FALSE, "sum to inf")
 })
-
-test_that("a sweep whose mass is too small to scale never replaces a usable fit", {
-  # GH1-F72. omega = 4 diverges: the total falls below 1e-300 at sweep 5. Sweep 1 is usable.
-  withr::local_envvar(LBW_ORIS_FORCE_PATH = "log")
-  df <- data.frame(a = factor(c("x", "x", "y", "y")), b = factor(c("p", "q", "p", "q")))
-  for (metric in c("max_err", "chi2", "l1_weight")) for (budget in c(5L, 50L)) {
-    lab <- paste(metric, budget)
-    w <- .f20_run(df, list(a = c(x = .7, y = .3), b = c(p = .4, q = .6)), "oris", "cell", max_weight = Inf,
-                  min_weight = 0, max_iterations = budget, design_weights = 1:4, sor = list(omega = 4),
-                  convergence = list(metric = metric, rule = "threshold", tol = 1e-12))
-    .expect_total_n(w, 4, lab)
-    expect_false(.f20_status(w) == 0L, label = lab)
-    if (metric == "max_err") expect_lte(attr(w, "result")$max_error, .2971, label = lab)
-  }
-})

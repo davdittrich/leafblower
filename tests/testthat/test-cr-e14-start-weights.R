@@ -17,8 +17,8 @@ test_that("start_weights: rejects negatives and non-finite, broadcasts length-1 
     "length")
   # GH1-F16: any positive scale is valid
   expect_equal(
-    suppressWarnings(harvest(df, tg, start_weights = rep(1e-18, n), attach_weights = FALSE)),
-    suppressWarnings(harvest(df, tg, start_weights = rep(1, n), attach_weights = FALSE)),
+    as.numeric(suppressWarnings(harvest(df, tg, start_weights = rep(1e-18, n), attach_weights = FALSE))),
+    as.numeric(suppressWarnings(harvest(df, tg, start_weights = rep(1, n), attach_weights = FALSE))),
     tolerance = 1e-12)
   expect_error(
     suppressWarnings(harvest(df, tg, start_weights = matrix(1, n, 1), attach_weights = FALSE)),

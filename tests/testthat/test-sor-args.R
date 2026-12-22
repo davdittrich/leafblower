@@ -10,21 +10,28 @@ sa_fit <- function(method, sor) {
   list(w = as.numeric(w), iters = attr(w, "result")$iterations)
 }
 
-for (method in c("oris", "raking")) {
-  test_that(paste("F71:", method, "runs a given omega, with or without auto = TRUE"), {
-    none <- sa_fit(method, NULL)
-    for (omega in c(.5, 1.5)) {
-      fixed <- sa_fit(method, list(omega = omega))
-      expect_false(fixed$iters == none$iters)
-      expect_identical(sa_fit(method, list(omega = omega, auto = TRUE)), fixed)
-    }
-  })
+test_that("F71: raking runs a given omega, with or without auto = TRUE", {
+  none <- sa_fit("raking", NULL)
+  for (omega in c(.5, 1.5)) {
+    fixed <- sa_fit("raking", list(omega = omega))
+    expect_false(fixed$iters == none$iters)
+    expect_identical(sa_fit("raking", list(omega = omega, auto = TRUE)), fixed)
+  }
+})
 
-  test_that(paste("F71:", method, "adapts for an sor without omega; list() and FALSE are off"), {
-    expect_identical(sa_fit(method, list(omega_max = 1.5)),
-                     sa_fit(method, list(auto = TRUE, omega_max = 1.5)))
-    none <- sa_fit(method, NULL)
-    expect_identical(sa_fit(method, list()), none)
-    expect_identical(sa_fit(method, FALSE), none)
-  })
-}
+test_that("F71: raking adapts for an sor without omega; list() and FALSE are off", {
+  expect_identical(sa_fit("raking", list(omega_min = .4)), sa_fit("raking", list(auto = TRUE, omega_min = .4)))
+  none <- sa_fit("raking", NULL)
+  expect_identical(sa_fit("raking", list()), none)
+  expect_identical(sa_fit("raking", FALSE), none)
+})
+
+test_that("GH1-F78: sor stops for oris and auto, and the removed keys are unknown", {
+  for (m in c("oris", "auto")) {
+    expect_error(sa_fit(m, list(auto = TRUE)), "sor is not an option of method .*only \"raking\" uses it", label = m)
+    expect_error(sa_fit(m, list(omega = 1.5)), "only \"raking\" uses it", label = m)
+    expect_identical(sa_fit(m, FALSE), sa_fit(m, NULL), label = m)
+  }
+  for (key in c("omega_max", "burnin", "omega_mode_id"))
+    expect_error(sa_fit("raking", setNames(list(1), key)), "Unknown sor key", label = key)
+})

@@ -129,16 +129,8 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.sor_omega_init = params_dict["sor_omega_init"].cast<double>();
             if (params_dict.contains("sor_omega_min"))
                 p.sor_omega_min = params_dict["sor_omega_min"].cast<double>();
-            if (params_dict.contains("sor_omega_max"))
-                p.sor_omega_max = params_dict["sor_omega_max"].cast<double>();
             if (params_dict.contains("sor_omega_fixed"))
                 p.sor_omega_fixed = params_dict["sor_omega_fixed"].cast<double>();
-            if (params_dict.contains("sor_burnin"))
-                p.sor_burnin = params_dict["sor_burnin"].cast<int>();
-            if (params_dict.contains("sor_omega_mode_id") &&
-                !params_dict["sor_omega_mode_id"].is_none()) {
-                p.sor_omega_mode_id = params_dict["sor_omega_mode_id"].cast<int>();
-            }
             // Homotopy (PY-1)
             if (params_dict.contains("homotopy_levels"))
                 p.homotopy.n_levels = params_dict["homotopy_levels"].cast<int>();
@@ -173,7 +165,7 @@ PYBIND11_MODULE(_leafblower, m) {
 
             rk_result_t result;
             rk_result_init(&result);  // sets sentinel +Inf on best_error,
-                                      // sor_min_omega=1.0, prev_check_iter=-1,
+                                      // prev_check_iter=-1,
                                       // convergence_tol=0.001 etc. Bare memset()
                                       // here would zero those — Python callers
                                       // saw best_error=0.0 on solver failure.
@@ -213,15 +205,6 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["convergence_solver_objective"]   = result.convergence_solver_objective;
             result_dict["best_error"]          = result.best_error;
             result_dict["best_iter"]           = result.best_iter;
-            result_dict["sor_min_omega"]       = result.sor_min_omega;
-            result_dict["sor_n_damped"]        = result.sor_n_damped;
-            result_dict["sor_omega_mean"]      = result.sor_omega_mean;
-            result_dict["sor_any_latched"]     = result.sor_any_latched;
-            result_dict["sor_n_pinned_fb"]     = result.sor_n_pinned_fb;
-            result_dict["sor_n_warmup_fb"]     = result.sor_n_warmup_fb;
-            result_dict["sor_n_conv_fb"]       = result.sor_n_conv_fb;
-            result_dict["sor_n_resid_grew"]    = result.sor_n_resid_grew;
-            result_dict["sor_n_monotone_cd"]   = result.sor_n_monotone_cd;
             // Convergence health check fields (PYR-T3)
             result_dict["metric_first_check"]  = result.metric_first_check;
             result_dict["metric_prev_check"]   = result.metric_prev_check;

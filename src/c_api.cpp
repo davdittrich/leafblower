@@ -106,7 +106,7 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
 }
 
 // Plan 02-05 (leafblower-rywn SC1): oris-only diagnostic fields
-// (sor_*/homotopy_*/n_xcur_writes_per_iter_last/min_alpha_seen/
+// (homotopy_*/min_alpha_seen/
 // final_alpha/greedy_sweeps_taken/eta_final). rk_result_t already carries all
 // of these (pack_oris_result_c wrote them before this migration); the shared
 // pack_dispatch_result_c deliberately does NOT touch them so every OTHER
@@ -115,22 +115,12 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
 // immediately after pack_dispatch_result_c.
 static void pack_dispatch_oris_extras_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
     if (!dst) return;
-    dst->n_xcur_writes_per_iter_last = dres.n_xcur_writes_per_iter_last;
     dst->min_alpha_seen        = dres.min_alpha_seen;
     dst->final_alpha           = dres.final_alpha;
     dst->homotopy_levels_used  = dres.homotopy_levels_used;
     dst->homotopy_final_factor = dres.homotopy_final_factor;
     dst->greedy_sweeps_taken   = dres.greedy_sweeps_taken;
     dst->eta_final             = dres.eta_final;
-    dst->sor_min_omega     = dres.sor_min_omega;
-    dst->sor_n_damped      = dres.sor_n_damped;
-    dst->sor_omega_mean    = dres.sor_omega_mean;
-    dst->sor_any_latched   = dres.sor_any_latched;
-    dst->sor_n_pinned_fb   = dres.sor_n_pinned_fb;
-    dst->sor_n_warmup_fb   = dres.sor_n_warmup_fb;
-    dst->sor_n_conv_fb     = dres.sor_n_conv_fb;
-    dst->sor_n_resid_grew  = dres.sor_n_resid_grew;
-    dst->sor_n_monotone_cd = dres.sor_n_monotone_cd;
 }
 
 extern "C" {
@@ -167,9 +157,6 @@ void rk_params_init(rk_params_t* p) {
     p->sor_omega_init          = 1.0;
     p->sor_omega_min           = 0.3;
     p->sor_omega_fixed         = -1.0;
-    p->sor_omega_max           = 1.5;
-    p->sor_burnin              = 20;
-    p->sor_omega_mode_id       = 2;   /* default: iterate-change ||dX_free||^2 (e18t.9 SHIP) */
     p->_pad_aa_33kz            = 0;
     p->ridge_lambda            = 0.0;   /* Tikhonov ridge on dual λ; 0.0 = off */
 }
@@ -179,8 +166,6 @@ void rk_result_init(rk_result_t* r) {
     memset(r, 0, sizeof(*r));
     r->best_error         = std::numeric_limits<double>::infinity();  /* Inf sentinel; R sees Inf not finite 1e308 */
     r->convergence_solver_objective = std::numeric_limits<double>::infinity();  /* Inf sentinel, consistent with best_error */
-    r->sor_min_omega      = 1.0;    /* non-ORIS default */
-    r->sor_omega_mean     = 1.0;    /* non-ORIS default */
     r->convergence_rule                 = 1;      /* IMPROVEMENT */
     r->convergence_tol                  = 0.001;
     r->convergence_iter                 = -1;     /* -1 = did not converge */
@@ -315,9 +300,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.sor_cfg.omega_init           = p->sor_omega_init;
     st.sor_cfg.omega_min            = p->sor_omega_min;
     st.sor_cfg.omega_fixed          = p->sor_omega_fixed;
-    st.sor_cfg.omega_max            = p->sor_omega_max;
-    st.sor_cfg.burnin               = p->sor_burnin;
-    st.sor_cfg.omega_mode_id        = p->sor_omega_mode_id;
     if (p->accelerate)                  /* PY-2: explicit opt-in to SRAA (raking, greenkhorn) */
         st.accelerate = true;
     st.ridge_lambda = p->ridge_lambda;  /* Tikhonov ridge on dual λ */

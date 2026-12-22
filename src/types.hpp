@@ -60,17 +60,13 @@ struct CalibConvergenceCfg {
     CalibStopWhen stop_when    = CalibStopWhen::ANY;
 };
 
+// Relaxation factor of raking's margin steps; no other solver reads it.
 struct CalibSorCfg {
     bool   enabled       = true;
     bool   auto_adapt    = true;
     double omega_init    = 1.0;
     double omega_min     = 0.3;
-    double omega_max     = 1.5;  // recovery ceiling; 1.5 is in the proven (0,2) window (Thibault 2021)
     double omega_fixed   = -1.0;  // sentinel: use auto
-    int    burnin        = 20;  // iterations before SOR adaptation starts; ORIS only (raking ignores)
-    // omega_mode_id: 0=heuristic (0.7 damp/1.05 grow), 1=fixed (omega_max),
-    //                2=iterate-change (free-coord ||dX_free||^2 estimator, default; e18t.9 SHIP)
-    int    omega_mode_id = 2;
 
     // GH1-F71: the one precedence rule. A given omega is fixed and disables auto.
     bool   adaptive()    const { return auto_adapt && !(omega_fixed > 0.0); }

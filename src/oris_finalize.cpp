@@ -99,16 +99,6 @@ void oris_finalize(
     const CellTable&                          ct,
     BestExit&                                 be,
     bool                                      absolute_tol_fired,
-    bool                                      log_overflow,
-    double                                    sor_min_omega,
-    int                                       sor_n_damped,
-    double                                    sor_omega_mean,
-    int                                       sor_any_latched,
-    int                                       sor_n_pinned_fb,
-    int                                       sor_n_warmup_fb,
-    int                                       sor_n_conv_fb,
-    int                                       sor_n_resid_grew,
-    int                                       sor_n_monotone_cd,
     const std::vector<std::pair<int,double>>& probe_samples
 ) {
     constexpr double kInfeasStallRatio = 10.0;
@@ -127,7 +117,7 @@ void oris_finalize(
         ? st.convergence_cfg.absolute_tol : st.convergence_cfg.pct_tol;
 
     // GH #1 T4b: the ONE status classification of oris; the first match wins.
-    // 1 overflow > 0 met > 4 budget spent > 6 stopped early. "Met" needs
+    // 0 met > 4 budget spent > 6 stopped early. "Met" needs
     // the selected metric of the returned weights under its tolerance AND the user's own
     // criterion: a history rule decides when it is the only criterion or "all" needs it.
     // RK_OK on entry means that the loop's rule fired.
@@ -139,8 +129,7 @@ void oris_finalize(
                          selected_ret < convergence_abs_tol(cfg, st.tol_abs) &&
                          (!history_gate || res.base.status == RK_OK);
         const bool budget_spent = res.base.iterations >= st.inner_max_iter;
-        res.base.status = log_overflow ? RK_ERR_NOCONV
-                        : met          ? RK_OK
+        res.base.status = met          ? RK_OK
                         : budget_spent ? RK_ERR_BUDGET
                                        : RK_ERR_BEST_REACHED;
         // convergence_iter is the sweep where the rule fired; without one, the winner's sweep.
@@ -172,7 +161,6 @@ void oris_finalize(
     if (st.verbose >= 1) {
         const char* status_label =
             (res.base.status == RK_OK)         ? "converged" :
-            (res.base.status == RK_ERR_NOCONV) ? "log-factor overflow" :
             (res.base.status == RK_ERR_BUDGET) ? "budget spent" : "best reached";
         char msg[256];
         std::snprintf(msg, sizeof(msg),
@@ -180,17 +168,6 @@ void oris_finalize(
                       status_label, res.base.iterations, res.base.max_error);
         st.log(msg);
     }
-
-    // store SOR diagnostics in result.
-    res.sor_min_omega    = sor_min_omega;
-    res.sor_n_damped     = sor_n_damped;
-    res.sor_omega_mean   = sor_omega_mean;
-    res.sor_any_latched  = sor_any_latched;
-    res.sor_n_pinned_fb  = sor_n_pinned_fb;
-    res.sor_n_warmup_fb  = sor_n_warmup_fb;
-    res.sor_n_conv_fb    = sor_n_conv_fb;
-    res.sor_n_resid_grew = sor_n_resid_grew;
-    res.sor_n_monotone_cd = sor_n_monotone_cd;
 
     write_trajectory_csv(probe_samples);
 }

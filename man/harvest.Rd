@@ -136,24 +136,15 @@ the core scales them to sum n.}
   takes up to 50 iterations: with \code{max_iterations} of 50 or less the run ends inside it and
   returns the best weights of the warm start.}
 
-\item{sor}{Named list for SOR adaptive under-relaxation (ORIS and raking).
-Default \code{NULL} disables SOR, as do \code{list()} and \code{FALSE}.
-\code{"raking"} applies \code{sor} only when a weight bound is active. Keys:
+\item{sor}{Named list for the relaxation factor of \code{"raking"}, which applies it when a weight
+bound is active. Default \code{NULL} switches it off, as do \code{list()} and \code{FALSE}.
+\code{"oris"} and \code{"auto"} stop with an error when \code{sor} is given: \code{"oris"}
+chooses its own longer steps. Keys:
 \itemize{
-  \item \code{auto}: logical, default \code{TRUE}.
-  \item \code{omega_min}: lower bound on relaxation factor, default \code{0.3}.
-  \item \code{omega_max}: upper bound (recovery ceiling) on relaxation factor,
-    default \code{1.5}. Values in (1, 2) enable over-relaxation, which reduces
-    iteration count; global convergence is guaranteed for all omega in (0, 2)
-    (Thibault 2021). ORIS only; ignored for greedy scheduler.
-  \item \code{omega}: fixed relaxation factor (disables auto-adapt).
-  \item \code{burnin}: iterations before adaptation starts, default \code{20}.
-  \item \code{omega_mode_id}: omega adaptation strategy. \code{0} = heuristic
-    (0.7 damp / 1.05 grow), \code{1} = fixed (jump to \code{omega_max}),
-    \code{2} = iterate-change (free-coordinate \eqn{\|\Delta X_{\rm free}\|^2}
-    estimator, \strong{default}; feasibility-agnostic; e18t.9 SHIP -- 240 vs 350
-    iters on T2 unconstrained, 50 vs 140 on bounded stepstone).
-    String aliases \code{"heuristic"}, \code{"fixed"}, \code{"spectral"} are accepted.
+  \item \code{auto}: logical, default \code{TRUE}: adapt the factor of each margin.
+  \item \code{omega_init}: factor at the start, default \code{1}.
+  \item \code{omega_min}: lower bound of the factor, default \code{0.3}.
+  \item \code{omega}: fixed factor (disables \code{auto}).
 }}
 
 \item{bounds_mode}{One of "cell" (default) or "unit". Controls per-observation

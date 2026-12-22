@@ -28,7 +28,7 @@ def test_unit_no_room_other_cell_takes_the_rest():
     # cell a is the exact KL fill (1.1, .7) of the rest 1.8.
     np.testing.assert_allclose(r["weights"], [1.1, .7, 1.1, 1.1], rtol=1e-10)
     np.testing.assert_allclose(r["weights"].sum(), 4.0, rtol=1e-12)
-    assert r["result"]["status"] == 4
+    assert r["result"]["status"] == 6  # the caps rule the targets out
 
 
 def test_unit_with_room_sum_n_and_bounds():
