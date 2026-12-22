@@ -304,11 +304,11 @@ def harvest(
         "improvement" (float) — shorthand: activates max_err + improvement rule.
         "stop_when" (str) — "any" (default) or "all".
         Unknown keys raise ValueError.
-        Note: method="chebyshev" ignores "rule" and "stop_when"; its interior-point
-        solver stops on its own complementarity-gap criterion, or when the max marginal
-        error meets the tolerance. "metric" selects which of its candidates is returned.
-        It starts with up to 50 oris iterations (warm start), so a run with max_iterations of
-        50 or less returns the best weights of the warm start.
+        Note: method="chebyshev" minimizes the largest margin error. Its interior-point
+        steps ignore "rule"; its "oris" warm start uses "rule" and "stop_when". "metric"
+        selects which of its candidates it returns; the default is "max_err". With another
+        metric this is often the "oris" warm start. The warm start takes up to 50 iterations,
+        so a run with max_iterations of 50 or less returns the best weights of the warm start.
     sor : dict for SOR adaptive under-relaxation (ORIS and raking; raking applies it only when
         a weight bound is active). None, {} and False disable SOR. Keys:
         "auto" (bool, default True), "omega_min" (float, default 0.3),

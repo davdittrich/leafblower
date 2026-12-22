@@ -1,5 +1,18 @@
 # leafblower 0.1.2
 
+* `"chebyshev"` now reaches the smallest possible `max_err` within the caps. Before, its
+  interior-point steps used a wrong direction and stopped at the first bound. On the stepstone
+  data (9 margins) at `max_weight = 5`, `max_err` goes from .00301 to .00119, the minimum of the
+  linear program. The smallest `max_err` is not the best KL fit: `margin_kl` goes from .0051 to
+  .0293 there. Such a run now ends with status 5 before `max_iterations`, not with status 4 after
+  it. Status 5 alone does not prove the optimum: a run also stops with it when rounding ends its
+  progress. A category with a very small start weight no longer stops the method.
+
+* Under `metric = "max_err"` or `"mean_err"`, every method except `"newton_kl"` now treats values
+  that differ only by rounding as a tie and returns the weights with the smaller `marginal_kl`.
+  Before, the last bit decided. One `"oris"` run at `max_weight = 1.5` returns `marginal_kl` .162
+  for .187, at the same `max_err` .2.
+
 * Every method except `"newton_kl"` now returns the best weights it reached, judged by the metric
   you select, and a larger `max_iterations` never returns a worse value. Before, only `"oris"` and
   `"oris_soft"` did; the other methods returned the last step or judged the steps by another

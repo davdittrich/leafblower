@@ -92,11 +92,11 @@
 #'   raking uses \code{n}. Use chi2 as a convergence criterion
 #'   within one method; do not compare values across methods.
 #'
-#'   \strong{chebyshev note:} \code{method="chebyshev"} ignores \code{rule} and
-#'   \code{stop_when}. The interior-point solver stops on its own complementarity-gap
-#'   criterion, or when the max marginal error meets the tolerance. \code{metric} selects
-#'   which of its candidates is returned. It starts with up to 50 \code{"oris"} iterations
-#'   (warm start): with \code{max_iterations} of 50 or less the run ends inside it and
+#'   \strong{chebyshev note:} \code{method="chebyshev"} minimizes the largest margin error. Its
+#'   interior-point steps ignore \code{rule}; its \code{"oris"} warm start uses \code{rule} and
+#'   \code{stop_when}. \code{metric} selects which of its candidates it returns; the default is
+#'   \code{max_err}. With another metric this is often the \code{"oris"} warm start. The warm start
+#'   takes up to 50 iterations: with \code{max_iterations} of 50 or less the run ends inside it and
 #'   returns the best weights of the warm start.
 #' @param sor Named list for SOR adaptive under-relaxation (ORIS and raking).
 #'   Default \code{NULL} disables SOR, as do \code{list()} and \code{FALSE}.

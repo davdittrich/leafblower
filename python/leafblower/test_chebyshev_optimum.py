@@ -1,0 +1,38 @@
+"""GH1-F21: chebyshev returns the minimax optimum (minima by hand, checked with HiGHS)."""
+import numpy as np
+import pytest
+
+from leafblower import harvest
+
+I = np.arange(60)
+AB = np.repeat(["x", "y", "z"], [150, 90, 60]), np.tile(["s", "t"], 150)
+HALF = {"s": 0.5, "t": 0.5}
+CASES = {
+    "P 4": ((np.where(I % 10 < 6, "p", np.where(I % 10 < 9, "q", "r")), np.where(I % 5 == 0, "t", "s")),
+            ({"p": 0.3, "q": 0.4, "r": 0.3}, HALF), 0.5 + (7 * I % 11) / 4, 0.0, 4.0, 0.1),
+    "G": ((np.repeat(["1", "2"], 50), np.repeat(["x", "y"], 50)),
+          ({"1": 0.5, "2": 0.5}, {"x": 0.8, "y": 0.2}), None, 0.0, 3.0, 0.15),
+    "C4": (AB, ({"x": 0.6, "y": 0.4, "z": 0.0}, HALF), None, 0.0, np.inf, 0.0),
+    "D2": (AB, ({"x": 0.6, "y": 0.38, "z": 0.02}, HALF), None, 0.1, np.inf, 0.0),
+    "C1": ((np.repeat(["x", "z"], 50),), ({"x": 1.0, "z": 0.0},), None, 0.2, np.inf, 0.1),
+    # GH1-F39: a cell of small design mass whose optimum needs it at weight 1.1 or more.
+    **{f"S5 {d1}": ((np.repeat(["1", "2"], 2), np.tile(["1", "2"], 2)), ({"1": 0.6, "2": 0.4}, {"1": 0.5, "2": 0.5}),
+                    np.array([d1, 4 / 3, 4 / 3, 4 / 3]), 0.0, 1.3, 0.0) for d1 in (0.1, 1e-5)},
+    # GH1-F49: the design mass of category 2 is s times that of category 1.
+    **{f"F0 {s}": ((np.repeat(["1", "2"], 200), np.tile(["1", "2"], 200)), ({"1": 0.5, "2": 0.5},) * 2,
+                   np.repeat([1.0, s], 200), 0.0, 5.0, 0.0) for s in (1.0, 1e-18, 1e-20, 1e-300)},
+}
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("name", CASES)
+def test_chebyshev_returns_the_minimax_optimum(name):
+    cols, targets, d, lo, cap, lp = CASES[name]
+    data = {f"m{k}": c for k, c in enumerate(cols)}
+    r = harvest(data, dict(zip(data, targets)), method="chebyshev", design_weights=d, min_weight=lo,
+                max_weight=cap, max_iterations=500, attach_weights=False,
+                convergence={"metric": "max_err", "absolute": 1e-9})
+    w = np.asarray(r["weights"])
+    err = max(abs(w[c == g].sum() / w.sum() - s) for c, t in zip(cols, targets) for g, s in t.items())
+    assert err <= lp * (1 + 1e-5) + 1e-9
+    assert r["result"]["status"] == (0 if lp == 0 else 5)

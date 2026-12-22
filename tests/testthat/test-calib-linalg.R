@@ -173,38 +173,6 @@ test_that("calib_linalg: cholesky_solve is a full symmetric solve, not diagonal 
   expect_lt(r_greg$max_error, 1e-6)
 })
 
-# ──────────────────────────────────────────────────────────────────────────────
-# chebyshev nu-fix: reference elimination makes schur_nu > 0
-# ──────────────────────────────────────────────────────────────────────────────
-
-test_that("chebyshev: schur_nu diagnostic logged at verbose=2 (non-degeneracy)", {
-  set.seed(42); n <- 200L
-  data <- data.frame(
-    a = factor(sample(c("1","2","3"), n, TRUE)),
-    b = factor(sample(c("1","2"),     n, TRUE))
-  )
-  target <- list(a = c("1"=0.4,"2"=0.4,"3"=0.2), b = c("1"=0.6,"2"=0.4))
-
-  # Capture Rprintf output (stdout) via capture.output(type="output")
-  log_lines <- capture.output(
-    leafblower::harvest(data, target, method = "chebyshev",
-                        min_weight = 0.2, max_weight = 5,
-                        max_iterations = 60, attach_weights = FALSE,  # 50 sweeps of warm start
-                        verbose = 2),
-    type = "output"
-  )
-  schur_lines <- grep("schur_nu=", log_lines, value = TRUE)
-
-  expect_gt(length(schur_lines), 0L,
-            label = "schur_nu should be logged at verbose=2")
-  if (length(schur_lines) > 0) {
-    val <- as.numeric(regmatches(schur_lines[1],
-                                 regexpr("[0-9]+\\.?[0-9]*[eE][+-]?[0-9]+|[0-9]+\\.?[0-9]*",
-                                         schur_lines[1])))
-    expect_gt(val[1], 1e-15, label = "schur_nu must be positive (non-degenerate; warm-start from oris may give small but valid schur_nu)")
-  }
-})
-
 test_that("chebyshev: single-category margin does not crash", {
   set.seed(99); n <- 100L
   data <- data.frame(
