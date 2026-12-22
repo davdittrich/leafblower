@@ -22,7 +22,6 @@ struct DualSweep {
     static constexpr int    kHist = 5;         // differences of the over-relaxed step
     static constexpr int    kBlock = 256;      // cells per block of the passes
     static constexpr int    kLanes = 4;        // partial sums per category
-    static constexpr double kFlush = 1e-285;   // a smaller mass counts as 0 until the next rebuild: subnormals are slow
     static constexpr double kMinLive = 1e-250, kMaxLive = 1e250;
 
     const CalibState& st;
@@ -103,7 +102,7 @@ inline void apply_factors(DualSweep& s, int b0, int m) noexcept {
 #pragma omp simd
     for (int c = 0; c < m; c++) {
         const double v = x[c] * f[std::min(static_cast<unsigned>(g[c]), na)];
-        x[c] = v > DualSweep::kFlush ? v : 0.0;
+        x[c] = v > 0.0 ? v : 0.0;  // 0 * Inf counts as 0
     }
 }
 
@@ -142,25 +141,31 @@ inline double log_ratio(double T, double S) noexcept {
 
 /// One margin step, lf_j += log(T_j / S_j), S = the bounded masses. A bounded cell moves at most
 /// as much as its factor, so S_j ends between its old value and T_j, and h does not fall. The factors
-/// reach X with the next pass. A category is empty only at mass 0.
+/// reach X with the next pass. A category is empty only at mass 0. When a factor would overflow, the whole
+/// step is shortened: h is concave, so a part of a step that does not lower h does not lower it either.
 inline void margin_step(DualSweep& s, int k) {
     margin_sums(s, k);
     const int nj = s.st.cat_counts[k], a0 = s.off[k];
     const double *S = s.sums.data(), *t = s.t.data() + a0, *T = s.T.data() + a0;
     NamedMass nm{};
     if (s.ct.has_na[k] && !named_mass(t, S, nj, S[nj], s.B, nm)) return;  // such a margin steps as a whole or not at all
-    double d_na = 0.0;
+    double d_na = 0.0, up = 0.0;
     for (int j = 0; j < nj; j++) {
-        s.f[j] = 1.0;
+        s.f[j] = 0.0;
         if (!(T[j] > 0.0 && S[j] > 0.0 && S[j] <= DBL_MAX)) continue;
-        const double dj = log_ratio(s.ct.has_na[k] ? t[j] * nm.c : T[j], S[j]);
-        d_na += t[j] * dj;
+        const double Tj = s.ct.has_na[k] ? t[j] * nm.c : T[j];
+        s.f[j] = Tj >= DBL_MIN || !s.ct.has_na[k] ? log_ratio(Tj, S[j])
+               : std::log(nm.na_factor) + (nm.log_c0 + std::log(t[j]) - std::log(S[j]));  // t_j c has lost digits
+        up = std::max(up, s.f[j]);
+        d_na += t[j] * s.f[j];
+    }
+    s.f[nj] = s.ct.has_na[k] ? d_na : 0.0;
+    const double part = up > 709.0 ? 709.0 / up : 1.0;  // exp(709) < DBL_MAX
+    for (int j = 0; j <= nj; j++) {
+        const double dj = part * s.f[j];
         s.lf[a0 + j] += dj;
         s.f[j] = std::exp(dj);
     }
-    if (!s.ct.has_na[k]) d_na = 0.0;
-    s.lf[a0 + nj] += d_na;
-    s.f[nj] = std::exp(d_na);
     s.kp = k;
 }
 
@@ -181,7 +186,8 @@ inline void rebuild(DualSweep& s) {
 }
 
 /// Ends a sweep: applies the waiting factors and writes the bounded masses to Y. When a live mass left
-/// the safe range, X comes from lf again, so a flushed cell returns with its exact mass before the score.
+/// the safe range, X comes from lf again, so a cell that lost digits or fell to 0 returns
+/// with its exact mass before the score.
 inline void end_sweep(DualSweep& s, std::vector<double>& Y) {
     for (bool rebuilt = false;; rebuilt = true) {
         int pos = 0;
@@ -216,12 +222,12 @@ inline void end_sweep(DualSweep& s, std::vector<double>& Y) {
 /// not fall. No difference of two values of h is formed. Returns true when lf moved.
 inline bool dual_move(DualSweep& s, bool take) {
     const int K = s.st.K, M = s.M;
-    double gain = 0.0, size = 0.0;
+    double gain = 0.0, size = s.B * DBL_MIN;  // as in proven_out_of_reach: a subnormal value errs by up to 2^-1075
     for (int k = 0; k < K; k++) {
         double d_na = 0.0;
         for (int i = s.off[k]; i < s.off[k + 1] - 1; i++) {
             gain += s.d[i] * s.T[i];
-            size += std::fabs(s.d[i]) * s.T[i];
+            size += std::fabs(s.d[i]) * std::max(s.T[i], DBL_MIN);
             d_na += s.t[i] * s.d[i];
         }
         s.d[s.off[k + 1] - 1] = s.ct.has_na[k] ? d_na : 0.0;
@@ -248,7 +254,7 @@ inline bool dual_move(DualSweep& s, bool take) {
         double* yb = s.y.data() + b;
 #pragma omp simd reduction(+:drop, dsize)
         for (int c = 0; c < m; c++) {
-            const double p = z[c] * x[c], v = p > DualSweep::kFlush ? p : 0.0;  // the point that is stored
+            const double v = z[c] * x[c];  // the point that is stored
             const double w = e[c] * std::min(std::max(v, l[c]), h[c]);
             yb[c] = v;
             drop += w;
