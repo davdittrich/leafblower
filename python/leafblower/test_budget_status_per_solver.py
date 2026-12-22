@@ -87,11 +87,17 @@ def test_t1_one_step_is_one_step_and_status_4(method, mode):
 
 # logit stops before 60 steps here: test_python.py has its case (test_f34_logit_long_flat_phase).
 @pytest.mark.parametrize("method,B,cap,mode", [
-    ("greg", 1, 2., "cell"), ("greg", 60, 2., "cell"),
-    ("greg", 1, 2., "unit"), ("greg", 60, 2., "unit"),
+    ("greg", 1, 2., "cell"), ("greg", 1, 2., "unit"),
     ("newton_kl", 2, 4., "cell"), ("newton_kl", 3, 4., "cell")])
 def test_t2_no_solver_has_a_step_cap_of_its_own(method, B, cap, mode):
     assert _si(_run(_p(), method, B, max_weight=cap, bounds_mode=mode)) == (4, B)
+
+
+@pytest.mark.parametrize("mode", ["cell", "unit"])
+def test_t2_greg_stops_at_its_optimum(mode):
+    status, iterations = _si(_run(_p(), "greg", 60, max_weight=2., bounds_mode=mode))
+    assert status == 5
+    assert iterations < 60
 
 
 def test_t2_chebyshev_stops_at_its_optimum():

@@ -47,9 +47,13 @@ test_that("T2: no solver has a step cap of its own", {
   r <- .f14_run(f, "chebyshev", 501L)
   expect_identical(r$status, 5L, label = "chebyshev")
   expect_lt(r$iterations, 501L)
-  for (mode in c("cell", "unit")) for (B in c(1L, 60L)) {
-    r <- .f14_run(f, "greg", B, max_weight = 2, bounds_mode = mode)
-    expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("greg", mode, B))
+  # GH1-F7: greg stops when it reaches the closest weights within the caps.
+  for (mode in c("cell", "unit")) {
+    r <- .f14_run(f, "greg", 1L, max_weight = 2, bounds_mode = mode)
+    expect_identical(c(r$status, r$iterations), c(4L, 1L), label = paste("greg", mode))
+    r <- .f14_run(f, "greg", 60L, max_weight = 2, bounds_mode = mode)
+    expect_identical(r$status, 5L, label = paste("greg", mode))
+    expect_lt(r$iterations, 60L)
   }
   for (B in 2:3) {
     r <- .f14_run(f, "newton_kl", B)

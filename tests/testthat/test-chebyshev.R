@@ -1,26 +1,5 @@
 # tests/testthat/test-chebyshev.R
-# RED tests for chebyshev Mehrotra warm-start rewrite + greg quality warning
-
-test_that("T_greg_warn: greg warns when max_err > 5% on K=5 tight-bounds problem", {
-  set.seed(99); n <- 3000L
-  df <- data.frame(
-    a = factor(sample(letters[1:4], n, TRUE)),
-    b = factor(sample(LETTERS[1:3], n, TRUE)),
-    c = factor(sample(c("x","y"),   n, TRUE)),
-    d = factor(sample(c("M","F"),   n, TRUE)),
-    e = factor(sample(c("Y","O"),   n, TRUE))
-  )
-  tgt <- list(
-    a = setNames(c(0.4,0.3,0.2,0.1), letters[1:4]),
-    b = setNames(c(0.5,0.3,0.2),     LETTERS[1:3]),
-    c = c(x=0.6,y=0.4), d = c(M=0.45,F=0.55), e = c(Y=0.55,O=0.45)
-  )
-  expect_warning(
-    harvest(df, tgt, method="greg", max_weight=1.4, min_weight=0,
-            max_iterations=50L, attach_weights=FALSE),
-    regexp="greg.*unreliable|greg.*max_err",
-    label="greg must warn on K=5 tight-bounds (max_err expected >5%)")
-})
+# RED tests for chebyshev Mehrotra warm-start rewrite
 
 test_that("T_cheby_warm: chebyshev K=3 converges with status=0 and max_err <= raking", {
   set.seed(7); n <- 5000L

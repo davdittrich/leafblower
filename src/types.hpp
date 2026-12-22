@@ -134,7 +134,7 @@ struct CalibState {
     CalibConvergenceCfg  convergence_cfg;
     CalibSorCfg          sor_cfg;
     bool                 accelerate = false;  // SQUAREM outer loop for raking
-    double               ridge_lambda      = 0.0;   // Tikhonov ridge on dual λ: newton_kl H[k,k]+=, greg N[j,j]+=; 0=off
+    double               ridge_lambda      = 0.0;   // Tikhonov ridge on dual λ: newton_kl only, H[k,k]+=; 0=off
     // ── End overlay config ──
     void (*log_fn)(const char* msg, void* ctx);
     void* log_ctx;

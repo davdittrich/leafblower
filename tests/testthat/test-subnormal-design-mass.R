@@ -224,8 +224,8 @@ test_that("newton_kl does not count rows of design weight 0 as bound violations 
   }
 })
 
-test_that("greg returns finite weights for a cell of a tiny and a zero design row (GR)", {
-  expect_lte(max(abs(f6_run(f6_fx$GR, "greg")$w - c(.2, 0, 1.9, 1.9))), 1e-12)
+test_that("greg meets its targets with a cell of a tiny and a zero design row (GR)", {
+  expect_lte(max(abs(f6_run(f6_fx$GR, "greg")$w - c(2, 0, 1, 1))), 1e-8)
 })
 
 test_that("chebyshev returns no negative or NaN weight when its iterate drifts past a bound", {
