@@ -198,6 +198,7 @@
 
 * `"chebyshev"` no longer stops with an "infeasible" error when its interior-point steps break
   down. It returns the best weights it reached with status 1, and the warning names the cause.
+  A run with missing values that reaches the best fit rounding allows now ends with status 5, not 1.
 
 * `sor` has one meaning in R and Python. `omega` runs at that fixed factor, with or without
   `auto = TRUE`, in `"oris"`, `"oris_soft"` and `"raking"`; before, Python ignored it and

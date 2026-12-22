@@ -36,3 +36,14 @@ def test_chebyshev_returns_the_minimax_optimum(name):
     err = max(abs(w[c == g].sum() / w.sum() - s) for c, t in zip(cols, targets) for g, s in t.items())
     assert err <= lp * (1 + 1e-5) + 1e-9
     assert r["result"]["status"] == (0 if lp == 0 else 5)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_rounding_at_the_end_is_not_a_failure():
+    # GH1-F94: the dual bound proves a max_error of at least 6.9e-5.
+    r = harvest({"a": [None, "b", "c", None, None, "b", None, None, "e", "d", "e", "b"]},
+                {"a": {"b": .3745, "c": .2505, "d": .1748, "e": .2002}}, method="chebyshev", min_weight=.8,
+                max_weight=2, max_iterations=500, attach_weights=False,
+                convergence={"metric": "max_err", "absolute": 1e-9})["result"]
+    assert r["status"] == 5
+    assert r["max_error"] <= 1.12e-4

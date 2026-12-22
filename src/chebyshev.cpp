@@ -152,9 +152,10 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         lb = std::max(lb, low / (std::max(1.0, l1) * (1.0 + (nct + 4.0) * kEps)));
 
         // Progress is a smaller bracket or a smaller mu; without either, rounding rules the direction.
+        // Below the rounding of best, 2 (M + nct) mu is no part of the gap, so a smaller mu is no progress.
         const double gap0 = gap;
         gap = best - lb;
-        idle = (gap < 0.99 * gap0 || mu < 0.9 * mu_min) ? 0 : idle + 1;
+        idle = (gap < 0.99 * gap0 || (mu < 0.9 * mu_min && 2.0 * (M + nct) * mu_min > kEps * best)) ? 0 : idle + 1;
         mu_min = std::min(mu_min, mu);
         if (gap <= kGap * best || idle >= (gap <= 1e-4 * best ? 2 : kPatience)) break;
         if (step >= st.inner_max_iter) break;
@@ -180,7 +181,9 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             for (int i = a0; i < a1; i++) {
                 double rest = sPi[k] - Pi[i];
                 if (Pi[i] > rest) { rest = 0.0; for (int j = a0; j < a1; j++) if (j != i) rest += Pi[j]; }
-                J[i] = i == ref[k] ? 0.0 : 1.0 / std::sqrt(std::max((has_na[k] ? var[i] : e[i] * (1.0 - e[i] / d0)) + Pi[i] * (rest / sPi[k]), DBL_MIN));
+                // The variance of a margin with missing rows has differences of masses: its rounding is eps N_ii.
+                const double floor = has_na[k] ? std::max(kEps * N[i * nn + i], DBL_MIN) : DBL_MIN;
+                J[i] = i == ref[k] ? 0.0 : 1.0 / std::sqrt(std::max((has_na[k] ? var[i] : e[i] * (1.0 - e[i] / d0)) + Pi[i] * (rest / sPi[k]), floor));
                 w[i] -= Pi[i] * (sw[k] / sPi[k]);
             }
         }
@@ -194,7 +197,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             for (int j = off[k + 1]; j < nct; j++) Ni[j] = (Ni[j] - ei * e[j]) * Ji * J[j];
             Ni[i] = 1.0 + kBump;
         }
-        if (cholesky_factor_upper(N.data(), nn) != RK_OK) { failed = true; break; }  // K is singular at this precision
+        if (cholesky_factor_shifted(N.data(), nn) != RK_OK) { failed = true; break; }  // K is singular at this precision
         res.n_factorizations++;
         auto solve = [&](std::vector<double>& b) {
             for (int m = 0; m < nct; m++) b[m] *= J[m];
