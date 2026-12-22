@@ -80,8 +80,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     // instead of iterating to the cap and mis-reporting BUDGET ("increase iterations", futile).
     // NECESSARY but not SUFFICIENT: a jointly-infeasible problem where every margin is
     // individually reachable is NOT caught here and correctly falls through to the Newton loop's
-    // BUDGET/STALL (full joint feasibility is an LP, out of scope). Matches the sinkhorn
-    // bisect_capacity_fast / preentry structural-zero convention. One-shot O(M·K).
+    // BUDGET/STALL (full joint feasibility is an LP, out of scope). Matches the
+    // preentry structural-zero convention. One-shot O(M·K).
     {
         constexpr double kFeasEps = 1e-9;  // relative FP margin: exact-corner is NOT flagged
         for (int k = 0; k < K; k++) {

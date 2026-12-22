@@ -98,10 +98,10 @@ Both solve the **same KL/IPF fixed point on the margins** — at `α = ω = 1` t
 
 | Axis | ORIS (this method) | Sinkhorn (`sinkhorn.md`) |
 |------|---------------------|--------------------------|
-| **Box constraint `[L_c,U_c]`** | Deferred to `finalize_weights_buf` (or, in ORIS_SOFT, an **ADMM/ALM** penalty `μ` driven up across levels). The *core* sweep is box-free. | Enforced **jointly each iteration** by **Dykstra** correction vectors `a[c]` + a `μ`-bisection that projects onto the capacity box in KL geometry. |
+| **Box constraint `[L_c,U_c]`** | Deferred to `finalize_weights_buf` (or, in ORIS_SOFT, an **ADMM/ALM** penalty `μ` driven up across levels). The *core* sweep is box-free. | Enforced **jointly each iteration** by **Dykstra** correction vectors `q[c]` + `kl_box_project_all`, the exact projection onto the capacity box in KL geometry. |
 | **State carried between iterations** | The Sinkhorn log-factors `lf`, the capacity multipliers `W` and (ORIS_SOFT) the ALM multipliers λ ⇒ **not a pure fixed-point map of `lf`, no SRAA-m**. | The Dykstra correction `a[c]` is iterate-history ⇒ **stateful, not SRAA-able**. |
 | **Step control** | SOR over-relaxation `ω` + infeasibility damping `α = 1/(1+β·stress)` (net exponent `α·ω`); homotopy on bounds. **No proximal term.** | Plain Sinkhorn step + Dykstra; no over-relaxation. |
-| **Mass `Σw`** | Re-scaled to `n` at finalize (normalize→bounds order). | `Σ = n` preserved *by construction* every iteration (bisection targets `n`). |
+| **Mass `Σw`** | Re-scaled to `n` at finalize (normalize→bounds order). | `Σ = n` after each capacity step (projection onto total `n`). |
 | **Stopping** | metric-improvement / plateau. | fixed point, no improvement rule (`convergence_rule = 0`). |
 
 **One-line summary**: ORIS = *over-relaxed Sinkhorn with bounds pushed to finalize*; Sinkhorn = *plain Sinkhorn with the bounds folded into every iteration via Dykstra*. ORIS trades exact per-iterate box-feasibility for cheaper sweeps; Sinkhorn pays for a joint, always-feasible KL projection.

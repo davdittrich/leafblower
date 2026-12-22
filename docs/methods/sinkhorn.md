@@ -1,13 +1,13 @@
-# SINKHORN — Log-Domain Sinkhorn with Dykstra Capacity Projection
+# SINKHORN — Sinkhorn with Dykstra Capacity Projection
 
 > Enum: `RK_ALG_SINKHORN = 4`
 > Source: `src/sinkhorn.cpp`, `src/sinkhorn.hpp`
 
 ## Overview
 
-Entropy-regularised optimal-transport-style scaling: alternating **Sinkhorn** marginal rescales combined with **Dykstra's algorithm** for the per-cell capacity box. The distinguishing feature versus RAKING is *how* the box is enforced: Sinkhorn keeps a **log-domain correction vector** `a[c]` that accumulates the residual of each capacity projection (Dykstra correction), rather than projecting category-by-category inside the sweep.
+Entropy-regularised optimal-transport-style scaling: alternating **Sinkhorn** marginal rescales combined with **Dykstra's algorithm** for the per-cell capacity box. The distinguishing feature versus RAKING is *how* the box is enforced: Sinkhorn keeps a **multiplicative correction vector** `q[c]` that holds the residual of each capacity projection (Dykstra correction), rather than projecting category-by-category inside the sweep.
 
-The capacity step is solved by **bisection on a single log-scale multiplier** `μ`.
+The capacity step is the **exact KL box projection** `kl_box_project_all` (`src/calib_dispatch.hpp`), the same one as at the exit.
 
 > **vs. ORIS**: both reach the same KL/IPF fixed point on the margins; the difference is *how the box is enforced* (Sinkhorn = Dykstra correction every iteration, stateful, not SRAA-able; ORIS = bounds at finalize, SOR + infeasibility damping, not SRAA-able) — see the comparison table in [oris.md](oris.md#oris-vs-sinkhorn-dykstra). The source paper behind ORIS (arXiv:2011.14312) names *DyKL — Dykstra-with-KL — as the baseline it improves on*, and DyKL ≡ the dual BCD that paper uses internally; this Sinkhorn+Dykstra solver is structurally that baseline.
 
@@ -21,7 +21,7 @@ Two-constraint KL/entropy problem — match all margins *and* keep total mass / 
 min_X   KL(X ‖ X_init)
 s.t.    Σ_{c∈(k,j)} X[c] = T_kj   ∀ k,j      (margin constraints)
         L_c ≤ X[c] ≤ U_c          ∀ c        (capacity box, via Dykstra)
-        Σ_c X[c] = n                          (preserved by construction)
+        Σ_c X[c] = n                          (set by the capacity step)
 ```
 
 ### Update rules (verified)
@@ -29,20 +29,22 @@ s.t.    Σ_{c∈(k,j)} X[c] = T_kj   ∀ k,j      (margin constraints)
 **Marginal step** (per margin k, category j):
 
 ```
-scale[j] = T_kj · W / S_kj ,      X[c] *= scale[ cat(c) ]
+scale[j] = T_kj · W / S_kj ,      X[c] *= scale[ cat(c) ]      (T_kj > 0)
 ```
 
-**Capacity projection** — `bisect_capacity`: find `μ` such that
+**Capacity projection** — `kl_box_project_all`: find `g` such that
 
 ```
-Σ_c clamp( X[c]·exp(a[c] + μ), L_c, U_c ) = target_mass
+Y[c] = clamp( g · X[c] · q[c], L_c, U_c ) ,      Σ_c Y[c] = n
 ```
 
-`f(μ) = Σ clamp(X·exp(a+μ),L,U) − target` is **strictly increasing**, so bisection is valid; the bracket `[lo,hi]` is derived from per-cell clamp thresholds so that `f(lo) ≤ 0 ≤ f(hi)` is guaranteed. A fast variant `bisect_capacity_fast` precomputes `exp(a[c])` to use one scalar `exp` per bisection step.
+`Σ clamp(g·X·q, L, U)` is nondecreasing and piecewise linear in `g`. A semismooth Newton iteration ends on the exact linear piece, and variable fixing takes over when it does not.
 
-**Dykstra correction**: after projecting, the log-residual is accumulated into `a[c]` so the next pass corrects the previous projection's distortion — this is what makes the combined iteration converge to the *joint* KL projection rather than oscillating.
+**Zero targets**: a cell of a category with target 0 has `q[c] = 0`, so the projection puts it at its floor `L_c`. Only when the other cells cannot hold `n` even at their caps do the zero-target cells share the rest. They share it in the shape of the current `X`, which follows the margins with positive targets.
 
-`Σ X[c] = n` is preserved by the Sinkhorn + bisection structure, so the exit scale of the shared `finalize_weights_buf` changes the cell masses by rounding only.
+**Dykstra correction**: `q[c] = g · X[c]·q[c] / Y[c]`, the input of the projection over its output. It is 1 on a free cell, above 1 at a cap and below 1 at a floor, and is limited to `[e^-30, e^30]`. This is what makes the combined iteration converge to the *joint* KL projection rather than oscillating.
+
+`Σ X[c] = n` holds after each capacity step, so the exit scale of the shared `finalize_weights_buf` changes the cell masses by rounding only.
 
 ## Architecture
 
@@ -50,30 +52,29 @@ scale[j] = T_kj · W / S_kj ,      X[c] *= scale[ cat(c) ]
 flowchart TD
     A[c_api] --> B[sinkhorn solve]
     B --> C[Sinkhorn marginal sweep]
-    C --> D[bisect_capacity: solve mu]
-    D --> E[Dykstra: a[c] += log residual]
+    C --> D[kl_box_project_all: solve g]
+    D --> E[Dykstra: q = input / output]
     E --> F{converged?}
     F -- no --> C
     F -- yes --> G[finalize_weights_buf]
 ```
 
-- **Marginal sweep + capacity bisection** alternate each iteration.
-- **Dykstra state** `a[c]` is carried across iterations (this solver is *not* stateless → no SRAA-m wrapper, unlike RAKING/Greenkhorn).
-- `convergence_rule = 0` — sinkhorn uses no improvement criterion; it iterates to the fixed point.
-- **Finalize**: Σw=n already holds; the `bounds_mode` step still runs (cell: cell masses in `[L_c, U_c]`; unit: per-obs water-fill).
+- **Marginal sweep + capacity projection** alternate each iteration.
+- **Dykstra state** `q[c]` is carried across iterations (this solver is *not* stateless → no SRAA-m wrapper, unlike RAKING/Greenkhorn).
+- The run stops at the tolerance, at a plateau of the convergence rule (status 5) or at `max_iterations` (status 4).
+- **Finalize**: Σw=n already holds up to rounding; the `bounds_mode` step still runs (cell: cell masses in `[L_c, U_c]`; unit: per-obs water-fill).
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, sweeps 1 to 10 and every 10th sweep: scoring every sweep costs up to 11% more time. Each is scored on the weights the exit would return for it.
 
 ## Advantages
 
 - **Joint** margin+capacity KL projection via Dykstra — theoretically the cleanest bounded-KL treatment of the box.
-- Mass `Σ=n` preserved exactly throughout — no normalize/bounds ordering hazard.
-- Bisection capacity step has a **guaranteed valid bracket** and monotone objective → no failure-to-bracket.
-- Log domain → numerically stable under extreme scaling.
+- Mass `Σ=n` after every capacity step — no normalize/bounds ordering hazard.
+- The capacity step is exact and has no failure mode of its own: every box that the entry checks accept has a projection.
 
 ## Drawbacks
 
 - **Stateful** (Dykstra vectors) → cannot use the Anderson/SRAA acceleration that Raking and Greenkhorn use.
-- Bisection inner loop adds cost per iteration (mitigated by the `_fast` variant).
+- The capacity projection adds a few passes over the cells per iteration.
 - First-order convergence; Dykstra can be slow when many cells are simultaneously bound.
 - More moving parts than plain raking for the same KL objective.
 
@@ -81,8 +82,8 @@ flowchart TD
 
 ORIS accelerates its sweep with successive over-relaxation (`scale = ratio^ω`, `ω > 1`); on the **unprojected** alternating-scaling skeleton this power-law step is *exactly* log-domain SOR on the dual potentials [thibault2021overrelaxed]. The same trick does **not** transfer to leafblower's Sinkhorn, for a structural reason:
 
-- **The equivalence breaks under projection.** This solver is not a bare scaling iteration — every sweep carries the stateful **Dykstra correction vectors `a[c]`** plus a capacity **μ-bisection**. Over-relaxing the marginal rescale does not over-relax the projection/correction it is interleaved with, so the clean power-law ≡ SOR identity holds only for the correction-free skeleton, not for the combined iteration.
-- **The ORIS θ₂ estimator does not port.** ORIS's adaptive ω reads the squared move of free cells (`S_dX`) as a proxy for the sweep's spectral rate (see *Adaptive ω* in [oris.md](oris.md)). There the move is produced by a **stateless** fixed-point map, so it cleanly reflects `ρ(M_II)`. Here the same observable conflates genuine sweep slowness — which ω could accelerate — with **Dykstra/bisection correction grind**, which ω only destabilises. The estimate is inflated toward 1, prescribes a near-ceiling ω, overshoots the part it cannot accelerate, and the iterate enters a limit cycle instead of converging faster.
+- **The equivalence breaks under projection.** This solver is not a bare scaling iteration — every sweep carries the stateful **Dykstra correction vectors `q[c]`** plus a **capacity projection**. Over-relaxing the marginal rescale does not over-relax the projection/correction it is interleaved with, so the clean power-law ≡ SOR identity holds only for the correction-free skeleton, not for the combined iteration.
+- **The ORIS θ₂ estimator does not port.** ORIS's adaptive ω reads the squared move of free cells (`S_dX`) as a proxy for the sweep's spectral rate (see *Adaptive ω* in [oris.md](oris.md)). There the move is produced by a **stateless** fixed-point map, so it cleanly reflects `ρ(M_II)`. Here the same observable conflates genuine sweep slowness — which ω could accelerate — with **Dykstra/projection correction grind**, which ω only destabilises. The estimate is inflated toward 1, prescribes a near-ceiling ω, overshoots the part it cannot accelerate, and the iterate enters a limit cycle instead of converging faster.
 
 The recommended and shipped configuration is therefore **plain Sinkhorn (`ω = 1`)** — the joint margin+capacity KL projection described above. Over-relaxation is the distinguishing win of the *stateless* ORIS solver, not of this *stateful* one; see the [overview](00-overview.md) for the family-level summary.
 
@@ -90,22 +91,21 @@ The recommended and shipped configuration is therefore **plain Sinkhorn (`ω = 1
 
 | Claim | Status | Basis |
 |-------|--------|-------|
-| Sinkhorn marginal scaling converges (positive kernel) | **Strong** | Sinkhorn–Knopp (1967); Franklin–Lorenz. |
-| Dykstra converges to the projection onto the intersection of convex sets | **Strong** | Dykstra (1983); Bauschke–Lewis for Bregman/KL projections. The capacity box and marginal affine sets are convex. |
-| Bisection always brackets a root (`f` monotone, valid `[lo,hi]`) | **Strong** | Proven in source by the clamp-threshold derivation (`sinkhorn.cpp` comments); `f` strictly increasing in μ. |
-| `Σ X = n` invariant | **Strong** | Asserted and structurally preserved (source comment, verified by fixed-point trace, B11). |
+| Sinkhorn marginal scaling converges | **Conditional** | Sinkhorn–Knopp (1967); Franklin–Lorenz, for a positive kernel. With zero targets the kernel is not positive, and a solution must exist. |
+| Dykstra converges to the projection onto the intersection of convex sets | **Conditional** | The intersection must be non-empty; otherwise the run returns the best weights it reached. Dykstra (1983); Bauschke–Lewis for Bregman/KL projections. The capacity box and marginal affine sets are convex. |
+| The capacity projection is exact | **Strong** | `kl_box_project`: finite variable fixing (`tests/testthat/test-box-projection.R`). |
+| `Σ X = n` after every capacity step | **Strong** | The projection solves for this sum; the entry check guarantees that the box can hold it. |
 | Convergence rate | **Weak** | No rate bound in-repo; Dykstra rate is problem-dependent. |
 
-**Appraisal: Strong.** Both pillars (Sinkhorn scaling, Dykstra projection) are textbook-proven convex results, and the one numerical sub-step that *could* fail (bracketing) is proven correct in the source. Only the rate is unquantified.
+**Appraisal: Strong when a solution within the bounds exists.** Both pillars (Sinkhorn scaling, Dykstra projection) are textbook-proven convex results, and the capacity step is exact. When no solution exists, the result is the best candidate of the run, not a proven optimum.
 
 ## Code references
 
 | Component | File | Key symbols |
 |-----------|------|-------------|
-| Capacity projection | `src/sinkhorn.cpp` | `bisect_capacity`, `bisect_capacity_fast`, `mu_out`, `X_proj` |
-| Dykstra correction | `src/sinkhorn.cpp` | `a[c]` accumulation |
+| Capacity projection | `src/calib_dispatch.hpp` | `kl_box_project_all`, `kl_box_project` |
+| Dykstra correction | `src/sinkhorn.cpp` | `q[c]`, `X_q`, `X_proj` |
 | Marginal sweep | `src/sinkhorn.cpp` | `scale[j]`, `S_kj` |
-| Invariant note | `src/sinkhorn.cpp` | "sum(X)=n preserved … no normalization needed" |
 | Finalize | `src/calib_dispatch.hpp` | `finalize_weights_buf` |
 
 ---
@@ -169,10 +169,9 @@ Standard alternating KL projections converge to the intersection only for affine
 Leafblower's Sinkhorn is **not** a general entropic OT solver and does not operate on a cost matrix or Gibbs kernel. It is a **survey calibration** engine:
 
 - **No cost matrix / Gibbs kernel.** The starting point is cell-level design weights $X[c]$ (not a joint coupling matrix). There is no $C_{ij}$ or regularisation parameter $\varepsilon$; the KL geometry is implicit in the Sinkhorn marginal sweeps.
-- **Capacity projection replaces the column marginal step.** Instead of normalising columns to a target marginal, leafblower projects $X$ onto a capacity box $[L[c], U[c]]$ per cell using `bisect_capacity_fast` — a $\mu$-bisection on the log-scale multiplier. This is the Dykstra-projected step from [benamou2015iterative] applied per-cell rather than per row/column of a coupling matrix.
-- **Dykstra accumulator `a[c]`.** After each capacity projection, the log-residual $\log X_\text{proj}[c] - \log X[c]$ is added to `a[c]`. On the next bisection call, $a[c]$ shifts the effective scale so the projection remains consistent with all prior constraint resolutions — the KL analogue of Dykstra's correction vectors [dykstra1983, benamou2015iterative].
+- **Capacity projection replaces the column marginal step.** Instead of normalising columns to a target marginal, leafblower projects $X$ onto a capacity box $[L[c], U[c]]$ per cell with `kl_box_project_all`, which finds the one multiplier $g$ that gives the total $n$. This is the Dykstra-projected step from [benamou2015iterative] applied per-cell rather than per row/column of a coupling matrix.
+- **Dykstra correction `q[c]`.** After each capacity projection, `q[c]` holds the input of the projection over its output. The next projection starts from $X[c]\,q[c]$, so it remains consistent with all prior constraint resolutions — the KL analogue of Dykstra's correction vectors [dykstra1983, benamou2015iterative].
 - **Marginal sweep = Sinkhorn row scaling.** The inner `scale[j]` loop normalises the marginal distribution of $X$ across cells within each category, exactly as Sinkhorn row/column scaling normalises a matrix to its marginals.
-- **`at_lower` freeze.** Cells permanently clamped to their lower bound are frozen (`at_lower` flag) and excluded from future Dykstra corrections to prevent unbounded `a[c]` accumulation — a numerical guard not present in the standard textbook algorithm.
 - **No entropic bias.** Because there is no $\varepsilon$ parameter, leafblower does not suffer entropic blur. The KL penalty is inherited from the Sinkhorn fixed-point structure, not injected as a regulariser. The target is exact marginal balance, not an approximate transport plan.
 - **Output:** calibrated survey weights summing to $n$ (via `finalize_weights_buf`), not a probability coupling matrix.
 

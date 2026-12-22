@@ -26,7 +26,7 @@ too, measured on this fixture; SC2 exists because a per-method default can
 diverge between bindings and weight parity on a machine-precision fixture
 cannot detect that divergence by itself.
 
-greenkhorn/sinkhorn are entropic solvers — sum(w) != n by construction.
+greenkhorn/sinkhorn: sum(w) = n at the exit, as for every solver.
 Parity assertion is still valid: both sides call the same C++ core.
 
 greg is a one-shot linear solver (1 iter regardless); max_error ~0.005 is the
@@ -280,7 +280,7 @@ def test_chebyshev_parity():
 def test_greenkhorn_parity():
     """greenkhorn: R↔Python weights match to rtol=1e-6.
 
-    greenkhorn is an entropic solver — sum(w) != n by construction.
+    sum(w) = n at the exit, as for every solver.
     Parity assertion is still valid: both sides call the same C++ core.
     max_error precheck uses the marginal-error metric, not sum-of-weights.
     """
@@ -295,7 +295,7 @@ def test_raking_parity():
 def test_sinkhorn_parity():
     """sinkhorn: R↔Python weights match to rtol=1e-6.
 
-    sinkhorn is an entropic solver — sum(w) != n by construction.
+    sum(w) = n at the exit, as for every solver.
     Parity assertion is still valid: both sides call the same C++ core.
     max_error precheck uses the marginal-error metric, not sum-of-weights.
     """

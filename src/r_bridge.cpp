@@ -99,6 +99,7 @@ SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
+SEXP C_kl_box_project_probe(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
@@ -172,6 +173,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
         {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       38},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
+        {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
         {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   7},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
@@ -737,7 +739,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // eb79.25: for ERROR statuses, surface the solver's own message (e.g. logit's
     // structural-INFEAS margin name, a specific BADARG reason) when it set one — instead
     // of the generic 'alg: N iters, max_error' summary that discarded it. Empty-message
-    // error paths (sinkhorn/greg INFEAS/BADARG) and non-error statuses keep the summary.
+    // error paths (greg INFEAS/BADARG) and non-error statuses keep the summary.
     // GH1-F6, T4b, F65: a status-0 or status-1 message that names its cause passes through too.
     if (((res_status == RK_ERR_INFEAS || res_status == RK_ERR_BADARG)
          && res_solver_message[0] != '\0')
@@ -905,6 +907,22 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         UNPROTECT(1);  // out_names adopted by out
     }
     UNPROTECT(1);  // out: return transfers ownership to caller
+    return out;
+}
+
+// test-only: kl_box_project of x onto sum S within [lo, hi]
+extern "C" SEXP C_kl_box_project_probe(SEXP x, SEXP lo, SEXP hi, SEXP S) {
+    const int m = Rf_length(x);
+    if (TYPEOF(x) != REALSXP || TYPEOF(lo) != REALSXP || TYPEOF(hi) != REALSXP ||
+        TYPEOF(S) != REALSXP || Rf_length(lo) != m || Rf_length(hi) != m || Rf_length(S) != 1)
+        Rf_error("x, lo and hi must be doubles of one length, S one double");
+    SEXP out = PROTECT(Rf_duplicate(x));
+    int* idx = (int*) R_alloc(m, sizeof(int));
+    for (int i = 0; i < m; i++) idx[i] = i;
+    const double *l = REAL(lo), *h = REAL(hi);
+    lbw::kl_box_project(REAL(out), idx, m, REAL(S)[0], [=](int i) { return l[i]; },
+                        [=](int i) { return h[i]; });
+    UNPROTECT(1);
     return out;
 }
 
