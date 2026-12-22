@@ -525,7 +525,6 @@ harvest <- function(
     tol              = calib_result$convergence_tol,
     fired_at_iter    = calib_result$convergence_iter,
     solver_objective = calib_result$solver_objective,   # Task 2: solver mathematical objective
-    minimized_metric = .safe_lookup(.metric_names, calib_result$convergence_minimized_metric),
     convergence_reason = {
       s <- calib_result$status
       if (is.null(s) || is.na(s)) NA_character_
@@ -541,8 +540,7 @@ harvest <- function(
   )
   # xc1s.13(c): drop the now-nested flat fields in one assignment.
   calib_result[c("convergence_metric", "convergence_rule", "convergence_tol",
-                 "convergence_iter", "solver_objective",
-                 "convergence_minimized_metric")] <- NULL
+                 "convergence_iter", "solver_objective")] <- NULL
 
   # Check hard-stop statuses before normalization: status 2/3 mean weights are
   # meaningless; normalizing near-zero weights before stopping produces NaN.

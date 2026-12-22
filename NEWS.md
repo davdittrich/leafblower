@@ -5,6 +5,10 @@
   the run diverge, `"oris"` now returns its best usable weights. Before, it could stop with "the
   returned weights sum to 3.9e-304".
 
+* `convergence_used$minimized_metric` is gone, because it did not name what a method minimizes. The
+  method name does, and `solver_objective` (Python: `objective`) holds the value. The C struct keeps
+  the slot as `_reserved_minimized_metric`, always 0.
+
 * `"oris"` now finds a better fit when no weights within the caps meet the targets. When its sweeps
   stall above the tolerance, a refinement lowers `marginal_kl` within the caps. When it proves that
   the targets cannot be met, the run ends with status 6. Without missing values, the returned

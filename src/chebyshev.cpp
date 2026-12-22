@@ -310,7 +310,6 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
     regate_on_selected_metric(res.base, st, sel, step);
     res.base.convergence_solver_objective = res.base.max_error;  // the minimax error of the returned weights
-    res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::MAX_ERR);
     res.base.convergence_metric = static_cast<int>(st.convergence_cfg.metric);
     return res;
 }

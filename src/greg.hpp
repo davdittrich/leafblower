@@ -7,7 +7,7 @@ namespace lbw {
 struct GregResult {
     CalibResult base;
     // ── GREG-specific extras ──
-    // Set in greg.cpp: convergence_rule=0, convergence_minimized_metric=CHI2, and
+    // Set in greg.cpp: convergence_rule=0 and
     // convergence_solver_objective = the design distance sum (x - d)^2 / d of the returned weights.
     int    M_cell                       = 0;
     char   message[256]                 = {};

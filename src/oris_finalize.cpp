@@ -125,7 +125,6 @@ void oris_finalize(
     res.base.convergence_rule               = static_cast<int>(st.convergence_cfg.rule);
     res.base.convergence_tol = (absolute_tol_fired || !(st.convergence_cfg.pct_tol > 0.0))
         ? st.convergence_cfg.absolute_tol : st.convergence_cfg.pct_tol;
-    res.base.convergence_minimized_metric   = static_cast<int>(st.convergence_cfg.metric);
 
     // GH #1 T4b: the ONE status classification of oris; the first match wins.
     // 1 overflow > 0 met > 4 budget spent > 6 stopped early. "Met" needs
