@@ -292,9 +292,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
             return dres_cheb.status;
         } else {
             // Default / ORIS (src/oris.cpp)
-            // SC1 (leafblower-rywn): routed through the shared dispatch table
-            // instead of calling lbw::oris_solve + pack_oris_result_c
-            // directly.
+            // SC1 (leafblower-rywn): routed through the shared dispatch table.
             lbw::DispatchResult dres_or;
             lbw::dispatch_solver(RK_ALG_ORIS, st, dres_or);
             status = dres_or.status;

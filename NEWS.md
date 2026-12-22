@@ -7,6 +7,7 @@
   margin KLs (before: `"kl"`, the largest one). Both methods take the same steps; the metric selects the step
   they return and drives the stop. On 500 random problems, problems with a solution were solved as before.
   Without a solution the margin KL fell far more often than it rose.
+
 * Every method starts faster on large data, because rows are now grouped into cells without a sort.
   At 300,000 rows with 2 to 20 margins, a call took 34% to 85% of the time it took before. With 9 or
   more margins, or when the category combinations of the margins need more than 64 bits, the cells

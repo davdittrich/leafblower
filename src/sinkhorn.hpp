@@ -9,7 +9,7 @@ struct SinkhornResult {
     // ── Sinkhorn-specific extras ──
     char   message[256]        = {};
     // CR-D11 (j7x8.11): cell-mode per-obs bound-violation diagnostic (count-only)
-    // / unit-mode water-fill clamp count. Surfaced via has_n_bounds in r_bridge.
+    // / unit-mode water-fill clamp count.
     int    n_bounds_violated   = 0;
     int    n_bounds_clamped    = 0;
     // ── End extras ──

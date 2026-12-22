@@ -1861,9 +1861,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             break;
         }
         case RK_ALG_ORIS: {
-            // Plan 02-05 Task 1: absorbs what r_bridge.cpp's pack_oris_result
-            // lambda + c_api.cpp's pack_oris_result_c did today (diffed
-            // field-by-field; no divergence found — see 02-05-SUMMARY.md).
             // st.oris_auto_selected stays on the CALLER side (this arm takes
             // st as already-configured state; routing policy is not this
             // arm's job — keeps plan 07's AUTO consolidation a pure move).
