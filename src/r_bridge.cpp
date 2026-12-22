@@ -436,6 +436,10 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
             std::snprintf(buf, sizeof(buf),
                 "leafblower: invalid arguments \342\200\224 %s", validation_result.message);
             pre_error = buf;
+        } else {
+            std::vector<std::vector<double>> divided;
+            targets = lbw::targets_over_sum(K, cat_counts.data(), targets.data(), divided);
+            tgt_storage.swap(divided);  // keeps the buffers that targets points to
         }
     }
 
@@ -510,6 +514,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     double res_eta_final             = 0.0;
     double res_mean_error        = 0.0;
     double res_kl                = 0.0;
+    double res_margin_kl         = 0.0;
     double res_chi2              = 0.0;
     double res_l1_weight_change  = 0.0;
     double res_grake_norm        = 0.0;
@@ -626,6 +631,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_alg_used           = static_cast<int>(dres.alg_used);
         res_mean_error         = dres.mean_error;
         res_kl                 = dres.kl;
+        res_margin_kl          = dres.marginal_kl;
         res_chi2               = dres.chi2;
         res_l1_weight_change   = dres.l1_weight_change;
         res_grake_norm         = dres.grake_norm;
@@ -762,7 +768,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 46;
+    constexpr int N_RESULT_FIELDS = 47;
     SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 4 ALM diagnostics + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
     SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
@@ -875,6 +881,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res_list,  44, Rf_ScalarReal(res_metric_prev_check));
     SET_STRING_ELT(res_names, 45, Rf_mkChar("prev_check_iter"));
     SET_VECTOR_ELT(res_list,  45, Rf_ScalarInteger(res_prev_check_iter));
+    SET_STRING_ELT(res_names, 46, Rf_mkChar("margin_kl"));
+    SET_VECTOR_ELT(res_list,  46, Rf_ScalarReal(res_margin_kl));
     Rf_setAttrib(res_list, R_NamesSymbol, res_names);
     UNPROTECT(1);  // res_names adopted by res_list
 

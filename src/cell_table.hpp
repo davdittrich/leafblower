@@ -10,6 +10,7 @@ struct CellTable {
     std::vector<int> cell_of;                    // size n: obs i -> cell index
     std::vector<int> n_per_cell;                 // size M_cell: count per cell
     std::vector<int> n_supported_per_cell;       // size M_cell: rows with design weight > 0 (row_has_support)
+    std::vector<char> has_na;                    // [K]: margin k has rows without a category
     std::vector<std::vector<int>> g_per_cell;    // [K][M_cell]: margin-k category per cell; -1 = NA, never a category index
     double W_input;                              // sum of input weights
     double capacity_mu_auto = 0.0;  // auto-computed ALM default: M_cell/n (set by build_cell_table)

@@ -93,6 +93,7 @@ struct CalibResult {
     double max_error           = 1.0;   // 1.0 is the dominant existing default
     double mean_error          = 0.0;
     double kl                  = 0.0;
+    double marginal_kl         = 0.0;   // sum over the margins, of the returned weights
     double chi2                = 0.0;
     double l1_weight_change    = 0.0;
     double grake_norm          = 0.0;

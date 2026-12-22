@@ -46,8 +46,18 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     for (int k = 0; k < K; k++) std::copy(st.targets[k], st.targets[k] + st.cat_counts[k], t.begin() + off[k]);
     auto to_margins = [&](const std::vector<double>& v, std::vector<double>& a) {  // a = A v
         aggregate_all_margins(st, ct, v.data(), a.data(), na.data());
+        for (int k = 0; k < K; k++) {  // row j of a margin with missing rows: S_j - t_j D
+            if (!ct.has_na[k]) continue;
+            const double tot = std::accumulate(a.begin() + off[k], a.begin() + off[k + 1], 0.0);
+            for (int i = off[k]; i < off[k + 1]; i++) a[i] -= t[i] * tot;
+        }
     };
-    auto to_cells = [&](const std::vector<double>& a, std::vector<double>& v) {    // v = A' a
+    std::vector<double> rhs(t), mult(nct);  // right side of the rows
+    for (int k = 0; k < K; k++) if (ct.has_na[k]) std::fill(rhs.begin() + off[k], rhs.begin() + off[k + 1], 0.0);
+    auto to_cells = [&](const std::vector<double>& a_in, std::vector<double>& v) {    // v = A' a
+        mult = a_in;
+        row_multipliers(st, ct, off.data(), mult.data());
+        const std::vector<double>& a = mult;
         std::fill(v.begin(), v.end(), 0.0);
         for (int k = 0; k < K; k++) {
             const int* g = ct.g_per_cell[k].data();
@@ -72,8 +82,8 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
                         a(nct), e(nct), dl(nct), Vw(nct), J(nct), dr(nct), dp(nct), dq(nct), cu(nct), cd(nct),
                         N(nn * nn), sPi(K), sw(K);
     std::vector<int> ref(K);
-    std::vector<char> has_na(K);
-    for (int k = 0; k < K; k++) has_na[k] = std::any_of(ct.g_per_cell[k].begin(), ct.g_per_cell[k].end(), [](int g) { return g < 0; });
+    const std::vector<char>& has_na = ct.has_na;
+    std::vector<double> var(nct);
     for (int c = 0; c < M; c++) {
         const double wc = U[c] - L[c];
         x[c] = L[c] + tau * wc;
@@ -82,7 +92,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     }
     to_margins(x, r);
     double d_max = 0.0, nu = 0.0, mu = 0.0;
-    for (int m = 0; m < nct; m++) { r[m] -= t[m]; d_max = std::max(d_max, std::fabs(r[m])); }
+    for (int m = 0; m < nct; m++) { r[m] -= rhs[m]; d_max = std::max(d_max, std::fabs(r[m])); }
     d_max = 2.0 * d_max + 1.0 / nct;
     for (int m = 0; m < nct; m++) { su[m] = d_max - r[m]; sd[m] = d_max + r[m]; mu += p[m] * su[m] + q[m] * sd[m]; }
     mu /= 2.0 * nct;
@@ -95,9 +105,22 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     // candidate, lb is rounded down.
     BestExit be(st, ct, X_init);
     double best = be.W > 0.0 ? be.cm.errRp : inf, lb = 0.0, gap = inf, mu_min = inf;
+    // The largest row error of the last score, the quantity of the bracket.
+    auto row_error = [&] {
+        double err = 0.0;
+        for (int k = 0; k < K; k++) {
+            const double* S = be.bucket.data() + off[k];
+            const double tot = margin_total(ct, k, S, st.cat_counts[k], be.W);
+            for (int j = 0; j < st.cat_counts[k]; j++) err = std::max(err, std::fabs(S[j] - st.targets[k][j] * tot) / be.W);
+        }
+        return err;
+    };
+    const bool any_na = std::count(has_na.begin(), has_na.end(), 1) > 0;
+    if (any_na && be.W > 0.0) best = row_error();
     auto offer = [&](int step) {
         be.offer(X, step);
-        if (be.W > 0.0 && be.cm.errRp < best) best = be.cm.errRp;  // false for NaN
+        const double err = any_na ? row_error() : be.cm.errRp;
+        if (be.W > 0.0 && err < best) best = err;  // false for NaN
     };
     if (static_cast<int>(w_warm_obs.size()) == st.n) {
         std::fill(X.begin(), X.end(), 0.0);
@@ -115,11 +138,11 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         // x >= 0, so a smaller cost cc gives a smaller minimum. e_cc bounds the rounding of cc, and
         // the last factor bounds the rounding of the sum and of the box in shares.
         double l1 = 0.0, tl = 0.0;
-        for (int m = 0; m < nct; m++) { a[m] = p[m] - q[m]; l1 += std::fabs(a[m]); tl += t[m] * std::fabs(a[m]); }
+        for (int m = 0; m < nct; m++) { a[m] = p[m] - q[m]; l1 += std::fabs(a[m]); tl += rhs[m] * std::fabs(a[m]); }
         to_cells(a, atl);
         const double e_cc = (K + 2.0) * kEps * (l1 + std::fabs(nu));
         double low = nu, size = std::fabs(nu) + tl;
-        for (int m = 0; m < nct; m++) low -= t[m] * a[m];
+        for (int m = 0; m < nct; m++) low -= rhs[m] * a[m];
         for (int c = 0; c < M; c++) {
             const double cc = atl[c] - nu, cl_ = cc - e_cc, v = cl_ * (cl_ >= 0.0 ? L[c] : U[c]);
             low += v; size += std::fabs(v);
@@ -146,24 +169,28 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             Pi[m] = 1.0 / F; wu[m] = 2.0 * td / F; wd[m] = 2.0 * tu / F; w[m] = (tu - td) / F;
             wVw += tu * wu[m] * 2.0;
         }
+        normal_rows(st, ct, off.data(), N.data(), nn, e.data(), var.data(), d0);
         for (int k = 0; k < K; k++) {
             const int a0 = off[k], a1 = off[k + 1];
-            ref[k] = static_cast<int>(std::max_element(e.begin() + a0, e.begin() + a1) - e.begin());
+            const std::vector<double>& size = has_na[k] ? var : e;
+            ref[k] = static_cast<int>(std::max_element(size.begin() + a0, size.begin() + a1) - size.begin());
             sPi[k] = sw[k] = 0.0;
             for (int i = a0; i < a1; i++) { sPi[k] += Pi[i]; sw[k] += w[i]; }
-            if (has_na[k]) { ref[k] = -1; sPi[k] = inf; }  // the rows of r do not sum to 0: no reference
             wVw += sw[k] * sw[k] / sPi[k];
             for (int i = a0; i < a1; i++) {
                 double rest = sPi[k] - Pi[i];
-                if (!has_na[k] && Pi[i] > rest) { rest = 0.0; for (int j = a0; j < a1; j++) if (j != i) rest += Pi[j]; }
-                J[i] = i == ref[k] ? 0.0 : 1.0 / std::sqrt(std::max(e[i] * (1.0 - e[i] / d0) + Pi[i] * (has_na[k] ? 1.0 : rest / sPi[k]), DBL_MIN));
+                if (Pi[i] > rest) { rest = 0.0; for (int j = a0; j < a1; j++) if (j != i) rest += Pi[j]; }
+                J[i] = i == ref[k] ? 0.0 : 1.0 / std::sqrt(std::max((has_na[k] ? var[i] : e[i] * (1.0 - e[i] / d0)) + Pi[i] * (rest / sPi[k]), DBL_MIN));
                 w[i] -= Pi[i] * (sw[k] / sPi[k]);
             }
         }
         for (int k = 0; k < K; k++) for (int i = off[k]; i < off[k + 1]; i++) {
             double* Ni = N.data() + i * nn;
             const double ei = e[i] / d0, Ji = J[i], pi = Pi[i] / sPi[k];
-            for (int j = i + 1; j < off[k + 1]; j++) Ni[j] = -(ei * e[j] + pi * Pi[j]) * Ji * J[j];
+            for (int j = i + 1; j < off[k + 1]; j++) {
+                const double m = ei * e[j] + pi * Pi[j];
+                Ni[j] = (has_na[k] ? Ni[j] - m : -m) * Ji * J[j];
+            }
             for (int j = off[k + 1]; j < nct; j++) Ni[j] = (Ni[j] - ei * e[j]) * Ji * J[j];
             Ni[i] = 1.0 + kBump;
         }
@@ -191,7 +218,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             to_margins(dx, dl);
             const double nh = (1.0 - W - dh) / d0;
             for (int k = 0; k < K; k++) {
-                double sa = 1.0 - W;  // the sum that dr must have; / sPi = inf drops it with NA rows
+                double sa = has_na[k] ? 0.0 : 1.0 - W;  // the sum that dr must have
                 for (int i = off[k]; i < off[k + 1]; i++) {
                     const double pu = (smu - cu[i]) / su[i] - p[i], pd = (smu - cd[i]) / sd[i] - q[i];
                     a[i] = Pi[i] * (pu - pd);
@@ -219,7 +246,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
                 dp[m] = (smu - cu[m] - p[m] * (dd - dr[m])) / su[m] - p[m];
                 dq[m] = (smu - cd[m] - q[m] * (dd + dr[m])) / sd[m] - q[m];
             }
-            for (int k = 0; k < K; k++) if (ref[k] >= 0) dnu += dp[ref[k]] - dq[ref[k]];
+            for (int k = 0; k < K; k++) if (!has_na[k]) dnu += dp[ref[k]] - dq[ref[k]];
         };
         // Largest steps that keep every pair non-negative (inverse form: no division by 0).
         double ap, ad;

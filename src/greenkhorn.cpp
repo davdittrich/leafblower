@@ -52,6 +52,14 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
                     U_cell[c] = L_cell[c];
                 }
     std::vector<double> lam(n_cats_total + 1, 0.0), Z(M), X(M);
+    // A margin with missing rows: the log factor of its missing cells is sum_j t_j lam_j.
+    std::vector<std::vector<int>> na_cells(K);
+    std::vector<NamedRange> range(K);
+    for (int k = 0; k < K; k++) {
+        if (!ct.has_na[k]) continue;
+        for (int c = 0; c < M; c++) if (ct.g_per_cell[k][c] < 0) na_cells[k].push_back(c);
+        range[k] = named_range(st, ct, k, L_cell.data(), U_cell.data(), n_mass);
+    }
 
     // GH1-F23: `be` holds the result, on the selected metric. The candidates are the steps 1 to
     // 10 and every 10th step; with accelerate, every evaluation. shortcut: a better step between
@@ -65,9 +73,10 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         lbw::aggregate_all_margins(st, ct, X.data(), S.data(), na.data());
         W = std::accumulate(S.begin(), S.begin() + st.cat_counts[0], na[0]);
         for (int k = 0; k < K; k++) {
-            margin_kl[k] = lbw::kl_bin(na[k], W, 0.0);
+            margin_kl[k] = 0.0;
+            const double tot = lbw::margin_total(ct, k, S.data() + cat_offset[k], st.cat_counts[k], W);
             for (int j = 0; j < st.cat_counts[k]; j++)
-                margin_kl[k] += lbw::kl_bin(S[cat_offset[k] + j], W, st.targets[k][j]);
+                margin_kl[k] += lbw::kl_bin(S[cat_offset[k] + j], tot, st.targets[k][j]);
         }
     };
     // Z from lam. A Z out of [e^-690, e^690] is held at the end of that range, so that a
@@ -84,6 +93,10 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             for (int c = 0; c < M; c++) {
                 const int g = ct.g_per_cell[k][c];
                 if (g >= 0 && g < st.cat_counts[k]) log_Z[c] += f[g];
+            }
+            if (!na_cells[k].empty()) {
+                const double s = std::inner_product(f, f + st.cat_counts[k], st.targets[k], 0.0);
+                for (int c : na_cells[k]) log_Z[c] += s;
             }
         }
         lbw::bulk_exp_clipped(log_Z.data(), Z.data(), M, kLogRange);
@@ -107,8 +120,9 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     // Exact step on one category: X = clamp(m Z) with sum T, then Z *= m.
     std::vector<int> idx(M);
     std::vector<double> z(M), x(M), l(M), u(M);  // the cells of one category, side by side
-    const auto project = [&](const std::vector<int>& cells, double T, double& log_f) {
-        if (T == 0.0) return;  // the cells stay at the lower bound
+    // Returns m; Z keeps its values, so a second T can be tried.
+    const auto project = [&](const std::vector<int>& cells, double T) {
+        if (T == 0.0) return 1.0;  // the cells stay at the lower bound
         double sum = 0.0;
         for (int c : cells) sum += Z[c];
         double m = T / sum;
@@ -130,17 +144,56 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
                                     l.data(), u.data(), g, nullptr, &m);
             for (std::size_t t = 0; t < nc; t++) X[cells[t]] = x[t];
         }
-        for (int c : cells) scale_Z(c, m);
-        log_f += std::log(m);
+        return m;
     };
+    std::vector<double> mult(n_cats_total);
     // One step: the margin with the largest KL goes to its targets, then the total to n when a
     // bound or an NA row kept it off n.
     double g_total = 1.0;
     const auto greenkhorn_step = [&] {
         const int k = static_cast<int>(
             std::max_element(margin_kl.begin(), margin_kl.end()) - margin_kl.begin());
-        for (int j = 0; j < st.cat_counts[k]; j++)
-            project(cells_per_cat[k][j], st.targets[k][j] * n_mass, lam[cat_offset[k] + j]);
+        double* f = lam.data() + cat_offset[k];
+        const auto step = [&](double c, double& size) {
+            double d = 0.0;
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                mult[j] = project(cells_per_cat[k][j], st.targets[k][j] * c);
+                if (na_cells[k].empty()) continue;
+                const double t = st.targets[k][j] * std::log(mult[j]);
+                d += t;
+                size += std::fabs(t);
+            }
+            return d;
+        };
+        double d = 0.0, unused = 0.0;
+        int end = -1;  // the category that sets the end of the range at c, -1 for none
+        if (na_cells[k].empty()) step(n_mass, unused);
+        else {  // the missing cells keep their masses here (the total step moves them): m_na = 1
+            const NamedRange& r = range[k];
+            const double lo = std::log(r.lo), hi = std::log(r.hi);
+            NamedMass nm{};
+            named_mass(st.targets[k], S.data() + cat_offset[k], st.cat_counts[k], na[k], n_mass, nm);
+            if (r.empty()) d = step(std::exp(nm.log_c0), unused);
+            else {
+                const double u = named_root(lo, hi, nm.log_c0, [&](double u, double& size) {
+                    return step(u >= hi ? r.hi : u <= lo ? r.lo : std::exp(u), size);
+                }, d);
+                end = u >= hi ? r.at_hi : u <= lo ? r.at_lo : -1;
+            }
+        }
+        for (int j = 0; j < st.cat_counts[k]; j++) {
+            if (st.targets[k][j] == 0.0) continue;
+            for (int c : cells_per_cat[k][j]) scale_Z(c, mult[j]);
+            f[j] += std::log(mult[j]);
+        }
+        // At an end of the range the cells that set the end all sit on their bound: they take the rest
+        // of d, their masses stay, and the factors stay a dual point.
+        if (d != 0.0) {
+            const double rest = end < 0 ? d : -d / st.targets[k][end];
+            const double m = std::exp(rest);
+            for (int c : end < 0 ? na_cells[k] : cells_per_cat[k][end]) scale_Z(c, m);
+            if (end >= 0) f[end] += rest;
+        }
         if (held) rebuild(); else refresh();
         if (!held && std::fabs(W - n_mass) <= 1e-12 * n_mass) return;
         double m = 1.0;

@@ -163,7 +163,7 @@ ORISResult oris_solve(CalibState& st) {
     for (int k = 0; k < st.K; k++) {
         for (int c = 0; c < ct.M_cell; c++) {
             int j = ct.g_per_cell[k][c];
-            if (j >= 0) cells_by_margin_cat[cat_offset[k] + j].push_back(c);  // the NA bucket list is never read
+            cells_by_margin_cat[cat_offset[k] + (j >= 0 ? j : st.cat_counts[k])].push_back(c);
         }
     }
 
@@ -514,6 +514,25 @@ ORISResult oris_solve(CalibState& st) {
             // effective omega for this margin.
             // sor_active==false → eff_omega=1.0 (fast path, no pow()).
             const double eff_omega = sor_active ? sor_omega[k] : 1.0;
+            // A margin with missing rows steps as a whole or not at all: its missing cells take the
+            // factor prod f_j^t_j, and this identity makes the sums without the own factors valid.
+            NamedMass nm{};
+            nm.c = ct.W_input;
+            if (ct.has_na[k]) {
+                double& f_na = f_lin[off + nj];
+                const double S_na = ((lane[0][nj] + lane[1][nj]) + (lane[2][nj] + lane[3][nj])) / f_na;
+                bool ok = named_mass(st.targets[k], S_lin.data(), nj, S_na, ct.W_input, nm);
+                for (int j = 0; j < nj && ok; j++) ok = zt[off + j] || S_lin[j] >= empty_threshold_abs;
+                if (!ok) {
+                    for (int j = 0; j < nj; j++) record_empty(k, j);
+                    return false;
+                }
+                const double net = alpha * eff_omega;
+                const double f = net == 1.0 ? nm.na_factor : std::pow(f_na, 1.0 - net) * std::pow(nm.na_factor, net);
+                if (!lin_ok(f)) return true;
+                rescale_lin[nj] = f / f_na;
+                f_na = f;
+            }
             for (int j = 0; j < nj; j++) {
                 if (zt[off + j]) {
                     // Factor 0 holds the cells at 0; a positive floor needs the log path,
@@ -532,7 +551,7 @@ ORISResult oris_solve(CalibState& st) {
                     continue;
                 }
                 record_nonempty(k, j);
-                double naive = (st.targets[k][j] * ct.W_input) / S_lin[j];
+                double naive = (st.targets[k][j] * nm.c) / S_lin[j];
                 if (!std::isfinite(naive) || naive > kLinearOverflowTrip) {
                     return true;
                 }
@@ -584,7 +603,7 @@ ORISResult oris_solve(CalibState& st) {
             }
             for (std::size_t r = 0; r < zc_cells.size(); r++) {
                 const unsigned j = slot(zc_cells[r]);
-                if (j == na || zt[off + j]) continue;
+                if (j != na && zt[off + j]) continue;
                 zc_x_tilde[r] *= rescale[j];
                 peak = std::max(peak, zc_x_tilde[r]);
             }
@@ -595,15 +614,37 @@ ORISResult oris_solve(CalibState& st) {
         auto apply_single_margin_log = [&](int k) -> bool {
             // effective omega for this margin (log-space path).
             const double eff_omega_log = sor_active ? sor_omega[k] : 1.0;
-            for (int j = 0; j < st.cat_counts[k]; j++) {
+            const int nj = st.cat_counts[k];
+            const bool has_na = ct.has_na[k];
+            // A margin with missing rows takes two passes: the log sums first, then the factors.
+            std::vector<double> log_S(has_na ? nj + 1 : 0);
+            double log_c = std::log(ct.W_input), log_f_na = 0.0;
+            for (int pass = has_na ? 0 : 1; pass < 2; pass++) {
+            if (has_na && pass == 1) {
+                double log_c0 = 0.0;
+                for (int j = 0; j < nj; j++)
+                    if (!zt[cat_offset[k] + j]) log_c0 += st.targets[k][j] * (log_S[j] - std::log(st.targets[k][j]));
+                if (!std::isfinite(log_c0)) {
+                    for (int j = 0; j < nj; j++) record_empty(k, j);
+                    return false;
+                }
+                const double odds = log_S[nj] - log_c0;
+                log_c -= odds > 700.0 ? odds : std::log1p(std::exp(odds));
+                log_f_na = log_c - log_c0;
+            }
+            for (int j = 0; j < nj + has_na; j++) {
                 const auto& cells = cells_by_margin_cat[cat_offset[k] + j];
                 // A zero target keeps its factor: log 0 has no finite value to spread
                 // through cell_lf, and the other margins must see the held mass.
                 if (cells.empty() || zt[cat_offset[k] + j]) {
-                    record_empty(k, j);
+                    if (pass == 0) log_S[j] = -std::numeric_limits<double>::infinity();
+                    else if (j < nj) record_empty(k, j);
                     continue;
                 }
                 constexpr double kNegInf = -std::numeric_limits<double>::infinity();
+                double log_S_kj;
+                if (has_na && pass == 1) log_S_kj = log_S[j];
+                else {
                 const int m = static_cast<int>(cells.size());
                 if (lv.size() < cells.size()) lv.resize(cells.size());
                 // pdzx: O(K) inner loop replaced by cell_lf shadow + 1 subtraction.
@@ -624,7 +665,7 @@ ORISResult oris_solve(CalibState& st) {
                     v[r] = s;
                     lv_max = std::max(lv_max, s);
                 }
-                if (!std::isfinite(lv_max)) { record_empty(k, j); continue; }
+                if (!std::isfinite(lv_max)) { if (has_na) log_S[j] = kNegInf; else record_empty(k, j); continue; }
                 // The largest term is 1, so a term clipped at exp(-700) cannot change the sum.
                 double sum = 0.0;
 #pragma omp simd
@@ -633,13 +674,16 @@ ORISResult oris_solve(CalibState& st) {
                 const double* e = s_buf.data();
 #pragma omp simd reduction(+:sum)
                 for (int r = 0; r < m; r++) sum += e[r];
-                double log_S_kj = lv_max + std::log(sum);
-                if (!std::isfinite(log_S_kj) || log_S_kj < log_empty_threshold) {
-                    record_empty(k, j);
+                log_S_kj = lv_max + std::log(sum);
+                if (!std::isfinite(log_S_kj) || (j < nj && log_S_kj < log_empty_threshold)) {
+                    if (has_na) log_S[j] = kNegInf; else record_empty(k, j);
                     continue;
                 }
-                record_nonempty(k, j);
-                const double log_target = std::log(st.targets[k][j] * ct.W_input);  // > 0: not zt
+                }
+                if (pass == 0) { log_S[j] = log_S_kj; continue; }
+                if (j < nj) record_nonempty(k, j);
+                const double log_target = !has_na ? std::log(st.targets[k][j] * ct.W_input)  // > 0: not zt
+                                       : j < nj ? std::log(st.targets[k][j]) + log_c : log_S_kj + log_f_na;
                 // in log-space, SOR applies as a fractional step:
                 // lf_new = lf_old + net*(log_target - log_S_kj), where net = alpha * eff_omega_log.
                 // alpha=1 && eff_omega_log=1 → lf_new = log_target - log_S_kj (fast path, no change).
@@ -657,6 +701,7 @@ ORISResult oris_solve(CalibState& st) {
                             cell_lf[c] += delta;
                     }
                 }
+            }
             }
             return false;  // log path does not trip overflow mid-sweep
         };
@@ -718,6 +763,7 @@ ORISResult oris_solve(CalibState& st) {
                 if (j >= 0 && j < nj) S_lin[j] += X_cur[c];
             }
             double err = 0.0;
+            W_total = margin_total(ct, k, S_lin.data(), nj, W_total);
             for (int j = 0; j < nj; j++) {
                 double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
                 max_nan(err, e);
@@ -732,11 +778,14 @@ ORISResult oris_solve(CalibState& st) {
             for (int c = 0; c < ct.M_cell; c++) W_total += X_tilde[c];
             if (W_total <= 0.0) return std::numeric_limits<double>::infinity();
             double err = 0.0;
+            double* S = S_lin.data();
             for (int j = 0; j < st.cat_counts[k]; j++) {
-                const auto& cells = cells_by_margin_cat[cat_offset[k] + j];
-                double Skj = 0.0;
-                for (int c : cells) Skj += X_tilde[c];
-                double e = std::fabs(Skj / W_total - st.targets[k][j]);
+                S[j] = 0.0;
+                for (int c : cells_by_margin_cat[cat_offset[k] + j]) S[j] += X_tilde[c];
+            }
+            W_total = margin_total(ct, k, S, st.cat_counts[k], W_total);
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                double e = std::fabs(S[j] / W_total - st.targets[k][j]);
                 max_nan(err, e);
             }
             return err;
@@ -1123,8 +1172,9 @@ ORISResult oris_solve(CalibState& st) {
                             if (j >= 0 && j < nj_k) S_lin[j] += X[c];
                         }
                         double errRp_k = 0.0;
+                        const double tot = margin_total(ct, k, S_lin.data(), nj_k, W_total);
                         for (int j = 0; j < nj_k; j++) {
-                            double e = std::fabs(S_lin[j] / W_total - st.targets[k][j]);
+                            double e = std::fabs(S_lin[j] / tot - st.targets[k][j]);
                             max_nan(errRp_k, e);
                         }
                         bool decreasing = (errRp_k < sor_prev_errRp[k]);

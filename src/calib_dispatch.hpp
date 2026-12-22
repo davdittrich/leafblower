@@ -278,6 +278,161 @@ inline bool check_convergence(
     return curr < std::max(convergence_abs_tol(cfg, st.tol_abs), level);  // abs-only or fallback
 }
 
+// GH1-F8: a target is a share of the weight that has a category in its margin. In a margin with
+// missing rows (CellTable::has_na) the constraint of category j is S_j = t_j D, D = the sum of the
+// S_j; the missing mass is free. The five functions below are the only owners of that rule.
+
+/// D, the weight that the targets of margin k refer to: `W` in a margin without missing rows. A
+/// margin without any weight in its categories has no shares: against W its targets are not met.
+inline double margin_total(const CellTable& ct, int k, const double* S, int nj, double W) noexcept {
+    if (!ct.has_na[k]) return W;
+    double D = 0.0;
+    for (int j = 0; j < nj; j++) D += S[j];
+    return D > 0.0 ? D : W;
+}
+
+/// The targets of each margin divided by their sum, which the validation allows to be 1 +- 1e-6. A sum
+/// that equals 1 within its own rounding keeps every bit. store owns the values; the return value points into it.
+inline std::vector<const double*> targets_over_sum(int K, const int* cat_counts, const double* const* t,
+                                                   std::vector<std::vector<double>>& store) {
+    store.resize(K);
+    std::vector<const double*> out(K);
+    for (int k = 0; k < K; k++) {
+        store[k].assign(t[k], t[k] + cat_counts[k]);
+        const double sum = std::accumulate(store[k].begin(), store[k].end(), 0.0);
+        if (std::fabs(sum - 1.0) > cat_counts[k] * DBL_EPSILON)
+            for (double& v : store[k]) v /= sum;
+        out[k] = store[k].data();
+    }
+    return out;
+}
+
+/// e^x / (1 + e^x): the part of a total whose log odds are x, exact also when it is tiny.
+inline double odds_share(double x) noexcept {
+    return x > 0.0 ? 1.0 / (1.0 + std::exp(-x)) : std::exp(x) / (1.0 + std::exp(x));
+}
+
+/// The KL projection of the masses (S, na) onto {S_j = t_j c, all masses sum to B}: c = B c0 / (c0 + na),
+/// log c0 = sum t_j log(S_j / t_j). na_factor = c / c0 is the factor of the missing cells, equal
+/// to prod f_j^t_j over the factors f_j = t_j c / S_j. odds = log(c / missing).
+/// False: a category with a target has no mass.
+struct NamedMass { double c, missing, na_factor, log_c0, odds; };
+inline bool named_mass(const double* t, const double* S, int nj, double na, double B, NamedMass& m) noexcept {
+    m.log_c0 = 0.0;
+    for (int j = 0; j < nj; j++) {
+        if (!(t[j] > 0.0)) continue;
+        if (!(S[j] > 0.0 && S[j] <= DBL_MAX)) return false;
+        m.log_c0 += t[j] * (std::log(S[j]) - std::log(t[j]));
+    }
+    m.odds      = m.log_c0 - std::log(na);  // na = 0: +Inf
+    m.c         = B * odds_share(m.odds);
+    m.missing   = B * odds_share(-m.odds);
+    m.na_factor = B / (std::exp(m.log_c0) + na);
+    return true;
+}
+
+/// The values of c that the box allows in margin k: t_j c within the bounds of category j, and
+/// B - c within the bounds of the missing cells. Empty: the margin cannot meet its targets.
+/// at_lo, at_hi: the category that sets the end, -1 for the missing cells.
+struct NamedRange {
+    double lo, hi;
+    int at_lo = -1, at_hi = -1;
+    bool empty() const noexcept { return lo > hi * (1.0 + 1e-9); }
+};
+inline NamedRange named_range(const CalibState& st, const CellTable& ct, int k, const double* L,
+                              const double* U, double B) {
+    const int nj = st.cat_counts[k];
+    std::vector<double> l(nj + 1, 0.0), u(nj + 1, 0.0);
+    for (int c = 0; c < ct.M_cell; c++) {
+        const int g = ct.g_per_cell[k][c], j = g < 0 ? nj : g;
+        l[j] += L[c]; u[j] += U[c];
+    }
+    NamedRange r{std::max(B - u[nj], 0.0), B - l[nj]};
+    for (int j = 0; j < nj; j++) {
+        const double t = st.targets[k][j];
+        if (t > 0.0) {
+            if (l[j] / t > r.lo) { r.lo = l[j] / t; r.at_lo = j; }
+            if (u[j] / t < r.hi) { r.hi = u[j] / t; r.at_hi = j; }
+        } else if (l[j] > 0.0) r.hi = -1.0;
+    }
+    return r;
+}
+
+/// The exact KL projection inside the box: the root of d = sum t_j log m_j - log m_na, m = the box
+/// multipliers for the masses t_j c and the missing mass. u is log c when the missing cells keep
+/// their masses, log(c / missing) when c + missing is fixed: d rises with u, with slope >= 1. u is
+/// the root without active bounds, in [lo, hi] after the clamp. d(u, size) returns d and the sum of its
+/// absolute terms; d of the returned u is in d_out: not 0 only at an end of the range.
+template <class F>
+inline double named_root(double lo, double hi, double u, F&& d, double& d_out) {
+    double d_lo = 0.0, d_hi = 0.0;
+    u = std::min(std::max(u, lo), hi);
+    for (int i = 0;; i++) {
+        double size = 0.0;
+        d_out = d(u, size);
+        if (!(std::fabs(d_out) > 1e-10 * size + 1e-15) || i == 50) return u;
+        (d_out > 0.0 ? hi : lo) = u;
+        (d_out > 0.0 ? d_hi : d_lo) = d_out;
+        double next = u - d_out;
+        if (d_hi > 0.0 && d_lo < 0.0) {
+            next = lo - d_lo * (hi - lo) / (d_hi - d_lo);
+            if (i % 3 == 2 || !std::isfinite(next)) next = 0.5 * (lo + hi);
+        }
+        next = std::min(std::max(next, lo), hi);
+        if (next == u) return u;
+        u = next;
+    }
+}
+
+/// Multipliers r of the rows S_j - t_j D to the terms of the cells: r_j - t'r (a missing cell has none).
+inline void row_multipliers(const CalibState& st, const CellTable& ct, const int* off, double* r) noexcept {
+    for (int k = 0; k < st.K; k++) {
+        if (!ct.has_na[k]) continue;
+        double* rk = r + off[k];
+        double s = 0.0;
+        for (int j = 0; j < st.cat_counts[k]; j++) s += st.targets[k][j] * rk[j];
+        for (int j = 0; j < st.cat_counts[k]; j++) rk[j] -= s;
+    }
+}
+
+/// N = A diag(D) A' of the categories to P N P', the matrix of the rows S_j - t_j D, for the margins
+/// with missing rows. e: A D 1 on entry, P A D 1 on return. v (optional, size nn): there the
+/// diagonal of P N P' - e e' / d0 as a sum of non-negative terms (d0 = sum D).
+inline void normal_rows(const CalibState& st, const CellTable& ct, const int* off, double* N,
+                        std::size_t nn, double* e, double* v, double d0) {
+    std::vector<double> s(nn);
+    for (int k = 0; k < st.K; k++) {
+        if (!ct.has_na[k]) continue;
+        const int nj = st.cat_counts[k];
+        const std::size_t a0 = off[k];
+        const double* t = st.targets[k];
+        double E = 0.0;
+        for (int j = 0; j < nj; j++) E += e[a0 + j];
+        std::fill(s.begin(), s.end(), 0.0);
+        for (int j = 0; j < nj; j++) for (std::size_t b = 0; b < nn; b++) s[b] += N[(a0 + j) * nn + b];
+        for (int j = 0; j < nj; j++) for (std::size_t b = 0; b < nn; b++) N[(a0 + j) * nn + b] -= t[j] * s[b];
+        for (std::size_t a = 0; a < nn; a++) {
+            if (a >= a0 && a < a0 + nj) continue;
+            for (int j = 0; j < nj; j++) N[a * nn + a0 + j] = N[(a0 + j) * nn + a];
+        }
+        for (int i = 0; i < nj; i++) {
+            double o = 0.0;
+            for (int j = 0; j < nj; j++) if (j != i) o += e[a0 + j];
+            const double u = 1.0 - t[i], p = e[a0 + i];
+            for (int j = 0; j < nj; j++)
+                N[(a0 + i) * nn + a0 + j] = i == j ? u * u * p + t[i] * t[i] * o
+                                                   : t[i] * t[j] * E - t[j] * p - t[i] * e[a0 + j];
+            if (v) v[a0 + i] = d0 > 0.0 ? (u * u * p * (d0 - p) + t[i] * t[i] * o * (d0 - o) + 2.0 * t[i] * u * p * o) / d0 : 0.0;
+        }
+        for (int j = 0; j < nj; j++) s[j] = e[a0 + j];
+        for (int j = 0; j < nj; j++) {
+            double o = 0.0;
+            for (int i = 0; i < nj; i++) if (i != j) o += s[i];
+            e[a0 + j] = (1.0 - t[j]) * s[j] - t[j] * o;
+        }
+    }
+}
+
 /// Aggregate cell masses X[] into margin k bucket[0..nj).
 /// bucket must be pre-allocated to at least nj elements.
 /// Zeroes bucket[0..nj) before accumulating.
@@ -370,8 +525,8 @@ inline double kl_bin(double S, double W, double T) noexcept {
 // Compute 5 calibration metrics over all K margins from cell-level weight vector X.
 // W = sum(X) — passed in to avoid recomputation.
 // bucket: scratch, grown here to the total number of categories + K on the first call.
-// kl and marginal_kl sum kl_bin over the bins of a margin; mass in no category (NA rows)
-// is one more bin with target 0. extra=false skips chi2 and grake_norm and leaves them
+// kl and marginal_kl sum kl_bin over the bins of a margin. Every share is one of margin_total.
+// extra=false skips chi2 and grake_norm and leaves them
 // 0: errRp, mean_err, kl and marginal_kl come from the same single aggregation.
 // A non-finite cell mass, or a W that is not finite and above 0, makes every metric NaN.
 // The test is on entry because a NaN in an NA cell never reaches a bin.
@@ -392,21 +547,21 @@ inline CellMetrics compute_cell_metrics(
     std::size_t n_bins = 0;
     for (int k = 0; k < st.K; k++) n_bins += static_cast<std::size_t>(st.cat_counts[k]);
     if (bucket.size() < n_bins + st.K) bucket.resize(n_bins + st.K);
-    const double* na = bucket.data() + n_bins;
     aggregate_all_margins(st, ct, x, bucket.data(), bucket.data() + n_bins);
     double mean_sum = 0.0;
     const double* S = bucket.data();
     for (int k = 0; k < st.K; S += st.cat_counts[k], k++) {
         const int nj = st.cat_counts[k];
-        double max_k = 0.0, kl_k = kl_bin(na[k], W, 0.0);
+        const double tot = margin_total(ct, k, S, nj, W);
+        double max_k = 0.0, kl_k = 0.0;
         for (int j = 0; j < nj; j++) {
-            double S_p = S[j] / W, T = st.targets[k][j];
+            double S_p = S[j] / tot, T = st.targets[k][j];
             double err = std::fabs(S_p - T);
             if (err > max_k)        max_k = err;
             if (err > m.errRp)      m.errRp = err;
-            kl_k += kl_bin(S[j], W, T);
+            kl_k += kl_bin(S[j], tot, T);
             if (!extra) continue;
-            double obs = S[j], pop = T * W;
+            double obs = S[j], pop = T * tot;
             // Pearson chi2: (obs - pop)^2 / pop. Skip bins with pop <= kMetricEps:
             // T_j = 0 means the bin is not part of the test (no expected count), and the
             // chi2 contribution is undefined under standard Pearson semantics. Prior
@@ -897,7 +1052,7 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
     for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
     if (!std::isfinite(W_ret)) {
         const double nan = std::numeric_limits<double>::quiet_NaN();
-        base.max_error = base.mean_error = base.kl = base.chi2 = base.grake_norm = nan;
+        base.max_error = base.mean_error = base.kl = base.marginal_kl = base.chi2 = base.grake_norm = nan;
         return nan;
     }
     if (W_ret > 0.0) {
@@ -907,6 +1062,7 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
         base.max_error  = m.errRp;
         base.mean_error = m.mean_err;
         base.kl         = m.kl;
+        base.marginal_kl = m.marginal_kl;
         base.chi2       = m.chi2;
         base.grake_norm = m.grake_norm;
         // l1_weight is a weight-vector change, not a function of the returned weights
@@ -995,18 +1151,21 @@ inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
                                 const std::vector<double>& L, const std::vector<double>& U) {
     const int M = ct.M_cell;
     const double n = static_cast<double>(st.n);
-    std::vector<double> g(M, 0.0), G(M, 0.0);
+    std::vector<double> g(M, 0.0), G(M, 0.0), q(r);
+    row_multipliers(st, ct, cat_offset.data(), q.data());
     double rT = 0.0, size = 0.0;
     for (int k = 0; k < st.K; k++) {
-        const double* rk = r.data() + cat_offset[k];
+        const double *rk = q.data() + cat_offset[k], *r0 = r.data() + cat_offset[k];
+        double R = 0.0;  // with missing rows: the bound of the terms of row_multipliers, and the right side is 0
         for (int j = 0; j < st.cat_counts[k]; j++) {
+            if (ct.has_na[k]) { R += st.targets[k][j] * std::fabs(r0[j]); continue; }
             const double t = rk[j] * (st.targets[k][j] * n);
             rT += t;
             size += std::fabs(t);
         }
         for (int c = 0; c < M; c++) {
             const int j = ct.g_per_cell[k][c];
-            if (j >= 0 && j < st.cat_counts[k]) { g[c] += rk[j]; G[c] += std::fabs(rk[j]); }
+            if (j >= 0 && j < st.cat_counts[k]) { g[c] += rk[j]; G[c] += std::fabs(r0[j]) + R; }
         }
     }
     if (!std::isfinite(size)) return false;  // also keeps NaN out of the sort
@@ -1292,6 +1451,8 @@ struct DispatchResult {
     rk_algorithm_t  alg_used                     = RK_ALG_ORIS;
     double          mean_error                   = 0.0;
     double          kl                           = 0.0;
+    /* SUPERSET-ONLY: the sum of the KL over the margins (result$margin_kl in R). */
+    double          marginal_kl                  = 0.0;
     double          chi2                         = 0.0;
     double          l1_weight_change             = 0.0;
     double          grake_norm                   = 0.0;
@@ -1438,6 +1599,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
@@ -1466,6 +1628,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
@@ -1494,6 +1657,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
@@ -1522,6 +1686,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
@@ -1576,6 +1741,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
@@ -1610,6 +1776,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
@@ -1647,6 +1814,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
@@ -1707,6 +1875,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
@@ -1756,6 +1925,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.max_error                    = res.base.max_error;
             out.mean_error                   = res.base.mean_error;
             out.kl                           = res.base.kl;
+            out.marginal_kl                  = res.base.marginal_kl;
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;

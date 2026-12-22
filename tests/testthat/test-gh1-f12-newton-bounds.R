@@ -88,23 +88,21 @@ test_that("a row whose design share underflows keeps its capacity in unit mode",
   expect_equal(x$w, c(1, 1.5, 1.5, 0), tolerance = 1e-6)
 })
 
-test_that("F46: rows in no category count in the reported error", {
+test_that("F46: rows in no category do not count in the reported error", {
   x <- .f12(data.frame(a = c("x", NA)), list(a = c(x = 1)))
-  .expect_resid(x$r$max_error, abs(x$w[1] / sum(x$w) - 1))
+  .expect_resid(x$r$max_error, 0)
   expect_identical(x$status, 0L)
 })
 
-test_that("rows in no category: the fit equals the fit with an own category of target 0", {
+test_that("rows in no category: the fit equals the fit with an own category at their fitted share", {
   d <- withr::with_seed(3, data.frame(a = sample(c("x", "y", NA), 200, TRUE), b = sample(c("s", "t", NA), 200, TRUE)))
   tg <- list(a = c(x = .8, y = .2), b = c(s = .3, t = .7))
-  d2 <- d; d2[is.na(d2)] <- "none"
-  # 1.2 has no solution, 5 has one.
-  for (hi in c(1.2, 5)) {
-    x <- .f12(d, tg, hi = hi)
-    y <- .f12(d2, lapply(tg, c, none = 0), hi = hi)
-    expect_identical(x$status, y$status)
-    expect_equal(x$r$best_error, y$r$best_error, tolerance = 1e-6)
-  }
+  x <- .f12(d, tg, conv = .f12_abs(1e-10))
+  own <- mapply(function(t, v) { s <- sum(x$w[is.na(v)]) / 200; c(t * (1 - s), none = s) }, tg, d, SIMPLIFY = FALSE)
+  d[is.na(d)] <- "none"
+  y <- .f12(d, own, conv = .f12_abs(1e-10))
+  expect_identical(c(x$status, y$status), c(0L, 0L))
+  expect_equal(x$w, y$w, tolerance = 1e-7)
 })
 
 test_that("F26: a target of 1e-12 or smaller is met at an absolute tolerance of 1e-9 and 1e-12", {

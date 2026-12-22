@@ -67,6 +67,14 @@ GregResult greg_solve(CalibState& st) {
         w[c] = d[c] > 0.0 ? std::max(d[c], kRound * n) : 0.0;
     }
 
+    // A margin with missing rows: t follows the weight D of its categories (row S_j - t_j D).
+    auto set_targets = [&] {
+        for (int k = 0; k < K; k++) {
+            if (!ct.has_na[k]) continue;
+            const double tot = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], n);
+            for (int j = 0; j < st.cat_counts[k]; j++) t[off[k] + j] = st.targets[k][j] * tot;
+        }
+    };
     double nu = 0.0;
     // X1 = clamp(v + w (s du + nu), L, U) with total n: Newton on a piecewise linear function, in a bracket.
     auto evaluate = [&](double s) {
@@ -116,7 +124,11 @@ GregResult greg_solve(CalibState& st) {
         side.swap(side1);
         return changed;
     };
-    auto spread = [&](double c0, const std::vector<double>& m, std::vector<double>& out) {  // c0 + A'm
+    std::vector<double> mult(nn), e(nn);
+    auto spread = [&](double c0, const std::vector<double>& m_in, std::vector<double>& out) {  // c0 + A'm
+        mult = m_in;
+        row_multipliers(st, ct, off.data(), mult.data());
+        const std::vector<double>& m = mult;
         std::fill(out.begin(), out.end(), c0);
         for (int k = 0; k < K; k++) {
             const int* gk = ct.g_per_cell[k].data();
@@ -138,6 +150,7 @@ GregResult greg_solve(CalibState& st) {
         bool ray = false;  // this step follows the multiplier change of the last round
         aggregate_all_margins(st, ct, X.data(), S.data(), na.data());
         double gap = 0.0, rest = 0.0;  // Pearson chi2; squared residual of the round
+        set_targets();
         for (size_t i = 0; i < nn; i++) {
             g[i] = 0.0;
             if (!(p[i] > 0.0)) continue;
@@ -182,9 +195,11 @@ GregResult greg_solve(CalibState& st) {
         if (factor && !ray) {  // N = A D A' + eps P, scaled to a unit diagonal
             for (int c = 0; c < M; c++) D[c] = side[c] == 0 || (keep && D[c] > 0.0) ? w[c] : 0.0;
             compute_normal_equations(ct, D.data(), N.data(), off.data(), K, nn);
+            for (size_t i = 0; i < nn; i++) e[i] = N[i * nn + i];
+            normal_rows(st, ct, off.data(), N.data(), nn, e.data(), nullptr, 0.0);
             for (size_t i = 0; i < nn; i++) {
-                z[i] = N[i * nn + i];
-                J[i] = p[i] > 0.0 ? 1.0 / std::sqrt(z[i] + eps * p[i]) : 0.0;
+                z[i] = e[i];
+                J[i] = p[i] > 0.0 ? 1.0 / std::sqrt(N[i * nn + i] + eps * p[i]) : 0.0;
             }
             for (size_t i = 0; i < nn; i++) {
                 for (size_t j = i + 1; j < nn; j++) N[i * nn + j] *= J[i] * J[j];

@@ -52,6 +52,12 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     const int M = ct.M_cell;
     const int K = st.K;
 
+    // One row per category, and one for the total when every margin has missing rows (then no
+    // margin fixes the total).
+    const bool any_na = std::count(ct.has_na.begin(), ct.has_na.end(), 1) > 0;
+    const bool total_row = std::count(ct.has_na.begin(), ct.has_na.end(), 1) == K;
+    const int nr = nct + total_row;
+    std::vector<double> mult(nr), e(nr);
     // cells_per_cat[k][j] = list of cell indices in bucket (k,j)
     auto cells_per_cat = lbw::build_cells_per_cat(ct, K, st.cat_counts);
 
@@ -70,20 +76,22 @@ LogitCalibResult logit_calibrate(CalibState& st) {
 
     // A dual point: one multiplier per category, and there z and w per cell, dw/dz, residuals T - A w.
     struct Point { std::vector<double> lambda, z, w, dw, b; };
-    Point at{std::vector<double>(nct, 0.0), std::vector<double>(M), std::vector<double>(M),
-             std::vector<double>(M), std::vector<double>(nct)};
-    std::vector<double> N(static_cast<size_t>(nct) * nct);  // normal equations matrix
+    Point at{std::vector<double>(nr, 0.0), std::vector<double>(M), std::vector<double>(M),
+             std::vector<double>(M), std::vector<double>(nr)};
+    std::vector<double> N(static_cast<size_t>(nr) * nr);  // normal equations matrix
     BestExit be(st, ct, X_init);  // the start point and every Newton iterate are candidates
 
     const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
     const char* failed = nullptr;  // the part of a step that failed numerically
 
     auto evaluate = [&](Point& p) {
+        mult = p.lambda;
+        row_multipliers(st, ct, cat_offset.data(), mult.data());
         for (int c = 0; c < M; c++) {
-            double z = z0[c];
+            double z = z0[c] + (total_row ? mult[nct] : 0.0);
             for (int k = 0; k < K; k++) {
                 const int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k]) z += p.lambda[cat_offset[k] + g];
+                if (g >= 0 && g < st.cat_counts[k]) z += mult[cat_offset[k] + g];
             }
             // The smaller of s and 1 - s comes from exp(-|z|), not from a difference.
             const double e = std::exp(-std::fabs(z)), hi = 1.0 / (1.0 + e), lo = e * hi;
@@ -92,12 +100,16 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             p.w[c]  = L_cell[c] + range * (z < 0.0 ? lo : hi);
             p.dw[c] = range * lo * hi;
         }
-        for (int k = 0; k < K; k++)
+        for (int k = 0; k < K; k++) {
+            double* S = p.b.data() + cat_offset[k];
             for (int j = 0; j < st.cat_counts[k]; j++) {
-                double S_kj = 0.0;
-                for (int c : cells_per_cat[k][j]) S_kj += p.w[c];
-                p.b[cat_offset[k] + j] = st.targets[k][j] * static_cast<double>(st.n) - S_kj;
+                S[j] = 0.0;
+                for (int c : cells_per_cat[k][j]) S[j] += p.w[c];
             }
+            const double tot = margin_total(ct, k, S, st.cat_counts[k], static_cast<double>(st.n));
+            for (int j = 0; j < st.cat_counts[k]; j++) S[j] = st.targets[k][j] * tot - S[j];
+        }
+        if (total_row) p.b[nct] = st.n - std::accumulate(p.w.begin(), p.w.end(), 0.0);
     };
     auto dot = [](const std::vector<double>& x, const std::vector<double>& y) {
         return std::inner_product(x.begin(), x.end(), y.begin(), 0.0);
@@ -108,7 +120,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     evaluate(at);
     be.offer(at.w, 0);  // no Newton step yet
     Point trial = at;
-    std::vector<double> d(nct);
+    std::vector<double> d(nr);
+    const double damp = any_na ? std::max(0.25, std::sqrt(2.0 * K + 1.0) / 33.0) : 0.25;
     double resid_sq = dot(at.b, at.b);
     for (int iter = 0; iter < st.inner_max_iter; iter++) {
         res.base.iterations = iter + 1;
@@ -117,16 +130,24 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // than 4 sqrt(K) <= 32, and eps goes to 0 with b. Without it, a run on targets out of reach
         // follows one ray and ends with a poor fit.
         if (compute_normal_equations(ct, at.dw.data(), N.data(), cat_offset.data(), K,
-                                     static_cast<size_t>(nct)) != RK_OK) {
+                                     static_cast<size_t>(nr)) != RK_OK) {
             failed = "normal equations";
             break;
         }
-        if (cholesky_factor_inplace(N.data(), static_cast<size_t>(nct), 0.25 * std::sqrt(resid_sq)) != RK_OK) {
+        if (any_na) {
+            for (int a = 0; a < nct; a++) e[a] = N[static_cast<size_t>(a) * nr + a];
+            normal_rows(st, ct, cat_offset.data(), N.data(), nr, e.data(), nullptr, 0.0);
+            if (total_row) {
+                for (int a = 0; a < nct; a++) N[static_cast<size_t>(a) * nr + nct] = N[static_cast<size_t>(nct) * nr + a] = e[a];
+                N[static_cast<size_t>(nr) * nr - 1] = std::accumulate(at.dw.begin(), at.dw.end(), 0.0);
+            }
+        }
+        if (cholesky_factor_inplace(N.data(), static_cast<size_t>(nr), damp * std::sqrt(resid_sq)) != RK_OK) {
             failed = "Cholesky factorization";
             break;
         }
         d = at.b;
-        cholesky_solve(N.data(), static_cast<size_t>(nct), d.data());
+        cholesky_solve(N.data(), static_cast<size_t>(nr), d.data());
 
         // (2) Halve the step while the slope of F at its end, b_trial'd, is below -0.1 times the slope
         // at its start. dw/dz changes by at most the factor exp(|dz|) along the step, and a step that
@@ -134,7 +155,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // near a bound N is almost singular and |b|^2 is flat far from the solution, where F still rises.
         const double slope = dot(at.b, d);
         for (double alpha = 1.0;; alpha *= 0.5) {
-            for (int j = 0; j < nct; j++) trial.lambda[j] = at.lambda[j] + alpha * d[j];
+            for (int j = 0; j < nr; j++) trial.lambda[j] = at.lambda[j] + alpha * d[j];
             evaluate(trial);
             if (!(dot(trial.b, d) < -0.1 * slope)) break;  // also ends on NaN
         }

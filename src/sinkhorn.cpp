@@ -3,6 +3,7 @@
 #include "calib_dispatch.hpp"
 #include "calib_validate.hpp"
 #include "leafblower.h"
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <algorithm>
@@ -57,7 +58,7 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     BestExit be(st, ct, X_init);
 
     std::vector<double> bucket(max_cats);
-    std::vector<double> scale(max_cats);
+    std::vector<double> scale(max_cats + 1);
     std::vector<double> X_q(ct.M_cell), X_proj(ct.M_cell);
     std::vector<int> idx(ct.M_cell);  // scratch of the projection
     double g = 1.0;                   // its multiplier, the start of the next one
@@ -73,9 +74,18 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
         for (int k = 0; k < st.K; k++) {
             lbw::aggregate_to_margin(ct, X, k, st.cat_counts[k], bucket.data());
             std::fill(scale.begin(), scale.begin() + st.cat_counts[k], 1.0);
+            NamedMass m{};
+            m.c = st.n;
+            if (ct.has_na[k]) {
+                double na = 0.0;
+                for (int c = 0; c < ct.M_cell; c++) if (ct.g_per_cell[k][c] < 0) na += X[c];
+                if (!named_mass(st.targets[k], bucket.data(), st.cat_counts[k], na, st.n, m)) continue;
+                for (int c = 0; c < ct.M_cell; c++) if (ct.g_per_cell[k][c] < 0) X[c] *= m.na_factor;
+            }
             for (int j = 0; j < st.cat_counts[k]; j++) {
-                if (bucket[j] < 1e-300) continue;
-                double ratio = st.targets[k][j] * st.n / bucket[j];
+                // With missing rows m.c is near the category masses, so no ratio overflows.
+                if (bucket[j] < (ct.has_na[k] ? DBL_TRUE_MIN : 1e-300)) continue;
+                double ratio = st.targets[k][j] * m.c / bucket[j];
                 if (ratio <= 0.0) continue;  // target 0: the capacity step empties these cells
                 scale[j] = ratio;
             }

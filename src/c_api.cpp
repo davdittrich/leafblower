@@ -250,6 +250,10 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     int rc = validate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result, p->algorithm);
     if (rc != RK_OK) return rc;
 
+    // Before the routing, which reads the targets.
+    std::vector<std::vector<double>> target_store;
+    std::vector<const double*> target_ptrs = lbw::targets_over_sum(K, cat_counts, targets, target_store);
+
     rk_algorithm_t alg = p->algorithm;
     bool auto_selected = false;
     int m_cell_est_cache = -1;  // SC1 (plan 07): in/out cache for lbw::route_auto
@@ -258,7 +262,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         // lbw::route_auto() (calib_dispatch.hpp, plan 07), shared with
         // r_bridge.cpp's "auto" branch.
         lbw::AutoRouteResult route = lbw::route_auto(
-            n, K, group_ids, cat_counts, targets, m_cell_est_cache);
+            n, K, group_ids, cat_counts, target_ptrs.data(), m_cell_est_cache);
         alg           = route.algorithm;
         auto_selected = true;  // route_auto ran
     }
@@ -280,7 +284,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.weights = weights;
     st.group_ids = group_ids;
     st.cat_counts = cat_counts;
-    st.targets = targets;
+    st.targets = target_ptrs.data();
     st.min_weight    = p->min_weight;
     st.max_weight    = p->max_weight;
     st.tol_abs       = p->tol_abs;

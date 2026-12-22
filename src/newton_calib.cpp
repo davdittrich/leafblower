@@ -22,6 +22,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     constexpr double kDamp0 = 1e-2;     // damping at the start
     constexpr double kMove  = 10.0;     // largest change of the range of A' lambda in one step
     constexpr double kGap   = 1e-2;     // stop: no fit in the box has a margin KL more than 1% lower
+    constexpr int    kIdle  = 10;       // with missing rows: see the stop
     constexpr double kTiny  = std::numeric_limits<double>::denorm_min();
     NewtonCalibResult res;
     res.base.status = RK_ERR_NOCONV;
@@ -36,10 +37,9 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     const double n_d = st.n;
     const size_t nn = nc;
     std::vector<double> T;
-    std::vector<char> has_na(K);  // margin k has missing rows
+    const std::vector<char>& has_na = ct.has_na;
     for (int k = 0; k < K; k++) {
         T.insert(T.end(), st.targets[k], st.targets[k] + st.cat_counts[k]);
-        for (int g : ct.g_per_cell[k]) if (g < 0) has_na[k] = 1;
     }
 
     // Units of the box: the cells, or the rows when a row bound acts inside a cell (unit mode, and
@@ -93,13 +93,15 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     };
 
     struct Point { std::vector<double> x, X; double nu = 0.0; };  // units, cells, log multiplier
-    std::vector<double> lam(nc, 0.0), trial(nc), dl(nc), G(nc), f(nc + K), P(nc + K), f_rest(nc), P_rest(nc), sc(nc), H(nn * nn);
+    std::vector<double> lam(nc, 0.0), trial(nc), dl(nc), G(nc), f(nc + K), P(nc), f_rest(nc), sc(nc), H(nn * nn), mult(nc), var(nc);
     std::vector<double> u(M), e(M), s(M), F(M), v(m), y(m);
     std::vector<int> idx(m);
     double g = 1.0;  // multiplier of the last projection: x = clamp(g v, lo, hi)
     // nu0 = the expected log multiplier.
     auto project = [&](const std::vector<double>& l, double nu0, Point& p) {
-        to_cells(l, u);
+        mult = l;
+        row_multipliers(st, ct, off.data(), mult.data());
+        to_cells(mult, u);
         for (int c = 0; c < M; c++) u[c] += nu0 + base[c];
         bulk_exp_clipped(u.data(), e.data(), M, 700.0);
         for (int i = 0; i < m; i++) v[i] = d[i] > 0.0 ? std::max(d[i] * e[unit ? ct.cell_of[i] : i], kTiny) : 0.0;
@@ -118,22 +120,37 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     const double* S = be.bucket.data();
     const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
     const double level = kl_rounding_level(CalibMetric::MARGINAL_KL, st.n, K);
+    const bool any_na = std::count(has_na.begin(), has_na.end(), 1) > 0;
+    double kl_ref = std::numeric_limits<double>::infinity();
+    int idle = 0;
     double mu = kDamp0;
     int step = 0;
     bool failed = false;
     while (!(be.best.best_metric < tol && be.cm.errRp < st.tol_abs) && step < st.inner_max_iter) {
-        for (int a = 0; a < nc; a++) G[a] = std::fma(-T[a], n_d, S[a]) / n_d;
+        for (int k = 0; k < K; k++) {
+            const double tot = margin_total(ct, k, S + off[k], st.cat_counts[k], n_d);
+            for (int a = off[k]; a < off[k + 1]; a++) G[a] = std::fma(-T[a], tot, S[a]) / n_d;
+        }
         for (int i = 0; i < m; i++) y[i] = p.x[i] > lo[i] && p.x[i] < hi[i] ? p.x[i] / n_d : 0.0;
         sum_cells(y, F);  // the free mass
         double W = 0.0;
         for (int c = 0; c < M; c++) W += F[c];
 
         // The tangent of the convex margin KL: no weights in the box at total n have a margin KL below
-        // KL - gap. Any multiplier gives a valid bound; the lower of two is used. The missing part of a
-        // margin has slope 1. It is subtracted from the slopes of the margin, so it needs no coordinate.
+        // KL - gap. Any multiplier gives a valid bound; the lower of two is used. In a margin with
+        // missing rows it bounds D(y) / D KL_k(y), D = the present one: convex in y, and 0 only at the
+        // targets. With s_j the slope of kl_bin in the share j, the slope of that term is
+        // s_j - sum p_i s_i + KL_k = s_j + KL_k + kMetricEps sum_{t_i > 0} s_i.
         double gbar = 0.0, gmin = DBL_MAX, gap1 = 0.0, gap2 = 0.0;
-        for (int k = 0; k < K; k++) for (int a = off[k]; a < off[k + 1]; a++)
-            dl[a] = (T[a] > 0.0 ? G[a] / (S[a] / n_d + kMetricEps) : 1.0) - has_na[k];
+        for (int k = 0; k < K; k++) {
+            const double tot = margin_total(ct, k, S + off[k], st.cat_counts[k], n_d);
+            double add = 0.0;  // KL_k + kMetricEps sum s_i
+            for (int a = off[k]; a < off[k + 1]; a++) {
+                dl[a] = T[a] > 0.0 ? G[a] / (S[a] / n_d + kMetricEps * (tot / n_d)) : 1.0;
+                add += kl_bin(S[a], tot, T[a]) + (T[a] > 0.0 ? kMetricEps * dl[a] : 0.0);
+            }
+            for (int a = off[k]; a < off[k + 1] && has_na[k]; a++) dl[a] = (dl[a] + add) * (n_d / tot);
+        }
         to_cells(dl, s);
         for (int c = 0; c < M; c++) { gbar += F[c] * s[c]; if (U[c] > L[c]) gmin = std::min(gmin, s[c]); }
         if (W > 0.0) gbar /= W;
@@ -143,30 +160,34 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         }
         const double gap = std::min(gap1, gap2) / n_d;
         // l1_weight measures steps, not fit: it needs a first step, and an exact fit does not end it.
-        if ((be.cm.marginal_kl < level ? !be.l1 : gap <= kGap * be.cm.marginal_kl) &&
+        // With missing rows the bound is not one of the KL, so it cannot end the loop alone; gap < KL
+        // still proves that no weights meet the targets. The loop then stops when the KL stays within
+        // 1% of its best for kIdle steps, without that proof for 5 kIdle steps.
+        if (be.cm.marginal_kl < (1.0 - kGap) * kl_ref) { kl_ref = be.cm.marginal_kl; idle = 0; } else idle++;
+        const bool stop = any_na ? idle >= (gap < be.cm.marginal_kl ? kIdle : 5 * kIdle)
+                                 : gap <= kGap * be.cm.marginal_kl;
+        if ((be.cm.marginal_kl < level ? !be.l1 : stop) &&
             std::isfinite(be.best.best_metric)) break;
 
         // Hessian: covariance of the categories over the free mass, damped, with a unit diagonal. The
-        // damping of a category is mu times its share P. In a margin with missing rows it is mu times
-        // the covariance of the shares, the same step as with a damped coordinate for these rows.
+        // damping of a category is mu times its share P. Its row in a margin with missing rows is
+        // S_j - t_j D, and normal_rows gives the covariance of these rows.
         // f (1 - f / W) = f f_rest / W, with f_rest = the free mass outside the category.
         if (const int rc = compute_normal_equations(ct, F.data(), H.data(), off.data(), K, nn); rc != RK_OK) {
             res.base.status = rc;
             return res;
         }
         aggregate_all_margins(st, ct, F.data(), f.data(), f.data() + nc);
-        for (int a = 0; a < nc + K; a++) P[a] = S[a] / n_d + kMetricEps;  // S[nc + k]: the missing rows
+        for (int a = 0; a < nc; a++) P[a] = mu * (S[a] / n_d + kMetricEps);  // the damping
         outside(f, f_rest);
-        outside(P, P_rest);
+        normal_rows(st, ct, off.data(), H.data(), nn, f.data(), var.data(), W);
         for (int k = 0; k < K; k++) for (int a = off[k]; a < off[k + 1]; a++)
-            sc[a] = 1.0 / std::sqrt((W > 0.0 ? f[a] * (f_rest[a] / W) : 0.0) + st.ridge_lambda +
-                                    mu * P[a] * (has_na[k] ? P_rest[a] / (P[a] + P_rest[a]) : 1.0));
+            sc[a] = 1.0 / std::sqrt((has_na[k] ? var[a] : W > 0.0 ? f[a] * (f_rest[a] / W) : 0.0) + st.ridge_lambda + P[a]);
         for (int k = 0; k < K; k++) for (int a = off[k]; a < off[k + 1]; a++) {
             double* Ha = H.data() + a * nn;
             const double fa = W > 0.0 ? f[a] / W : 0.0;
-            const double Pa = has_na[k] ? mu * P[a] / (P[a] + P_rest[a]) : 0.0;
             Ha[a] = 1.0;
-            for (int b = a + 1; b < off[k + 1]; b++) Ha[b] = -(fa * f[b] + Pa * P[b]) * sc[a] * sc[b];
+            for (int b = a + 1; b < off[k + 1]; b++) Ha[b] = (has_na[k] ? Ha[b] - fa * f[b] : -(fa * f[b])) * sc[a] * sc[b];
             for (int b = off[k + 1]; b < nc; b++) Ha[b] = (Ha[b] - fa * f[b]) * sc[a] * sc[b];
             dl[a] = G[a] * sc[a];
         }
