@@ -5,88 +5,82 @@
 
 ## Overview
 
-A **greedy coordinate-descent variant of IPF/Sinkhorn**: instead of sweeping every margin each iteration, each step updates **only the single margin with the largest current calibration residual** (`argmax_k errRp[k]`), then incrementally maintains the affected bucket sums. This is the Greenkhorn algorithm (Altschuler–Weed–Rigollet 2017), here in the project's "autumn::harvest" style. Because the greedy choice is deterministic (same `X` ⇒ same argmax), the map is stationary and SRAA-m can accelerate it.
-
-Crucially, Greenkhorn **does not minimise KL directly** — it drives down the max marginal residual `errRp`.
+A **greedy coordinate variant of IPF**: each step takes **only the margin with the largest KL divergence** from its targets to those targets, instead of a sweep over all margins. The idea is the Greenkhorn algorithm (Altschuler–Weed–Rigollet 2017). The state is one log factor per category and one for the total. The solver never stores a mass that it cut at a bound, so a cell that leaves its bound still has its factor.
 
 ## Mathematical formulation
 
 ### What it optimises
 
-Greedy reduction of the maximum marginal violation:
+The weights closest to the design weights (KL) that meet the targets within the box `[L_c, U_c]`. By the KKT conditions the solution has the form
 
 ```
-errRp[k] = Σ_j | S_kj / W − T_kj |        (per-margin residual)
-k* = argmax_k errRp[k]                      (greedy pick each step)
+Z_c = D_c · exp( λ_total + Σ_k λ[k, g_k(c)] )       (uncapped mass)
+X_c = clamp( Z_c, L_c, U_c )
 ```
 
-It targets feasibility (all margins satisfied) rather than an explicit KL/χ² objective; at a feasible fixed point it coincides with the IPF solution.
+Every iterate has this form, so when X meets the targets it is the closest vector. The order of the steps does not matter.
 
-### Update rule (verified, `greenkhorn.cpp`)
-
-For the chosen margin `k*`, do a full single-margin IPF rescale with incremental bookkeeping:
+### Update rule (`greenkhorn.cpp`)
 
 ```
-for each category j in k*:
-    f = T_{k*,j} · W / S_flat[k*,j]
-    for each cell c in (k*, j):
-        X_new = clamp( X[c]·f, L_c, U_c )
-        delta = X_new − X[c]
-        X[c]  = X_new
-        W    += delta                          # incremental total mass
-        for each other margin k2 ≠ k*:
-            S_flat[k2, g2(c)] += delta          # incremental bucket update
+k* = argmax_k KL_k(X)                              (kl_bin, NA mass included)
+for each category j in k* with T_{k*,j} > 0:
+    find m with  Σ_{c in j} clamp( m Z_c, L_c, U_c ) = T_{k*,j} n
+    Z_c ← m Z_c,   λ[k*, j] += log m
+if Σ_c X_c ≠ n:                                    (a bound, or rows without a category)
+    the same step on all cells with target n,      λ_total += log m
 ```
 
-Then recompute `errRp[k]` for all margins and pick the next `k*`.
+`m` is `T n / Σ Z` when no bound binds. Otherwise the shared projection (`kl_box_project_all`) returns it. A category above its capacity goes to its upper bounds; of the factors `m` that do this, it takes the one nearest to 1. A category with target 0 stays at its lower bound.
+
+`Z` stays within `[e^-690, e^690]`. Outside that range the solver forms `Z` from `λ` after each step, so no factor is lost, and a start weight of 2^-1074 keeps its support.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[c_api] --> B[greenkhorn solve]
-    B --> C[compute errRp per margin]
-    C --> D[k* = argmax errRp]
-    D --> E[single-margin IPF on k*]
-    E --> F[incremental W & S_flat update]
-    F --> G{converged / budget?}
-    G -- no --> C
-    G -- yes --> H[finalize_weights_buf]
-    B -. optional .-> I[SRAA-m via f_eval_sraa]
+    A[dispatch_solver] --> B[greenkhorn_solve]
+    B --> C[margin KL of X]
+    C --> D[k* = argmax]
+    D --> E[exact step on each category of k*]
+    E --> F{total off n?}
+    F -- yes --> G[exact step on the total]
+    F -- no --> H{success, or flat fit and proof?}
+    G --> H
+    H -- no --> C
+    H -- yes --> I[return_best]
+    B -. accelerate .-> J[SRAA-m on λ, one evaluation = K steps]
 ```
 
-- **Greedy selection** drives each step; incremental `S_flat` / `W` updates avoid full re-sums.
-- **Oscillation monitor**: `sraa_best` on the cheap `errRp` scale drives the SRAA outer-stall revert. It does not choose the result.
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, steps 1 to 10 and every 10th step (scoring every step costs about 20% more time); with `accelerate`, every evaluation. Each is scored on the weights the exit would return for it.
-- **Stall**: a KL plateau returns `RK_ERR_STALL`.
-- **Finalize**: shared `finalize_weights_buf`.
+- **Stop**: every 10 steps the solver tests for success. When the best fit is flat since the last test, it also tries to prove with `λ` that no masses in the box meet the targets (`proven_out_of_reach`, shared with logit). Flat and proven gives status 5. Flat alone does not stop the run.
+- **`accelerate`**: Anderson acceleration works on `λ`; its safeguard compares the selected metric. The tests run every 5 accelerated steps. A run that ends without a fit adds the first 10 plain steps as candidates.
 
 ## Advantages
 
-- **Cheap per-step**: touches one margin's cells + incremental bucket maintenance — much less work per *step* than a full sweep when one margin dominates the error.
-- **Theoretically better worst-case complexity** than Sinkhorn for the OT scaling problem (Altschuler–Weed–Rigollet): `Õ(n/ε²)` vs `Õ(n²/ε²)`-type bounds.
-- Deterministic greedy → stationary map → SRAA-m compatible.
-- Hard bounds clamped inline each step (always box-feasible).
+- **Cheap per step**: one margin's cells and one aggregation over the cells.
+- **Closest weights**: on 225 solvable problems with a cap, all runs end with status 0; the KL distance from the design is within 3e-6 of that of ORIS.
+- **Honest exit**: status 5 before the budget needs a proof under a threshold rule.
 
 ## Drawbacks
 
-- **Does not minimise KL directly** — the step lowers one margin residual; the natural objective is max-residual.
-- Greedy pick can ping-pong between two near-tied margins, wasting steps (oscillation monitored, not eliminated).
-- `errRp` recomputation across all margins each step partly offsets the per-step saving.
+- **No solution, no optimum**: when no weights within the bounds meet the targets, the alternating steps do not converge to one point. The result is the best step seen, not the best possible fit.
+- The factors then grow without limit. An accelerated run on such a problem can take several times as long as before.
 - First-order; no second-order curvature use.
 
 ## Why over-relaxation does not apply to this solver
 
-The over-relaxation that accelerates ORIS (`scale = ratio^ω`, `ω > 1`) has no analogue here. Both the global-convergence guarantee for `ω ∈ (0, 2)` [thibault2021overrelaxed] and the optimal-ω rate theory [lehmann2022overrelaxation] are proven only for the **full alternating sweep**. Greenkhorn updates a **single greedy-chosen margin** per step (`argmax_k errRp[k]`), which lies outside that regime — and no published analysis covers over-relaxation composed with greedy single-coordinate selection (an open question, confirmed against a 260+ source optimal-transport literature review, NotebookLM notebook 1e3036a1). Empirically, raising the step exponent above 1 yields **no iteration-count improvement** on the calibration fixtures (K ∈ {3, 6, 9}, tight and loose bounds, multiple seeds) and never diverges — i.e. it is inert. The solver therefore uses the plain `ω = 1` greedy IPF step described above. See the [overview](00-overview.md) for how the three IPF-family solvers differ on over-relaxation.
+The over-relaxation that accelerates ORIS (`scale = ratio^ω`, `ω > 1`) has no analogue here. Both the global-convergence guarantee for `ω ∈ (0, 2)` [thibault2021overrelaxed] and the optimal-ω rate theory [lehmann2022overrelaxation] are proven only for the **full alternating sweep**. Greenkhorn updates a **single greedy-chosen margin** per step (the largest margin KL), which lies outside that regime — and no published analysis covers over-relaxation composed with greedy single-coordinate selection (an open question, confirmed against a 260+ source optimal-transport literature review, NotebookLM notebook 1e3036a1). Empirically, raising the step exponent above 1 yields **no iteration-count improvement** on the calibration fixtures (K ∈ {3, 6, 9}, tight and loose bounds, multiple seeds) and never diverges — i.e. it is inert. The solver therefore uses the plain `ω = 1` greedy IPF step described above. See the [overview](00-overview.md) for how the three IPF-family solvers differ on over-relaxation.
 
 ## Mathematical guarantees and proofs
 
 | Claim | Status | Basis |
 |-------|--------|-------|
-| Converges to the marginal-feasible (IPF) solution | **Strong** | Greenkhorn convergence — Altschuler, Weed, Rigollet (NeurIPS 2017): greedy Sinkhorn converges, with explicit iteration complexity. |
+| Converges to the closest weights when a solution exists | **Strong** | Each step is exact block-coordinate ascent on the concave dual of the bounded KL problem. For two margins without bounds: Altschuler, Weed, Rigollet (NeurIPS 2017), with explicit iteration complexity. |
+| Status 5 by proof only when no solution exists | **Strong** | Farkas bound with an explicit rounding allowance (`proven_out_of_reach`). |
 | Improved Õ(n/ε²) complexity vs Sinkhorn | **Moderate** | Proven for the entropic-OT setting in the cited paper; this implementation matches the algorithm but the bound is not re-derived for the calibration variant. |
-| Box-feasibility of every iterate | **Strong** | `clamp(·,L,U)` each step. |
-| Best-iterate selection correctness | **Moderate** | One shared rule on the selected metric (`BestExit`); `sraa_best` only steers the loop. |
+| Box-feasibility of every iterate | **Strong** | Each step projects onto the box. |
+| Best-iterate selection correctness | **Moderate** | One shared rule on the selected metric (`BestExit`). |
 
 **Appraisal: Moderate→Strong.** Convergence and the complexity advantage are backed by a peer-reviewed proof for the OT scaling problem. The repo's bounded/calibration adaptation is faithful but the complexity bound is inherited, not re-proved.
 
@@ -94,10 +88,11 @@ The over-relaxation that accelerates ORIS (`scale = ratio^ω`, `ω > 1`) has no 
 
 | Component | File | Key symbols |
 |-----------|------|-------------|
-| Greedy pick + step | `src/greenkhorn.cpp` | `errRp`, `compute_errRp_k`, `k_step`, `S_flat`, `delta`, `W +=` |
-| Oscillation monitor, result | `src/greenkhorn.cpp` | `sraa_best`, `be` |
-| No direct KL note | `src/greenkhorn.cpp` | "greenkhorn does not minimise KL directly" |
-| Acceleration | `src/sraa.hpp` | SRAA-m via `f_eval_sraa` |
+| Greedy pick + step | `src/greenkhorn.cpp` | `margin_kl`, `project`, `greenkhorn_step`, `lam`, `load_Z` |
+| Projection and its multiplier | `src/calib_dispatch.hpp` | `kl_box_project_all`, `mult` |
+| Proof | `src/calib_dispatch.hpp` | `proven_out_of_reach` |
+| Result | `src/calib_dispatch.hpp` | `BestExit`, `return_best` |
+| Acceleration | `src/sraa.hpp` | `sraa_step` on `lam` via `f_eval` |
 | Finalize | `src/calib_dispatch.hpp` | `finalize_weights_buf` |
 
 ---
@@ -110,7 +105,7 @@ The algorithm's lineage runs through three papers.
 
 **Cuturi (2013)** [cuturi2013sinkhorn] popularised entropic regularisation for optimal transport, showing that the Sinkhorn/IPF iteration solves the smoothed transport LP in near-linear time relative to matrix sparsity, making it tractable for machine-learning applications. This paper is why the OT community rediscovered the 1967 result.
 
-**Altschuler, Weed & Rigollet (2017)** [altschuler2017greenkhorn] introduced Greenkhorn at NeurIPS 2017 as a spotlight paper. The key contribution is the greedy selection rule: instead of cycling over all margins, select the single margin `argmax_k errRp[k]` (via KL projection divergence) and update only that margin's cells. Motivation was sparse image data where only a small fraction of pixels carry non-negligible mass — Sinkhorn wastes O(n) work on near-zero rows while Greenkhorn skips them. Proven complexity (both algorithms): `Õ(n²‖C‖³_∞/ε³)` in the original paper.
+**Altschuler, Weed & Rigollet (2017)** [altschuler2017greenkhorn] introduced Greenkhorn at NeurIPS 2017 as a spotlight paper. The key contribution is the greedy selection rule: instead of cycling over all margins, select the single row or column with the largest KL projection divergence and update only that margin's cells. Motivation was sparse image data where only a small fraction of pixels carry non-negligible mass — Sinkhorn wastes O(n) work on near-zero rows while Greenkhorn skips them. Proven complexity (both algorithms): `Õ(n²‖C‖³_∞/ε³)` in the original paper.
 
 **Lin, Ho & Jordan (2019)** [linhojordan2019] (ICML, PMLR 97, pp. 3982–3991) closed the theoretical gap left by Dvurechensky et al. 2018, who had improved Sinkhorn to `Õ(n²‖C‖²_∞/ε²)` via a "shift property" that Greenkhorn lacks (single-coordinate updates break the global conservation). Lin et al. developed a primal-dual framework proving Greenkhorn achieves the same `Õ(n²‖C‖²_∞/ε²)` bound, matching Sinkhorn asymptotically.
 
@@ -134,9 +129,9 @@ The algorithm's lineage runs through three papers.
 
 2. **Per-step recomputation overhead.** The argmax scan costs O(K) per step. In the calibration setting K is small (2–20 margins), so this is minor, but for large K the scan can negate the gain from touching a single margin's cells.
 
-3. **No direct KL minimisation.** Sinkhorn minimises the entropic transport objective monotonically per full sweep; Greenkhorn has no monotone potential. The natural convergence criterion is `max_k errRp[k]`, not KL or χ². The result is chosen on the configured metric (`BestExit`).
+3. **The margin KL is not monotone.** Each exact step raises the dual of the KL problem, but the fit to the other margins can get worse for a step. leafblower chooses the result on the configured metric (`BestExit`).
 
-4. **Ping-pong between near-tied margins.** When two margins have nearly equal residual, the greedy rule can alternate between them without making net progress. leafblower reports this KL plateau as status 5 (`"stall"`); the SRAA-m outer-stall revert partially mitigates it.
+4. **Ping-pong between near-tied margins.** When two margins have nearly equal residual, the greedy rule can alternate between them without making net progress. Without a solution the steps keep cycling; leafblower returns the best step.
 
 5. **Theoretical bound vs. wall-clock.** The `Õ(n/ε²)` vs `Õ(n²/ε²)` comparison in [altschuler2017greenkhorn] is per-*arithmetic-operation*, not per-wall-clock-second. On dense, balanced data (all margins equally violated, uniform mass) the greedy advantage shrinks because the saved rows/columns are few and the argmax scan is non-trivial overhead. Empirical advantage is consistently observed on *sparse* distributions; it is not guaranteed on uniform-mass calibration populations.
 
@@ -152,10 +147,8 @@ Leafblower applies Greenkhorn to the survey calibration / raking problem — **n
 | Marginals | Two (row r, col c) | K ≥ 1 arbitrary margins |
 | Regulariser | Entropic (λ·H(P)) | None — pure IPF / raking |
 | Hard bounds | Typically unconstrained | Per-cell box `[L_cell, U_cell]` from `bounds_mode` |
-| Argmax | KL projection divergence between scaled rows/cols | `max_k max_j |S_kj/W − target_kj|` (max marginal residual `errRp[k]`) |
-| Convergence criterion | Transport polytope distance | `tol_abs` on max-residual or configured metric |
-
-The greedy argmax metric in leafblower is `errRp` (max absolute share deviation) rather than KL projection divergence. This is simpler and avoids computing logarithms per candidate margin; it is appropriate because the calibration problem has no entropic regulariser and the natural convergence metric is max-residual.
+| Argmax | KL projection divergence of one row or column | KL divergence of one margin (all its categories) |
+| Convergence criterion | Transport polytope distance | the configured metric |
 
 The theoretical complexity guarantee from [altschuler2017greenkhorn] and [linhojordan2019] applies to the entropic-OT formulation. The bound is cited here as inherited motivation, **not re-proved** for the calibration variant. Convergence for the pure IPF case (no regulariser) is separately covered by the classical Sinkhorn/IPF convergence literature; Greenkhorn inherits it via the greedy-is-at-least-as-good argument, but no published paper states this for the K-margin, bounded-weight calibration setting. This is a known open gap.
 

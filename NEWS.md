@@ -1,5 +1,23 @@
 # leafblower 0.1.2
 
+* `"greenkhorn"` with a cap now reaches targets that can be met, and returns the weights closest
+  to the design weights. Before, it cut a mass at the cap and forgot the rest. On 225 solvable
+  problems with a cap, 35 runs ended with status 0; now all do. A category with a very small start
+  weight no longer blocks the method, and a category with target 0 that holds almost all start
+  mass is no longer an error.
+
+  When no capped weights meet the targets, the run now stops with status 5 as soon as the fit no
+  longer improves and the solver can prove that no solution exists. On the stepstone data
+  (9 margins) `kl` goes from .00043 to .00028 at `max_weight = 10.439`, from .0080 to .0029 at 5
+  and from .0124 to .0111 at 3 (default `max_iterations`), after 20 steps in place of 500.
+
+  Limits: on problems without a solution the fit can also be worse, because no step looks for the
+  best fit there. On 500 random problems `kl` is lower in 262, higher in 142 and more than 10%
+  higher in 97 (at most 2.8 times); the mean falls from .316 to .309. `max_error` can be higher too
+  (stepstone at 5: .0062 to .0069). A large problem without a solution can take longer: 100,000
+  rows with 6 margins at `max_weight = 3` go from .11 to .17 seconds, and from .12 to .56 seconds
+  with `accelerate = TRUE`.
+
 * `"logit"` now returns its best capped weights with status 5 when no capped weighting can meet
   the targets. Before, a category above its capacity was an error, and targets that conflict only
   together spent all of `max_iterations`. Three rows (x, z, z) with targets 1 / 0 and

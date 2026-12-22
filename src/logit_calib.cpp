@@ -30,59 +30,6 @@ extern "C" {
 
 namespace lbw {
 
-// GH1-F34: true only when no cell masses u with L <= u <= U and total n meet every margin target
-// T = targets * n. For any finite r and nu, with g_c = sum_k r[k, g_ck] (a missing value adds no
-// term), such a u has
-//   r'T = sum_c g_c u_c <= nu n + sum_c max((g_c - nu) L_c, (g_c - nu) U_c),
-// so a larger r'T is a proof (Farkas). nu is the g of the cell where a fill from L toward U in
-// descending g reaches n: it makes the right side smallest.
-// Rounding, with u = eps / 2 and G_c = sum_k |r[k, g_ck]|: r'T has nct products and sums of terms
-// whose T carries one rounding and up to nct more from targets that sum to 1 only after rounding:
-// (2 nct + 1) u sum |r| T. The K-term sum g_c and the subtraction of nu err by K u (G_c + |nu|);
-// the maximum changes by at most U_c times that (0 <= L <= U). The product, the rounding of U_c
-// and the M-term sum add (M + 2) u (G_c + |nu|) U_c; nu n and that sum add (M + 3) u |nu| n.
-// The factor (M + nct + K + 4) eps is at least the total in every term, and the factor 2 in
-// eps = 2 u covers the second-order terms and the rounding of the bound itself. U = Inf or an
-// overflow makes the bound Inf or NaN: no proof.
-static bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
-                                const std::vector<int>& cat_offset, const std::vector<double>& r,
-                                const std::vector<double>& L, const std::vector<double>& U) {
-    const int M = ct.M_cell;
-    const double n = static_cast<double>(st.n);
-    std::vector<double> g(M, 0.0), G(M, 0.0);
-    double rT = 0.0, size = 0.0;
-    for (int k = 0; k < st.K; k++) {
-        const double* rk = r.data() + cat_offset[k];
-        for (int j = 0; j < st.cat_counts[k]; j++) {
-            const double t = rk[j] * (st.targets[k][j] * n);
-            rT += t;
-            size += std::fabs(t);
-        }
-        for (int c = 0; c < M; c++) {
-            const int j = ct.g_per_cell[k][c];
-            if (j >= 0 && j < st.cat_counts[k]) { g[c] += rk[j]; G[c] += std::fabs(rk[j]); }
-        }
-    }
-    if (!std::isfinite(size)) return false;  // also keeps NaN out of the sort
-
-    std::vector<int> order(M);
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](int a, int b) { return g[a] > g[b]; });
-    double room = n, nu = g[order.back()];
-    for (int c = 0; c < M; c++) room -= L[c];
-    for (int c : order) if ((room -= U[c] - L[c]) <= 0.0) { nu = g[c]; break; }
-
-    double support = nu * n;
-    size += std::fabs(support);
-    for (int c = 0; c < M; c++) {
-        const double f = g[c] - nu;
-        support += f * (f > 0.0 ? U[c] : L[c]);
-        size += (G[c] + std::fabs(nu)) * U[c];
-    }
-    return rT - support > (static_cast<double>(M) + r.size() + st.K + 4.0) *
-                              std::numeric_limits<double>::epsilon() * size;
-}
-
 LogitCalibResult logit_calibrate(CalibState& st) {
     LogitCalibResult res;
     // Logit defaults differ from CalibResult — override here to preserve existing behavior.

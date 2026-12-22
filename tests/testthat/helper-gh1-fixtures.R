@@ -120,3 +120,17 @@ gh1_slack <- function(n, K) 8 * K * (n + 4) * 2^-53
   d <- d[names(tg)]; d[] <- lapply(d, factor)
   list(d = d, tg = tg)
 }
+
+# GH1-N2: w is a product of category factors, cut at the cap, so by the KKT conditions it is the
+# closest vector of weights for its own shares.
+gh1_gen_capped <- function(cap) {
+  z <- 0:399
+  d <- data.frame(a = factor(z %/% 80), b = factor(((z + 37 * (z %% 3)) %% 400) %/% 80),
+                  c = factor(((z + 61 * (z %% 2)) %% 400) %/% 100))
+  w <- exp(c(0, .8, -.5, 1.1, -.9)[as.integer(d$a)] + c(.6, -.7, .9, -.3, 0)[as.integer(d$b)] +
+             c(-.4, .7, 0, .5)[as.integer(d$c)])
+  for (i in 1:200) w <- pmin(w / mean(w), cap)
+  w <- w / mean(w)
+  list(d = d, w = w, cap = max(w) * (1 + 1e-7),
+       tg = lapply(d, function(f) { t <- tapply(w, f, sum) / sum(w); setNames(as.numeric(t), levels(f)) }))
+}

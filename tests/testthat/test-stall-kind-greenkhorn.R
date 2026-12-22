@@ -3,8 +3,8 @@ test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall convergence_reason", {
   set.seed(42)
   # Perfectly correlated data: a=1 <-> b=x, a=2 <-> b=y.
   # Conflicting targets (b=0.8/0.2 incompatible with joint structure) force a
-  # plateau. The improvement rule fires at iteration 40, before the budget, and the gate on
-  # the returned weights demotes it to RK_ERR_STALL.
+  # plateau. The run ends at iteration 20, before the budget, with the tolerance missed:
+  # RK_ERR_STALL.
   data <- data.frame(
     a = factor(c(rep("1", 50), rep("2", 50))),
     b = factor(c(rep("x", 50), rep("y", 50)))
@@ -19,6 +19,6 @@ test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall convergence_reason", {
   )
   r <- attr(w, "result")
   expect_equal(r$status, 5L, label = "status must be RK_ERR_STALL=5")
-  expect_equal(r$iterations, 40L)
+  expect_equal(r$iterations, 20L)
   expect_equal(r$convergence_used$convergence_reason, "stall")
 })

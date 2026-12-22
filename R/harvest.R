@@ -27,8 +27,8 @@
 #'   \code{"raking"} (IPF + water-filling box projection (KL projection, Csiszar-Tusnady 1984)), \code{"sinkhorn"} (KL Bregman Dykstra),
 #'   \code{"greg"} (Newton QP, Deville-Sarndal 1992), \code{"chebyshev"}
 #'   (L-infinity LP via IPM), \code{"greenkhorn"} (greedy coordinate-descent IPF -- Altschuler-Weed-Rigollet 2017;
-#'   picks the single hardest margin per step; supports \code{accelerate=TRUE} for
-#'   SQUAREM round-level acceleration. Distinct from \code{scheduler="greedy"} on raking,
+#'   each step takes the margin with the largest KL to its targets within the bounds; supports
+#'   \code{accelerate=TRUE}. Distinct from \code{scheduler="greedy"} on raking,
 #'   which sorts all K margins but still sweeps all per round),
 #'   \code{"logit"} (Deville-Sarndal 1992 logit-distance Newton calibration; bounds
 #'   enforced analytically -- no clamping; typically converges in 10-20 Newton steps;
@@ -267,10 +267,12 @@
 #'
 #' \strong{Greenkhorn}: \code{method="greenkhorn"} implements the
 #' Altschuler-Weed-Rigollet (2017) greedy coordinate-descent Sinkhorn variant.
-#' At each step \code{greenkhorn} selects the single margin with the largest
-#' violation and updates only that row/column -- unlike standard raking which
-#' sweeps all K margins every round. Pass \code{accelerate=TRUE} to enable
-#' SRAA-m outer-loop acceleration on top of greenkhorn.
+#' Each step takes the single margin with the largest KL to its targets, exactly and
+#' within the bounds -- unlike raking, which sweeps all K margins every round. The
+#' solver keeps one log factor per category, so a solvable problem gives the weights
+#' closest to the design weights. When the fit is flat and the solver proves that no
+#' weights within the bounds meet the targets, it stops with status 5 and its best fit.
+#' \code{accelerate=TRUE} applies SRAA-m to the log factors.
 #'
 #' \strong{Logit calibration}: \code{method="logit"} implements Deville-Sarndal
 #' (1992) logit-distance Newton calibration. Bounds are enforced analytically
