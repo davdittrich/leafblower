@@ -134,8 +134,10 @@ test_that("a capped cell of design mass 1e-310 leaves finite oris_soft weights (
   expect_equal(sum(r$w), 4, tolerance = 1e-12)
 })
 
-test_that("newton_kl's exit residual is exact for a subnormal non-NA total (Q)", {
-  expect_identical(f6_run(f6_fx$Q, "newton_kl")$max_error, 0)
+test_that("newton_kl lifts a subnormal non-NA total to its target (Q)", {
+  r <- f6_run(f6_fx$Q, "newton_kl")
+  expect_identical(r$status, 0L)
+  expect_lt(r$max_error, 1e-6)
 })
 
 test_that("a binding unit cell fills from the design weights onto its scaled mass (U, U2)", {

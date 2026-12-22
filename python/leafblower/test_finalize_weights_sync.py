@@ -18,7 +18,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC = REPO_ROOT / "src"
 
-# The 7 solvers verified (2026-08-15 direct read, CONTEXT.md D-03) to delegate
+# The solvers verified (2026-08-15 direct read, CONTEXT.md D-03) to delegate
 # per-cell bounds_mode="unit" finalization to the shared helper.
 _SOLVERS_EXPECTED_TO_CALL_FINALIZE = {
     "oris_finalize.cpp",
@@ -28,22 +28,8 @@ _SOLVERS_EXPECTED_TO_CALL_FINALIZE = {
     "greg.cpp",
     "logit_calib.cpp",
     "sinkhorn.cpp",
+    "newton_calib.cpp",
 }
-
-# newton_calib.cpp is deliberately EXCLUDED, not silently omitted:
-# newton_kl is a smooth-dual Newton method with no box-constrained inner step
-# (unlike ORIS/raking's cell-table water-fill machinery) -- it only COUNTS
-# bound violations (see newton_calib.cpp's `n_bounds_violated` accounting) and
-# falls back to RK_ERR_NOCONV above a 5% violation fraction; it never
-# redistributes per observation and never calls return_best or
-# finalize_weights_buf at all (RESEARCH.md Pitfall 2 / Assumption A1). This is
-# an accepted pre-existing capability gap, NOT evidence that bounds_mode="unit"
-# is enforced for newton_kl -- tracked on leafblower-og7d.5 (measured seed
-# 7/11/23 out-of-bounds output on bounds_mode="unit"; report-not-clamp T4
-# contract; no fix scheduled before Phase 2). No new duplicate ticket filed --
-# leafblower-og7d.5 already records this exact gap; see its 2026-08-15 comment
-# cross-referencing this test.
-_EXCLUDED_NO_FINALIZE = "newton_calib.cpp"
 
 # raking.cpp's OWN `water_fill_cat` (an inline per-margin IPF box projection
 # integral to the raking algorithm itself) is different math from the shared

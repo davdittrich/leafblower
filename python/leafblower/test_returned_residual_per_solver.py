@@ -2,7 +2,6 @@
 documented residual (mirror of tests/testthat/test-returned-residual-per-solver.R).
 
   proportion residual |achieved / sum(w) - target|
-(newton_kl's non-NA denominator equals the plain one here: no NA rows.)
 """
 
 import os
@@ -122,7 +121,7 @@ def _expect_1e_met(o, m, zero_at):
     assert abs(w.sum() - 20) < 20 * 1e-9, m
 
 
-MET_METHODS = ["raking", "sinkhorn", "oris", "oris_soft", "chebyshev", "logit"]
+MET_METHODS = ["raking", "sinkhorn", "oris", "oris_soft", "chebyshev", "logit", "newton_kl"]
 
 
 @pytest.mark.parametrize("method", MET_METHODS)
@@ -153,11 +152,6 @@ def test_1e_greenkhorn_min_weight_invariants():
     assert r["max_error"] == pytest.approx(_returned_resid(w, df, tg), rel=1e-10, abs=1e-14)
 
 
-def test_newton_kl_returns_zero_rows_at_zero():
-    w, r, df, d, tg = _run1e("newton_kl", lo=0.2)
-    np.testing.assert_allclose(w[d == 0], 0.0, atol=1e-12)
-
-
 @pytest.mark.parametrize("mode", ["cell", "unit"])
 @pytest.mark.parametrize("method", METHODS)
 def test_zero_cell_is_a_point_box(method, mode):
@@ -184,7 +178,7 @@ def test_unit_capacity_below_n_stops_at_entry(method):
     with pytest.raises(RuntimeError, match=r"sum\(U_c\)=3 < n=4"):
         _run(df, tg, method, "unit", d, 1.5)
     out = _run(df, tg, method, "cell", d, 1.5)
-    assert out["result"]["status"] == (1 if method == "newton_kl" else 0)
+    assert out["result"]["status"] == 0
     np.testing.assert_allclose(out["weights"], [2, 0, 2, 0])
 
 
@@ -264,8 +258,8 @@ def test_f13_gate_guards():
     assert _f13("raking", _L1, 2.0)["status"] == 5
 
 
-def test_f13_newton_kl_reports_max_err():
-    assert _f13("newton_kl", _L1)["convergence_used"]["metric"] == "max_err"
+def test_f13_newton_kl_reports_l1_weight():
+    assert _f13("newton_kl", _L1)["convergence_used"]["metric"] == "l1_weight"
 
 
 def test_f13_flat_raking_best_error_is_the_change():
@@ -301,26 +295,26 @@ def _raw(algorithm, cap, w0_from_d=True, **params):
     return r
 
 
-RK_ALG_ORIS, RK_ALG_LOGIT, RK_ALG_NEWTON_KL = 1, 10, 11
+RK_ALG_LOGIT, RK_ALG_NEWTON_KL = 10, 11
 RK_ALG_AUTO = 0
 RK_METRIC_MAX_ERR, RK_METRIC_L1_WEIGHT = 0, 5
 
 
-def test_f13_raw_auto_pct_gate_demotes_oris():
+def test_f13_raw_auto_keeps_a_retry_that_misses_the_tolerance():
     r = _raw(RK_ALG_AUTO, 2.0, metric=RK_METRIC_L1_WEIGHT, rule=2, pct_tol=1e-3,
              inner_max_iter=10)
-    assert r["algorithm_used"] == RK_ALG_ORIS
-    assert r["status"] == 4
+    assert r["algorithm_used"] == RK_ALG_NEWTON_KL  # fits better; no fit meets the targets at cap 2
+    assert r["status"] == 5
 
 
-def test_f13_raw_auto_retry_reports_max_err():
+def test_f13_raw_auto_retry_reports_l1_weight():
     # a fixture where AUTO keeps the retry: marginal_kl ranks the two runs (GH #1 T4b)
     from leafblower.test_oris_best_reached import _KEEP, _keep
     from leafblower.test_oris_best_reached import _raw as _raw_calibrate
     _, r, _ = _raw_calibrate(_keep(), algorithm=RK_ALG_AUTO, inner_max_iter=50,
                              **{**_KEEP, "metric": RK_METRIC_L1_WEIGHT})
     assert r["algorithm_used"] == RK_ALG_NEWTON_KL
-    assert r["convergence_metric"] == RK_METRIC_MAX_ERR
+    assert r["convergence_metric"] == RK_METRIC_L1_WEIGHT
 
 
 @pytest.mark.parametrize("tol_abs", [0.1, 1e-3])

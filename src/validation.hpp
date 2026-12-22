@@ -18,8 +18,7 @@ namespace lbw {
 bool accelerate_supported(rk_algorithm_t alg);
 
 // GH1-F23: the one owner of the list of algorithms that take metric l1_weight.
-// validate_calibrate_inputs rejects the metric for every other one. newton_kl still judges it
-// as max_err (dispatch_solver).
+// validate_calibrate_inputs rejects the metric for every other one.
 bool l1_weight_supported(rk_algorithm_t alg);
 
 int validate_calibrate_inputs(int n, int K,

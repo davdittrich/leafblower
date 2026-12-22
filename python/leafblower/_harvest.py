@@ -10,24 +10,20 @@ from ._leafblower import calibrate
 _TARGET_SUM_TOL = 5e-7  # matches R harvest() tolerance for target proportions summing to 1
 
 
-def _validate_pos_scalar(name: str, val: float, *, null_clause: str = "",
-                         warn_suffix: str = None, check_upper: bool = True) -> None:
-    """Mirror R harvest.R positive-finite-scalar validation, per-param (R has 3
-    distinct rules — capacity_penalty:378-393, alm_penalty:395-405,
-    newton_tsvd_ratio:406-411).
+def _validate_pos_scalar(name: str, val: float, *, null_clause: str,
+                         warn_suffix: str) -> None:
+    """Mirror the checks of capacity_penalty and alm_penalty in R harvest.R.
 
-    - Raises ValueError on non-finite / <=0 (all three); and on >1e15 when
-      check_upper (capacity/alm only — newton_tsvd_ratio has no upper bound in R).
+    - Raises ValueError on non-finite, <=0 and >1e15.
     - null_clause is R's per-param stop-message prefix: "NULL (auto) or " for
-      capacity, "NULL (disabled) or " for alm, "" for newton_tsvd_ratio.
-    - warn_suffix (when not None) mirrors R's per-param warning() for 0<val<1e-15;
-      newton_tsvd_ratio has no such warning in R, so it passes warn_suffix=None.
+      capacity, "NULL (disabled) or " for alm.
+    - warn_suffix mirrors R's per-param warning() for 0<val<1e-15.
     """
-    if not math.isfinite(val) or val <= 0 or (check_upper and val > 1e15):
+    if not math.isfinite(val) or val <= 0 or val > 1e15:
         raise ValueError(
             f"{name} must be {null_clause}a positive finite scalar; got: {val!r}"
         )
-    if warn_suffix is not None and val < 1e-15:
+    if val < 1e-15:
         warnings.warn(
             f"{name}={val} is below recommended range; {warn_suffix}",
             UserWarning, stacklevel=2)
@@ -257,7 +253,6 @@ def harvest(
     eta_end: float = 1.0,
     eta_schedule_power: float = 0.5,
     capacity_penalty: Optional[float] = None,
-    newton_tsvd_ratio: float = 1e-8,
     accelerate: bool = False,
     alm_penalty: Optional[float] = None,
     add_na_proportion: bool = False,
@@ -293,9 +288,8 @@ def harvest(
             "grake_norm", "l1_weight", "marginal_kl". "l1_weight" is the weight
             change of the solver from one step to the next; status 0 needs it below the
             tolerance. greg, chebyshev, greenkhorn and logit do not measure it, so
-            "l1_weight" and "pct" raise ValueError for them. newton_kl evaluates it as
-            "max_err" and reports "max_err" in convergence_used["metric"].
-            Every method but newton_kl returns the best candidate of this metric, so a
+            "l1_weight" and "pct" raise ValueError for them.
+            Every method returns the best candidate of this metric, so a
             larger max_iterations never returns a worse value.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
         "tol" (float) — tolerance value (default 0.001).
@@ -323,11 +317,9 @@ def harvest(
                   sum(weights) = n. Bounds whose cell box cannot hold a total of n stop
                   at entry with an infeasible status. A row with design
                   weight 0 stays at min_weight, so only rows with design weight above 0
-                  count at max_weight in the cell box. "newton_kl" checks the box at
-                  entry and returns design-weight-0 rows at 0. In unit mode a problem
+                  count at max_weight in the cell box. In unit mode a problem
                   stops with an infeasible status at entry when the weights the box can
-                  reach sum to less than n; this includes newton_kl. The same stop
-                  applies in cell mode, where a cell whose rows all have design weight 0
+                  reach sum to less than n. The same stop applies in cell mode, where a cell whose rows all have design weight 0
                   counts at min_weight, not max_weight. A positive min_weight on such a
                   cell is infeasible.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
@@ -406,7 +398,7 @@ def harvest(
         _method_metric = {
             "oris": "marginal_kl", "oris_soft": "marginal_kl",
             "raking": "kl", "greenkhorn": "kl",
-            "sinkhorn": "kl", "newton_kl": "kl",
+            "sinkhorn": "kl", "newton_kl": "marginal_kl",
             "greg": "chi2",
             # chebyshev: omitted — max_err is its natural objective (L-inf)
             # logit: omitted — no natural KL objective, keep max_err
@@ -573,9 +565,8 @@ def harvest(
     # Positive-finite-scalar validation, per-param to match R exactly.
     # capacity_penalty / alm_penalty are validated only when not None (their
     # disable path); an explicit -1.0 is rejected (<=0) just like R. Each mirrors
-    # R's distinct message/rules: capacity (harvest.R:378-393, "NULL (auto)"),
-    # alm (395-405, "NULL (disabled)", "objective penalty"), newton_tsvd_ratio
-    # (406-411, unconditional, NOT nullable, no upper bound, no small-value warn).
+    # R's distinct message: capacity ("NULL (auto)"), alm ("NULL (disabled)",
+    # "objective penalty").
     if capacity_penalty is not None:
         _validate_pos_scalar("capacity_penalty", capacity_penalty,
                              null_clause="NULL (auto) or ",
@@ -584,8 +575,6 @@ def harvest(
         _validate_pos_scalar("alm_penalty", alm_penalty,
                              null_clause="NULL (disabled) or ",
                              warn_suffix="objective penalty may be ineffective")
-    _validate_pos_scalar("newton_tsvd_ratio", newton_tsvd_ratio,
-                         null_clause="", warn_suffix=None, check_upper=False)
 
     params = {
         "min_weight":     min_weight,
@@ -622,8 +611,6 @@ def harvest(
         "eta_start":             eta_start,
         "eta_end":               eta_end,
         "eta_schedule_power":    eta_schedule_power,
-        # Method-specific (PY-1)
-        "newton_tsvd_ratio":     newton_tsvd_ratio,
         # SRAA / ALM (PY-2)
         "accelerate":            int(accelerate),
         "ridge_lambda":          ridge_lambda,
@@ -666,8 +653,7 @@ def harvest(
     if result_dict["status"] == 1:
         native = result_dict.get("message", "")
         warnings.warn(
-            f"leafblower: {native}" if native.startswith(("newton_kl: eigenvalue solver failed",
-                                                   "chebyshev: numerical failure", "logit: numerical failure",
+            f"leafblower: {native}" if native.startswith(("chebyshev: numerical failure", "logit: numerical failure",
                                                    "non-finite weights:",
                                                    "log-factor overflow:")) else
             f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",

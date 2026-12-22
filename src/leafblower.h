@@ -97,14 +97,12 @@ typedef struct {
     int    sor_omega_mode_id;
     double          capacity_penalty;   /* oris_soft ALM penalty; <=0.0 = use auto (M_cell/n) */
     /* ── End convergence/SOR config ── */
-    double          newton_tsvd_ratio;  /* newton_kl TSVD truncation ratio (Epic-H WH-e); default 1e-8.
-                                          * Eigenvalues with λ_i < ratio*λ_max are dropped from the
-                                          * pseudoinverse. <=0.0 falls back to internal default 1e-8. */
+    double          _reserved_tsvd_ratio; /* removed GH #1 F12: ABI slot kept; zeroed by rk_params_init, never read */
     int             accelerate;         /* opt-in to SRAA Anderson acceleration; 0=off (default), 1=on */
     int             _pad_aa_33kz;       /* restored from _pad_accelerate after e65t.1 NO-GO removal (33kz) */
     double          alm_penalty;        /* ALM penalty coefficient (st.alm.mu); 0.0 = inactive */
     double          ridge_lambda;       /* Tikhonov ridge on dual λ; 0.0 = off.
-                                          * newton_kl: H_pre[k,k] += ridge_lambda before LM damping + dsyevd.
+                                          * newton_kl: added to the Hessian diagonal before scaling and Cholesky.
                                           * greg: N_factored[j,j] += ridge_lambda before Cholesky. */
 } rk_params_t;
 
@@ -136,8 +134,8 @@ typedef struct {
     int    convergence_rule;   /* CalibRule at exit (0=THRESHOLD...) */
     double convergence_tol;    /* threshold that fired */
     int    convergence_iter;   /* iteration at convergence; -1 unless status 0 */
-    double best_error;         /* selected metric (convergence_metric) of the returned weights; newton_kl: of its best iterate */
-    int    best_iter;          /* iteration of the returned weights, 0 = the start weights; newton_kl: of its best iterate */
+    double best_error;         /* selected metric (convergence_metric) of the returned weights */
+    int    best_iter;          /* iteration of the returned weights, 0 = the start weights */
     double sor_min_omega;    /* ORIS only; non-ORIS = 1.0 */
     int    sor_n_damped;     /* ORIS only; non-ORIS = 0 */
     double sor_omega_mean;   /* ORIS only; mean realized omega (adapted steps); non-ORIS = 1.0 */
@@ -271,6 +269,7 @@ static_assert(sizeof(rk_result_t) == EXPECTED_RK_RESULT_BYTES,
  *   (int after sor_burnin; sor_burnin was already followed by 4B implicit pad before
  *   capacity_penalty double, so sor_omega_mode_id fills that pad slot); +0B net → 264B.
  * 33kz: sor_corun_aa (mj1p.3 _pad_accelerate repurpose) reversed → _pad_aa_33kz; 264B unchanged.
+ * GH #1 F12: newton_tsvd_ratio removed, slot kept as _reserved_tsvd_ratio; 264B unchanged.
  * m02h.3: - gk_omega/sk_omega/sk_omega_mode_id/_pad_e65t4_3 (3×8B+pad removed); → 264B. */
 #define EXPECTED_RK_PARAMS_BYTES 264
 static_assert(sizeof(rk_params_t) == EXPECTED_RK_PARAMS_BYTES,

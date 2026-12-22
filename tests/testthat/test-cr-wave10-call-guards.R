@@ -6,7 +6,7 @@
 #   D17 (j7x8.17): group_ids=list() (K=0) must produce a graceful R error, not reach
 #     weights(n) outside the try and std::terminate.
 
-# Build the 38-arg C_rk_calibrate argument list (mirrors R/harvest.R), overriding
+# Build the 37-arg C_rk_calibrate argument list (mirrors R/harvest.R), overriding
 # individual positions by index. Runs in a fresh subprocess.
 .run_call <- function(overrides) {
   callr::r(function(ov) {
@@ -22,7 +22,7 @@
       "round_robin", "fixed", 1.0, 1.0, 0.5, # 18..22
       0.001, 0.0, 0L, 1L, 0L,                # 23..27
       0L, 0L, 1.0, 0.3, 1.5, -1.0, 20L, 2L,  # 28..35
-      0L, 1e-8, 0.0)                         # 36..38
+      0L, 0.0)                         # 36..37
     for (nm in names(ov)) args[[as.integer(nm)]] <- ov[[nm]]
     tryCatch({
       do.call(function(...) .Call("C_rk_calibrate", ..., PACKAGE = "leafblower"), args)

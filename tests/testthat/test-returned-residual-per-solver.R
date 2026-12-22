@@ -1,7 +1,5 @@
-# GH #1 S2c: every solver reports max_error from the weights it returns, by its
-# own documented residual definition, and a status-0 exit meets tol_abs on them.
-#   newton_kl: proportions over the returned mass of the non-NA rows
-#   others:    proportion residual |achieved / sum(w) - target|
+# GH #1 S2c: every solver reports max_error, |achieved / sum(w) - target|, from the weights
+# it returns, and a status-0 exit meets tol_abs on them.
 # Independent base-R re-derivation, no package metric code.
 
 .methods <- c("raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
@@ -97,9 +95,9 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
 
 .hq <- function(...) suppressWarnings(harvest(...))
 
-.met_methods <- c("raking", "sinkhorn", "oris", "oris_soft", "chebyshev", "logit")
+.met_methods <- c("raking", "sinkhorn", "oris", "oris_soft", "chebyshev", "logit", "newton_kl")
 
-test_that("1e unit mode: the cell box counts supported rows, six methods meet the targets", {
+test_that("1e unit mode: the cell box counts supported rows, seven methods meet the targets", {
   for (m in .met_methods) .expect_1e_met(.run1e(m), m, zero_at = 0)
 })
 
@@ -113,7 +111,7 @@ test_that("1e unit mode: greenkhorn and greg keep the exit invariants", {
   expect_equal(sum(.run1e("greg")$w), 20, tolerance = 1e-9)
 })
 
-test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, six methods meet the targets", {
+test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, seven methods meet the targets", {
   for (m in .met_methods) {
     o <- .run1e(m, lo = 0.2)
     .expect_1e_met(o, m, zero_at = 0.2)
@@ -122,11 +120,6 @@ test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, six methods
   o <- .run1e("greenkhorn", lo = 0.2)
   expect_lte(max(o$w), 3 + 1e-9)
   .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg), "greenkhorn")
-})
-
-test_that("newton_kl is the documented exception: it returns design-weight-0 rows at 0", {
-  o <- .run1e("newton_kl", lo = 0.2)
-  expect_equal(o$w[o$f$d == 0], rep(0, 4))
 })
 
 test_that("a cell of design-weight-0 rows is a point box in both modes, all nine methods", {
@@ -157,7 +150,7 @@ test_that("unit capacity below n stops at entry for all nine methods; cell mode 
                  "sum\\(U_c\\)=3 < n=4", label = m)
     w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "cell", design_weights = d,
                                   max_weight = 1.5, min_weight = 0, attach_weights = FALSE))
-    expect_identical(attr(w, "result")$status, if (m == "newton_kl") 1L else 0L, label = m)
+    expect_identical(attr(w, "result")$status, 0L, label = m)
     expect_equal(as.numeric(w), c(2, 0, 2, 0), label = m)
   }
 })
@@ -212,8 +205,7 @@ test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentin
 
 # ---------------------------------------------------------------------------
 # GH1-F13 (leafblower-hbjr): the status-0 gate on the returned weights reads the
-# solver's real weight change for metric l1_weight, never a default 0. newton_kl does not track
-# that change: it judges the metric as max_err and reports max_err. The other solvers without it
+# solver's real weight change for metric l1_weight, never a default 0. The solvers without it
 # reject the metric (GH1-F23, test-best-reached-per-solver.R).
 # ---------------------------------------------------------------------------
 
@@ -239,8 +231,8 @@ test_that("F13 gate: status 0 needs the last weight change under the tolerance",
     expect_lt(r3$l1_weight_change, 1e-6, label = paste(m, "3 levels"))
   }
   r <- .f13("auto", .f13_pct, 2, 10L)
-  expect_identical(r$status, 4L)
-  expect_identical(r$algorithm_used, "oris")
+  expect_identical(r$status, 5L)  # the newton_kl retry fits better; no fit meets the targets at cap 2
+  expect_identical(r$algorithm_used, "newton_kl")
 })
 
 test_that("F13 gate guards: a real l1 below the tolerance stays status 0", {
@@ -253,12 +245,12 @@ test_that("F13 gate guards: a real l1 below the tolerance stays status 0", {
   expect_identical(r$status, 0L); expect_identical(r$algorithm_used, "oris")
 })
 
-test_that("F13 metadata: newton_kl reports max_err for l1_weight", {
-  expect_identical(.f13("newton_kl", .f13_l1)$convergence_used$metric, "max_err")
+test_that("F13 metadata: newton_kl reports l1_weight", {
+  expect_identical(.f13("newton_kl", .f13_l1)$convergence_used$metric, "l1_weight")
   r <- .f13("auto", .f13_l1, 5, 8L)  # AUTO retry through newton_kl
   expect_identical(r$algorithm_used, "newton_kl"); expect_identical(r$status, 0L)
-  expect_identical(r$convergence_used$metric, "max_err")
-  expect_lt(r$max_error, 1e-6)
+  expect_identical(r$convergence_used$metric, "l1_weight")
+  expect_lt(r$l1_weight_change, 1e-6)
 })
 
 test_that("F13 flat raking scores and keeps its best iterate on the real change", {

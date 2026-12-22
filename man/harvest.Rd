@@ -34,7 +34,6 @@ harvest(
   collapse_vars = NULL,
   target_map = NULL,
   design_weights = NULL,
-  newton_tsvd_ratio = 1e-08,
   ridge_lambda = 0,
   ...
 )
@@ -107,8 +106,7 @@ the core scales them to sum n.}
       \code{"l1_weight"} is the weight change of the solver from one step to the next.
       Status 0 needs that change below the tolerance. \code{greg}, \code{chebyshev},
       \code{greenkhorn} and \code{logit} do not measure it, so \code{"l1_weight"} and
-      \code{pct} are an error for them. \code{newton_kl} evaluates it as
-      \code{"max_err"}, and \code{convergence_used$metric} reports \code{"max_err"}.
+      \code{pct} are an error for them.
     \item \code{rule}: stopping rule. One of \code{"improvement"} (default) --
       stop when metric improves by less than \code{tol} relative; \code{"threshold"} --
       stop when metric falls below \code{tol} absolutely; \code{"plateau"} --
@@ -131,10 +129,10 @@ the core scales them to sum n.}
   \code{criterion}, \code{improvement}, \code{pct}, or \code{absolute} is set;
   \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
   \itemize{
-    \item \code{oris}, \code{oris_soft}, \code{auto}: \code{marginal_kl}
+    \item \code{oris}, \code{oris_soft}, \code{auto}, \code{newton_kl}: \code{marginal_kl}
       (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj), each share plus
       1e-10; a sum of terms that are never negative, exact also near a perfect fit).
-    \item \code{raking}, \code{greenkhorn}, \code{sinkhorn}, \code{newton_kl}: \code{kl}.
+    \item \code{raking}, \code{greenkhorn}, \code{sinkhorn}: \code{kl}.
     \item \code{greg}: \code{chi2}.
     \item \code{chebyshev}, \code{logit}: \code{max_err}.
   }
@@ -181,10 +179,9 @@ design weights differ within its cell. \code{"unit"} keeps every single weight
 within the bounds and \code{sum(weights) = n}. Bounds whose cell box cannot hold a
 total of n stop at entry with an infeasible status. In unit mode a row with design
 weight 0 stays at \code{min_weight}, so only rows with design weight above 0 count
-at \code{max_weight} in the cell box. \code{"newton_kl"} checks the box at entry
-and returns design-weight-0 rows at 0. In unit mode a problem stops with an
-infeasible status at entry when the weights the box can reach sum to less than n;
-this includes \code{"newton_kl"}. The same stop applies in cell mode, where a cell
+at \code{max_weight} in the cell box. In unit mode a problem stops with an
+infeasible status at entry when the weights the box can reach sum to less than n.
+The same stop applies in cell mode, where a cell
 whose rows all have design weight 0 counts at \code{min_weight}, not
 \code{max_weight}. A positive \code{min_weight} on such a cell is infeasible.}
 
@@ -241,11 +238,6 @@ those variables are merged into \code{"__other__"}), independent of
 \code{start_weights} is NULL, used as starting weights. Any positive
 scale: the core scales them to sum n. Length must equal \code{nrow(data)}.}
 
-\item{newton_tsvd_ratio}{Positive finite scalar (default \code{1e-8}); the
-truncated-SVD singular-value cutoff ratio for the \code{method="newton_kl"}
-Newton solve -- singular values below this fraction of the largest are dropped
-for pseudo-inverse regularization. Ignored by all other methods.}
-
 \item{ridge_lambda}{Tikhonov ridge penalty on the dual lambda (default 0.0 = off).
 Adds \code{ridge_lambda} to the diagonal of the Hessian (newton_kl) or
 normal-equations matrix (greg) before factorization. Hardens near-singular
@@ -275,12 +267,8 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           the best weights it reached miss the tolerance.
         \item \code{iterations}: number of outer iterations completed.
         \item \code{max_error}: maximum marginal error at the returned weights,
-          recomputed from them at exit in both \code{bounds_mode}s, by each
-          method's own definition. \code{raking}, \code{greenkhorn},
-          \code{sinkhorn}, \code{chebyshev}, \code{greg}, \code{logit}, \code{oris},
-          \code{oris_soft}: \code{max |achieved / sum(w) - target|}.
-          \code{newton_kl}: the same proportion, with \code{achieved} and the
-          total taken over the rows with a non-missing group in that margin.
+          recomputed from them at exit in both \code{bounds_mode}s, for every method:
+          \code{max |achieved / sum(w) - target|}.
         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
           With \code{metric = "l1_weight"} it is the change of the returned sweep and
           equals \code{best_error}. With another metric it is measured over the last
@@ -295,8 +283,8 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
         \item \code{convergence_used}: Named list with \code{metric}, \code{rule},
           \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
         \item \code{best_error}: the value of the selected metric
-          (\code{convergence_used$metric}) for the returned weights. Every method but
-          \code{"newton_kl"} scores the start weights and its iterates on the weights it
+          (\code{convergence_used$metric}) for the returned weights. Every method
+          scores the start weights and its iterates on the weights it
           would return at that point (\code{sum(w)=n}, then the bounds step) and returns
           the best one. \code{best_iter} is its iteration (0 = the start weights), and a
           larger \code{max_iterations} never returns a worse value. \code{"sinkhorn"} and
@@ -305,11 +293,7 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           change of one sweep, not a property of \code{best_weights}.
           Surfaced verbatim in the warning for status 4, 5 and 6.
         \item \code{best_weights}: numeric vector (length \code{n}), equal to the
-          returned weights for every method but \code{"newton_kl"}. For
-          \code{"newton_kl"} it is the best iterate of its dual objective, which can be a
-          DIFFERENT solution from the returned weights, and it is all-zero when the solver
-          recorded none; guard with
-          \code{if (sum(attr(r, "result")$best_weights) > 0)} before use.
+          returned weights.
         \item \code{convergence_used$convergence_reason}: Character.
           Why the solver exited: \code{"criterion"} (convergence criterion met),
           \code{"failed"} (numerical failure or rejected result, status 1),

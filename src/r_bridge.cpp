@@ -97,7 +97,7 @@ SEXP C_logit_Hprime_check(SEXP, SEXP, SEXP);
 SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
-                    SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+                    SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 SEXP C_kl_box_project_probe(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
@@ -171,7 +171,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_logit_F_at_zero",    (DL_FUNC)&C_logit_F_at_zero,    2},
         {"C_logit_range_check",  (DL_FUNC)&C_logit_range_check,  3},
         {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
-        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       38},
+        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       37},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
@@ -249,8 +249,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
                     SEXP sor_omega_mode_id_sexp,
                     /* SQUAREM */
                     SEXP accelerate_sexp,
-                    /* Epic-H WH-e: newton_kl TSVD truncation ratio (default 1e-8 from R layer). */
-                    SEXP newton_tsvd_ratio_sexp,
                     /* Tikhonov ridge on dual λ; 0.0 = off. */
                     SEXP ridge_lambda_sexp) {
     std::string pre_error;
@@ -445,8 +443,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // Build CalibState mirroring c_api.cpp:rk_calibrate() setup.
     lbw::CalibState st;
     init_calib_state(st, n, K, p, weights, group_ids, cat_counts, targets);
-    // Epic-H WH-e: newton_kl TSVD truncation ratio. <=0 falls back to internal default 1e-8.
-    st.newton_tsvd_ratio = scalar_real(newton_tsvd_ratio_sexp, "newton_tsvd_ratio", pre_error);
     // Tikhonov ridge on dual λ; 0.0 = off.
     st.ridge_lambda = scalar_real(ridge_lambda_sexp, "ridge_lambda", pre_error);
     st.oris_auto_selected          = false;  // R bridge always resolves method explicitly
@@ -545,8 +541,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     /* SRAA scheduler-demotion flag (raking only; FALSE elsewhere).
        TRUE iff accelerate=TRUE AND greedy scheduler was demoted to round_robin. */
     int    res_sraa_demoted            = 0;
-    /* Newton-KL TSVD diagnostic (Epic-Dβ WL-1; non-zero only for newton_kl) */
-    int    res_n_projected_dims        = 0;
     /* Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
     double res_lm_mu_final             = 0.0;
     double res_metric_first_check      = std::numeric_limits<double>::infinity();
@@ -679,16 +673,15 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_sor_n_monotone_cd  = dres.sor_n_monotone_cd;
         res_aa_accepted_count  = dres.aa_accepted_count;
         res_sraa_demoted       = dres.sraa_demoted ? 1 : 0;
-        // newton_kl-only diagnostics: same no-op-elsewhere argument.
-        res_n_projected_dims   = dres.n_projected_dims;
+        // newton_kl-only diagnostic: same no-op-elsewhere argument.
         res_lm_mu_final        = dres.lm_mu_final;
         // oris_soft-only ALM diagnostics: same no-op-elsewhere argument.
         res_alm_capacity_mu_final = dres.alm_capacity_mu_final;
         res_alm_n_growth_events   = dres.alm_n_growth_events;
         res_alm_max_dual_norm     = dres.alm_max_dual_norm;
         res_alm_sum_drift         = dres.alm_sum_drift;
-        // best_weights: dispatch_solver's CHEBYSHEV/NEWTON_KL arms already
-        // apply their own empty-check + zero-fill sentinel internally;
+        // best_weights: dispatch_solver's CHEBYSHEV arm already
+        // applies its own empty-check + zero-fill sentinel internally;
         // sinkhorn.cpp/raking.cpp guarantee a length-st.n vector via their
         // own internal fallback (assign(st.n, 0.0) on the violation path),
         // and greg/greenkhorn/logit_calib/oris never leave it empty on any
@@ -765,7 +758,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     std::vector<const double*>().swap(targets);
     std::vector<double>().swap(dres.best_weights);  // SC1: DispatchResult is dead past this point
 
-    // Build return list: list(weights=numeric[n], result=list(42 fields))
+    // Build return list: list(weights=numeric[n], result=list(47 fields))
     // PROTECT out first so wts/res_list/res_names sit above it on the stack;
     // each is UNPROTECTed immediately after adoption, in LIFO order.
     SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));  // owns wts + res_list below
@@ -773,8 +766,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 48;
-    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 4 ALM diagnostics + 1 SRAA diagnostic + 1 Newton-KL TSVD diagnostic + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
+    constexpr int N_RESULT_FIELDS = 47;
+    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 7 convergence fields + 4 ALM diagnostics + 1 SRAA diagnostic + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
     SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
     SET_STRING_ELT(res_names, 1, Rf_mkChar("iterations"));
@@ -876,22 +869,19 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     /* Element 41: SRAA acceleration diagnostic slot (retained; always 0) */
     SET_STRING_ELT(res_names, 41, Rf_mkChar("aa_accepted_count"));
     SET_VECTOR_ELT(res_list,  41, Rf_ScalarInteger(res_aa_accepted_count));
-    /* Element 42: Newton-KL TSVD diagnostic (newton_kl only; zero elsewhere) */
-    SET_STRING_ELT(res_names, 42, Rf_mkChar("n_projected_dims"));
-    SET_VECTOR_ELT(res_list,  42, Rf_ScalarInteger(res_n_projected_dims));
-    /* Element 43: Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
-    SET_STRING_ELT(res_names, 43, Rf_mkChar("lm_mu_final"));
-    SET_VECTOR_ELT(res_list,  43, Rf_ScalarReal(res_lm_mu_final));
-    /* Element 44: first-check metric value (oris only; Inf elsewhere) */
-    SET_STRING_ELT(res_names, 44, Rf_mkChar("metric_first_check"));
-    SET_VECTOR_ELT(res_list,  44, Rf_ScalarReal(res_metric_first_check));
-    SET_STRING_ELT(res_names, 45, Rf_mkChar("metric_prev_check"));
-    SET_VECTOR_ELT(res_list,  45, Rf_ScalarReal(res_metric_prev_check));
-    SET_STRING_ELT(res_names, 46, Rf_mkChar("prev_check_iter"));
-    SET_VECTOR_ELT(res_list,  46, Rf_ScalarInteger(res_prev_check_iter));
-    /* Element 47: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
-    SET_STRING_ELT(res_names, 47, Rf_mkChar("sraa_demoted"));
-    SET_VECTOR_ELT(res_list,  47, Rf_ScalarLogical(res_sraa_demoted));
+    /* Element 42: Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
+    SET_STRING_ELT(res_names, 42, Rf_mkChar("lm_mu_final"));
+    SET_VECTOR_ELT(res_list,  42, Rf_ScalarReal(res_lm_mu_final));
+    /* Element 43: first-check metric value (oris only; Inf elsewhere) */
+    SET_STRING_ELT(res_names, 43, Rf_mkChar("metric_first_check"));
+    SET_VECTOR_ELT(res_list,  43, Rf_ScalarReal(res_metric_first_check));
+    SET_STRING_ELT(res_names, 44, Rf_mkChar("metric_prev_check"));
+    SET_VECTOR_ELT(res_list,  44, Rf_ScalarReal(res_metric_prev_check));
+    SET_STRING_ELT(res_names, 45, Rf_mkChar("prev_check_iter"));
+    SET_VECTOR_ELT(res_list,  45, Rf_ScalarInteger(res_prev_check_iter));
+    /* Element 46: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
+    SET_STRING_ELT(res_names, 46, Rf_mkChar("sraa_demoted"));
+    SET_VECTOR_ELT(res_list,  46, Rf_ScalarLogical(res_sraa_demoted));
     Rf_setAttrib(res_list, R_NamesSymbol, res_names);
     UNPROTECT(1);  // res_names adopted by res_list
 
