@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <deque>
 #include <limits>
-#include <numeric>
 #include <vector>
 
 namespace lbw {
@@ -146,21 +145,6 @@ ORISResult oris_solve(CalibState& st) {
     double best_prev = std::numeric_limits<double>::infinity();
     const double tol_met = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
 
-    // The greedy scheduler takes the margin with the largest share error first. Its order has no fixed
-    // sweep map, so it takes no over-relaxed steps.
-    const bool greedy = st.scheduler.mode == SchedulerMode::GREEDY;
-    std::vector<double> margin_err(st.K);
-    auto margin_error = [&](int k) -> double {
-        margin_sums(s, k);
-        const int nj = st.cat_counts[k];
-        const double W = std::accumulate(s.sums.begin(), s.sums.begin() + nj + 1, 0.0);
-        if (!(W > 0.0)) return std::numeric_limits<double>::infinity();
-        const double tot = margin_total(ct, k, s.sums.data(), nj, W);
-        double err = 0.0;
-        for (int j = 0; j < nj; j++) max_nan(err, std::fabs(s.sums[j] / tot - st.targets[k][j]));
-        return err;
-    };
-
     for (int lvl = 0; lvl < N_levels && !homotopy_break; lvl++) {
         const double frac   = (N_levels == 1) ? 0.0
             : static_cast<double>(lvl) / static_cast<double>(N_levels - 1);
@@ -197,38 +181,21 @@ ORISResult oris_solve(CalibState& st) {
 
         for (int iter_in_lvl = 1; iter_in_lvl <= budget_lvl; iter_in_lvl++) {
         const int iter = total_iters + iter_in_lvl;
-        if (!greedy) {
-            if (iter_in_lvl > 1 && over_relax(s) && l1_metric)
-                for (int c = 0; c < ct.M_cell; c++)  // the change of the next sweep counts from its own start
-                    be.X_prev[c] = std::min(std::max(s.X[c], s.L[c]), s.U[c]);
-            if (s.unreachable && metric == CalibMetric::MARGINAL_KL && lvl == N_levels - 1 &&
-                !(be.best.best_metric < tol_met)) {
-                if (mark == 0) {
-                    mark = iter - 1;
-                    ref  = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - mark);
-                }
-                break;
+        if (iter_in_lvl > 1 && over_relax(s) && l1_metric)
+            for (int c = 0; c < ct.M_cell; c++)  // the change of the next sweep counts from its own start
+                be.X_prev[c] = std::min(std::max(s.X[c], s.L[c]), s.U[c]);
+        if (s.unreachable && metric == CalibMetric::MARGINAL_KL && lvl == N_levels - 1 &&
+            !(be.best.best_metric < tol_met)) {
+            if (mark == 0) {
+                mark = iter - 1;
+                ref  = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - mark);
             }
-            s.lf_in = s.lf;
+            break;
         }
+        s.lf_in = s.lf;
         res.base.iterations = iter;
 
-        if (greedy) {
-            double sum = 0.0;
-            for (int k = 0; k < st.K; k++) sum += margin_err[k] = margin_error(k);
-            const double stop_threshold = st.scheduler.residual_recheck_fraction * sum;
-            for (int step = 0; step < st.K; step++) {
-                const int k = static_cast<int>(std::max_element(margin_err.begin(), margin_err.end()) - margin_err.begin());
-                margin_step(s, k);
-                res.greedy_sweeps_taken++;
-                margin_err[k] = margin_error(k);
-                sum = 0.0;
-                for (double e : margin_err) sum += e;
-                if (sum < stop_threshold) break;
-            }
-        } else {
-            for (int k = 0; k < st.K; k++) margin_step(s, k);
-        }
+        for (int k = 0; k < st.K; k++) margin_step(s, k);
         end_sweep(s, X);
 
         // GH #1 T4b: score every sweep, on the weights the exit returns for this X. A cadence that

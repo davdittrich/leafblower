@@ -100,7 +100,7 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
 }
 
 // Plan 02-05 (leafblower-rywn SC1): oris-only diagnostic fields
-// (homotopy_*/greedy_sweeps_taken). rk_result_t already carries all
+// (homotopy_*). rk_result_t already carries all
 // of these (pack_oris_result_c wrote them before this migration); the shared
 // pack_dispatch_result_c deliberately does NOT touch them so every OTHER
 // migrated solver keeps rk_result_init's memset/1.0 defaults untouched.
@@ -110,7 +110,6 @@ static void pack_dispatch_oris_extras_c(rk_result_t* dst, const lbw::DispatchRes
     if (!dst) return;
     dst->homotopy_levels_used  = dres.homotopy_levels_used;
     dst->homotopy_final_factor = dres.homotopy_final_factor;
-    dst->greedy_sweeps_taken   = dres.greedy_sweeps_taken;
 }
 
 extern "C" {
@@ -264,7 +263,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.homotopy.n_levels        = p->homotopy.n_levels;
     st.homotopy.start_factor    = p->homotopy.start_factor;
     st.homotopy.budget_split_p  = p->homotopy.budget_split_p;
-    st.scheduler.mode           = (p->scheduler == RK_SCHED_GREEDY)
+    st.scheduler                = (p->scheduler == RK_SCHED_GREEDY)
                                     ? lbw::SchedulerMode::GREEDY
                                     : lbw::SchedulerMode::ROUND_ROBIN;
     st.convergence_cfg.pct_tol      = p->pct_tol;
@@ -345,7 +344,8 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         // instead of calling lbw::newton_calibrate + pack_newton_result_c
         // directly. Reusing pack_dispatch_oris_extras_c here (rather than a near-duplicate
         // "newton extras" packer) is exact: DispatchResult's default-
-        // constructed ORIS-only-field values (homotopy_final_factor=1.0, all others 0) are
+        // constructed ORIS-only-field values (homotopy_final_factor=1.0,
+        // homotopy_levels_used=0) are
         // byte-identical to what pack_newton_result_c hardcoded, and the
         // new RK_ALG_NEWTON_KL dispatch arm deliberately leaves those fields
         // untouched — so this reproduces the pre-migration reset exactly.

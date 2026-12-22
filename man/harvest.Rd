@@ -167,8 +167,10 @@ across n levels. The last level always solves at \code{max_weight}.}
 
 \item{homotopy_budget_p}{Budget split fraction across homotopy levels (default 0.5).}
 
-\item{scheduler}{Margin sweep scheduler: "round_robin" (default) or "greedy"
-(Greenkhorn priority).}
+\item{scheduler}{Order of the margins in a sweep of \code{method="raking"}:
+\code{"round_robin"} (default) or \code{"greedy"} (largest error first).
+\code{accelerate = TRUE} always uses \code{"round_robin"}. \code{"greedy"} with any other
+method stops with an error.}
 
 \item{accelerate}{Logical. Enable Safeguarded Regularized Anderson Acceleration
 (SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.

@@ -5,6 +5,10 @@
   `eta_start`, `eta_end` and `eta_schedule_power`, the result fields `min_alpha_seen`,
   `final_alpha` and `eta_final`, and the environment variable `LBW_ORIS_FORCE_DAMPING` are gone.
 
+* `scheduler = "greedy"` is now an option of `"raking"` only. Every other method stops with an error.
+  In `"oris"` it changed the fit in 18 of 420 test problems, 9 for the better and 9 for the worse,
+  and it took 1.5 to 4.3 times the run time on 100,000 rows. The other methods ignored it. The result field `greedy_sweeps_taken` is gone.
+
 * The result fields `metric_first_check`, `metric_prev_check`, `prev_check_iter` and (R only)
   `sraa_demoted` are gone. The first three were filled for `"oris"` only, and nothing used them
   there. `sraa_demoted` was always `FALSE`. The warning of status 4 no longer has a text about an

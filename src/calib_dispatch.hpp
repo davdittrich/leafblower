@@ -1530,7 +1530,6 @@ struct DispatchResult {
      * Defaults mirror r_bridge.cpp's res_* locals / ORISResult's own defaults. */
     int             homotopy_levels_used         = 0;
     double          homotopy_final_factor        = 1.0;
-    int             greedy_sweeps_taken          = 0;
     /* SUPERSET-ONLY: obs-level snapshot, distinct from rk_calibrate's in-place
      * `weights` output param. Heap-backed — callers holding a function-scope
      * DispatchResult across an Rf_error() call site must swap-release this
@@ -1828,7 +1827,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.alg_used                     = RK_ALG_ORIS;
             out.homotopy_levels_used         = res.homotopy_levels_used;
             out.homotopy_final_factor        = res.homotopy_final_factor;
-            out.greedy_sweeps_taken          = res.greedy_sweeps_taken;
             out.best_weights                 = std::move(res.base.best_weights);
             break;
         }
@@ -1857,7 +1855,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             // SUPERSET-ONLY (no rk_result_t field): newton_kl's own diagnostics.
             out.lm_mu_final                  = res.lm_mu_final;
             out.best_weights                 = std::move(res.base.best_weights);
-            // newton never sets ORIS-only diagnostics (homotopy_levels_used, ..., greedy_sweeps_taken); DispatchResult's default-
+            // newton never sets ORIS-only diagnostics (homotopy_levels_used, homotopy_final_factor); DispatchResult's default-
             // constructed values for those members ARE the documented non-ORIS
             // defaults (1.0/0/1.0/... — see struct comment above), so this arm
             // leaves them untouched by design.

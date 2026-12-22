@@ -17,7 +17,7 @@ def _run(method, **kw):
 @pytest.mark.parametrize("method", ["oris", "newton_kl"])
 def test_result_has_no_field_of_a_removed_option(method):
     assert not {"min_alpha_seen", "final_alpha", "eta_final", "metric_first_check", "metric_prev_check",
-                "prev_check_iter"} & set(_run(method)["result"])
+                "prev_check_iter", "greedy_sweeps_taken"} & set(_run(method)["result"])
 
 
 @pytest.mark.parametrize("option", [{"eta_schedule": "tang_dynamic"}, {"eta_start": 5.}, {"eta_end": 1.},
@@ -25,3 +25,18 @@ def test_result_has_no_field_of_a_removed_option(method):
 def test_a_removed_option_is_an_error(option):
     with pytest.raises(TypeError, match=next(iter(option))):
         _run("oris", **option)
+
+
+@pytest.mark.parametrize("method", ["oris", "sinkhorn", "greg", "chebyshev", "greenkhorn", "logit", "newton_kl"])
+def test_greedy_is_an_option_of_raking_only(method):
+    with pytest.raises(ValueError, match="scheduler='greedy' is only supported for method='raking'"):
+        _run(method, scheduler="greedy")
+
+
+def test_raking_takes_greedy():
+    assert _run("raking", scheduler="greedy")["result"]["status"] == 0
+
+
+def test_the_hint_for_adaptive_order_names_raking():
+    with pytest.raises(TypeError, match="method='raking', scheduler='greedy'"):
+        _run("oris", adaptive_order=True)

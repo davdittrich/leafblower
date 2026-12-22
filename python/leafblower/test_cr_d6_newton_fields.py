@@ -37,7 +37,6 @@ RK_ALG_AUTO = 0
 ORIS_DEFAULTS = {
     "homotopy_final_factor": 1.0,
     "homotopy_levels_used": 0,
-    "greedy_sweeps_taken": 0,
 }
 
 

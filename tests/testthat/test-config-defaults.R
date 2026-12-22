@@ -41,10 +41,6 @@ test_that("overlay args are accepted and produce identity behaviour", {
   baseline <- do.call(leafblower::harvest, common)
   a_only <- do.call(leafblower::harvest,
     c(common, list(homotopy_levels = 3, homotopy_start_factor = 5)))
-  b_only <- do.call(leafblower::harvest,
-    c(common, list(scheduler = "greedy")))
   expect_true(max(as.numeric(a_only)) <= 3 + 1e-10)
-  expect_true(max(as.numeric(b_only)) <= 3 + 1e-10)
   expect_equal(as.numeric(a_only), as.numeric(baseline), tolerance = 1e-12)
-  expect_equal(as.numeric(b_only), as.numeric(baseline), tolerance = 1e-12)
 })

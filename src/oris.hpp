@@ -13,7 +13,6 @@ struct ORISResult {
     // ── Overlay diagnostics ──
     int    homotopy_levels_used         = 0;
     double homotopy_final_factor        = 1.0;
-    int    greedy_sweeps_taken          = 0;
     // ── End ORIS-specific extras ──
 };
 

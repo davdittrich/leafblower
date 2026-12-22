@@ -112,7 +112,7 @@ def test_marshalled_result_fields():
     df, tgts = _simple()
     out = harvest(df, tgts, attach_weights=False)
     res = out["result"]
-    for f in ("homotopy_levels_used", "homotopy_final_factor", "greedy_sweeps_taken"):
+    for f in ("homotopy_levels_used", "homotopy_final_factor"):
         assert f in res, f"missing marshalled field {f}"
     # single-pass default n_levels=1 → homotopy_levels_used == 1 (NOT 0)
     assert res["homotopy_levels_used"] == 1

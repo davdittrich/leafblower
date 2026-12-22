@@ -7,7 +7,7 @@
 
 test_that("the result has no field of a removed option", {
   gone <- c("min_alpha_seen", "final_alpha", "eta_final", "sraa_demoted", "metric_first_check", "metric_prev_check",
-            "prev_check_iter")
+            "prev_check_iter", "greedy_sweeps_taken")
   for (m in c("oris", "newton_kl", "raking"))
     expect_identical(intersect(names(attr(.f52_run(method = m), "result")), gone), character(), label = m)
 })
@@ -29,4 +29,11 @@ test_that("verbose = 2 logs no count of capped cells", {
   log <- capture.output(.f52_run(method = "oris", verbose = 2L))
   expect_true(any(grepl("log10(f) range", log, fixed = TRUE)))
   expect_false(any(grepl("n_cap_active", log)))
+})
+
+test_that("scheduler = \"greedy\" is an option of raking only", {
+  for (m in c("oris", "auto", "sinkhorn", "greg", "chebyshev", "greenkhorn", "logit", "newton_kl"))
+    expect_error(.f52_run(method = m, scheduler = "greedy"),
+                 "scheduler='greedy' is only supported for method='raking'", fixed = TRUE, label = m)
+  expect_identical(attr(.f52_run(method = "raking", scheduler = "greedy"), "result")$status, 0L)
 })

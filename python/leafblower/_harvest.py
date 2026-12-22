@@ -297,6 +297,9 @@ def harvest(
         weight, and their total share is free. True: their share is held at their share of the
         design weights, and the targets are met among the other rows. A margin with no row with
         a value raises ValueError. A level with the name "NA" is an ordinary level.
+    scheduler : order of the margins in a sweep of "raking": "round_robin" (default) or "greedy"
+        (largest error first). accelerate=True always uses "round_robin". "greedy" with any other
+        method raises ValueError.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
         method "raking" or "greenkhorn" (there on the log factors). True with any other method (including
         "oris", which has no accelerated path) raises ValueError
@@ -321,7 +324,7 @@ def harvest(
         "select_params":  "use method= and scheduler= instead",
         "select_function": "not supported in leafblower; use method=",
         "error_function":  "not supported in leafblower",
-        "adaptive_order":  "use scheduler='greedy' instead",
+        "adaptive_order":  "use method='raking', scheduler='greedy' instead",
         "enforce_mean":    "leafblower always enforces sum(w)=n; param removed",
     }
     for _p, _hint in _REMOVED_PARAMS.items():

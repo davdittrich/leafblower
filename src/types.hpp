@@ -20,11 +20,6 @@ struct HomotopyConfigLbw {
 };
 
 enum class SchedulerMode : int { ROUND_ROBIN = 0, GREEDY = 1 };
-
-struct SchedulerConfigLbw {
-    SchedulerMode mode                     = SchedulerMode::ROUND_ROBIN;
-    double        residual_recheck_fraction = 0.1;  // internal; not exposed to ABI or R
-};
 // ── End overlay config structs ─────────────────────────────────────────────
 
 enum class CalibMetric : int {
@@ -106,7 +101,7 @@ struct CalibState {
     rk_bounds_mode_t bounds_mode = RK_BOUNDS_CELL;  /* P3.1: per-obs vs cell-aggregate bounds */
     // ── Overlay config ──
     HomotopyConfigLbw    homotopy;
-    SchedulerConfigLbw   scheduler;
+    SchedulerMode        scheduler = SchedulerMode::ROUND_ROBIN;  // margin order of raking
     CalibConvergenceCfg  convergence_cfg;
     CalibSorCfg          sor_cfg;
     bool                 accelerate = false;  // SQUAREM outer loop for raking

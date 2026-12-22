@@ -73,7 +73,7 @@ typedef struct {
     rk_bounds_mode_t bounds_mode;  /* default RK_BOUNDS_CELL */
     /* ── Overlay knobs ── */
     rk_homotopy_cfg_t homotopy;         /* default: n_levels=1 (enabled iff n_levels>1) */
-    rk_scheduler_t    scheduler;        /* default RK_SCHED_ROUND_ROBIN */
+    rk_scheduler_t    scheduler;        /* default RK_SCHED_ROUND_ROBIN; RK_SCHED_GREEDY for RK_ALG_RAKING only, else RK_ERR_BADARG */
     /* removed GH #1 F52 (damping schedule of oris): ABI slots kept; zeroed by rk_params_init, never read */
     int               _reserved_eta_mode;
     double            _reserved_eta_start;
@@ -122,7 +122,7 @@ typedef struct {
     /* ── Overlay diagnostics ── */
     int             homotopy_levels_used;   /* actual levels run; 1 for single-pass (n_levels=1), not 0 */
     double          homotopy_final_factor;  /* max_weight multiplier at last level */
-    int             greedy_sweeps_taken;    /* greedy scheduler sweeps per last inner pass */
+    int             _reserved_greedy_sweeps_taken;  /* removed GH #1 F52: ABI slot kept; always 0 */
     double          _reserved_eta_final;    /* removed GH #1 F52: ABI slot kept; always 0 */
     /* ── End overlay diagnostics ── */
     /* ── Extended quality metrics ── */
