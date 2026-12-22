@@ -30,8 +30,13 @@
   by. The log path now reads the correct multiplier for a capped cell with an extreme
   ratio; before, it could treat the category as empty and damp its steps.
 
-  The weights of all methods change in the last bits (largest relative change 8e-14 on
-  240 test runs); status and iteration counts of these runs do not change. A
+  Without rows in zero-target categories, the weights of all methods change in the last
+  bits (largest relative change 8e-14 on 240 test runs); status and iteration counts of
+  these runs do not change. With such rows, the log path of `"oris"` and `"oris_soft"` now
+  starts without their mass, so a run that stops early can end at a slightly different
+  fit. Largest change on a data set with 1.6 million rows: `scheduler = "greedy"` at
+  `max_weight = 5` gives `margin_kl` .010744 (before .010734) and `max_error` .003725
+  (before .003727). A
   `"chebyshev"` run that ends with status 1 because no weights meet the targets can return
   a different result, because its iteration is sensitive to the last bits of its start.
 
