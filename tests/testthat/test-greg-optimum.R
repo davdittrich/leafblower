@@ -119,3 +119,22 @@ test_that("greg stops at the optimum when a zero target empties cells", {
   expect_identical(r$status, 0L)
   expect_lt(r$iterations, 100L)
 })
+
+test_that("greg meets targets near 1e-9 next to very light cells", {
+  # The targets are the shares of w, so w is a solution.
+  meets <- function(df, w, d, cap, mode) {
+    tg <- lapply(df, function(x) { s <- tapply(w, x, sum); setNames(as.numeric(s) / sum(s), names(s)) })
+    r <- .gq(df, tg, d, cap = cap, mode = mode, conv = list(metric = "max_err", absolute = 1e-9))
+    expect_identical(r$status, 0L, label = mode)
+    expect_lte(max(r$w), cap * (1 + 1e-12), label = mode)
+    expect_equal(sum(r$w), nrow(df), tolerance = 1e-12, label = mode)
+    for (v in names(tg))
+      expect_lte(max(abs(tapply(r$w, df[[v]], sum) / nrow(df) - tg[[v]])), 1e-9, label = paste(mode, v))
+  }
+  meets(data.frame(a = c("b", "b", "a", "a", "a", "b"), b = c("e", "b", "a", "c", "e", "b"),
+                   c = c("b", "c", "e", "a", "d", "a")),
+        c(1.3, 1.3e-7, 1.3e-9, 1.4, 1.3, 2), c(9.1e-17, .0053, .18, .87, 4.6, .3), 2, "cell")
+  meets(data.frame(a = c("d", "b", "c", "a", "d", "c"), b = c("a", "b", "b", "b", "b", "a"),
+                   c = c("b", "b", "e", "d", "e", "c")),
+        c(.43, 1.4, 1.4, 5e-8, 1.4, 1.4), c(2.7e-10, 1, 1.2e-10, .66, .061, 4.3), 1.4, "unit")
+})

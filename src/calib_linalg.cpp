@@ -140,6 +140,24 @@ int cholesky_factor_upper(double* A, size_t n)
     return info == 0 ? RK_OK : RK_ERR_BADARG;
 }
 
+int cholesky_factor_shifted(double* A, size_t n)
+{
+    std::vector<double> diag(n);
+    for (size_t i = 0; i < n; i++) {  // dpotrf leaves the other triangle alone: it keeps A for a retry
+        diag[i] = A[i * n + i];
+        for (size_t j = 0; j < i; j++) A[i * n + j] = A[j * n + i];
+    }
+    for (double shift = 0.0; cholesky_factor_upper(A, n) != RK_OK;) {
+        shift = std::max(10.0 * shift, n * std::numeric_limits<double>::epsilon());
+        if (!(shift < 1.0)) return RK_ERR_BADARG;
+        for (size_t i = 0; i < n; i++) {
+            A[i * n + i] = diag[i] * (1.0 + shift);
+            for (size_t j = i + 1; j < n; j++) A[i * n + j] = A[j * n + i];
+        }
+    }
+    return RK_OK;
+}
+
 void cholesky_solve(const double* A, size_t n, double* b)
 {
     if (n == 0) return;

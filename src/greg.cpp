@@ -143,6 +143,12 @@ GregResult greg_solve(CalibState& st) {
     be.X_prev = X;
 
     double eps = kTry, eps_min = 0.1 * kRound;  // a smaller eps is lost in the rounding of N
+    // N loses the light cells in the rounding of the heavy ones, so its solve is only a preconditioner.
+    // The margins S see every cell: while the cells keep their pieces the steps are conjugate gradient
+    // steps, with the factor of Polak and Ribiere.
+    std::vector<double> prev(nn, 0.0), g_prev(nn, 0.0);  // the last direction and its residual
+    double dn_prev = 0.0, plain = 0.0;  // its nu, and its slope before the conjugate part; 0: start again
+    const char* failed = nullptr;
     double nu_round = 0.0, dn = 0.0, schur = 0.0, last_gap = kInf, last_bound = kInf;
     bool factor = true, keep = false;
     int step = 0;
@@ -164,17 +170,28 @@ GregResult greg_solve(CalibState& st) {
             // with e = A'(t - S)/p + eps nu (Frank-Wolfe gap). It is 0 at the closest fit.
             for (size_t i = 0; i < nn; i++) y[i] = p[i] > 0.0 ? (t[i] - S[i]) / p[i] : 0.0;
             spread(eps * nu_round, y, r);
-            double down = 0.0, up = 0.0, ex = 0.0, top = 0.0;
+            double down = 0.0, up = 0.0, ex = 0.0, top = 0.0, at = -kInf;  // at: the largest r of a free cell
             for (int c = 0; c < M; c++) {
                 if (!(w[c] > 0.0)) continue;
+                if (side[c] == 0) at = std::max(at, r[c]);
                 if (r[c] < 0.0) { down += r[c] * (L[c] - X[c]); continue; }
                 up += r[c] * (U[c] - X[c]);
                 ex += r[c] * X[c];
                 top = std::max(top, r[c]);
             }
-            const double bound = down + std::min(up, n * top - ex);
-            const bool exact = bound <= kRound * n;                   // no more digits in the margins
+            double bound = down + std::min(up, n * top - ex);
             const bool flat  = gap >= (1.0 - kCert) * last_gap && eps <= eps_min;  // no better fit, last eps
+            if (bound > (flat ? kProof : kCert) * gap && std::isfinite(at)) {
+                // sum (z - X) = 0, so r - at in place of r gives a bound too. The free cells then have no
+                // term with U, so rounding of their r does not grow with the cap.
+                double tight = 0.0, sum = 0.0;
+                for (int c = 0; c < M; c++) {
+                    sum += X[c];
+                    if (w[c] > 0.0) tight += (r[c] - at) * (r[c] > at ? U[c] - X[c] : L[c] - X[c]);
+                }
+                bound = std::min(bound, tight + std::fabs(at * (n - sum)));
+            }
+            const bool exact = bound <= kRound * n;                   // no more digits in the margins
             const bool met   = be.best.best_metric < res.base.convergence_tol;
             if (bound <= (flat ? kProof : kCert) * gap || (exact && (met || flat))) break;
             if (eps > kTry || bound > 0.1 * last_bound) {
@@ -190,8 +207,10 @@ GregResult greg_solve(CalibState& st) {
             for (size_t i = 0; i < nn; i++) g[i] = p[i] > 0.0 ? t[i] - S[i] : 0.0;
             std::fill(a.begin(), a.end(), 0.0);
             nu_round = 0.0;
+            plain = 0.0;
         }
         step++;
+        if (factor || ray) plain = 0.0;
         if (factor && !ray) {  // N = A D A' + eps P, scaled to a unit diagonal
             for (int c = 0; c < M; c++) D[c] = side[c] == 0 || (keep && D[c] > 0.0) ? w[c] : 0.0;
             compute_normal_equations(ct, D.data(), N.data(), off.data(), K, nn);
@@ -205,7 +224,7 @@ GregResult greg_solve(CalibState& st) {
                 for (size_t j = i + 1; j < nn; j++) N[i * nn + j] *= J[i] * J[j];
                 N[i * nn + i] = 1.0;
             }
-            if (cholesky_factor_upper(N.data(), nn) != RK_OK) { eps_min = eps *= 10.0; continue; }
+            if (cholesky_factor_shifted(N.data(), nn) != RK_OK) { failed = "Cholesky factorization"; break; }
             // nu moves with a so that the total stays: z = -N^-1 A D 1, r = 1 + A'z, and the Schur
             // complement as a sum of squares.
             for (size_t i = 0; i < nn; i++) z[i] *= -J[i];
@@ -220,7 +239,19 @@ GregResult greg_solve(CalibState& st) {
             for (size_t i = 0; i < nn; i++) { y[i] = g[i] * J[i]; dn += z[i] * g[i]; }
             dn = schur > 0.0 ? dn / schur : 0.0;
             cholesky_solve(N.data(), nn, y.data());
-            for (size_t i = 0; i < nn; i++) da[i] = y[i] * J[i] + dn * z[i];
+            double change = 0.0, now = 0.0, ahead = 0.0;
+            for (size_t i = 0; i < nn; i++) {
+                da[i] = y[i] * J[i] + dn * z[i];
+                change += da[i] * (g[i] - g_prev[i]);
+                now += da[i] * g[i];
+            }
+            const double b = change > 0.0 && plain > 0.0 ? change / plain : 0.0;
+            for (size_t i = 0; i < nn; i++) ahead += (da[i] + b * prev[i]) * g[i];
+            if (b > 0.0 && ahead > 0.0 && std::isfinite(ahead)) {  // else the plain direction
+                for (size_t i = 0; i < nn; i++) da[i] += b * prev[i];
+                dn += b * dn_prev;
+            }
+            prev = da; dn_prev = dn; g_prev = g; plain = now;
         }
         double slope = 0.0, q = 0.0, most = kInf;
         for (size_t i = 0; i < nn; i++) {
@@ -280,7 +311,8 @@ GregResult greg_solve(CalibState& st) {
     res.base.iterations = step;
     res.base.convergence_iter = be.best.best_iter;
     res.base.status = RK_OK;  // the gate below sets 4 or 5 when the returned weights miss the tolerance
-    std::snprintf(res.message, sizeof(res.message), "greg: %d Newton steps", step);
+    if (failed) std::snprintf(res.message, sizeof(res.message), "greg: %s failed at step %d", failed, step);
+    else std::snprintf(res.message, sizeof(res.message), "greg: %d Newton steps", step);
     const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
     regate_on_selected_metric(res.base, st, sel, step);
     double dist = 0.0;  // greg's own objective: the design distance of the returned cell masses

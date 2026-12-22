@@ -53,3 +53,17 @@ def test_light_category_is_split_in_the_ratio_of_its_design_masses():
     w = _run({"a": list("llhh"), "b": list("pqpq")}, {"a": {"l": .3, "h": .7}, "b": {"p": .5, "q": .5}},
              d=np.array([1e-12, 1e-10, 1., 1.]), cap=np.inf)
     assert w[1] / w[0] == pytest.approx(100, rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_target_near_1e_9_next_to_a_very_light_cell():
+    # The targets are the shares of w, so w is a solution.
+    df = pd.DataFrame({"a": list("bbaaab"), "b": list("ebaceb"), "c": list("bceada")})
+    w = np.array([1.3, 1.3e-7, 1.3e-9, 1.4, 1.3, 2])
+    tg = {v: {j: w[df[v] == j].sum() / w.sum() for j in sorted(set(df[v]))} for v in df}
+    r = harvest(df, tg, method="greg", design_weights=np.array([9.1e-17, .0053, .18, .87, 4.6, .3]), max_weight=2,
+                max_iterations=500, attach_weights=False, convergence={"metric": "max_err", "absolute": 1e-9})
+    x = np.asarray(r["weights"])
+    assert r["result"]["status"] == 0
+    assert x.max() <= 2 * (1 + 1e-12) and x.sum() == pytest.approx(6, rel=1e-12)
+    assert max(abs(x[df[v] == j].sum() / 6 - t) for v in tg for j, t in tg[v].items()) <= 1e-9

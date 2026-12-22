@@ -18,7 +18,8 @@
 * `"greg"` now returns the calibrated weights when the targets can be met within the bounds. Before,
   cells could change between their bounds for the whole run, or the run could stop early. On 1,447
   small random problems with a solution, 772 ended with status 0; now all do. A category with a
-  very small design weight or target no longer blocks the method.
+  very small design weight or target no longer blocks the method. On 15,000 solvable problems
+  with very small targets and very light cells, 14,992 end with status 0 (before 14,979).
 
   When no weights within the bounds meet the targets, it returns the weights with the smallest
   Pearson chi-square of the margins, with a proof and status 5. On the stepstone data
