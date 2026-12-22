@@ -266,6 +266,8 @@ def harvest(
             it proves that no weights within the caps meet the targets, and can then return a
             margin KL up to about .1% higher.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
+            "improvement" and "plateau" do not end a run that misses its tolerance while its
+            factors still move the weights toward the targets.
         "tol" (float) — tolerance value (default 0.001).
         "pct" (float) — shorthand: activates l1_weight + plateau rule.
         "absolute" (float) — shorthand: activates max_err + threshold rule.

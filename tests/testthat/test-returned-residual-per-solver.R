@@ -329,9 +329,9 @@ test_that("F13 invariant: status 0 implies the metric's tolerance on the returne
 }
 
 test_that("F13 SRAA T1/T2: a reverted step is dropped, not judged", {
-  for (cv in list(.t1c, .t2c)) {
-    r <- .f13_8run(cv)$r
-    expect_identical(r$status, 5L)
+  for (cv in list(.t1c, .t2c)) {  # the revert is in the 13 steps
+    r <- .f13_8run(cv, 13L)$r
+    expect_identical(r$status, 4L)
     expect_identical(r$iterations, 13L)
     .expect_change_at_most(r, 0.0017744451)
   }
@@ -377,19 +377,18 @@ test_that("F13 SRAA T3: best_error pairs with the kept weights after an AA rejec
 })
 
 test_that("F13 SRAA: adaptive SOR adapts from the kept sweeps only", {
-  o <- .f13_8run(.t1c, sor = list(auto = TRUE))      # Tsor_rej
-  expect_identical(o$r$status, 5L); expect_identical(o$r$iterations, 13L)
+  o <- .f13_8run(.t1c, 13L, sor = list(auto = TRUE))      # Tsor_rej
+  expect_identical(o$r$status, 4L); expect_identical(o$r$iterations, 13L)
   .expect_change_at_most(o$r, 0.002163383735)
-  o <- .f13_8run(.t2c, sor = list(auto = TRUE))      # Tsor_rev
-  expect_identical(o$r$status, 5L); expect_identical(o$r$iterations, 71L)
+  o <- .f13_8run(.t2c, 71L, sor = list(auto = TRUE))      # Tsor_rev
+  expect_identical(o$r$status, 4L); expect_identical(o$r$iterations, 71L)
   .expect_change_at_most(o$r, 0.001669160874)
 })
 
 test_that("F13 SRAA guards: nothing discarded, nothing changes", {
   o <- .f13_8run(list(metric = "max_err", rule = "threshold", tol = 1e-9))
-  expect_identical(o$r$status, 5L); expect_identical(o$r$iterations, 8L)
-  expect_identical(o$r$best_iter, 1L)
-  expect_equal(o$r$best_error, 0.038102793, tolerance = 1e-6)
+  expect_identical(o$r$status, 0L)  # GH1-F38: the best fit was sweep 1 of 8, and the factors still moved
+  expect_lt(o$r$best_error, 1e-9)
   r <- .f13("raking", .f13_l1, 5, 500L, accelerate = TRUE)
   expect_identical(r$iterations, 12L)
   expect_equal(r$best_error, 4.9562e-08, tolerance = 1e-4)

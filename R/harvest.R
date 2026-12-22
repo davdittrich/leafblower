@@ -50,7 +50,9 @@
 #'     \item \code{rule}: stopping rule. One of \code{"improvement"} (default) --
 #'       stop when metric improves by less than \code{tol} relative; \code{"threshold"} --
 #'       stop when metric falls below \code{tol} absolutely; \code{"plateau"} --
-#'       stop when metric changes less than \code{tol} over a window.
+#'       stop when metric changes less than \code{tol} over a window. \code{"improvement"} and
+#'       \code{"plateau"} do not end a run that misses its tolerance while its factors still
+#'       move the weights toward the targets.
 #'     \item \code{tol}: tolerance value (default \code{0.001}).
 #'     \item \code{stop_when}: \code{"any"} (default) or \code{"all"}.
 #'   }

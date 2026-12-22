@@ -1,5 +1,17 @@
 # leafblower 0.1.2
 
+* `"oris"`, `"raking"`, `"sinkhorn"` and `"greenkhorn"` no longer stop early on some problems that
+  weights within the caps can solve. This happened when a target needs a cell with a tiny design
+  weight, because the fit stays the same for many steps while that cell grows. The rules
+  `"improvement"` and `"plateau"` now also ask whether the run still moves toward the targets. Of
+  340 random problems with tiny design weights and a solution, `"sinkhorn"` now solves 171 and not
+  102, and `"oris"` 277 and not 251. Such runs take more steps, and some now end with status 4: give
+  them a larger `max_iterations`. Problems with ordinary design weights take the same steps as
+  before, apart from a few runs.
+
+  With `accelerate = TRUE`, `"raking"` goes on with plain steps when the accelerated ones repeat.
+  `"sinkhorn"` no longer skips a category whose weight is below 1e-300.
+
 * `"oris"` needs far fewer sweeps when margins overlap or caps bind. Between two sweeps it now takes
   one longer step, and only when this step cannot move it away from the solution. It also stops as
   soon as it can prove that no weights within the caps meet the targets. On 4,500 random
