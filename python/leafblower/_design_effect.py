@@ -95,9 +95,7 @@ def design_effect(
                 f"design_effect: data[{var!r}] has level(s) {sorted(bad)} not in target"
             )
         cat = pd.Categorical(col, categories=levs)
-        codes = np.array(cat.codes, dtype=np.int32)
-        for i in range(n):
-            data_codes[i * K + k] = codes[i]
+        data_codes[k::K] = cat.codes
         cat_counts[k] = len(levs)
     res = _c_design_effect(weights, outcome, data_codes, cat_counts, K)
     return float(res["deff_H"])

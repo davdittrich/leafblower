@@ -322,18 +322,17 @@ ORISResult oris_solve(CalibState& st) {
     BestIterTracker best;
 
     // SOR adaptive under-relaxation state (ORIS-only).
-    // Per-margin omega[k] starts at omega_init (1.0 = no damping = fast path).
+    // Per-margin omega[k] starts at start_omega() (1.0 = no damping = fast path); a fixed
+    // omega stays there.
     // Adaptation: sign-flip in per-margin errRp trajectory → omega *= 0.7 (floor: omega_min).
     // Monotone decrease → omega *= 1.05, capped at 1.0 (recovery).
     // Adaptation is suppressed for sor_burnin iterations so early transient oscillation
     // (driven by infeas-streak damping) does not prematurely reduce omega.
     const bool sor_active     = st.sor_cfg.enabled;
     // The automatic SOR switch comes from the SOR config alone.
-    const bool sor_auto_v     = st.sor_cfg.auto_adapt;
-    const double omega_init_v  = st.sor_cfg.omega_init;    // default 1.0
+    const bool sor_auto_v     = st.sor_cfg.adaptive();
     const double omega_min_v   = st.sor_cfg.omega_min;     // default 0.3
     const double omega_max_v   = st.sor_cfg.omega_max;     // default 1.5; proven (0,2) (Thibault 2021)
-    const double omega_fixed_v = st.sor_cfg.omega_fixed;   // -1.0 = use auto
     const int    sor_burnin_v  = st.sor_cfg.burnin;        // default 20
     // omega_mode_v: 0=heuristic(0.7/1.05), 1=fixed(omega_max), 2=spectral(Lehmann 2022)
     const int    omega_mode_v  = st.sor_cfg.omega_mode_id; // default 2
@@ -349,7 +348,7 @@ ORISResult oris_solve(CalibState& st) {
         double omega = 2.0 / (1.0 + std::sqrt(1.0 - theta2));
         return std::max(omega_min_v, std::min(ceiling, omega));
     };
-    std::vector<double> sor_omega(st.K, omega_init_v);
+    std::vector<double> sor_omega(st.K, st.sor_cfg.start_omega());
     std::vector<double> sor_prev_errRp(st.K, std::numeric_limits<double>::infinity());
     std::vector<bool>   sor_prev_decreasing(st.K, false);
     static constexpr double kSorEmaAlpha = 0.2;  // EMA smoothing; lower = more stable
@@ -559,16 +558,7 @@ ORISResult oris_solve(CalibState& st) {
             }
             // effective omega for this margin.
             // sor_active==false → eff_omega=1.0 (fast path, no pow()).
-            // sor_active && !sor_auto_v && omega_fixed_v>0 → fixed omega.
-            // sor_active && sor_auto_v → per-margin adaptive omega[k].
-            double eff_omega;
-            if (!sor_active) {
-                eff_omega = 1.0;
-            } else if (!sor_auto_v && omega_fixed_v > 0.0) {
-                eff_omega = omega_fixed_v;
-            } else {
-                eff_omega = sor_omega[k];
-            }
+            const double eff_omega = sor_active ? sor_omega[k] : 1.0;
             for (int j = 0; j < nj; j++) {
                 if (zt[off + j]) {
                     // Factor 0 holds the cells at 0; a positive floor needs the log path,
@@ -649,14 +639,7 @@ ORISResult oris_solve(CalibState& st) {
 
         auto apply_single_margin_log = [&](int k) -> bool {
             // effective omega for this margin (log-space path).
-            double eff_omega_log;
-            if (!sor_active) {
-                eff_omega_log = 1.0;
-            } else if (!sor_auto_v && omega_fixed_v > 0.0) {
-                eff_omega_log = omega_fixed_v;
-            } else {
-                eff_omega_log = sor_omega[k];
-            }
+            const double eff_omega_log = sor_active ? sor_omega[k] : 1.0;
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 const auto& cells = cells_by_margin_cat[cat_offset[k] + j];
                 // A zero target keeps its factor: log 0 has no finite value to spread

@@ -95,7 +95,8 @@
 #'   tolerance on the max marginal error. Other \code{convergence} keys are no-ops
 #'   for this method.
 #' @param sor Named list for SOR adaptive under-relaxation (ORIS and raking).
-#'   Default \code{NULL} disables SOR. Keys:
+#'   Default \code{NULL} disables SOR, as do \code{list()} and \code{FALSE}.
+#'   \code{"raking"} applies \code{sor} only when a weight bound is active. Keys:
 #'   \itemize{
 #'     \item \code{auto}: logical, default \code{TRUE}.
 #'     \item \code{omega_min}: lower bound on relaxation factor, default \code{0.3}.
@@ -831,7 +832,7 @@ harvest <- function(
       "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
       calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
   if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(grepl("^(non-finite weights|log-factor overflow):", calib_result$message)))
+    if (isTRUE(grepl("^(newton_kl: eigenvalue solver failed|non-finite weights:|log-factor overflow:)", calib_result$message)))
       warning("leafblower: ", calib_result$message)
     else
       warning("leafblower: did not converge (legacy status code from solver not yet updated)")
@@ -1095,7 +1096,7 @@ parse_convergence <- function(convergence) {
 
 parse_sor <- function(sor) {
   `%||%` <- function(a, b) if (is.null(a)) b else a
-  if (is.null(sor)) {
+  if (is.null(sor) || isFALSE(sor) || length(sor) == 0L) {  # off, as in Python
     return(list(enabled = 0L, auto = 0L, omega_init = 1.0,
                 omega_min = 0.3, omega_max = 1.5, omega_fixed = -1.0, burnin = 20L,
                 omega_mode_id = 2L))
@@ -1126,7 +1127,7 @@ parse_sor <- function(sor) {
   }
   list(
     enabled       = 1L,
-    auto          = if (isTRUE(sor[["auto"]])) 1L else 0L,
+    auto          = if (isFALSE(sor[["auto"]])) 0L else 1L,
     omega_init    = as.double(sor[["omega_init"]] %||% 1.0),
     omega_min     = as.double(sor[["omega_min"]] %||% 0.3),
     omega_max     = as.double(sor[["omega_max"]] %||% 1.5),

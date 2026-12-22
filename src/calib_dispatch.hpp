@@ -1106,13 +1106,15 @@ struct DispatchResult {
     std::vector<double> best_weights;
 };
 
-/// Prefixes of the status-1 messages that name their cause: the validator's, and ORIS's log
-/// overflow. The R bridge surfaces a status-1 message that starts with one of them, and
-/// harvest() (R and Python) turns it into the warning.
+/// Prefixes of the messages that name their cause: newton_kl's LAPACK failure, the validator's,
+/// and ORIS's log overflow. The R bridge surfaces a status-0 or status-1 message that starts
+/// with one of them, and harvest() (R and Python) turns a status-1 one into the warning.
+inline constexpr char kEigFailTag[]          = "newton_kl: eigenvalue solver failed";
 inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
 inline constexpr char kLogOverflowTag[]      = "log-factor overflow:";
 inline bool names_noconv_cause(const char* msg) noexcept {
-    return std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0 ||
+    return std::strncmp(msg, kEigFailTag, sizeof(kEigFailTag) - 1) == 0 ||
+           std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0 ||
            std::strncmp(msg, kLogOverflowTag, sizeof(kLogOverflowTag) - 1) == 0;
 }
 

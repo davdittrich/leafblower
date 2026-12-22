@@ -303,7 +303,8 @@ def harvest(
         Note: method="chebyshev" ignores "rule" (and "metric"/"stop_when"); its
         interior-point solver stops on its own complementarity-gap criterion,
         falling back to the "pct"/"absolute" tolerance on the max marginal error.
-    sor : dict for SOR adaptive under-relaxation (ORIS and raking). None disables SOR. Keys:
+    sor : dict for SOR adaptive under-relaxation (ORIS and raking; raking applies it only when
+        a weight bound is active). None, {} and False disable SOR. Keys:
         "auto" (bool, default True), "omega_min" (float, default 0.3),
         "omega" (float) for fixed omega, "burnin" (int, default 20).
     bounds_mode : str, "cell" (default) or "unit". "cell": per-cell aggregate bounds —
@@ -661,7 +662,8 @@ def harvest(
     if result_dict["status"] == 1:
         native = result_dict.get("message", "")
         warnings.warn(
-            f"leafblower: {native}" if native.startswith(("non-finite weights:", "log-factor overflow:")) else
+            f"leafblower: {native}" if native.startswith(("newton_kl: eigenvalue solver failed", "non-finite weights:",
+                                                   "log-factor overflow:")) else
             f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",
             UserWarning, stacklevel=2
         )
@@ -767,6 +769,21 @@ def harvest(
         }
     }
 
+    # Nest SOR fields to match R's result$sor namespace.
+    # Non-SOR solvers (newton_kl, chebyshev, greg, etc.) don't populate
+    # SOR fields; .pop with default avoids KeyError. R side returns NULL
+    # for these; Python returns None inside the nested dict.
+    result_dict["sor"] = {
+        "min_omega":    result_dict.pop("sor_min_omega", None),
+        "n_damped":     result_dict.pop("sor_n_damped", None),
+        "omega_mean":   result_dict.pop("sor_omega_mean", None),
+        "any_latched":  result_dict.pop("sor_any_latched", None),
+        "n_pinned_fb":  result_dict.pop("sor_n_pinned_fb", None),
+        "n_warmup_fb":  result_dict.pop("sor_n_warmup_fb", None),
+        "n_conv_fb":    result_dict.pop("sor_n_conv_fb", None),
+        "n_resid_grew": result_dict.pop("sor_n_resid_grew", None),
+        "n_monotone_cd": result_dict.pop("sor_n_monotone_cd", None),
+    }
     # weights_out is already a copy (contract from _bindings.cpp)
     if not attach_weights:
         weights_out_arr = np.asarray(weights_out, dtype=np.float64)
@@ -783,21 +800,6 @@ def harvest(
     out = data.copy()
     out[weight_column] = weights_out
     # Expose calibration diagnostics via DataFrame.attrs (PEP 526 / pandas 1.0+).
-    # Nest SOR fields to match R's result$sor namespace.
-    # Non-SOR solvers (newton_kl, chebyshev, greg, etc.) don't populate
-    # SOR fields; .pop with default avoids KeyError. R side returns NULL
-    # for these; Python returns None inside the nested dict.
-    result_dict["sor"] = {
-        "min_omega":    result_dict.pop("sor_min_omega", None),
-        "n_damped":     result_dict.pop("sor_n_damped", None),
-        "omega_mean":   result_dict.pop("sor_omega_mean", None),
-        "any_latched":  result_dict.pop("sor_any_latched", None),
-        "n_pinned_fb":  result_dict.pop("sor_n_pinned_fb", None),
-        "n_warmup_fb":  result_dict.pop("sor_n_warmup_fb", None),
-        "n_conv_fb":    result_dict.pop("sor_n_conv_fb", None),
-        "n_resid_grew": result_dict.pop("sor_n_resid_grew", None),
-        "n_monotone_cd": result_dict.pop("sor_n_monotone_cd", None),
-    }
     out.attrs["result"] = result_dict
     out.attrs["iterations"] = result_dict["iterations"]
     return out
