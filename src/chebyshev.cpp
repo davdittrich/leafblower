@@ -2,712 +2,286 @@
 #include "calib_linalg.hpp"
 #include "calib_dispatch.hpp"
 #include "leafblower.h"
+#include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
-#include <algorithm>
-#include <numeric>
 #include <limits>
 
 namespace lbw {
 
-ChebyshevResult chebyshev_ipm(
-    CalibState& st,
-    const std::vector<double>& w_warm_obs,
-    int warm_sweeps,
-    int warm_best_iter)
+// min delta  s.t.  |A x - t| <= delta,  l <= x <= u,  sum x = 1,  in shares of n.
+// Mehrotra's predictor-corrector (SIAM J. Optim. 2, 1992). Pairs (slack, multiplier):
+//   (x - l, zl), (u - x, zh), (delta - r, p), (delta + r, q) with r = A x - t; nu belongs to sum x = 1.
+// Newton for the margins, with D = 1 / (zl/sl + zh/sh) and Pi = 1 / (p/su + q/sd), both diagonal:
+//   K dl = rhs,  K = A D A' - e e' / d0 + [Pi],  e = A D 1,  d0 = 1' D 1.
+// The rows of dr sum to 1 - W in a margin without NA rows, for any targets. So such a margin has a
+// reference category (a unit row of K), and [Pi] = diag(Pi) - Pi Pi' / sum Pi. A margin with NA rows
+// has no reference, and [Pi] = diag(Pi).
+ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_obs, int warm_sweeps,
+                              int warm_best_iter)
 {
-    static constexpr double kSigma     = 0.1;    // centering parameter
-    static constexpr double kTolMu     = 1e-6;   // complementarity gap convergence threshold
-    static constexpr double kEps       = 1e-14;  // strict interior buffer
-    static constexpr double kEpsCholesky   = 1e-10;  // LDLT perturbation
-    static constexpr double kStepScale = 0.99;   // line search safety factor
-    static constexpr int    kNegSlackPersistence = 5;  // consecutive negative-slack steps before the IPM stops
-    static constexpr double kWarmStartRelEps       = 1e-8;   // fractional shift off bound for strict-interior warm start
-    static constexpr double kWarmStartAbsEps        = 1e-10; // absolute floor when gap is tiny
-    static constexpr double kPrimalMachinePrecConv  = 1e-8;  // Mehrotra: accept when best errRp at machine precision
+    static constexpr double kStep     = 0.995;  // fraction to the boundary
+    static constexpr double kGap      = 1e-6;   // relative gap at which the steps stop
+    static constexpr double kEps      = DBL_EPSILON;
+    static constexpr double kBump     = 1e-14;  // diagonal shift of the unit-diagonal K
+    static constexpr int    kPatience = 8;      // steps without progress; 2 once the gap is below 1e-4
     ChebyshevResult res;
-    // Chebyshev defaults differ from CalibResult — override here to preserve existing behavior.
-    res.base.status                       = RK_ERR_NOCONV;
-    res.base.convergence_rule             = 0;
-    res.base.convergence_tol             = 0.0;
-    res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
-
+    res.base.status = RK_ERR_STALL;
+    res.base.convergence_rule = 0;
+    res.base.convergence_tol = 0.0;
     CellTable ct;
-    std::vector<double> X_init;
+    std::vector<double> X_init, L, U;
     double hi_eff;
-    std::vector<double> L_cell, U_cell;
-    std::vector<int> cat_offset;
+    std::vector<int> off;
     int nct;
-    if (lbw::solver_setup_ct(st, ct, X_init, hi_eff, L_cell, U_cell,
-                              cat_offset, nct, res) != RK_OK)
-        return res;
-    res.M_cell = ct.M_cell;
+    if (solver_setup_ct(st, ct, X_init, hi_eff, L, U, off, nct, res) != RK_OK) return res;
+    const int M = ct.M_cell, K = st.K;
+    const size_t nn = nct;
+    const double n_d = st.n;
+    res.M_cell = M;
+    off.push_back(nct);
 
-    const double n_d = static_cast<double>(st.n);
-
-    // Margin scaling w_kj[m] is the run-constant scalar n_d for every (k,j)
-    // (folded from a per-margin vector — xc1s.14). Used directly as n_d below.
-
-    std::vector<double> Tgt(nct);
-    for (int k = 0; k < st.K; k++)
-        for (int j = 0; j < st.cat_counts[k]; j++)
-            Tgt[cat_offset[k]+j] = st.targets[k][j] * n_d;
-
-    // T_flat[m] = pure target proportion (without n_d factor).
-    // Slack updates use T_flat[m]*W_current to track the actual calibration
-    // objective max_m |S[m]/W - T[m]| rather than |S[m]/n_d - T[m]|.
-    std::vector<double> T_flat(nct);
-    for (int m = 0; m < nct; m++) T_flat[m] = Tgt[m] / n_d;
-
-    // Reference category elimination: drop first category (j=0) per multi-cat
-    // margin to break the normalization degeneracy (schur_nu=0 for sum-to-1
-    // targets). Used only for the verbose schur_nu diagnostic at verbose >= 2,
-    // iter == 0.
-    // Reference category = j=0 (first) per ANOVA convention; matches newton_calib.
-    int nct_red_count = 0;
-    for (int k = 0; k < st.K; k++)
-        if (st.cat_counts[k] >= 2) nct_red_count++;
-    const int nct_red = nct - nct_red_count;
-
-    std::vector<int> full_to_red(nct, -1);
-    {
-        int nr = 0;
-        for (int k = 0; k < st.K; k++)
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                int m = cat_offset[k] + j;
-                if (!(st.cat_counts[k] >= 2 && j == 0))
-                    full_to_red[m] = nr++;
-            }
-    }
-
-    // Design cell masses (Σ_{i∈c} st.weights[i]), the exit-expansion denominator: the warm start
-    // below overwrites X_init with warm masses.
-    const std::vector<double> X_design = X_init;
-    // GH1-F23: the candidates are the design start, the warm vector and every IPM iterate.
-    BestExit be(st, ct, X_design);
-
-    // Warm-start override: aggregate oris obs-level weights → cell masses,
-    // then project onto total_pre within [L_cell, U_cell] (exact KL box projection).
-    // A warm vector whose total is not n (an all-zero or non-finite snapshot included) keeps
-    // the design start: check_returned_weights' predicate and summation order (GH1-F20).
-    if (!w_warm_obs.empty() && static_cast<int>(w_warm_obs.size()) == st.n) {
-        std::vector<double> X_warm(ct.M_cell, 0.0);
-        double W_warm = 0.0;
-        for (int i = 0; i < st.n; i++) {
-            X_warm[ct.cell_of[i]] += w_warm_obs[i];
-            W_warm += w_warm_obs[i];
+    std::vector<double> t(nct), na(K);
+    for (int k = 0; k < K; k++) std::copy(st.targets[k], st.targets[k] + st.cat_counts[k], t.begin() + off[k]);
+    auto to_margins = [&](const std::vector<double>& v, std::vector<double>& a) {  // a = A v
+        aggregate_all_margins(st, ct, v.data(), a.data(), na.data());
+    };
+    auto to_cells = [&](const std::vector<double>& a, std::vector<double>& v) {    // v = A' a
+        std::fill(v.begin(), v.end(), 0.0);
+        for (int k = 0; k < K; k++) {
+            const int* g = ct.g_per_cell[k].data();
+            const double* ak = a.data() + off[k];
+            double* o = v.data();
+            for (int c = 0; c < M; c++) o[c] += g[c] >= 0 ? ak[g[c]] : 0.0;
         }
-        if (!total_off_n(W_warm, st.n)) {
-            double total_pre = 0.0;
-            for (int c = 0; c < ct.M_cell; c++) total_pre += X_warm[c];
-            std::vector<int> cell_idx(ct.M_cell);
-            std::iota(cell_idx.begin(), cell_idx.end(), 0);
-            kl_box_project(X_warm.data(), cell_idx.data(), ct.M_cell, total_pre,
-                           [&](int c) { return L_cell[c]; },
-                           [&](int c) { return U_cell[c]; });
-            X_init = std::move(X_warm);
-            be.offer(X_init, warm_best_iter);
-        }
-    }
-
-    // Marginal sum helper
-    auto compute_S = [&](const std::vector<double>& Xv, std::vector<double>& Sv) {
-        std::fill(Sv.begin(), Sv.end(), 0.0);
-        for (int k = 0; k < st.K; k++)
-            for (int c = 0; c < ct.M_cell; c++) {
-                int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k]) Sv[cat_offset[k]+g] += Xv[c];
-            }
     };
 
-    // Warm start: strictly interior
-    std::vector<double> X(ct.M_cell);
-    {
-        double max_gap = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) max_gap = std::max(max_gap, U_cell[c]-L_cell[c]);
-        double eps_shift = std::max(kWarmStartRelEps * max_gap, kWarmStartAbsEps);
-        for (int c = 0; c < ct.M_cell; c++) {
-            double gap = U_cell[c] - L_cell[c];
-            if (gap < 2.0*eps_shift) X[c] = 0.5*(L_cell[c]+U_cell[c]);
-            else X[c] = std::clamp(X_init[c], L_cell[c]+eps_shift, U_cell[c]-eps_shift);
-        }
+    // Start: the point of the segment from l to u with sum 1, as far inside the box as the total
+    // allows. No share is above 1. Without such a point the box holds one solution.
+    double sum_l = 0.0, width = 0.0;
+    for (int c = 0; c < M; c++) {
+        L[c] /= n_d; U[c] = std::min(U[c] / n_d, 1.0);
+        sum_l += L[c]; width += U[c] - L[c];
     }
-
-    std::vector<double> S(nct);
-    compute_S(X, S);
-
-    // Initial delta: strictly above current max violation (use W_init for consistent scaling)
-    double W_init_pre = 0.0;
-    for (int c = 0; c < ct.M_cell; c++) W_init_pre += X[c];
-    double delta = 0.0;
-    for (int m = 0; m < nct; m++)
-        max_nan(delta, std::fabs(S[m]-T_flat[m]*W_init_pre) / n_d);
-    delta = 1.1*delta + 1e-8;
-
-    // Primal slacks
-    std::vector<double> s_lo(ct.M_cell), s_hi(ct.M_cell);
-    for (int c = 0; c < ct.M_cell; c++) {
-        s_lo[c] = std::max(X[c]-L_cell[c], kEps);
-        s_hi[c] = std::max(U_cell[c]-X[c], kEps);
+    const double tau = width > 0.0 ? std::clamp((1.0 - sum_l) / width, 0.0, 1.0) : 0.0;
+    const bool interior = tau > 0.0 && tau < 1.0;
+    std::vector<double> x(M), sl(M, 1.0), sh(M, 1.0), zl(M), zh(M), D(M), h(M), dx(M), dzl(M), dzh(M),
+                        cl(M), ch(M), atl(M), Rx(M), X(M);
+    std::vector<double> r(nct), su(nct), sd(nct), p(nct, 0.5 / nct), q(p), Pi(nct), w(nct), wu(nct), wd(nct),
+                        a(nct), e(nct), dl(nct), Vw(nct), J(nct), dr(nct), dp(nct), dq(nct), cu(nct), cd(nct),
+                        N(nn * nn), sPi(K), sw(K);
+    std::vector<int> ref(K);
+    std::vector<char> has_na(K);
+    for (int k = 0; k < K; k++) has_na[k] = std::any_of(ct.g_per_cell[k].begin(), ct.g_per_cell[k].end(), [](int g) { return g < 0; });
+    for (int c = 0; c < M; c++) {
+        const double wc = U[c] - L[c];
+        x[c] = L[c] + tau * wc;
+        if (wc > 0.0 && interior) { sl[c] = tau * wc; sh[c] = (1.0 - tau) * wc; }
+        else L[c] = U[c] = x[c];  // a fixed cell: D = 0, and its pairs stay (1, mu)
     }
-    std::vector<double> s_up(nct), s_dn(nct);
-    for (int m = 0; m < nct; m++) {
-        s_up[m] = std::max(T_flat[m]*W_init_pre+n_d*delta-S[m], kEps);
-        s_dn[m] = std::max(S[m]-T_flat[m]*W_init_pre+n_d*delta, kEps);
-    }
-    double s_delta = delta;
+    to_margins(x, r);
+    double d_max = 0.0, nu = 0.0, mu = 0.0;
+    for (int m = 0; m < nct; m++) { r[m] -= t[m]; d_max = std::max(d_max, std::fabs(r[m])); }
+    d_max = 2.0 * d_max + 1.0 / nct;
+    for (int m = 0; m < nct; m++) { su[m] = d_max - r[m]; sd[m] = d_max + r[m]; mu += p[m] * su[m] + q[m] * sd[m]; }
+    mu /= 2.0 * nct;
+    for (int c = 0; c < M; c++) { zl[c] = mu / sl[c]; zh[c] = mu / sh[c]; }
 
-    // Dual variables: initialize at μ/s (central path)
-    double mu = 1.0;
-    std::vector<double> y_lo(ct.M_cell), y_hi(ct.M_cell), y_up(nct), y_dn(nct);
-    double y_delta = mu / s_delta;
-    for (int c = 0; c < ct.M_cell; c++) { y_lo[c]=mu/s_lo[c]; y_hi[c]=mu/s_hi[c]; }
-    for (int m = 0; m < nct; m++) { y_up[m]=mu/s_up[m]; y_dn[m]=mu/s_dn[m]; }
-
-    // Count complement pairs for μ computation
-    const int n_comp = 2*ct.M_cell + 2*nct + 1;  // s_lo,s_hi,s_up,s_dn,s_delta
-
-    // Hoisted work vectors
-    std::vector<double> D_eff(ct.M_cell), D_marg(nct);
-    std::vector<bool> locked(ct.M_cell, false);  // cells with inv_D≈0: step forced to 0
-
-    // Reduced normal equations + reduced Newton vectors (reference-cat elim → schur_nu > 0)
-    std::vector<double> N_red((size_t)nct_red * (size_t)nct_red);
-    std::vector<double> v_red(nct_red);
-    std::vector<double> e_red(nct_red), w_e_red(nct_red), tmp_red(nct_red);
-    std::vector<double> rhs_A_red(nct_red), rhs_B_red(nct_red);
-    std::vector<double> dlambda_A_red(nct_red), dlambda_B_red(nct_red);
-    std::vector<double> D_jac_red(nct_red);
-
-    // red_to_full inverse map (built once; mirrors full_to_red built at L88–97)
-    std::vector<int> red_to_full(nct_red);
-    {
-        int nr = 0;
-        for (int m = 0; m < nct; m++) if (full_to_red[m] >= 0) red_to_full[nr++] = m;
-    }
-
-    // The reduced Sherman-Morrison update vector u_red[nr] == w_kj[red_to_full[nr]] == n_d
-    // and the squared margin scale w_kj_sq[m] == n_d*n_d are both run-constant scalars
-    // (folded from vectors — xc1s.14); used directly as n_d / n_d*n_d below.
-
-    static constexpr double kSchurNuMin = 1e-8;  // tight; D_nu = O(n_d·M_cell)
-
-    // Full-nct outputs (unchanged: duals, slacks, primal step on cells/δ)
-    std::vector<double> dX(ct.M_cell);
-    std::vector<double> dS_up(nct), dS_dn(nct);
-    std::vector<double> dY_lo(ct.M_cell), dY_hi(ct.M_cell), dY_up(nct), dY_dn(nct);
-    std::vector<double> delta_S(nct);   // full nct — reference margins included
-    std::vector<double> dX_A(ct.M_cell), dX_B(ct.M_cell);
-    std::vector<double> dS_up_A(nct), dS_dn_A(nct);      // Phase A slack steps
-    double best_delta = delta;
-    // The stop test reads the lowest calibration error (errRp) so far rather than LP delta.
-    // LP delta can hit the floor (kEps) due to numerical degeneration while the
-    // primal is far from the LP optimum; errRp directly measures calibration quality.
-    double best_errRp = std::numeric_limits<double>::infinity();
-    std::vector<double> X_box(ct.M_cell);
-    // Scores the live X into be.cm. The slack floor kEps lets X drift past a bound, below 0 when
-    // L_cell is 0. The exit gives a negative mass NaN weights, so the candidate stays in the box.
-    // X can hold NaN or Inf (Mehrotra on ill-conditioned K>=9 systems): every metric is then NaN,
-    // and `be` does not keep it.
-    auto score_X = [&] {
-        for (int c = 0; c < ct.M_cell; c++) X_box[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
-        be.score(X_box);
-        if (be.cm.errRp < best_errRp) best_errRp = be.cm.errRp;
+    const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
+    const double inf = std::numeric_limits<double>::infinity();
+    // Candidates: the design weights (step 0), the winner of the warm run, each iterate. [lb, best]
+    // holds the minimax error: best is the smallest max error of the weights the exit returns for a
+    // candidate, lb is rounded down.
+    BestExit be(st, ct, X_init);
+    double best = be.W > 0.0 ? be.cm.errRp : inf, lb = 0.0, gap = inf, mu_min = inf;
+    auto offer = [&](int step) {
+        be.offer(X, step);
+        if (be.W > 0.0 && be.cm.errRp < best) best = be.cm.errRp;  // false for NaN
     };
-    score_X();  // the interior shift of the warm vector: judged, but no candidate of its own
-    int slack_violations = 0;  // consecutive iterations with negative s_up or s_dn
-
-    // GH1-F14: the warm-start sweeps and the IPM steps share max_iterations.
-    const int max_ipm = st.inner_max_iter - warm_sweeps;
-    for (int iter = 0; ; iter++) {
-        const int step = warm_sweeps + iter + 1;
-        res.base.iterations = warm_sweeps + iter;  // the steps taken so far
-        // CR-H9 (xc1s.9): the loop-top compute_S(X, S) was removed as redundant. The
-        // primal X IS updated each iteration (Mehrotra step below), but the compute_S at
-        // the END of the loop body (post-primal-update) already refreshes S from the new X,
-        // and nothing writes X between there and the next loop top — so S is already current
-        // on entry. Pre-loop compute_S (~line 151) seeds S for the first iteration.
-
-        // Recompute μ from actual complementarity
-        {
-            double comp = y_delta * s_delta;
-            for (int c = 0; c < ct.M_cell; c++) comp += y_lo[c]*s_lo[c] + y_hi[c]*s_hi[c];
-            for (int m = 0; m < nct; m++) comp += y_up[m]*s_up[m] + y_dn[m]*s_dn[m];
-            mu = comp / n_comp;
+    if (static_cast<int>(w_warm_obs.size()) == st.n) {
+        std::fill(X.begin(), X.end(), 0.0);
+        for (int i = 0; i < st.n; i++) X[ct.cell_of[i]] += w_warm_obs[i];
+        offer(warm_best_iter);
+    }
+    // Every feasible vector has max error 0, and the ORIS vector is the one near the design. The
+    // interior-point steps run only when it misses the tolerance, and they never start from it.
+    bool failed = false;
+    int step = warm_sweeps;
+    double W = 0.0;
+    for (int c = 0; c < M; c++) W += x[c];
+    for (int idle = 0; interior && !(be.best.best_metric < tol);) {
+        // Any (a, nu) with |a|_1 <= 1 bounds the minimax error from below: minimize over the box.
+        // x >= 0, so a smaller cost cc gives a smaller minimum. e_cc bounds the rounding of cc, and
+        // the last factor bounds the rounding of the sum and of the box in shares.
+        double l1 = 0.0, tl = 0.0;
+        for (int m = 0; m < nct; m++) { a[m] = p[m] - q[m]; l1 += std::fabs(a[m]); tl += t[m] * std::fabs(a[m]); }
+        to_cells(a, atl);
+        const double e_cc = (K + 2.0) * kEps * (l1 + std::fabs(nu));
+        double low = nu, size = std::fabs(nu) + tl;
+        for (int m = 0; m < nct; m++) low -= t[m] * a[m];
+        for (int c = 0; c < M; c++) {
+            const double cc = atl[c] - nu, cl_ = cc - e_cc, v = cl_ * (cl_ >= 0.0 ? L[c] : U[c]);
+            low += v; size += std::fabs(v);
+            Rx[c] = cc - zl[c] + zh[c];
         }
+        low -= (M + nct + 8.0) * kEps * size;
+        lb = std::max(lb, low / (std::max(1.0, l1) * (1.0 + (nct + 4.0) * kEps)));
 
-        // Per-iteration metrics needed for convergence dispatch.
-        // O(K*nct) pass — cheap vs LDLT O(nct³). Computes all 6 metrics from current S[].
-        double W = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W += X[c];
-        if (W < 1e-300) { res.base.status = RK_ERR_INFEAS; goto finalize; }
-        const CellMetrics& cm = be.cm;  // of the live X (score_X)
-        // CR-H9 (xc1s.9): six per-iteration locals (errRp/mean_err/kl_max/chi2_total/
-        // grake_norm/l1_weight) were copied out of cm and never read — removed; cm is
-        // consulted directly (via select_metric) below.
+        // Progress is a smaller bracket or a smaller mu; without either, rounding rules the direction.
+        const double gap0 = gap;
+        gap = best - lb;
+        idle = (gap < 0.99 * gap0 || mu < 0.9 * mu_min) ? 0 : idle + 1;
+        mu_min = std::min(mu_min, mu);
+        if (gap <= kGap * best || idle >= (gap <= 1e-4 * best ? 2 : kPatience)) break;
+        if (step >= st.inner_max_iter) break;
+        step++;
 
-        // Convergence dispatch — uses CalibState cfg (metric + absolute_tol).
-        {
-            const auto& cfg = st.convergence_cfg;
-            const double curr_metric = lbw::select_metric(cfg.metric, cm);
-            bool converged_abs = (cfg.absolute_tol > 0.0) && (curr_metric < cfg.absolute_tol);
-            // CR-H9 (xc1s.9): removed the orphaned apply_rule()/converged_pct result +
-            // prev_metric_for_rule — the rule result was never read (the pct branch below
-            // keys on best_errRp, not the rule) and the state had no other consumer. The
-            // IPM-vs-CalibRule rationale is documented just below.
-            bool have_pct = (cfg.pct_tol > 0.0), have_abs = (cfg.absolute_tol > 0.0);
-            // IPM convergence: μ → 0 is the correct criterion (not improvement on errRp).
-            // CalibRule (improvement/plateau) is designed for iterative projection methods;
-            // for IPM it fires prematurely while the algorithm is still making progress.
-            // Primary:      μ < kTolMu — complementarity gap closed.
-            // Secondary:    user absolute_tol if set.
-            // Tertiary:     best_errRp < 1e-8 — Mehrotra drives primal to machine precision while
-            //               μ stays large (degenerate complementarity).
-            // Quarternary:  best_errRp < pct_tol — IPM stalled but primal quality meets user
-            //               tolerance. For tight K≥3 problems μ may not reach 1e-6 within the budget
-            //               while the calibration objective (max marginal error) is already met.
-            // At iter 0 the start is not judged while a step is left to improve it.
-            const bool judge = iter > 0 || iter == max_ipm;
-            bool converged = (mu < kTolMu) || (judge && best_errRp < kPrimalMachinePrecConv);
-            if (have_abs) converged = converged || converged_abs;
-            if (!converged && have_pct && judge && std::isfinite(best_errRp))
-                converged = (best_errRp < cfg.pct_tol);
-
-            if (converged) {
-                lbw::mark_converged(res, cfg, res.base.iterations, st.tol_abs);
-                break;
+        double d0 = 0.0, wVw = 0.0;
+        for (int c = 0; c < M; c++) { D[c] = U[c] > L[c] ? 1.0 / (zl[c] / sl[c] + zh[c] / sh[c]) : 0.0; d0 += D[c]; }
+        if (compute_normal_equations(ct, D.data(), N.data(), off.data(), K, nn) != RK_OK) { failed = true; break; }
+        for (int m = 0; m < nct; m++) {
+            const double tu = p[m] / su[m], td = q[m] / sd[m], F = tu + td;
+            e[m] = N[m * nn + m];
+            Pi[m] = 1.0 / F; wu[m] = 2.0 * td / F; wd[m] = 2.0 * tu / F; w[m] = (tu - td) / F;
+            wVw += tu * wu[m] * 2.0;
+        }
+        for (int k = 0; k < K; k++) {
+            const int a0 = off[k], a1 = off[k + 1];
+            ref[k] = static_cast<int>(std::max_element(e.begin() + a0, e.begin() + a1) - e.begin());
+            sPi[k] = sw[k] = 0.0;
+            for (int i = a0; i < a1; i++) { sPi[k] += Pi[i]; sw[k] += w[i]; }
+            if (has_na[k]) { ref[k] = -1; sPi[k] = inf; }  // the rows of r do not sum to 0: no reference
+            wVw += sw[k] * sw[k] / sPi[k];
+            for (int i = a0; i < a1; i++) {
+                double rest = sPi[k] - Pi[i];
+                if (!has_na[k] && Pi[i] > rest) { rest = 0.0; for (int j = a0; j < a1; j++) if (j != i) rest += Pi[j]; }
+                J[i] = i == ref[k] ? 0.0 : 1.0 / std::sqrt(std::max(e[i] * (1.0 - e[i] / d0) + Pi[i] * (has_na[k] ? 1.0 : rest / sPi[k]), DBL_MIN));
+                w[i] -= Pi[i] * (sw[k] / sPi[k]);
             }
         }
-        if (iter == max_ipm) { res.base.status = RK_ERR_BUDGET; break; }
-        res.base.iterations = step;
-
-        // D_eff: 1/D_eff[c] = sum of all barrier weights for cell c
-        for (int c = 0; c < ct.M_cell; c++) {
-            double inv_D = y_lo[c]/s_lo[c] + y_hi[c]/s_hi[c];
-            for (int k = 0; k < st.K; k++) {
-                int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k]) {
-                    int m = cat_offset[k]+g;
-                    inv_D += y_up[m]/s_up[m] + y_dn[m]/s_dn[m];
-                }
-            }
-            if (inv_D > 1e-300) {
-                D_eff[c]  = 1.0 / inv_D;
-                locked[c] = false;
-            } else {
-                D_eff[c]  = 0.0;   // locked: cell cannot move this iteration
-                locked[c] = true;
-            }
+        for (int k = 0; k < K; k++) for (int i = off[k]; i < off[k + 1]; i++) {
+            double* Ni = N.data() + i * nn;
+            const double ei = e[i] / d0, Ji = J[i], pi = Pi[i] / sPi[k];
+            for (int j = i + 1; j < off[k + 1]; j++) Ni[j] = -(ei * e[j] + pi * Pi[j]) * Ji * J[j];
+            for (int j = off[k + 1]; j < nct; j++) Ni[j] = (Ni[j] - ei * e[j]) * Ji * J[j];
+            Ni[i] = 1.0 + kBump;
         }
-
-        // D_marg[m] = effective margin weight after Schur complement
-        for (int m = 0; m < nct; m++)
-            D_marg[m] = 1.0 / (y_up[m]/s_up[m] + y_dn[m]/s_dn[m] + 1e-300);
-
-        // δ stationarity residual (centering-independent part)
-        // r_delta_stat: invariant across Phase A/B — no dual update between phases.
-        double r_delta_stat_acc = 1.0 - y_delta;
-        for (int m = 0; m < nct; m++)
-            r_delta_stat_acc -= n_d*(y_up[m]+y_dn[m]);
-        const double r_delta_stat = r_delta_stat_acc;
-
-        // Sherman-Morrison: the reduced update vector is the constant scalar n_d
-        // (== w_kj[red_to_full[nr]]); Theta = 1/alpha_sm. The squared margin scale
-        // n_d*n_d (== w_kj_sq[m]) is a run-constant per multi-cat margin.
-        double Theta = y_delta / s_delta;
-        for (int m = 0; m < nct; m++)
-            Theta += n_d*n_d * (y_up[m]/s_up[m] + y_dn[m]/s_dn[m]);
-        double alpha_sm = (Theta > 1e-300) ? 1.0/Theta : 0.0;
-
-        // N_red = A_red * D_eff * A_red^T (reduced nct_red×nct_red) — rebuilt fresh each iteration
-        if (lbw::compute_normal_equations_reduced(ct, D_eff.data(), N_red.data(),
-                                                  cat_offset.data(), st.K,
-                                                  static_cast<size_t>(nct_red),
-                                                  full_to_red.data()) != RK_OK) {
-            res.base.status = RK_ERR_BADARG; goto finalize;
-        }
-
-        // Jacobi diagonal preconditioning on N_red
-        for (int j = 0; j < nct_red; j++)
-            D_jac_red[j] = 1.0 / std::sqrt(std::max(N_red[(size_t)j*nct_red+j], 1e-12));
-        for (int i = 0; i < nct_red; i++)
-            for (int j = 0; j < nct_red; j++)
-                N_red[(size_t)i*nct_red+j] *= D_jac_red[i] * D_jac_red[j];
-
-        // LDLT factor scaled N_red once per iteration
-        if (cholesky_factor_inplace(N_red.data(), static_cast<size_t>(nct_red), kEpsCholesky) != RK_OK) {
-            res.base.status = RK_ERR_BADARG; goto finalize;
-        }
+        if (cholesky_factor_upper(N.data(), nn) != RK_OK) { failed = true; break; }  // K is singular at this precision
         res.n_factorizations++;
+        auto solve = [&](std::vector<double>& b) {
+            for (int m = 0; m < nct; m++) b[m] *= J[m];
+            cholesky_solve(N.data(), nn, b.data());
+            for (int m = 0; m < nct; m++) b[m] *= J[m];
+        };
+        Vw = w;
+        solve(Vw);
+        double r1 = 1.0;
+        for (int m = 0; m < nct; m++) { wVw += w[m] * Vw[m]; r1 -= p[m] + q[m]; }
 
-        // Once-per-iteration ν workspace: e_red[nr], D_nu, r_nu
-        std::fill(e_red.begin(), e_red.end(), 0.0);
-        double D_nu = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) {
-            D_nu += D_eff[c];
-            for (int k = 0; k < st.K; k++) {
-                int g = ct.g_per_cell[k][c];
-                if (g < 0 || g >= st.cat_counts[k]) continue;
-                int nr = full_to_red[cat_offset[k] + g];
-                if (nr >= 0) e_red[nr] += D_eff[c];
+        // One Newton solve for the complementarity targets s y = smu - c.
+        double dd = 0.0, dnu = 0.0;
+        auto newton = [&](double smu) {
+            double dh = 0.0, b1 = r1;
+            for (int c = 0; c < M; c++) {
+                h[c] = ((smu - cl[c]) / sl[c] - zl[c]) - ((smu - ch[c]) / sh[c] - zh[c]) - Rx[c];
+                dx[c] = D[c] * h[c];
+                dh += dx[c];
             }
-        }
-        const double r_nu = W - n_d;   // W from L222–223
-
-        // Mehrotra predictor-corrector; Jacobi preconditioning applied above.
-        // n_comp = 2*ct.M_cell + 2*nct + 1 > 0 always.
-        double sigma_mu;
-        {
-            // ── Phase A: affine predictor (σ = 0, no centering) ──────────────────
-            // RHS in reduced space: reference categories dropped
-            for (int nr = 0; nr < nct_red; nr++) {
-                int m = red_to_full[nr];
-                rhs_A_red[nr] = -(S[m] - T_flat[m]*W)
-                                + D_marg[m] * (-y_up[m] + y_dn[m]);
+            to_margins(dx, dl);
+            const double nh = (1.0 - W - dh) / d0;
+            for (int k = 0; k < K; k++) {
+                double sa = 1.0 - W;  // the sum that dr must have; / sPi = inf drops it with NA rows
+                for (int i = off[k]; i < off[k + 1]; i++) {
+                    const double pu = (smu - cu[i]) / su[i] - p[i], pd = (smu - cd[i]) / sd[i] - q[i];
+                    a[i] = Pi[i] * (pu - pd);
+                    b1 -= pu * wu[i] + pd * wd[i];
+                    sa += a[i];
+                }
+                b1 -= sw[k] * (sa / sPi[k]);
+                for (int i = off[k]; i < off[k + 1]; i++) dl[i] += nh * e[i] + a[i] - Pi[i] * (sa / sPi[k]);
             }
-
-            // δ centering contribution (σ=0 → rmu_delta = -s_delta*y_delta)
-            // margin_delta_center sums over full nct (δ stationarity uses all margins)
-            double margin_delta_center_A = 0.0;
+            solve(dl);
+            dd = -b1;
+            for (int m = 0; m < nct; m++) dd += w[m] * dl[m];
+            dd /= wVw;
+            dnu = 0.0;
+            for (int m = 0; m < nct; m++) { dl[m] -= dd * Vw[m]; dnu += e[m] * dl[m]; }
+            dnu = nh + dnu / d0;
+            to_cells(dl, dx);
+            for (int c = 0; c < M; c++) {
+                dx[c] = D[c] * (h[c] + dnu - dx[c]);
+                dzl[c] = (smu - cl[c] - zl[c] * dx[c]) / sl[c] - zl[c];
+                dzh[c] = (smu - ch[c] + zh[c] * dx[c]) / sh[c] - zh[c];
+            }
+            to_margins(dx, dr);
+            for (int m = 0; m < nct; m++) {
+                dp[m] = (smu - cu[m] - p[m] * (dd - dr[m])) / su[m] - p[m];
+                dq[m] = (smu - cd[m] - q[m] * (dd + dr[m])) / sd[m] - q[m];
+            }
+            for (int k = 0; k < K; k++) if (ref[k] >= 0) dnu += dp[ref[k]] - dq[ref[k]];
+        };
+        // Largest steps that keep every pair non-negative (inverse form: no division by 0).
+        double ap, ad;
+        auto lengths = [&](double f) {
+            double ip = 0.0, id = 0.0;
+            for (int c = 0; c < M; c++) {
+                ip = std::max(ip, std::max(-dx[c] / sl[c], dx[c] / sh[c]));
+                id = std::max(id, std::max(-dzl[c] / zl[c], -dzh[c] / zh[c]));
+            }
+            for (int m = 0; m < nct; m++) {
+                ip = std::max(ip, std::max((dr[m] - dd) / su[m], -(dr[m] + dd) / sd[m]));
+                id = std::max(id, std::max(-dp[m] / p[m], -dq[m] / q[m]));
+            }
+            ap = std::min(1.0, f / ip); ad = std::min(1.0, f / id);
+        };
+        auto comp = [&](double sp, double sy) {
+            double s = 0.0;
+            for (int c = 0; c < M; c++)
+                s += (sl[c] + sp * dx[c]) * (zl[c] + sy * dzl[c]) + (sh[c] - sp * dx[c]) * (zh[c] + sy * dzh[c]);
             for (int m = 0; m < nct; m++)
-                margin_delta_center_A += n_d*(-y_up[m] - y_dn[m]);
-            double rmu_delta_A = -s_delta*y_delta;
+                s += (su[m] + sp * (dd - dr[m])) * (p[m] + sy * dp[m]) + (sd[m] + sp * (dd + dr[m])) * (q[m] + sy * dq[m]);
+            return s / (2.0 * M + 2.0 * nct);
+        };
 
-            // Solve N_red · dlambda_A_red = rhs_A_red (Jacobi-scaled)
-            for (int nr = 0; nr < nct_red; nr++) rhs_A_red[nr] *= D_jac_red[nr];
-            cholesky_solve(N_red.data(), static_cast<size_t>(nct_red), rhs_A_red.data());
-            for (int nr = 0; nr < nct_red; nr++) dlambda_A_red[nr] = D_jac_red[nr] * rhs_A_red[nr];
-
-            // δ-SM correction on dlambda_A_red (first SM)
-            for (int nr = 0; nr < nct_red; nr++) tmp_red[nr] = D_jac_red[nr] * n_d;
-            cholesky_solve(N_red.data(), static_cast<size_t>(nct_red), tmp_red.data());
-            for (int nr = 0; nr < nct_red; nr++) v_red[nr] = D_jac_red[nr] * tmp_red[nr];
-            double utv = 0.0, utw_A = 0.0;
-            for (int nr = 0; nr < nct_red; nr++) {
-                utv   += n_d*v_red[nr];
-                utw_A += n_d*dlambda_A_red[nr];
-            }
-            double sm_denom = 1.0 + alpha_sm*utv;
-            double sm_coeff_A = (std::fabs(sm_denom) > 1e-300) ? (alpha_sm*utw_A/sm_denom) : 0.0;
-            for (int nr = 0; nr < nct_red; nr++) dlambda_A_red[nr] -= sm_coeff_A * v_red[nr];
-
-            // ── ν correction (Phase A): third back-solve + Schur Δν ─────────────
-            for (int nr = 0; nr < nct_red; nr++) tmp_red[nr] = D_jac_red[nr] * e_red[nr];
-            cholesky_solve(N_red.data(), static_cast<size_t>(nct_red), tmp_red.data());
-            for (int nr = 0; nr < nct_red; nr++) w_e_red[nr] = D_jac_red[nr] * tmp_red[nr];
-            double ute_A = 0.0;
-            for (int nr = 0; nr < nct_red; nr++) ute_A += n_d * w_e_red[nr];
-            double sm_coeff_e_A = (std::fabs(sm_denom) > 1e-300) ? (alpha_sm * ute_A / sm_denom) : 0.0;
-            for (int nr = 0; nr < nct_red; nr++) w_e_red[nr] -= sm_coeff_e_A * v_red[nr];
-
-            double eTw_e_A = 0.0, eTdl_A = 0.0;
-            for (int nr = 0; nr < nct_red; nr++) {
-                eTw_e_A += e_red[nr] * w_e_red[nr];
-                eTdl_A  += e_red[nr] * dlambda_A_red[nr];
-            }
-            const double schur_nu_A = D_nu - eTw_e_A;
-            const double dnu_A = (schur_nu_A > kSchurNuMin) ? (-r_nu - eTdl_A) / schur_nu_A : 0.0;
-            for (int nr = 0; nr < nct_red; nr++) dlambda_A_red[nr] -= dnu_A * w_e_red[nr];
-
-            // Verbose iter-0 diagnostic (replaces removed diagnostic block)
-            if (st.verbose >= 2 && iter == 0) {
-                char msg[160];
-                std::snprintf(msg, sizeof(msg),
-                    "chebyshev: schur_nu=%.4e dnu=%.4e r_nu=%.4e (iter 0, Phase A)",
-                    schur_nu_A, dnu_A, r_nu);
-                st.log(msg);
-            }
-
-            // dX_A from dlambda_A_red + Δν · D_eff
-            std::fill(dX_A.begin(), dX_A.end(), 0.0);
-            for (int c = 0; c < ct.M_cell; c++) {
-                if (locked[c]) continue;  // D_eff[c]==0: step stays 0 to avoid explosion
-                double sum_dlam = 0.0;
-                for (int k = 0; k < st.K; k++) {
-                    int g = ct.g_per_cell[k][c];
-                    if (g < 0 || g >= st.cat_counts[k]) continue;
-                    int nr = full_to_red[cat_offset[k] + g];
-                    if (nr >= 0) sum_dlam += dlambda_A_red[nr];
-                }
-                dX_A[c] = D_eff[c] * (sum_dlam + dnu_A);
-            }
-
-            // w_dot_dlambda_A AFTER ν correction
-            double w_dot_dlambda_A = 0.0;
-            for (int nr = 0; nr < nct_red; nr++)
-                w_dot_dlambda_A += n_d * dlambda_A_red[nr];
-            double d_delta_A = alpha_sm * (
-                rmu_delta_A/s_delta
-              + margin_delta_center_A
-              - r_delta_stat
-              - (y_delta/s_delta)*w_dot_dlambda_A
-            );
-
-            // delta_S_A[m] = Σ_c A[m,c]*dX_A[c]
-            std::fill(delta_S.begin(), delta_S.end(), 0.0);
-            for (int k = 0; k < st.K; k++)
-                for (int c = 0; c < ct.M_cell; c++) {
-                    int g = ct.g_per_cell[k][c];
-                    if (g >= 0 && g < st.cat_counts[k])
-                        delta_S[cat_offset[k]+g] += dX_A[c];
-                }
-            for (int m = 0; m < nct; m++) {
-                dS_up_A[m] = n_d*d_delta_A - delta_S[m];
-                dS_dn_A[m] = delta_S[m] + n_d*d_delta_A;
-            }
-
-            // α_aff: max α s.t. (x+α·dx_A ≥ 0) AND (s+α·ds_A ≥ 0) with 0.99 damping
-            double alpha_aff = 1.0;
-            for (int c = 0; c < ct.M_cell; c++) {
-                if (dX_A[c] > 0.0)  alpha_aff = std::min(alpha_aff, kStepScale*s_hi[c]/dX_A[c]);
-                if (dX_A[c] < 0.0)  alpha_aff = std::min(alpha_aff, -kStepScale*s_lo[c]/dX_A[c]);
-            }
-            for (int m = 0; m < nct; m++) {
-                if (dS_up_A[m] < 0.0) alpha_aff = std::min(alpha_aff, -kStepScale*s_up[m]/dS_up_A[m]);
-                if (dS_dn_A[m] < 0.0) alpha_aff = std::min(alpha_aff, -kStepScale*s_dn[m]/dS_dn_A[m]);
-            }
-            if (d_delta_A < 0.0) alpha_aff = std::min(alpha_aff, -kStepScale*s_delta/d_delta_A);
-
-            // μ_aff = clamp(dot(x+α_aff·dx_A, s+α_aff·ds_A) / n_comp, 0, μ*100)
-            double comp_aff = y_delta*(s_delta + alpha_aff*d_delta_A);
-            for (int c = 0; c < ct.M_cell; c++) {
-                comp_aff += y_lo[c]*(s_lo[c] + alpha_aff*dX_A[c])
-                          + y_hi[c]*(s_hi[c] - alpha_aff*dX_A[c]);
-            }
-            for (int m = 0; m < nct; m++) {
-                comp_aff += y_up[m]*(s_up[m] + alpha_aff*dS_up_A[m])
-                          + y_dn[m]*(s_dn[m] + alpha_aff*dS_dn_A[m]);
-            }
-            double mu_aff = std::clamp(comp_aff / (double)n_comp, 0.0, mu * 100.0);
-
-            // σ = clamp((μ_aff/μ)³, 1e-8, 1.0); cap at kSigma when predictor stalls
-            // (alpha_aff → 0 when primal is near-optimal → sigma → 1 → stall)
-            double ratio = (mu > 1e-300) ? (mu_aff / mu) : 1.0;
-            double sigma = std::clamp(ratio*ratio*ratio, 1e-8, 1.0);
-            if (alpha_aff < 1e-4) sigma = std::max(sigma, kSigma);  // predictor stall guard
-            sigma_mu = sigma * mu;
-
-            // ── Phase B: corrector (centering + second-order) ─────────────────────
-            // r_delta_stat cached at iter top; duals not mutated since Phase A.
-            //
-            // corr = -Δs_aff·Δy_aff (the Mehrotra 2nd-order term). The affine
-            // complementarity row gives Δy_aff = -y - y·Δs_aff/s (FULL form,
-            // incl. the -y from the -sy residual), so
-            //   -Δs_aff·Δy_aff = y·Δs_aff + y·Δs_aff²/s.
-            // BOTH terms are required. The linear y·Δs_aff piece is NOT a stray
-            // predictor residual — dropping it (a previously proposed "fix",
-            // leafblower-xiox) breaks the correction. Verified against a CLARABEL
-            // LP reference: with this term the solver hits the Chebyshev optimum
-            // to ~1e-11 on converged problems; removing it does not affect the
-            // K≥9 stall (a separate conditioning issue, see header). Sign flips
-            // for corr_hi below because Δs_hi = -ΔX.
-            // RHS_B (reduced rows only — reference categories dropped)
-            for (int nr = 0; nr < nct_red; nr++) {
-                int m = red_to_full[nr];
-                double corr_up = y_up[m]*dS_up_A[m] + y_up[m]*dS_up_A[m]*dS_up_A[m]/s_up[m];
-                double corr_dn = y_dn[m]*dS_dn_A[m] + y_dn[m]*dS_dn_A[m]*dS_dn_A[m]/s_dn[m];
-                double rmu_up_B = sigma_mu - s_up[m]*y_up[m] + corr_up;
-                double rmu_dn_B = sigma_mu - s_dn[m]*y_dn[m] + corr_dn;
-                rhs_B_red[nr] = -(S[m] - T_flat[m]*W)
-                                + D_marg[m] * (rmu_up_B/s_up[m] - rmu_dn_B/s_dn[m]);
-            }
-
-            // δ centering (full nct; δ stationarity row spans ALL margins including reference)
-            double corr_delta = y_delta*d_delta_A + y_delta*d_delta_A*d_delta_A/s_delta;
-            double rmu_delta_B = sigma_mu - s_delta*y_delta + corr_delta;
-            double margin_delta_center_B = 0.0;
-            for (int m = 0; m < nct; m++) {
-                double corr_up = y_up[m]*dS_up_A[m] + y_up[m]*dS_up_A[m]*dS_up_A[m]/s_up[m];
-                double corr_dn = y_dn[m]*dS_dn_A[m] + y_dn[m]*dS_dn_A[m]*dS_dn_A[m]/s_dn[m];
-                double rmu_up_B = sigma_mu - s_up[m]*y_up[m] + corr_up;
-                double rmu_dn_B = sigma_mu - s_dn[m]*y_dn[m] + corr_dn;
-                margin_delta_center_B += n_d*(rmu_up_B/s_up[m] + rmu_dn_B/s_dn[m]);
-            }
-
-            // Solve in reduced space — REUSE factored N_red (no refactor)
-            for (int nr = 0; nr < nct_red; nr++) rhs_B_red[nr] *= D_jac_red[nr];
-            cholesky_solve(N_red.data(), static_cast<size_t>(nct_red), rhs_B_red.data());
-            for (int nr = 0; nr < nct_red; nr++) dlambda_B_red[nr] = D_jac_red[nr] * rhs_B_red[nr];
-
-            // δ-SM correction on dlambda_B_red (same v_red and sm_denom from Phase A)
-            double utw_B = 0.0;
-            for (int nr = 0; nr < nct_red; nr++) utw_B += n_d*dlambda_B_red[nr];
-            double sm_coeff_B = (std::fabs(sm_denom) > 1e-300) ? (alpha_sm*utw_B/sm_denom) : 0.0;
-            for (int nr = 0; nr < nct_red; nr++) dlambda_B_red[nr] -= sm_coeff_B * v_red[nr];
-
-            // ── ν correction (Phase B): reuse w_e_red (SM-corrected) and schur_nu from Phase A ──
-            // e_red is fixed within iteration → w_e_red identical between phases.
-            // T46: reuse eTw_e_A computed at line 411 (line invariant within iter).
-            const double schur_nu_B = D_nu - eTw_e_A;
-            double eTdl_B = 0.0;
-            for (int nr = 0; nr < nct_red; nr++) eTdl_B += e_red[nr] * dlambda_B_red[nr];
-            const double dnu_B = (schur_nu_B > kSchurNuMin) ? (-r_nu - eTdl_B) / schur_nu_B : 0.0;
-            for (int nr = 0; nr < nct_red; nr++) dlambda_B_red[nr] -= dnu_B * w_e_red[nr];
-
-            // dX_B from dlambda_B_red + Δν · D_eff
-            std::fill(dX_B.begin(), dX_B.end(), 0.0);
-            for (int c = 0; c < ct.M_cell; c++) {
-                if (locked[c]) continue;  // D_eff[c]==0: step stays 0 to avoid explosion
-                double sum_dlam = 0.0;
-                for (int k = 0; k < st.K; k++) {
-                    int g = ct.g_per_cell[k][c];
-                    if (g < 0 || g >= st.cat_counts[k]) continue;
-                    int nr = full_to_red[cat_offset[k] + g];
-                    if (nr >= 0) sum_dlam += dlambda_B_red[nr];
-                }
-                dX_B[c] = D_eff[c] * (sum_dlam + dnu_B);
-            }
-
-            double w_dot_dlambda_B = 0.0;
-            for (int nr = 0; nr < nct_red; nr++)
-                w_dot_dlambda_B += n_d * dlambda_B_red[nr];
-            double d_delta_B = alpha_sm * (
-                rmu_delta_B/s_delta
-              + margin_delta_center_B
-              - r_delta_stat
-              - (y_delta/s_delta)*w_dot_dlambda_B
-            );
-
-            // Alias Phase B result to dX/d_delta for downstream line search
-            for (int c = 0; c < ct.M_cell; c++) dX[c] = dX_B[c];
-
-            // Compute delta_S from dX_B
-            std::fill(delta_S.begin(), delta_S.end(), 0.0);
-            for (int k = 0; k < st.K; k++)
-                for (int c = 0; c < ct.M_cell; c++) {
-                    int g = ct.g_per_cell[k][c];
-                    if (g >= 0 && g < st.cat_counts[k])
-                        delta_S[cat_offset[k]+g] += dX_B[c];
-                }
-            for (int m = 0; m < nct; m++) {
-                dS_up[m] = n_d*d_delta_B - delta_S[m];
-                dS_dn[m] = delta_S[m] + n_d*d_delta_B;
-            }
-
-            // Dual Newton steps using Phase B centering residuals (same second-order correction)
-            for (int m = 0; m < nct; m++) {
-                double corr_up = y_up[m]*dS_up_A[m] + y_up[m]*dS_up_A[m]*dS_up_A[m]/s_up[m];
-                double corr_dn = y_dn[m]*dS_dn_A[m] + y_dn[m]*dS_dn_A[m]*dS_dn_A[m]/s_dn[m];
-                double rmu_up_B = sigma_mu - s_up[m]*y_up[m] + corr_up;
-                double rmu_dn_B = sigma_mu - s_dn[m]*y_dn[m] + corr_dn;
-                dY_up[m] = (rmu_up_B - y_up[m]*dS_up[m]) / s_up[m];
-                dY_dn[m] = (rmu_dn_B - y_dn[m]*dS_dn[m]) / s_dn[m];
-            }
-            for (int c = 0; c < ct.M_cell; c++) {
-                double corr_lo = y_lo[c]*dX_A[c] + y_lo[c]*dX_A[c]*dX_A[c]/s_lo[c];
-                double corr_hi = -y_hi[c]*dX_A[c] + y_hi[c]*dX_A[c]*dX_A[c]/s_hi[c];
-                // Δs_lo = +ΔX (primal slack increases with X), Δs_hi = -ΔX
-                double rmu_lo_B = sigma_mu - s_lo[c]*y_lo[c] + corr_lo;
-                double rmu_hi_B = sigma_mu - s_hi[c]*y_hi[c] + corr_hi;
-                dY_lo[c] = (rmu_lo_B - y_lo[c]*dX[c]) / s_lo[c];
-                dY_hi[c] = (rmu_hi_B + y_hi[c]*dX[c]) / s_hi[c];
-            }
-            double dY_delta = (rmu_delta_B - y_delta*d_delta_B) / s_delta;
-
-            // Step lengths (0.99 damping)
-            double alpha_p = 1.0, alpha_d = 1.0;
-            for (int c = 0; c < ct.M_cell; c++) {
-                if (dX[c] > 0.0)  alpha_p = std::min(alpha_p, kStepScale*s_hi[c]/dX[c]);
-                if (dX[c] < 0.0)  alpha_p = std::min(alpha_p, -kStepScale*s_lo[c]/dX[c]);
-                if (dY_lo[c] < 0.0) alpha_d = std::min(alpha_d, -kStepScale*y_lo[c]/dY_lo[c]);
-                if (dY_hi[c] < 0.0) alpha_d = std::min(alpha_d, -kStepScale*y_hi[c]/dY_hi[c]);
-            }
-            for (int m = 0; m < nct; m++) {
-                if (dS_up[m] < 0.0) alpha_p = std::min(alpha_p, -kStepScale*s_up[m]/dS_up[m]);
-                if (dS_dn[m] < 0.0) alpha_p = std::min(alpha_p, -kStepScale*s_dn[m]/dS_dn[m]);
-                if (dY_up[m] < 0.0) alpha_d = std::min(alpha_d, -kStepScale*y_up[m]/dY_up[m]);
-                if (dY_dn[m] < 0.0) alpha_d = std::min(alpha_d, -kStepScale*y_dn[m]/dY_dn[m]);
-            }
-            if (d_delta_B < 0.0) alpha_p = std::min(alpha_p, -kStepScale*s_delta/d_delta_B);
-            if (dY_delta  < 0.0) alpha_d = std::min(alpha_d, -kStepScale*y_delta/dY_delta);
-
-            // Update primal
-            for (int c = 0; c < ct.M_cell; c++) X[c] += alpha_p*dX[c];
-            delta += alpha_p*d_delta_B;
-            if (delta < kEps) delta = kEps;
-            s_delta = delta;
-
-            for (int c = 0; c < ct.M_cell; c++) {
-                s_lo[c] = std::max(X[c]-L_cell[c], kEps);
-                s_hi[c] = std::max(U_cell[c]-X[c], kEps);
-            }
-            compute_S(X, S);
-            score_X();
-            be.keep(X_box, step);
-            {
-                double W_upd = 0.0;
-                for (int c = 0; c < ct.M_cell; c++) W_upd += X[c];
-                // GH1-F14: each iterate is checked where it is formed, the last one included.
-                if (!std::isfinite(W_upd)) {
-                    res.base.status = RK_ERR_NOCONV;
-                    std::snprintf(res.message, sizeof(res.message),
-                                  "%s, non-finite iterate at step %d", kIpmFailTag, step);
-                    break;
-                }
-                int viol_this_iter = 0;
-                for (int m = 0; m < nct; m++) {
-                    double raw_sup = T_flat[m]*W_upd + n_d*delta - S[m];
-                    double raw_sdn = S[m] - T_flat[m]*W_upd + n_d*delta;
-                    if (raw_sup < 0.0 || raw_sdn < 0.0) viol_this_iter++;
-                    s_up[m] = std::max(raw_sup, kEps);
-                    s_dn[m] = std::max(raw_sdn, kEps);
-                }
-                if (viol_this_iter > 0) {
-                    slack_violations++;
-                    // Numerical failure, not infeasibility: a large enough delta meets every
-                    // margin row, so the minimax problem has a solution in the cell box.
-                    if (slack_violations > kNegSlackPersistence) {
-                        std::snprintf(res.message, sizeof(res.message),
-                                      "%s, %d consecutive steps with negative slacks",
-                                      kIpmFailTag, slack_violations);
-                        res.base.status = RK_ERR_NOCONV;
-                        break;
-                    }
-                } else {
-                    slack_violations = 0;
-                }
-            }
-
-            // Update dual
-            y_delta += alpha_d*dY_delta;
-            if (y_delta < kEps) y_delta = kEps;
-            for (int c = 0; c < ct.M_cell; c++) {
-                y_lo[c] += alpha_d*dY_lo[c]; if (y_lo[c] < kEps) y_lo[c] = kEps;
-                y_hi[c] += alpha_d*dY_hi[c]; if (y_hi[c] < kEps) y_hi[c] = kEps;
-            }
-            for (int m = 0; m < nct; m++) {
-                y_up[m] += alpha_d*dY_up[m]; if (y_up[m] < kEps) y_up[m] = kEps;
-                y_dn[m] += alpha_d*dY_dn[m]; if (y_dn[m] < kEps) y_dn[m] = kEps;
-            }
-
-            // Dual explosion guard
-            {
-                double comp_new = y_delta*s_delta;
-                for (int c = 0; c < ct.M_cell; c++) comp_new += y_lo[c]*s_lo[c] + y_hi[c]*s_hi[c];
-                for (int m = 0; m < nct; m++) comp_new += y_up[m]*s_up[m] + y_dn[m]*s_dn[m];
-                double mu_new = comp_new / n_comp;
-                if (mu_new > 100.0 * mu) {
-                    y_delta = mu / s_delta;
-                    for (int c = 0; c < ct.M_cell; c++) { y_lo[c] = mu/s_lo[c]; y_hi[c] = mu/s_hi[c]; }
-                    for (int m = 0; m < nct; m++) { y_up[m] = mu/s_up[m]; y_dn[m] = mu/s_dn[m]; }
-                }
-            }
-
-            if (delta < best_delta) { best_delta = delta; }
-        }  // end Mehrotra predictor-corrector block
+        std::fill(cl.begin(), cl.end(), 0.0); std::fill(ch.begin(), ch.end(), 0.0);
+        std::fill(cu.begin(), cu.end(), 0.0); std::fill(cd.begin(), cd.end(), 0.0);
+        newton(0.0);
+        lengths(1.0);
+        const double ratio = comp(ap, ad) / mu;
+        // Mehrotra's second-order term: the target of each pair is smu - ds_aff dy_aff.
+        for (int c = 0; c < M; c++) { cl[c] = dx[c] * dzl[c]; ch[c] = -dx[c] * dzh[c]; }
+        for (int m = 0; m < nct; m++) { cu[m] = (dd - dr[m]) * dp[m]; cd[m] = (dd + dr[m]) * dq[m]; }
+        newton(std::min(1.0, ratio * ratio * ratio) * mu);
+        lengths(kStep);
+        mu = comp(ap, ad);
+        for (int c = 0; c < M; c++) { sl[c] += ap * dx[c]; sh[c] -= ap * dx[c]; zl[c] += ad * dzl[c]; zh[c] += ad * dzh[c]; }
+        for (int m = 0; m < nct; m++) {
+            su[m] += ap * (dd - dr[m]); sd[m] += ap * (dd + dr[m]); p[m] += ad * dp[m]; q[m] += ad * dq[m];
+        }
+        nu += ad * dnu;
+        W = 0.0;
+        for (int c = 0; c < M; c++) {
+            if (U[c] > L[c]) x[c] = sl[c] <= sh[c] ? L[c] + sl[c] : U[c] - sh[c];
+            W += x[c];
+            X[c] = x[c] * n_d;
+        }
+        // mu sums every pair, so one non-finite slack or multiplier shows here.
+        if (!(std::isfinite(W) && std::isfinite(nu) && std::isfinite(mu) && mu > 0.0)) { failed = true; break; }
+        offer(step);
     }
 
-finalize:
-    // Single exit: early failure returns (RK_ERR_INFEAS/RK_ERR_BADARG) jump here so that the
-    // best candidate is returned on every path (izql). Failure status set before the goto is
-    // preserved. Status 0 only when the selected metric on the returned weights meets its
-    // tolerance.
-    lbw::regate_on_selected_metric(res.base, st,
-        lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped),
-        res.base.iterations);
-    res.base.convergence_solver_objective = best_delta;
+    res.base.iterations = step;
+    if (be.best.best_metric < tol) mark_converged(res, st.convergence_cfg, step, st.tol_abs);
+    else if (failed) {
+        res.base.status = RK_ERR_NOCONV;
+        std::snprintf(res.message, sizeof(res.message), "%s at step %d", kIpmFailTag, step);
+    } else res.base.status = unmet_status(step, st);
+    const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
+    regate_on_selected_metric(res.base, st, sel, step);
+    res.base.convergence_solver_objective = res.base.max_error;  // the minimax error of the returned weights
     res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::MAX_ERR);
+    res.base.convergence_metric = static_cast<int>(st.convergence_cfg.metric);
     return res;
 }
 

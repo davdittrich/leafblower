@@ -20,22 +20,6 @@ int compute_normal_equations(const CellTable& ct,
                               size_t n_cats_total);
 
 /**
- * Compute N = A_red × diag(D) × A_red^T where A_red excludes reference margins.
- * full_to_red[m] == -1 for reference margins (skipped); >= 0 for the reduced row/col index.
- * nct_red: number of non-reference constraints.
- * N output: nct_red × nct_red, row-major. No bounds check on nct_red (caller guards via nct).
- */
-int compute_normal_equations_reduced(
-    const CellTable& ct,
-    const double* D,
-    double* N,
-    const int* cat_offset,
-    int K,
-    size_t nct_red,
-    const int* full_to_red
-) noexcept;
-
-/**
  * In-place Cholesky (LL^T) factorization of a symmetric positive semidefinite n×n matrix.
  * eps_perturb: minimum diagonal value after factorization (Gill-Murray stability).
  * Returns RK_OK or RK_ERR_BADARG if n > kNCatsTotalMax.
@@ -43,8 +27,14 @@ int compute_normal_equations_reduced(
 int cholesky_factor_inplace(double* A, size_t n, double eps_perturb);
 
 /**
+ * Cholesky factor of a symmetric matrix from its row-major upper triangle, without a diagonal
+ * shift. RK_ERR_BADARG when A is not positive definite at working precision. For cholesky_solve.
+ */
+int cholesky_factor_upper(double* A, size_t n);
+
+/**
  * Solve A×x = b using a previously Cholesky (LL^T)-factored matrix (in-place combined storage).
- * A is the factored matrix from cholesky_factor_inplace: lower triangle holds L.
+ * A is the factored matrix from cholesky_factor_inplace or cholesky_factor_upper: lower triangle holds L.
  * Overwrites b with the solution.
  */
 void cholesky_solve(const double* A, size_t n, double* b);

@@ -66,43 +66,13 @@ int compute_normal_equations(const CellTable& ct,
     return RK_OK;
 }
 
-int compute_normal_equations_reduced(const CellTable& ct,
-                                      const double* D,
-                                      double* N,
-                                      const int* cat_offset,
-                                      int K,
-                                      size_t nct_red,
-                                      const int* full_to_red) noexcept
-{
-    std::fill(N, N + nct_red * nct_red, 0.0);
-    for (int c = 0; c < ct.M_cell; c++) {
-        if (D[c] <= 0.0) continue;
-        for (int k1 = 0; k1 < K; k1++) {
-            int j1 = ct.g_per_cell[k1][c];
-            if (j1 < 0) continue;
-            int m1 = cat_offset[k1] + j1;
-            int r1 = full_to_red[m1];
-            if (r1 < 0) continue;  // reference margin — skip row
-            for (int k2 = 0; k2 < K; k2++) {
-                int j2 = ct.g_per_cell[k2][c];
-                if (j2 < 0) continue;
-                int m2 = cat_offset[k2] + j2;
-                int r2 = full_to_red[m2];
-                if (r2 < 0) continue;  // reference margin — skip col
-                N[static_cast<size_t>(r1) * nct_red + static_cast<size_t>(r2)] += D[c];
-            }
-        }
-    }
-    return RK_OK;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // G1: LAPACK Cholesky factor + solve.
 //
 // Replaces the prior O(n^3) scalar LDLT with BLAS-3 dpotrf/dpotrs.
 //
 // Storage convention:
-//   The matrix A is symmetric and is written full by compute_normal_equations*.
+//   The matrix A is symmetric and is written full by compute_normal_equations.
 //   The buffer is row-major in C++; LAPACK reads it as column-major. Because A
 //   is symmetric, A_rowmajor == A_colmajor, so the factorization is correct
 //   regardless. We use uplo='L' for both factor and solve so dpotrs reads the
@@ -160,6 +130,14 @@ int cholesky_factor_inplace(double* A, size_t n, double eps_perturb)
 
     if (info != 0) return RK_ERR_BADARG;
     return RK_OK;
+}
+
+int cholesky_factor_upper(double* A, size_t n)
+{
+    char uplo = 'L';  // column-major lower is row-major upper
+    int n_int = static_cast<int>(n), info = 0;
+    F77_CALL(dpotrf)(&uplo, &n_int, A, &n_int, &info FCONE);
+    return info == 0 ? RK_OK : RK_ERR_BADARG;
 }
 
 void cholesky_solve(const double* A, size_t n, double* b)
