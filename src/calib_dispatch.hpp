@@ -345,6 +345,15 @@ inline double x_minus_log1p(double x) noexcept {
     return s * (x - R);
 }
 
+/// X log(X / D) - X + D for X >= 0, D > 0: X * h((D - X) / X) >= 0, 0 only at X = D.
+/// d = D - X; pass it when the caller has it with less rounding.
+inline double weight_kl_term(double X, double D, double d) noexcept {
+    if (X == 0.0) return D;
+    const double x = d / X, r = X / D;
+    if (x > -0.2929 && x < 0.4142) return X * x_minus_log1p(x);
+    return d + X * (std::isnormal(r) ? std::log(r) : std::log(X) - std::log(D));
+}
+
 /// The ONE owner of the KL term: one bin with target share T and achieved mass S of total W.
 /// T > 0: t * h((s - t) / t) >= 0 with t = T + e, s = S / W + e, so S = 0 stays finite.
 /// T = 0: the share S / W. Shares and targets that each sum to 1 make the sum over the bins

@@ -49,7 +49,7 @@ typedef enum {
     /* 7 = removed (was RK_ALG_GRAKE) */
     RK_ALG_ORIS_SOFT = 8,   /* oris + ADMM soft capacity enforcement */
     RK_ALG_GREENKHORN = 9,   /* greedy coordinate-descent IPF (autumn::harvest style) */
-    RK_ALG_LOGIT      = 10,  /* Deville-Sarndal 1992 logit Newton calibration (autumn::calibrate style) */
+    RK_ALG_LOGIT      = 10,  /* logit-link Newton calibration: two-sided KL distance to the design weights inside the bounds */
     RK_ALG_NEWTON_KL  = 11   /* Newton-KL smooth dual calibration (zero-compression regime) */
 } rk_algorithm_t;
 
