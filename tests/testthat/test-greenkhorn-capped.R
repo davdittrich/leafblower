@@ -54,3 +54,44 @@ test_that("greenkhorn keeps the total n when no solution exists and the factors 
   expect_equal(sum(r$w), 12)
   expect_lte(max(r$w), 3 * (1 + 1e-12))
 })
+
+# GH1-F105: a margin with missing rows whose categories sit on their bounds. Each problem has a solution.
+.f105 <- function(d, tg, dw, cap, lo = 0, B = 5000L, ...) .br_run(d, tg, "greenkhorn", B, design_weights = dw,
+  max_weight = cap, min_weight = lo, convergence = .br_thr("marginal_kl", 1e-10), ...)
+
+test_that("greenkhorn keeps the masses of a margin whose total has one value", {
+  # At most 1.5 for A and at least .5 for B leave only the total 2, and b gives the missing rows .8 and 1.2.
+  d <- data.frame(a = factor(c("A", "B", NA, NA)), b = factor(c("p", "q", "p", "q")))
+  for (accelerate in c(FALSE, TRUE)) {
+    r <- .f105(d, list(a = c(A = .75, B = .25), b = c(p = 2.3, q = 1.7) / 4), c(.5, 1.5, 1, 1), 1.5, .5,
+               accelerate = accelerate)
+    expect_identical(r$status, 0L)
+    expect_equal(r$w, c(1.5, .5, .8, 1.2), tolerance = 1e-4)
+  }
+})
+
+test_that("greenkhorn does not repeat one margin when the root of its step is a jump", {
+  d <- data.frame(m1 = factor(c(4, 4, 2, 4, 2, 2, 2, 2, 1, 2, 2, 2)),
+                  m2 = factor(c(1, 4, 1, 4, 1, 3, 1, 2, 4, NA, 3, NA)),
+                  m3 = factor(c(1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2)))
+  tg <- list(m1 = c("1" = .0189174516017, "2" = .9097794257287, "4" = .0713031226695),
+             m2 = c("1" = .2271219007456, "2" = .1953010344453, "3" = .4996229568300, "4" = .0779541079791),
+             m3 = c("1" = .561048133172, "2" = .438951866828))
+  dw <- replace(rep(1, 12), c(1, 4, 11), c(2.17e-98, 1.42e-32, 5.91e-31))
+  r <- .f105(d, lapply(tg, function(t) t / sum(t)), dw, 4)
+  expect_identical(r$status, 0L)
+  expect_lt(max(r$w), 4 * (1 + 1e-9))
+})
+
+test_that("greenkhorn passes a jump on 200 rows with a third of them missing", {
+  # One entry per group of equal rows; k is its number of rows.
+  k <- c(24, 3, 1, 6, 2, 7, 11, 3, 5, 8, 1, 28, 20, 4, 29, 8, 8, 3, 16, 13)
+  d <- data.frame(m1 = factor(c(NA, 2, 3, 1, 3, 4, NA, 1, 2, 4, NA, 1, 2, 3, 4, 1, 2, 3, 4, NA)),
+                  m2 = factor(c(3, 1, 2, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, NA, NA, NA, NA, NA)))
+  dw <- c(9.427e-237, 1.321e-171, 8.793e-95, 9.258e-39, rep(1, 16))
+  tg <- list(m1 = c("1" = .14052256624531, "2" = .30299619077715, "3" = .15290908889574, "4" = .4035721540818),
+             m2 = c("1" = .19581388271287, "2" = .10876520097015, "3" = .69542091631698))
+  i <- rep(seq_along(k), k)
+  r <- .f105(d[i, ], lapply(tg, function(t) t / sum(t)), dw[i], 2 * (1 + 1e-9))
+  expect_identical(r$status, 0L)
+})

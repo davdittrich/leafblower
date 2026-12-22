@@ -850,7 +850,9 @@ inline int kl_box_project(double* x, int* idx, int m, double S, LoF lo, HiF hi,
                 const int i = idx[t];
                 x[i] = trial(x[i]);
             }
-            if (mult) *mult = mp / vs;
+            // Rounding can leave no mass for the free entries: the smallest multiplier that keeps the
+            // others on hi, not 0, whose log is not finite.
+            if (mult) *mult = mp / vs >= DBL_MIN ? mp / vs : std::max(g_lo, DBL_MIN);
             return n_clamp;
         }
         const bool fix_up = (up >= dn), fix_lo = (dn >= up);
