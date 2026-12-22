@@ -34,7 +34,7 @@ GregResult greg_solve(CalibState& st) {
         return res;
     res.M_cell = ct.M_cell;
 
-    std::vector<bool> fixed_lo(ct.M_cell, false), fixed_hi(ct.M_cell, false);
+    std::vector<char> fixed_lo(ct.M_cell, 0), fixed_hi(ct.M_cell, 0);
     std::vector<double> X(X_init);
     BestExit be(st, ct, X_init);  // every Newton iterate is a candidate
 
