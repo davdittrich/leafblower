@@ -6,6 +6,11 @@
   random problems the error fell by more than 1% in half of the runs without a solution; in one run it rose,
   by .03%.
 
+* `"greenkhorn"` no longer repeats one variable without progress when that variable has missing values
+  and some of its categories can only have weights at `max_weight` or `min_weight`. Such runs ended
+  with status 4 or 5 although weights that meet the targets exist. This happens mostly with tiny
+  design weights or with `min_weight` above 0. Data without missing values gives the same weights.
+
 * `"oris"`, `"raking"`, `"sinkhorn"` and `"greenkhorn"` no longer stop early on some problems that
   weights within the caps can solve. This happened when a target needs a cell with a tiny design
   weight, because the fit stays the same for many steps while that cell grows. The rules

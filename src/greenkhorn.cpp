@@ -146,7 +146,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         }
         return m;
     };
-    std::vector<double> mult(n_cats_total);
+    std::vector<double> mult(n_cats_total), below, above;
     // One step: the margin with the largest KL goes to its targets, then the total to n when a
     // bound or an NA row kept it off n.
     double g_total = 1.0;
@@ -175,10 +175,28 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             named_mass(st.targets[k], S.data() + cat_offset[k], st.cat_counts[k], na[k], n_mass, nm);
             if (r.hi <= 0.0) d = step(std::exp(nm.log_c0), unused);  // no c in the box
             else {
+                double d_below = 0.0, d_above = 0.0;
                 const double u = named_root(lo, hi, nm.log_c0, [&](double u, double& size) {
-                    return step(u >= hi ? r.hi : u <= lo ? r.lo : std::exp(u), size);
+                    const double d = step(u >= hi ? r.hi : u <= lo ? r.lo : std::exp(u), size);
+                    if (d < 0.0) { d_below = d; below = mult; }
+                    if (d > 0.0) { d_above = d; above = mult; }
+                    return d;
                 }, d);
-                end = u >= hi ? r.at_hi : u <= lo ? r.at_lo : -1;
+                // GH1-F105: d jumps where all cells of a category sit on their bounds: a range of its
+                // factor gives the same masses. The exact step is the point between both sides with
+                // d = 0. X follows from the factors, so both agree where the sides are not yet equal.
+                if (std::fabs(d) > 1e-9 && d_below < 0.0 && d_above > 0.0) {
+                    const double share = d_below / (d_below - d_above);
+                    for (int j = 0; j < st.cat_counts[k]; j++) {
+                        const double b = std::log(below[j]);
+                        mult[j] = std::exp(b + share * (std::log(above[j]) - b));
+                        for (int c : cells_per_cat[k][j])
+                            X[c] = std::clamp(mult[j] * Z[c], L_cell[c], U_cell[c]);
+                    }
+                    d = 0.0;
+                }
+                // The sign of d names the end: with a range of one point, u is at both.
+                end = d < 0.0 && u >= hi ? r.at_hi : d > 0.0 && u <= lo ? r.at_lo : -1;
             }
         }
         for (int j = 0; j < st.cat_counts[k]; j++) {
@@ -191,7 +209,10 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         if (d != 0.0) {
             const double rest = end < 0 ? d : -d / st.targets[k][end];
             const double m = std::exp(rest);
-            for (int c : end < 0 ? na_cells[k] : cells_per_cat[k][end]) scale_Z(c, m);
+            for (int c : end < 0 ? na_cells[k] : cells_per_cat[k][end]) {
+                scale_Z(c, m);
+                X[c] = std::clamp(Z[c], L_cell[c], U_cell[c]);  // the total step can be left out
+            }
             if (end >= 0) f[end] += rest;
         }
         if (held) rebuild(); else refresh();
