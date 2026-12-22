@@ -397,7 +397,8 @@ inline void row_multipliers(const CalibState& st, const CellTable& ct, const int
 
 /// N = A diag(D) A' of the categories to P N P', the matrix of the rows S_j - t_j D, for the margins
 /// with missing rows. e: A D 1 on entry, P A D 1 on return. v (optional, size nn): there the
-/// diagonal of P N P' - e e' / d0 as a sum of non-negative terms (d0 = sum D).
+/// diagonal of P N P' - e e' / d0 as a sum of non-negative terms (d0 = sum D). It needs the missing
+/// mass of margin k in e[nn + k]: d0 - e_i would lose a rest far below e_i.
 inline void normal_rows(const CalibState& st, const CellTable& ct, const int* off, double* N,
                         std::size_t nn, double* e, double* v, double d0) {
     std::vector<double> s(nn);
@@ -422,7 +423,7 @@ inline void normal_rows(const CalibState& st, const CellTable& ct, const int* of
             for (int j = 0; j < nj; j++)
                 N[(a0 + i) * nn + a0 + j] = i == j ? u * u * p + t[i] * t[i] * o
                                                    : t[i] * t[j] * E - t[j] * p - t[i] * e[a0 + j];
-            if (v) v[a0 + i] = d0 > 0.0 ? (u * u * p * (d0 - p) + t[i] * t[i] * o * (d0 - o) + 2.0 * t[i] * u * p * o) / d0 : 0.0;
+            if (v) v[a0 + i] = d0 > 0.0 ? u * u * p * ((o + e[nn + k]) / d0) + t[i] * t[i] * o * ((p + e[nn + k]) / d0) + 2.0 * t[i] * u * p * (o / d0) : 0.0;
         }
         for (int j = 0; j < nj; j++) s[j] = e[a0 + j];
         for (int j = 0; j < nj; j++) {

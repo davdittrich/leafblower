@@ -28,15 +28,10 @@ int compute_normal_equations(const CellTable& ct,
 int cholesky_factor_inplace(double* A, size_t n, double eps_perturb);
 
 /**
- * Cholesky factor of a symmetric matrix from its row-major upper triangle, without a diagonal
- * shift. RK_ERR_BADARG when A is not positive definite at working precision. For cholesky_solve.
- */
-int cholesky_factor_upper(double* A, size_t n);
-
-/**
- * cholesky_factor_upper with a retry: when rounding made A indefinite, factor A + shift diag(A) with
- * the first shift of n eps, 10 n eps, ... that works. The factor then solves this perturbed system,
- * not A x = b. The lower triangle is overwritten.
+ * Cholesky factor of a symmetric matrix from its row-major upper triangle, for cholesky_solve. When
+ * rounding made A indefinite, factor A + shift diag(A) with the first shift of n eps, 10 n eps, ...
+ * that works. The factor then solves this perturbed system, not A x = b. The lower triangle is
+ * overwritten.
  * RK_ERR_BADARG: no shift below 1 works, so rounding is not the reason.
  */
 int cholesky_factor_shifted(double* A, size_t n);

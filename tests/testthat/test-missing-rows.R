@@ -246,3 +246,39 @@ test_that("logit meets the targets of light rows next to a heavy missing row", {
     expect_equal(sum(x$w), 3, tolerance = 1e-12, label = paste(e))
   }
 })
+
+# GH1-F96: the light rows need up to 1e314 times their design weight.
+test_that("newton_kl meets the targets next to light rows", {
+  half <- c(a = .5, b = .5); d <- data.frame(a = factor(c("a", "b", NA), levels = c("a", "b", "z")))
+  for (e in c(1e-40, 1e-100, 1e-300, 1e-310)) {  # the whole margin is light
+    x <- .na_fit(d, list(a = c(half, z = 0)), "newton_kl", max_weight = 10, design_weights = c(e, 2 * e, 3))
+    expect_identical(x$status, 0L, label = paste(e))
+    expect_equal(x$w[1:2] / e, c(sqrt(2), sqrt(2)), tolerance = 1e-7, label = paste(e))
+    expect_lte(x$r$iterations, 10L, label = paste(e))
+  }
+  # The damping of the empty category z is below the smallest double.
+  x <- .na_fit(d, list(a = c(half, z = 0)), "newton_kl", max_weight = 10, design_weights = c(1e-314, 2e-314, 3))
+  expect_identical(x$status, 0L)
+  # One light category: row b falls by one unit of its log weight per step.
+  for (e in c(1e-100, 1e-300)) {
+    x <- .na_fit(d, list(a = c(half, z = 0)), "newton_kl", max_weight = 10, design_weights = c(e, 1, 1))
+    expect_identical(x$status, 0L, label = paste("one", e))
+    expect_equal(x$w[1:2] / x$w[3] / sqrt(e), c(1, 1), tolerance = 1e-6, label = paste("one", e))
+  }
+  # The missing rows hold the whole total at their cap: only the light rows are free.
+  x <- .na_fit(data.frame(a = c(NA, "b", NA, "a")), list(a = c(a = .2, b = .8)), "newton_kl", max_weight = 2,
+               design_weights = c(2, 1e-200, 3, 3e-200))
+  expect_identical(x$status, 0L)
+  expect_equal(x$w[2] / x$w[4], 4, tolerance = 1e-6)
+  # The last steps move only light rows: the rounding of the heavy rows does not end the run.
+  x <- .na_fit(data.frame(a = c(NA, "a", "a", "b", "c", "a", NA)), list(a = c(a = .1, b = .5, c = .4)), "newton_kl",
+               max_weight = 10, design_weights = c(1, 2, 1, 2e-300, 1, 1e-300, 2e-300), bounds_mode = "unit")
+  expect_identical(x$status, 0L)
+  expect_lte(x$r$max_error, 1e-8)
+  # Every row with a value starts at min_weight, so only the damping gives a step. The weights are
+  # multiples of the smallest double; one of these is .0132 of the margin.
+  x <- .na_fit(data.frame(a = c("a", "b", NA)), list(a = c(a = .75, b = .25)), "newton_kl", max_weight = 10,
+               min_weight = 1e-322, design_weights = c(1e-323, 1e-323, 3))
+  expect_lte(x$r$max_error, .02)
+  expect_equal(sum(x$w), 3, tolerance = 1e-12)
+})

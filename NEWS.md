@@ -20,6 +20,10 @@
   the run diverge, `"oris"` now returns its best usable weights. Before, it could stop with "the
   returned weights sum to 3.9e-304".
 
+* `"newton_kl"` now meets targets next to very small design weights when a variable has missing values.
+  Design weights of 1e-40, 2e-40 and 3, with the third value missing, used to end with status 5; now
+  4 steps meet the targets.
+
 * `convergence_used$minimized_metric` is gone, because it did not name what a method minimizes. The
   method name does, and `solver_objective` (Python: `objective`) holds the value. The C struct keeps
   the slot as `_reserved_minimized_metric`, always 0.
