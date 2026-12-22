@@ -155,3 +155,15 @@ test_that("CXX.3: newton_kl converges on stiff skewed targets (gain-ratio guard)
   expect_true(is.finite(res$lm_mu_final),
     label="CXX.3: lm_mu_final must stay finite (no spurious tighten blow-up)")
 })
+
+# GH1-F65 (leafblower-5gyp.67): newton_kl printed at verbose 0, once per step on a degenerate run.
+test_that("F65: newton_kl prints nothing at verbose 0 and one degenerate line at verbose 1", {
+  df <- data.frame(a = factor(c("a", "b", "b", "b")))
+  run <- function(verbose)
+    capture.output(suppressWarnings(
+      w <- harvest(df, list(a = c(a = .5, b = .5)), method = "newton_kl",
+              design_weights = c(1e-20, 1, 1, 1), min_weight = 0, max_weight = 5,
+              verbose = verbose)))
+  expect_length(run(0L), 0L)
+  expect_length(grep("degenerate", run(1L)), 1L)
+})

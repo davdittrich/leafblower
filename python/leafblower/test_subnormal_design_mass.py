@@ -87,3 +87,10 @@ def test_warning_names_non_finite_weights(monkeypatch):
     monkeypatch.setattr(H, "calibrate", fake)
     with pytest.warns(UserWarning, match=re.escape("leafblower: " + text)):
         harvest(DF, HALF, method="raking")
+
+
+def test_newton_kl_prints_nothing_at_verbose_0(capfd):
+    # GH1-F65 (leafblower-5gyp.67): a degenerate run printed one line per step at verbose 0
+    harvest(pd.DataFrame({"a": ["a", "b", "b", "b"]}), {"a": {"a": .5, "b": .5}}, method="newton_kl",
+            design_weights=np.array([1e-20, 1.0, 1.0, 1.0]), min_weight=0, max_weight=5)
+    assert capfd.readouterr() == ("", "")

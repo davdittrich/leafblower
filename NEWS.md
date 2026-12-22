@@ -1,5 +1,8 @@
 # leafblower 0.1.2
 
+* `"newton_kl"` prints nothing at `verbose = 0`. At `verbose >= 1` a degenerate spectrum prints
+  one line per run. A failure of the LAPACK eigenvalue solver is named in the result message.
+
 * `"oris"` and `"oris_soft"` now return the best weights they reached, not the last ones. They
   score the start weights and every sweep on the weights they would return, by the metric that
   the run selects (`marginal_kl` by default). A larger `max_iterations` never returns a worse

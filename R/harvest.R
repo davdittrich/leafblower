@@ -831,7 +831,7 @@ harvest <- function(
       "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
       calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
   if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(grepl("^(non-finite weights|log-factor overflow):", calib_result$message)))
+    if (isTRUE(grepl("^(newton_kl: eigenvalue solver failed|non-finite weights:|log-factor overflow:)", calib_result$message)))
       warning("leafblower: ", calib_result$message)
     else
       warning("leafblower: did not converge (legacy status code from solver not yet updated)")

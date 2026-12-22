@@ -329,6 +329,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         std::vector<double> lam_trial(n_lam);
 
         int iter = 0;
+        bool degenerate_printed = false;
         for (iter = 0; iter < max_iter_inner; ++iter) {
 
             // WL-3 per-iter trust-region carryover (reset each iter).
@@ -504,7 +505,10 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
                 double lam_max = eigvals[n_lam - 1];
                 if (lam_max <= 0.0) {
                     // Epic-H WH-e I2: surface degenerate spectrum on stderr-equivalent (Rprintf).
-                    Rprintf("[newton_kl] degenerate lambda_max=%.3e <= 0; skipping TSVD\n", lam_max);
+                    if (st.verbose >= 1 && !degenerate_printed) {  // once per run, not per step
+                        Rprintf("[newton_kl] degenerate lambda_max=%.3e <= 0; skipping TSVD\n", lam_max);
+                        degenerate_printed = true;
+                    }
                     // Degenerate spectrum (all-zero or all-negative due to FP noise).
                     std::fill(delta.begin(), delta.end(), 0.0);
                     res.n_projected_dims = n_lam;
@@ -595,7 +599,10 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
                 }
             } else {
                 // Epic-H WH-e I1: surface dsyevd failure before LDLT fallback.
-                Rprintf("[newton_kl] dsy_info=%d (LAPACK dsyevd failure)\n", dsy_info);
+                if (st.verbose >= 1)
+                    Rprintf("[newton_kl] dsy_info=%d (LAPACK dsyevd failure)\n", dsy_info);
+                std::snprintf(res.message, sizeof(res.message),
+                    "%s (LAPACK dsyevd info=%d), used the LDLT step", kEigFailTag, dsy_info);
                 // dsyevd failed — fall back to LDLT.
                 res.n_projected_dims = n_lam;
                 tsvd_used = false;
