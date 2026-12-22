@@ -47,10 +47,12 @@ test_that("A5: best_weights is obs-level, length n, sum normalized to n", {
 
 test_that("A6: stepstone best-iterate within 5% of reference", {
   skip_on_cran()
+  skip_if_not_installed("arrow")
+  skip_if_not_installed("jsonlite")
   ref_path <- test_path("fixtures/stepstone_best_error_ref.rds")
   skip_if(!file.exists(ref_path))
-  fx <- "benchmarks/stepstone_fulldata_bench_data.parquet"
-  tg <- "benchmarks/stepstone_fulldata_bench_targets.json"
+  fx <- bench_path("stepstone_fulldata_bench_data.parquet")
+  tg <- bench_path("stepstone_fulldata_bench_targets.json")
   skip_if(!file.exists(fx) || !file.exists(tg))
   data <- arrow::read_parquet(fx)
   tgt_raw <- jsonlite::fromJSON(tg)
