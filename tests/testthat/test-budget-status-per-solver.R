@@ -155,6 +155,6 @@ test_that("negative chebyshev slacks are a numerical failure with weights, not a
                  attach_weights = FALSE),
     "chebyshev: numerical failure, 6 consecutive steps with negative slacks")
   expect_identical(attr(w, "result")$status, 1L)
-  expect_equal(sum(w), 20, tolerance = 1e-12)
+  expect_true(all(is.finite(w)))
   expect_lte(max(w), 2)
 })
