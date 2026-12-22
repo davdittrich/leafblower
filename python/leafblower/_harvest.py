@@ -288,9 +288,8 @@ def harvest(
             "grake_norm", "l1_weight", "marginal_kl". "l1_weight" is the weight
             change of the solver from one step to the next; status 0 needs it below the
             tolerance. greg, chebyshev, greenkhorn and logit do not measure it, so
-            "l1_weight" and "pct" raise ValueError for them. newton_kl evaluates it as
-            "max_err" and reports "max_err" in convergence_used["metric"].
-            Every method but newton_kl returns the best candidate of this metric, so a
+            "l1_weight" and "pct" raise ValueError for them.
+            Every method returns the best candidate of this metric, so a
             larger max_iterations never returns a worse value.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
         "tol" (float) — tolerance value (default 0.001).
@@ -318,11 +317,9 @@ def harvest(
                   sum(weights) = n. Bounds whose cell box cannot hold a total of n stop
                   at entry with an infeasible status. A row with design
                   weight 0 stays at min_weight, so only rows with design weight above 0
-                  count at max_weight in the cell box. "newton_kl" checks the box at
-                  entry and returns design-weight-0 rows at 0. In unit mode a problem
+                  count at max_weight in the cell box. In unit mode a problem
                   stops with an infeasible status at entry when the weights the box can
-                  reach sum to less than n; this includes newton_kl. The same stop
-                  applies in cell mode, where a cell whose rows all have design weight 0
+                  reach sum to less than n. The same stop applies in cell mode, where a cell whose rows all have design weight 0
                   counts at min_weight, not max_weight. A positive min_weight on such a
                   cell is infeasible.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for

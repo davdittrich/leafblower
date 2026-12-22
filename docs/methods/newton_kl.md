@@ -1,98 +1,105 @@
-# NEWTON-KL — Truncated-SVD Trust-Region Newton on the Dual KL Objective
+# NEWTON-KL — Damped Newton on the Dual of the Bounded KL Problem
 
 > Enum: `RK_ALG_NEWTON_KL = 11`
 > Source: `src/newton_calib.cpp`, `src/newton_calib.hpp`
 
 ## Overview
 
-A **second-order (Newton) solver for the same maximum-entropy / KL calibration problem that ORIS solves by IPF** — but attacked through its **smooth dual**. It minimises the convex dual gap `g(λ) = log Z(λ) − T·λ` directly, using an eigendecomposition of the Hessian with **truncated-SVD (TSVD) regularisation**, **Levenberg–Marquardt damping**, and a **Steihaug–CG trust region**. Designed for the "zero-compression regime" where weights are non-saturating and the dual is well-behaved.
+A **second-order (Newton) solver for KL calibration within weight bounds**. It works on the dual, with one coordinate per category. Every step gives weights that keep the bounds and sum to n, so any step can be returned. When no weights within the bounds meet the targets, the same steps lower the KL divergence of the margins, and the solver stops when it has proved that little room is left.
 
 ## Mathematical formulation
 
-### Dual objective (verified, `newton_calib.cpp`)
-
-The KL calibration dual (log-linear / exponential family):
+### Problem
 
 ```
-g(λ) = log Z(λ) − T·λ ,    Z(λ) = Σ_i d_i · exp(u_i),   u_i = (Aᵀλ)_i
-weights:  w_i = d_i·exp(u_i) / Z · n
+min KL(x ‖ d)   subject to   S(x) = n·T,   Σ x = n,   lo ≤ x ≤ hi
 ```
 
-with **log-sum-exp stabilisation** `log Z = u_max + log Σ d_i exp(u_i − u_max)` to avoid overflow / false convergence. Gradient `∇g = (margin sums) − T`; Hessian `H = ` weighted covariance of the auxiliaries (PSD).
+`d` are the design weights and `S(x)` are the category totals. A unit is a cell (one combination of the margin categories). It is a row when `bounds_mode = "unit"` and design weights differ within a cell.
 
-### Newton step (verified)
+### Point
 
 ```
-H = V Λ Vᵀ                                   (eigendecomposition, dsyevd)
-retain R = { i : Λ_i ≥ ratio·λ_max }          (TSVD truncation, ratio default 1e-8)
-Λ_damp[i] = Λ_i·(1+μ_LM) + μ_LM·floor          (Levenberg–Marquardt damping)
-g_keep = Vᵀ∇g  (eigenbasis)
-if ‖g_keep/Λ_damp‖ ≤ Δ:  δ_keep = g_keep/Λ_damp        (pseudoinverse fast path)
-else:                    δ_keep = Steihaug-CG(g_keep, Λ_damp, Δ)   (trust boundary)
-λ ← λ − α·V δ_keep                             (Armijo line search)
+v(λ) = d · exp(Aᵀλ)
+x(λ) = clamp(g·v(λ), lo, hi),   g such that Σ x = n        (kl_box_project_all)
 ```
 
-- **Adaptive μ_LM** via Marquardt gain ratio ρ: ρ>0.75 → μ/=3, ρ<0.25 → μ×10.
-- **Adaptive trust radius** Δ (no upper cap, plan rev-2 fix H).
-- Fallback to full-Hessian LDLᵀ if EVD fails or no eigenvalues retained.
+`x(λ)` is the KL projection of `v(λ)` onto the bounds at total n. The exponent is clipped at ±700.
+
+### Step
+
+```
+G   = S(x)/n − T                                     gradient
+F   = the mass of the units strictly between their bounds,  W = Σ F
+H   = Cov_F(categories) + μ · diag(S/n) + ridge_lambda · I   damped Hessian
+δ   = H⁻¹ G                                          Cholesky, after scaling H to a unit diagonal
+λ ← λ − α·δ                                          α halves from min(1, 10 / range(Aᵀδ))
+```
+
+- **Scaling.** The unit diagonal keeps very small categories in the step. An eigenvalue cutoff, as in the earlier version, dropped them.
+- **Damping.** μ starts at .01 and falls to a third after a full step. After a shorter step it rises by at most 10 times. In a margin with missing rows, the damping is μ times the covariance of the shares. This is the step that a damped coordinate for the missing rows would give.
+- **Line search.** The decrease of the dual is `α·G'δ − B`. `B` is a Bregman distance and a sum of terms that are never negative. A step is accepted when `B ≤ (1 − 10⁻⁴)·α·G'δ`. No difference of two dual values is computed, so steps below the rounding error of the dual still count.
+- **No cancellation.** The diagonal of the covariance is `f·f_rest/W`, with `f_rest` summed over the other categories.
+
+### Stop
+
+1. The selected metric meets its tolerance and the largest share error is below `tol_abs`: status 0.
+2. **Tangent bound.** The margin KL is convex in x, so its tangent at the current weights, minimized over the bounds at total n, is a lower bound for every possible fit. The run stops when the bound proves that no weights within the bounds have a margin KL more than 1% lower: status 5.
+3. The margin KL is below its rounding level, or no step length lowers the dual: status 5.
+4. `max_iterations` is spent: status 4. A numerical failure gives status 1 and the best weights reached.
+
+With `metric = "l1_weight"` the rounding level does not end a run, because this metric measures the steps and not the fit. The tangent bound covers `marginal_kl`. When the user names another metric, the run returns its best value among the steps, and that metric can still have room.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[c_api] --> B[newton_kl solve]
-    B --> C[eval_dual: g, Z, u_max  (log-sum-exp)]
-    C --> D[eigendecompose H = V Λ Vᵀ]
-    D --> E[TSVD retain Λ_i ≥ ratio·λ_max]
-    E --> F[LM damping Λ_damp]
-    F --> G{‖step‖ ≤ Δ ?}
-    G -- yes --> H[pseudoinverse step]
-    G -- no --> I[Steihaug-CG to trust boundary]
-    H & I --> J[Armijo line search on λ]
-    J --> K{dual gap < tol?}
-    K -- no --> C
-    K -- yes --> L[weights = exp(u)/Z·n -> finalize]
+    A[dispatch_solver] --> B[project d onto the bounds at total n]
+    B --> C{metric within tolerance?}
+    C -- yes --> L[return_best]
+    C -- no --> D{tangent bound: at most 1% left?}
+    D -- yes --> L
+    D -- no --> E[damped Hessian, unit diagonal, Cholesky]
+    E --> F[line search: project each trial onto the bounds]
+    F -- accepted --> G[score the weights: BestExit]
+    F -- no step length helps --> L
+    G --> C
 ```
 
-- **Best-iterate** tracked in dual space (`lam_best`, `best_gap`) separately from the weight-space `BestIterTracker`.
-- **TSVD ratio** configurable (`st.newton_tsvd_ratio`, default 1e-8).
-- Convergence: `‖∇g‖_∞ < tol` (dual-gap optimality).
+The exit is the one of all methods: `BestExit` keeps the best weights by the selected metric, `return_best` returns them, and `regate_on_selected_metric` sets the status from their metric.
 
 ## Advantages
 
-- **Quadratic local convergence** — far fewer iterations than IPF near the optimum when the dual is well-conditioned.
-- **TSVD + LM + trust region** make it robust to rank-deficient / near-singular Hessians (collinear margins) where naïve Newton blows up.
-- Log-sum-exp stabilisation prevents the classic overflow false-convergence.
-- Operates on the *smooth convex dual* — globally convergent with the trust region.
+- **Few steps**: 5 to 30 on most problems, where first-order methods need hundreds.
+- **Bounds hold at every step**, so a larger budget never returns a worse fit.
+- **Tiny categories and design weights** stay in the solve.
+- **A stop with a proof** when the targets are out of reach.
 
 ## Drawbacks
 
-- **Eigendecomposition every iteration** (`dsyevd`) — O(K³) in the number of free duals; expensive for many categories.
-- Confined to the **"zero-compression regime"**; saturating/bounded weights are not its target (those go to logit/sinkhorn/raking).
-- Many hyperparameters (TSVD ratio, LM init, trust radius policy) — more tuning surface.
-- Hard bounds not part of the dual objective here; box enforcement is left to finalize. In `bounds_mode = "unit"` the entry check still tests the reachable capacity (rows with design weight above 0 at `max_weight`, design-weight-0 rows at `min_weight`) and stops with INFEAS when it is below n; newton_kl returns design-weight-0 rows at 0.
+- One Cholesky factorization per step, cubic in the number of categories.
+- One projection of all units per trial step. With bounds per row this costs a pass over the rows.
+- Design weights near 1e-300 need steps of λ in the hundreds. A step changes `Aᵀλ` by at most 10, so such a run can spend 100 steps or more.
 
 ## Mathematical guarantees and proofs
 
 | Claim | Status | Basis |
 |-------|--------|-------|
-| Dual `g(λ)` is convex; its minimiser gives the primal KL solution | **Strong** | Convex duality of max-entropy / exponential-family calibration (standard). |
-| Trust-region Newton (Steihaug-CG) is globally convergent to a stationary point | **Strong** | Steihaug (1983); Conn–Gould–Toint, *Trust-Region Methods*. |
-| Local quadratic convergence near the optimum | **Strong** | Standard Newton theory under a positive-definite Hessian at the solution. |
-| TSVD truncation preserves descent on rank-deficient H | **Moderate** | Pseudoinverse step is a descent direction on the retained subspace; the dropped directions are (near-)null — standard but rate impact not quantified in-repo. |
-| Robustness across all inputs | **Moderate** | LDLᵀ fallback + LM damping are engineering guards; convergence proven for the well-conditioned regime it targets. |
-
-**Appraisal: Strong (within its regime).** Convex duality + trust-region Newton are rigorously proven; the TSVD/LM machinery is standard regularisation. The honest caveat is scope — it is designed and proven for the non-saturating regime, not as a universal solver.
+| The dual is concave; its maximum gives the bounded KL solution when one exists | **Strong** | Convex duality of KL projection onto a polyhedron (Deville–Särndal 1992 for the unbounded form). |
+| Every returned weight vector keeps the bounds and sums to n | **Strong** | Each point is the output of the projection; the entry check rejects bounds that cannot hold n. |
+| The tangent bound is valid | **Strong** | The margin KL is convex in x; any multiplier of the total gives a lower bound. |
+| Local quadratic convergence when no unit is on a bound | **Strong** | Standard Newton theory; μ goes to 0 with full steps. |
+| Without a solution, the steps reach the lowest margin KL within the bounds | **Measured, not proved** | The damping has the weights of the first-order conditions of the margin KL. In random problems without a solution the fit was within 1% of the best of `oris` and `sinkhorn`, or better. |
 
 ## Code references
 
 | Component | File | Key symbols |
 |-----------|------|-------------|
-| Dual eval | `src/newton_calib.cpp` | `eval_dual`, `g(λ)=log Z − T·λ`, log-sum-exp |
-| Eigen + TSVD | `src/newton_calib.cpp` | `dsyevd`, retain `Λ_i ≥ ratio·λ_max` |
-| Trust region | `src/newton_calib.cpp` | Steihaug-CG, `Δ`, LM `μ` gain-ratio |
-| Dual best-iterate | `src/newton_calib.cpp` | `lam_best`, `best_gap` |
-| Config | `src/newton_calib.cpp` | `st.newton_tsvd_ratio` |
+| Point | `src/newton_calib.cpp` | `project`, `kl_box_project_all`, `bulk_exp_clipped` |
+| Tangent bound | `src/newton_calib.cpp` | `gap`, `kGap` |
+| Hessian | `src/newton_calib.cpp` | `compute_normal_equations`, `sc`, `mu`, `cholesky_factor_upper` |
+| Line search | `src/newton_calib.cpp` | `B`, `kMove` |
+| Exit | `src/calib_dispatch.hpp` | `BestExit`, `return_best`, `regate_on_selected_metric` |
 
 ---
 
@@ -110,14 +117,14 @@ Deville, Särndal and Sautory [devillesarndalsautory1993] extended the framework
 **Newton-type dual solvers for calibration.**  
 Algorithm 1 of Deville and Särndal [devillesarndal1992] already proposed Newton-Raphson on the dual, with each step being the update `λ ← λ + (XᵀTX)⁻¹(t − t̂)`. This is the direct ancestor of plain `survey::calibrate` (Newton-Raphson path) and all subsequent practitioner implementations. The dual is strictly concave when the Hessian `H = XᵀWX` is positive definite, which makes Newton the natural solver and motivates the regularity conditions explored in [devaudtille2019].
 
-**Trust-region machinery.**  
-The theoretical guarantee that the Steihaug truncated-CG subproblem solver finds a good approximate trust-region step — stopping at the boundary when negative curvature is encountered or the CG iterate crosses the trust radius — is due to Steihaug [steihaug1983] (SIAM J Numer Anal, 20:626–637, 1983). Toint (1981) independently proposed a similar approach, leading to the combined name Steihaug-Toint. The definitive algorithmic treatment, including gain-ratio update rules, convergence theory, and Levenberg-Marquardt interpretation, is in Conn, Gould and Toint [conngouldtoint2000].
+**Damped Newton steps.**  
+Levenberg–Marquardt damping and trust-region steps are two views of one method; Conn, Gould and Toint [conngouldtoint2000] give the theory. The earlier version of this solver used the truncated conjugate gradients of Steihaug [steihaug1983] in the space of the kept eigenvalues.
 
 ---
 
 ## Practitioner implementations & use cases
 
-All major survey calibration packages implement Newton-Raphson on the dual. **None implements a full trust-region Newton on the dual.** The dominant reason: when the calibration distance function is strictly convex the dual is strictly concave and has a positive-definite Hessian under linear independence of the auxiliary variables; trust-region boundary projection and negative-curvature handling are structurally unnecessary. Plain Newton-Raphson with step-halving (backtracking) when domain constraints are hit is sufficient and universal in practice.
+All major survey calibration packages implement Newton-Raphson on the dual, with step-halving when a domain constraint is hit.
 
 | Implementation | Notes |
 |---|---|
@@ -126,7 +133,7 @@ All major survey calibration packages implement Newton-Raphson on the dual. **No
 | R `GECal::GEcalib` (Kwon, Kim & Qiu, 2024) | Generalised entropy calibration; delegates to `nleqslv` (Newton or Broyden); handles ML-derived auxiliary predictors and debiasing constraints. |
 | SAS `%SurveyCalibrate` (An, 2020) | Newton-Raphson in SAS/IML; exponential/logit/truncated-linear methods; auto-generates replicate weights. |
 | CALMAR/CALMAR2 (Sautory, INSEE) | Original production macro; iterative Newton on margins; widely used in French official statistics and copied internationally. |
-| Python `GECal` / `pycalibrate` | Wrappers calling `scipy.optimize` Newton/quasi-Newton; no trust-region subproblem. |
+| Python `GECal` / `pycalibrate` | Wrappers calling `scipy.optimize` Newton/quasi-Newton. |
 
 **Use cases:** post-stratification weight adjustment, nonresponse correction, frame undercoverage adjustment, domain estimation, calibration to census totals, entropy balancing for causal inference (Hainmueller 2012).
 
@@ -142,11 +149,9 @@ The following failure modes are documented in the survey calibration literature 
 
 3. **Domain restriction violation ("improper" calibration functions).** Raking/exponential calibration is globally defined (exponential never goes negative), but empirical-likelihood and hyperbolic distance functions have domain restrictions. A full Newton step can cross a singularity; step-halving / backtracking is mandatory [devillesarndalsautory1993].
 
-4. **TSVD truncation bias.** Hard spectral thresholding (TSVD) discards entire singular components, introducing bias in directions associated with small-but-nonzero singular values. In ill-conditioned regimes this trades ill-conditioning for systematic underfitting: the retained dual subspace does not capture the full margin discrepancy. Tikhonov regularisation is a smooth alternative but attenuates *all* directions; both induce regularisation bias [conngouldtoint2000].
+4. **Non-convergence in near-saturating / high-dimensional regimes.** When calibration constraints saturate the degrees of freedom (many fine-grained interactions, near-empty cells), weights become extreme, the Hessian eigenspectrum becomes ill-conditioned, and convergence stalls. Newton can diverge or cycle in this regime; IPF / raking or ORIS are better suited [devillesarndal1992].
 
-5. **Non-convergence in near-saturating / high-dimensional regimes.** When calibration constraints saturate the degrees of freedom (many fine-grained interactions, near-empty cells), weights become extreme, the Hessian eigenspectrum becomes ill-conditioned, and convergence stalls. Newton can diverge or cycle in this regime; IPF / raking or ORIS are better suited [devillesarndal1992].
-
-6. **Quadratic convergence only near the solution.** Newton guarantees quadratic local convergence under a positive-definite Hessian at the optimum; globally the Hessian can be near-singular during early iterations, making the pure Newton step unreliable without damping.
+5. **Quadratic convergence only near the solution.** Newton guarantees quadratic local convergence under a positive-definite Hessian at the optimum; globally the Hessian can be near-singular during early iterations, making the pure Newton step unreliable without damping.
 
 ---
 
@@ -158,18 +163,16 @@ Standard practitioner implementations (e.g., `survey::calibrate`) apply plain Ne
 λ ← λ + (XᵀWX)⁻¹ (t − t̂)
 ```
 
-with a simple direct solve and optional step-halving. Leafblower's Newton-KL solver deviates in four compounding ways:
+with a direct solve and optional step-halving. This solver differs in four ways:
 
-| Deviation | Leafblower | Practitioner standard | Better when | Worse when |
-|---|---|---|---|---|
-| **Hessian eigensolver (TSVD)** | Full `dsyevd` eigen-decomposition; retain modes `Λᵢ ≥ ratio·λ_max` | Cholesky / LU direct solve | Hessian is near-singular; avoids numerical blow-up | Well-conditioned H: O(K³) eigen cost unnecessary vs O(K³/3) Cholesky |
-| **Trust-region step control** | Steihaug-CG subproblem with adaptive radius Δ; gain-ratio update [steihaug1983; conngouldtoint2000] | None (full Newton step or step-halving) | Early iterations far from optimum; prevents over-shooting | Near the solution: trust region is inactive, adds overhead with no benefit |
-| **Levenberg-Marquardt damping** | Adaptive μ on H diagonal; μ relaxed when gain ρ > 0.75, tightened when ρ < 0.25 | No LM; step-halving only | Hessian ill-conditioned; μ stabilises the inversion | Adds a hyper-parameter (μ₀, μ_min, μ_max) that can slow convergence if μ fails to relax |
-| **Dual best-iterate tracking** | `lam_best` / `best_gap` retained separately from current iterate | Final iterate only | Oscillatory convergence or early stopping | No overhead concern; purely beneficial |
+| Deviation | Leafblower | Practitioner standard | Cost |
+|---|---|---|---|
+| **Bounds** | Every point is projected onto the bounds at total n | Bounds enter through the distance function, or not at all | One projection per trial step |
+| **Damping** | μ times the achieved shares, on a Hessian with unit diagonal | None | None measured |
+| **Line search** | On a sum of non-negative terms | Step-halving on the residual, or none | One extra pass over the units |
+| **Targets out of reach** | Returns the best weights within the bounds, with a proof of the room left | Fails or diverges | One tangent bound per step |
 
-**Net assessment:** The TSVD + LM + trust-region combination makes leafblower more robust than plain Newton-Raphson when the Hessian is ill-conditioned (rank-deficient margin design, collinear controls, early iterations from a poor warm-start). The cost is O(K³) eigendecomposition every iteration and three extra hyper-parameters. For well-conditioned problems where plain Newton converges in 5–10 iterations, `survey::calibrate` is cheaper. Leafblower's approach is justified for the regime it targets: moderate K, potentially ill-conditioned margins (e.g., stepstone with K=9 interacting categorical margins), and the requirement of a principled, regularisation-aware step rather than a heuristic step-halve.
-
-The approach has no published precedent in the survey calibration literature (notebooklm confirmed no prior trust-region Newton dual implementation exists in the field). It applies a standard optimisation engineering technique (trust-region with Steihaug-CG) to a domain where the well-conditioned case does not need it but the ill-conditioned case can benefit significantly. This is an engineering deviation, not a methodological one.
+On problems without bounds and with a solution, `survey::calibrate` solves the same problem.
 
 ---
 

@@ -102,7 +102,7 @@ typedef struct {
     int             _pad_aa_33kz;       /* restored from _pad_accelerate after e65t.1 NO-GO removal (33kz) */
     double          alm_penalty;        /* ALM penalty coefficient (st.alm.mu); 0.0 = inactive */
     double          ridge_lambda;       /* Tikhonov ridge on dual λ; 0.0 = off.
-                                          * newton_kl: H_pre[k,k] += ridge_lambda before LM damping + dsyevd.
+                                          * newton_kl: added to the Hessian diagonal before scaling and Cholesky.
                                           * greg: N_factored[j,j] += ridge_lambda before Cholesky. */
 } rk_params_t;
 
@@ -134,8 +134,8 @@ typedef struct {
     int    convergence_rule;   /* CalibRule at exit (0=THRESHOLD...) */
     double convergence_tol;    /* threshold that fired */
     int    convergence_iter;   /* iteration at convergence; -1 unless status 0 */
-    double best_error;         /* selected metric (convergence_metric) of the returned weights; newton_kl: of its best iterate */
-    int    best_iter;          /* iteration of the returned weights, 0 = the start weights; newton_kl: of its best iterate */
+    double best_error;         /* selected metric (convergence_metric) of the returned weights */
+    int    best_iter;          /* iteration of the returned weights, 0 = the start weights */
     double sor_min_omega;    /* ORIS only; non-ORIS = 1.0 */
     int    sor_n_damped;     /* ORIS only; non-ORIS = 0 */
     double sor_omega_mean;   /* ORIS only; mean realized omega (adapted steps); non-ORIS = 1.0 */

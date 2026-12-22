@@ -90,9 +90,9 @@ without its accuracy/bound/n_eff siblings on the same row.
 
 Notes carried verbatim from the CSV's `note` field: `leafblower_newton_kl`'s
 `max_w=6.2105` **exceeds this fixture's `max_weight=3` bound** (`ok=FALSE`
-in the CSV) — `newton_kl` reports rather than clamps bound violations
-(documented solver contract, not a benchmark-script bug; see
-`leafblower-73d7`). This row is not a compliant-bounds result; it is included
+in the CSV). This run predates `leafblower-a4fc`: `newton_kl` then only
+reported bound violations, and it now keeps every weight within the bounds.
+The row waits for a new measurement. This row is not a compliant-bounds result; it is included
 for the accuracy/speed comparison with the explicit caveat that its `max_w`
 column reads outside the stated bound, unlike every other row in this table.
 `leafblower_greg`'s `max_error=0.1089` reflects GREG's own linear-distance

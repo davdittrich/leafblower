@@ -1,5 +1,24 @@
 # leafblower 0.1.2
 
+* `"newton_kl"` now keeps every weight within the bounds. Before, its steps ignored them: up to 5% of the
+  rows could break the cap under status 0, and above 5% the result was the design weights with
+  status 1. Twenty rows with one row of category x, target .147 and `max_weight = 2` in unit mode
+  returned a weight of 2.94; now 2, with status 5.
+
+  When no capped weighting can meet the targets, it returns the best capped weights with status 5.
+  It stops once it has proved that no weights within the bounds have a `marginal_kl` more than 1%
+  lower. On the stepstone data (9 margins) at `max_weight = 5`, `marginal_kl` goes from 4.2e-4 to
+  4.7e-5. A category with a very small design weight or target no longer stops the run: with a
+  design weight of 1e-12 on a row with target .001, the row now gets its weight of 1.
+
+  The default metric is now `marginal_kl`, before `kl`. `best_error` and `best_weights` now describe
+  the returned weights. Rows without a category count in `max_error`, as for the other methods.
+  `method = "auto"` keeps its `"newton_kl"` retry more often, because the retry now fits better.
+
+* `harvest()` no longer has the argument `newton_tsvd_ratio`, and the result no longer has
+  `n_projected_dims`. They set and reported a cutoff that `"newton_kl"` no longer uses. In C, the
+  field stays as `_reserved_tsvd_ratio`, so the size of `rk_params_t` does not change.
+
 * `"logit"` now returns its best capped weights with status 5 when no capped weighting can meet
   the targets. Before, a category above its capacity was an error, and targets that conflict only
   together spent all of `max_iterations`. Three rows (x, z, z) with targets 1 / 0 and
@@ -43,12 +62,12 @@
   it. Status 5 alone does not prove the optimum: a run also stops with it when rounding ends its
   progress. A category with a very small start weight no longer stops the method.
 
-* Under `metric = "max_err"` or `"mean_err"`, every method except `"newton_kl"` now treats values
+* Under `metric = "max_err"` or `"mean_err"`, every method now treats values
   that differ only by rounding as a tie and returns the weights with the smaller `marginal_kl`.
   Before, the last bit decided. One `"oris"` run at `max_weight = 1.5` returns `marginal_kl` .162
   for .187, at the same `max_err` .2.
 
-* Every method except `"newton_kl"` now returns the best weights it reached, judged by the metric
+* Every method now returns the best weights it reached, judged by the metric
   you select, and a larger `max_iterations` never returns a worse value. Before, only `"oris"` and
   `"oris_soft"` did; the other methods returned the last step or judged the steps by another
   metric. On 500 rows with no capped solution, `"greg"` returned a `marginal_kl` up to .54 worse
@@ -64,7 +83,7 @@
 * `convergence = list(metric = "l1_weight")` and `list(pct = )` are now an error for `"greg"`,
   `"chebyshev"`, `"logit"` and `"greenkhorn"`, which do not measure that change. The message lists
   the supported metrics. Before, they used `"max_err"` without notice. The C API returns
-  `RK_ERR_BADARG`. `"newton_kl"` still uses `"max_err"` and reports it.
+  `RK_ERR_BADARG`. `"newton_kl"` now measures the change of its steps; before, it used `"max_err"`.
   With `"l1_weight"`, `"raking"` and `"sinkhorn"` now report the change of one sweep; before, the
   change over up to 10 sweeps.
 
@@ -109,8 +128,8 @@
   `"raking"` never read it. An `sor` without `omega` adapts unless `auto = FALSE`; before, R
   adapted only for `auto = TRUE`. `list()` and `FALSE` disable SOR.
 
-* `"newton_kl"` prints nothing at `verbose = 0`. At `verbose >= 1` a degenerate spectrum prints
-  one line per run. A failure of the LAPACK eigenvalue solver is named in the result message.
+* `"newton_kl"` prints nothing. Before, a degenerate spectrum printed a line even at
+  `verbose = 0`.
 
 * `"oris"` and `"oris_soft"` now return the best weights they reached, not the last ones. They
   score the start weights and every sweep on the weights they would return, by the metric that
@@ -260,9 +279,6 @@
   8-observation test case `"oris"` at `max_weight = 2` returned status 0 with a last
   change of 0.08; it now returns status 5.
 
-  `"newton_kl"` does not track a weight change. It evaluates `"l1_weight"` as `"max_err"`, and
-  `convergence_used$metric` now reports `"max_err"`. Before, it reported `"l1_weight"`.
-
   `"logit"` now meets the tolerance you configure. With
   `convergence = list(rule = "threshold", pct = 1e-6, absolute = 1e-3, stop_when = "all")`
   it returned status 0 at `max_error` 3.3e-05; it now iterates to 1.7e-08.
@@ -304,8 +320,6 @@
   `"newton_kl"`, which had no such check. With one category, design weights
   `(2, 0, 1 x 18)` and `max_weight = 1.02`, `"newton_kl"` returned status 0 with a weight of 2
   (above the cap); it now stops with `sum(U_c)=19.38 < n=20`.
-  `"newton_kl"` still returns design-weight-0 rows at 0
-  instead of `min_weight`.
 
 * `"greg"`, `"logit"` and `"chebyshev"` no longer read or write outside their buffers
   when a margin has NA rows. Before, `"greg"` and `"logit"` could abort the process
@@ -318,8 +332,7 @@
 
 * `bounds_mode = "cell"` (the default) now keeps the mean weight of every cell within
   `[min_weight, max_weight]`, with the sum of the weights at n. This holds for
-  `"oris"`, `"oris_soft"`, `"raking"`, `"sinkhorn"`, `"greg"`, `"chebyshev"`,
-  `"greenkhorn"` and `"logit"`; `"newton_kl"` keeps its own rule. Before, the exit
+  every method. Before, the exit
   scaled to sum n and nothing else, and that scale pushed a capped cell past its cap.
   Rows `x x` plus 8 `y`, targets `.5/.5`, `max_weight = 2`: `"oris"` and `"raking"`
   returned `x = 2.2222`, and `"greenkhorn"` returned `x = 2.5` with status 0. With

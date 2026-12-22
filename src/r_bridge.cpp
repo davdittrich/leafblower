@@ -680,8 +680,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_alm_n_growth_events   = dres.alm_n_growth_events;
         res_alm_max_dual_norm     = dres.alm_max_dual_norm;
         res_alm_sum_drift         = dres.alm_sum_drift;
-        // best_weights: dispatch_solver's CHEBYSHEV/NEWTON_KL arms already
-        // apply their own empty-check + zero-fill sentinel internally;
+        // best_weights: dispatch_solver's CHEBYSHEV arm already
+        // applies its own empty-check + zero-fill sentinel internally;
         // sinkhorn.cpp/raking.cpp guarantee a length-st.n vector via their
         // own internal fallback (assign(st.n, 0.0) on the violation path),
         // and greg/greenkhorn/logit_calib/oris never leave it empty on any
