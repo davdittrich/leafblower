@@ -76,14 +76,8 @@ struct DualSweep {
             if (hold[c]) X[c] = 0.0;
             n_live += X[c] > 0.0;
         }
-    }
-
-    // A new box starts a new history: the steps of another box do not describe this one.
-    void set_cap(double max_weight) {
-        compute_cell_bounds(ct, st.min_weight, max_weight, st.bounds_mode, L, U);
+        compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
         for (int c = 0; c < M; c++) if (hold[c]) U[c] = L[c];
-        n_hist = 0;
-        unreachable = false;
     }
 };
 

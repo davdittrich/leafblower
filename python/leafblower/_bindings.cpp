@@ -131,13 +131,6 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.sor_omega_min = params_dict["sor_omega_min"].cast<double>();
             if (params_dict.contains("sor_omega_fixed"))
                 p.sor_omega_fixed = params_dict["sor_omega_fixed"].cast<double>();
-            // Homotopy (PY-1)
-            if (params_dict.contains("homotopy_levels"))
-                p.homotopy.n_levels = params_dict["homotopy_levels"].cast<int>();
-            if (params_dict.contains("homotopy_start_factor"))
-                p.homotopy.start_factor = params_dict["homotopy_start_factor"].cast<double>();
-            if (params_dict.contains("homotopy_budget_p"))
-                p.homotopy.budget_split_p = params_dict["homotopy_budget_p"].cast<double>();
             // Scheduler (PY-1)
             if (params_dict.contains("scheduler"))
                 p.scheduler = (rk_scheduler_t)params_dict["scheduler"].cast<int>();
@@ -196,12 +189,6 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["convergence_solver_objective"]   = result.convergence_solver_objective;
             result_dict["best_error"]          = result.best_error;
             result_dict["best_iter"]           = result.best_iter;
-            // CR-E8 (5ye4.8): solver-outcome fields present in R (r_bridge.cpp) but
-            // previously dropped by the Python binding, despite harvest() accepting
-            // homotopy_levels params that drive them. Flat rk_result_t
-            // fields (leafblower.h) — snake_case names match R's exposure.
-            result_dict["homotopy_levels_used"]  = result.homotopy_levels_used;
-            result_dict["homotopy_final_factor"] = result.homotopy_final_factor;
 
             return py::make_tuple(rc, weights_out, result_dict);
         },

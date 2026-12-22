@@ -11,16 +11,9 @@
 
 namespace lbw {
 
-// ── Overlay config structs ──────────────────────────────────────────────────
-struct HomotopyConfigLbw {
-    int    n_levels        = 1;     // 1 = disabled (single level = current behaviour)
-    double start_factor    = 1.0;   // starting max_weight multiplier
-    double budget_split_p  = 0.5;   // Chizat-inspired budget split
-    // enabled is derived: (n_levels > 1) — no separate field to desync
-};
-
+// ── Overlay config ──────────────────────────────────────────────────
 enum class SchedulerMode : int { ROUND_ROBIN = 0, GREEDY = 1 };
-// ── End overlay config structs ─────────────────────────────────────────────
+// ── End overlay config ─────────────────────────────────────────────
 
 enum class CalibMetric : int {
     MAX_ERR    = 0,
@@ -100,7 +93,6 @@ struct CalibState {
     bool oris_auto_selected   = false;  // true iff AUTO routing selected ORIS; used for verbose prefix
     rk_bounds_mode_t bounds_mode = RK_BOUNDS_CELL;  /* P3.1: per-obs vs cell-aggregate bounds */
     // ── Overlay config ──
-    HomotopyConfigLbw    homotopy;
     SchedulerMode        scheduler = SchedulerMode::ROUND_ROBIN;  // margin order of raking
     CalibConvergenceCfg  convergence_cfg;
     CalibSorCfg          sor_cfg;

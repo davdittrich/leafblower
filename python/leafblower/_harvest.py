@@ -211,9 +211,6 @@ def harvest(
     convergence: Optional[Dict] = None,
     sor: Optional[Dict] = None,
     bounds_mode: str = "cell",
-    homotopy_levels: int = 1,
-    homotopy_start_factor: float = 1.0,
-    homotopy_budget_p: float = 0.5,
     scheduler: str = "round_robin",
     accelerate: bool = False,
     add_na_proportion: bool = False,
@@ -491,10 +488,6 @@ def harvest(
         "sor_omega_init": sor_omega_init,
         "sor_omega_min":  sor_omega_min,
         "sor_omega_fixed": sor_omega_fixed,
-        # Homotopy config (PY-1)
-        "homotopy_levels":       homotopy_levels,
-        "homotopy_start_factor": homotopy_start_factor,
-        "homotopy_budget_p":     homotopy_budget_p,
         # Scheduler (PY-1)
         "scheduler":             _scheduler_int,
         # SRAA (PY-2)

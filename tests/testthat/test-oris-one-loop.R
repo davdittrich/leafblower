@@ -7,13 +7,14 @@
 
 test_that("the result has no field of a removed option", {
   gone <- c("min_alpha_seen", "final_alpha", "eta_final", "sraa_demoted", "metric_first_check", "metric_prev_check",
-            "prev_check_iter", "greedy_sweeps_taken")
+            "prev_check_iter", "greedy_sweeps_taken", "homotopy_levels_used", "homotopy_final_factor")
   for (m in c("oris", "newton_kl", "raking"))
     expect_identical(intersect(names(attr(.f52_run(method = m), "result")), gone), character(), label = m)
 })
 
 test_that("harvest() names a removed option as unknown", {
-  gone <- list(eta_schedule = "tang_dynamic", eta_start = 5, eta_end = 1, eta_schedule_power = 1)
+  gone <- list(eta_schedule = "tang_dynamic", eta_start = 5, eta_end = 1, eta_schedule_power = 1,
+               homotopy_levels = 3L, homotopy_start_factor = 2, homotopy_budget_p = 1)
   for (o in names(gone))
     expect_warning(do.call(.f52_run, c(list(method = "oris"), gone[o])),
                    paste0("unknown argument(s) ignored: ", o), fixed = TRUE)

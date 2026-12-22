@@ -113,11 +113,6 @@
 #'   The same stop applies in cell mode, where a cell
 #'   whose rows all have design weight 0 counts at \code{min_weight}, not
 #'   \code{max_weight}. A positive \code{min_weight} on such a cell is infeasible.
-#' @param homotopy_levels Number of homotopy levels (default 1 = disabled). Values > 1
-#'   move max_weight from \code{homotopy_start_factor * max_weight} to \code{max_weight}
-#'   across n levels. The last level always solves at \code{max_weight}.
-#' @param homotopy_start_factor Starting max_weight multiplier (default 1.0 = no change).
-#' @param homotopy_budget_p Budget split fraction across homotopy levels (default 0.5).
 #' @param scheduler Order of the margins in a sweep of \code{method="raking"}:
 #'   \code{"round_robin"} (default) or \code{"greedy"} (largest error first).
 #'   \code{accelerate = TRUE} always uses \code{"round_robin"}. \code{"greedy"} with any other
@@ -263,12 +258,7 @@ harvest <- function(
   convergence      = list(),
   sor              = NULL,
   bounds_mode      = "cell",
-  # --- new overlay knobs (all default off / identity) ---
-  homotopy_levels       = 1L,
-  homotopy_start_factor = 1.0,
-  homotopy_budget_p     = 0.5,
-  scheduler             = c("round_robin", "greedy"),
-  # --- end new ---
+  scheduler        = c("round_robin", "greedy"),
   accelerate       = FALSE,
   add_na_proportion = FALSE,
   auto_collapse    = FALSE,
@@ -435,9 +425,6 @@ harvest <- function(
                sw_vec,
                as.double(if (conv$absolute_tol > 0) conv$absolute_tol else 1e-6),  # legacy tol_abs
                as.integer(bounds_mode_int),
-               as.integer(homotopy_levels),
-               as.double(homotopy_start_factor),
-               as.double(homotopy_budget_p),
                as.character(scheduler),
                ## Convergence config (WU-A)
                as.double(conv$pct_tol),

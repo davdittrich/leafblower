@@ -10,9 +10,6 @@ struct ORISResult {
     // ── ORIS-specific extras ──
     int    n_bounds_violated            = 0;   // cell-mode diagnostic: count of w_i outside bounds
     int    n_bounds_clamped             = 0;   // unit-mode action: count of w_i clamped
-    // ── Overlay diagnostics ──
-    int    homotopy_levels_used         = 0;
-    double homotopy_final_factor        = 1.0;
     // ── End ORIS-specific extras ──
 };
 

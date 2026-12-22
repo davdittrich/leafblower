@@ -5,6 +5,13 @@
   `eta_start`, `eta_end` and `eta_schedule_power`, the result fields `min_alpha_seen`,
   `final_alpha` and `eta_final`, and the environment variable `LBW_ORIS_FORCE_DAMPING` are gone.
 
+* `"oris"` solves at `max_weight` only. The arguments `homotopy_levels`, `homotopy_start_factor` and
+  `homotopy_budget_p`, which first solved with a looser cap, and the result fields
+  `homotopy_levels_used` and `homotopy_final_factor` are gone. At least 400 of 420 test problems kept
+  the same fit, and the levels took 1.8 to 5.4 times the run time on 100,000 rows. For the smallest
+  `max_err` when the targets cannot be met, use `"chebyshev"`. The C struct `rk_homotopy_cfg_t` is
+  gone, and `rk_params_t` keeps its slot.
+
 * `scheduler = "greedy"` is now an option of `"raking"` only. Every other method stops with an error.
   In `"oris"` it changed the fit in 18 of 420 test problems, 9 for the better and 9 for the worse,
   and it took 1.5 to 4.3 times the run time on 100,000 rows. The other methods ignored it. The result field `greedy_sweeps_taken` is gone.

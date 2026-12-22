@@ -57,7 +57,7 @@ test_that("ORIS output weights have mean=1 and respect bounds", {
   expect_true(min(res) >= 0.2 - 1e-8)
 })
 
-test_that("B11: X_prev initialized from X_init not zeros on first homotopy level", {
+test_that("B11: X_prev initialized from X_init not zeros at the first sweep", {
   # A nearly-converged problem: targets match empirical proportions.
   # With bug: X_prev=zeros → pct_change huge on iter=1 → convergence check corrupted.
   # With fix: X_prev=X_init → pct_change reflects real change from X_init.
@@ -70,6 +70,29 @@ test_that("B11: X_prev initialized from X_init not zeros on first homotopy level
   )
   # With correct X_prev initialization, already-calibrated input converges at iter=1.
   expect_lte(attr(result,"result")$iterations, 3L)
+})
+
+test_that("oris reaches the best fit under a tight cap that rules the targets out (GH1-F78)", {
+  set.seed(31415)
+  n <- 5000
+  K <- 5
+  data <- data.frame(
+    v1 = factor(sample(1:4, n, replace = TRUE)),
+    v2 = factor(sample(1:3, n, replace = TRUE)),
+    v3 = factor(sample(1:5, n, replace = TRUE)),
+    v4 = factor(sample(1:2, n, replace = TRUE)),
+    v5 = factor(sample(1:6, n, replace = TRUE))
+  )
+  target <- list(
+    v1 = c("1"=0.1, "2"=0.4, "3"=0.4, "4"=0.1),
+    v2 = c("1"=0.5, "2"=0.3, "3"=0.2),
+    v3 = c("1"=0.1, "2"=0.1, "3"=0.4, "4"=0.3, "5"=0.1),
+    v4 = c("1"=0.7, "2"=0.3),
+    v5 = c("1"=0.05, "2"=0.05, "3"=0.5, "4"=0.2, "5"=0.15, "6"=0.05)
+  )
+  w <- suppressWarnings(harvest(data, target, max_weight = 2, method = "oris", max_iterations = 500,
+                                convergence = list(absolute = 1e-12), attach_weights = FALSE))
+  expect_lte(attr(w, "result")$max_error, .1645)
 })
 
 # ──────────────────────────────────────────────────────────────────────────────

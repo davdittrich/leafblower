@@ -21,9 +21,6 @@ namespace lbw {
 
 ORISResult oris_solve(CalibState& st) {
     constexpr int    kErrCheckInterval = 10;
-    // Intermediate homotopy levels stop early once errRp drops below this loose
-    // threshold; only the final level uses the user's tol_abs for full precision.
-    constexpr double kHomotopyIntermediateTol = 1e-5;
 
     ORISResult res;
     res.base.status = RK_ERR_NOCONV;
@@ -50,21 +47,12 @@ ORISResult oris_solve(CalibState& st) {
     }
 
     // CR-D4 (j7x8.4): run the same capacity/negativity feasibility check the 6
-    // full-setup solvers run (via solver_setup_ct). ORIS builds its own cell table
-    // for the homotopy path, so it did not previously call it — a negative start
+    // full-setup solvers run (via solver_setup_ct). ORIS builds its own cell table,
+    // so it did not previously call it — a negative start
     // weight or a structurally-infeasible bound set would reach log()/the sweep and
     // burn the full NOCONV budget instead of returning instant INFEAS/BADARG.
     // n_cats_total=0 skips the cat-count-limit gate (ORIS is the high-cardinality
     // fallback). tmp.message is copied to res.message (surfaced by dispatch_solver).
-    // GH #1 F18: the last homotopy level is exactly max_weight, so the returned weights
-    // obey max_weight and the capacity check reads max_weight (no start/end lift).
-    // The per-cell min<=max relation must hold at the TIGHTEST level the solver runs:
-    // min(start_factor, 1) * max_weight.
-    if (st.homotopy.n_levels > 1 &&
-        st.min_weight > st.max_weight * std::min(st.homotopy.start_factor, 1.0)) {
-        res.base.status = RK_ERR_BADARG;
-        return res;
-    }
     {
         rk_result_t tmp = {};
         const int vrc = calib_validate_preentry(ct, st, &tmp, X_init.data(), /*n_cats_total=*/0);
@@ -91,7 +79,6 @@ ORISResult oris_solve(CalibState& st) {
     }
 
     // Trajectory probe state (internal-only; driven by LBW_TRAJECTORY_AT env var).
-    // Probe deque + samples are shared across homotopy levels so iter counts are global.
     const std::vector<int> probe_targets = parse_trajectory_iters();
     std::deque<int> probe_queue(probe_targets.begin(), probe_targets.end());
     std::vector<std::pair<int,double>> probe_samples;
@@ -110,31 +97,10 @@ ORISResult oris_solve(CalibState& st) {
     // GH #1 S2b, T4b: every sweep is a candidate, scored on the weights the exit would return
     // for the live X. In the start, zero-target cells sit at their lower bound, as in every sweep.
     std::vector<double> X_start = X_init;
-    for (int c = 0; c < ct.M_cell; c++) {
-        double U;
-        if (s.hold[c]) cell_box(ct, c, st.min_weight, resolve_hi(st), st.bounds_mode, X_start[c], U);
-    }
+    for (int c = 0; c < ct.M_cell; c++)
+        if (s.hold[c]) X_start[c] = s.L[c];
     BestExit be(st, ct, X_init, &X_start);
 
-    // ── Homotopy outer driver ──
-    // N=1 (default) degenerates to single level at max_weight — bit-identical to
-    // prior flat-loop behaviour (net-zero identity). N>1 progressively tightens
-    // max_weight from start_factor*max_weight down to max_weight (factor 1) over
-    // N levels with Chizat-inspired budget split (∝ (lvl+1)^p).
-    // Drive homotopy from n_levels alone; enabled is derived from n_levels in the
-    // bridge and checking it here is tautological.
-    const int    N_levels = (st.homotopy.n_levels > 1)
-                            ? st.homotopy.n_levels : 1;
-    const double k_start  = st.homotopy.start_factor;
-    const double p_budget = st.homotopy.budget_split_p;
-    // GH #1 T4b: all levels share the one max_iterations allowance. The early levels keep the shares they get at the default max_iterations, so
-    // a larger budget extends the run and never changes its first sweeps.
-    double budget_weight_sum = 0.0;
-    for (int lvl = 0; lvl < N_levels; lvl++) {
-        budget_weight_sum += std::pow(lvl + 1.0, p_budget);
-    }
-    int total_iters = 0;
-    bool homotopy_break = false;
     bool absolute_tol_fired = false;  // set when absolute_tol triggers convergence
     // GH1-F64: at `mark`, kl_refine starts from the best masses. That is the regular check where the best
     // margin KL b misses the tolerance and either fell by less than 0.1% since the last check or the stop
@@ -145,47 +111,11 @@ ORISResult oris_solve(CalibState& st) {
     double best_prev = std::numeric_limits<double>::infinity();
     const double tol_met = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
 
-    for (int lvl = 0; lvl < N_levels && !homotopy_break; lvl++) {
-        const double frac   = (N_levels == 1) ? 0.0
-            : static_cast<double>(lvl) / static_cast<double>(N_levels - 1);
-        const double factor = (lvl == N_levels - 1) ? 1.0
-            : k_start * std::pow(1.0 / k_start, frac);
-        const double current_max_weight = st.max_weight * factor;
-        const int remaining = st.inner_max_iter - total_iters;
-        if (remaining <= 0) break;
-        const int budget_lvl = (lvl == N_levels - 1) ? remaining
-            : std::min(remaining, std::max(1, static_cast<int>(std::round(
-                static_cast<double>(kDefaultMaxIter) *
-                std::pow(lvl + 1.0, p_budget) / budget_weight_sum))));
-        // Loose intermediate tol until final level (enables warm-jump mid-level exit).
-        const double tol_lvl = (lvl == N_levels - 1) ? st.tol_abs : kHomotopyIntermediateTol;
-
-        s.set_cap(resolve_hi(current_max_weight));
-
-        res.homotopy_levels_used  = lvl + 1;
-        res.homotopy_final_factor = factor;
-
-        bool level_converged = false;
-
-        // reset X_prev at the start of each homotopy level so that
-        // l1_weight_change measures iteration-to-iteration shift within a level,
-        // not cross-level drift from the previous level's final X.
-        // B11: At lvl=0, X is still all-zeros (not yet populated); the X_prev
-        // initialization from X_init above is the correct baseline. Only reset
-        // for subsequent levels where X holds the warm-start from the prior level.
-        if (lvl > 0) {
-            for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-        }
-        // reset improvement/plateau baseline at each homotopy level.
-        prev_metric_for_rule = std::numeric_limits<double>::infinity();
-
-        for (int iter_in_lvl = 1; iter_in_lvl <= budget_lvl; iter_in_lvl++) {
-        const int iter = total_iters + iter_in_lvl;
-        if (iter_in_lvl > 1 && over_relax(s) && l1_metric)
+    for (int iter = 1; iter <= st.inner_max_iter; iter++) {
+        if (iter > 1 && over_relax(s) && l1_metric)
             for (int c = 0; c < ct.M_cell; c++)  // the change of the next sweep counts from its own start
                 be.X_prev[c] = std::min(std::max(s.X[c], s.L[c]), s.U[c]);
-        if (s.unreachable && metric == CalibMetric::MARGINAL_KL && lvl == N_levels - 1 &&
-            !(be.best.best_metric < tol_met)) {
+        if (s.unreachable && metric == CalibMetric::MARGINAL_KL && !(be.best.best_metric < tol_met)) {
             if (mark == 0) {
                 mark = iter - 1;
                 ref  = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - mark);
@@ -206,11 +136,9 @@ ORISResult oris_solve(CalibState& st) {
         const CellMetrics& cm = be.cm;
 
         // Convergence check.
-        if (iter == 1 || iter % kErrCheckInterval == 0 || iter_in_lvl == budget_lvl) {
+        if (iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter) {
             const double errRp   = cm.errRp;
-            if (be.W > 0.0) {  // a sweep without a score does not stop the levels
-                res.base.max_error = errRp;
-            }
+            if (be.W > 0.0) res.base.max_error = errRp;
 
             // l1_weight = Σ|ΔX| / W_input (normalized absolute shift in cell mass).
             double l1_weight = 0.0;
@@ -268,7 +196,6 @@ ORISResult oris_solve(CalibState& st) {
             // metric + rule dispatch.
             // Select the active metric value, apply the stopping rule, then combine
             // with the optional secondary absolute threshold via stop_when semantics.
-            // Intermediate homotopy levels additionally allow warm-jump when errRp < tol_lvl.
             {
                 const auto& cfg = st.convergence_cfg;
 
@@ -296,7 +223,7 @@ ORISResult oris_solve(CalibState& st) {
                 if (converged && converged_abs) absolute_tol_fired = true;
 
                 const double b = be.best.best_metric;
-                if (metric == CalibMetric::MARGINAL_KL && lvl == N_levels - 1 && mark == 0 &&
+                if (metric == CalibMetric::MARGINAL_KL && mark == 0 &&
                     iter % kErrCheckInterval == 0 && !(b < tol_met) &&
                     (converged || b > (1.0 - 1e-3) * best_prev)) {
                     mark = iter;
@@ -305,32 +232,14 @@ ORISResult oris_solve(CalibState& st) {
                 }
                 best_prev = b;
 
-                // Intermediate homotopy levels: allow warm-jump when errRp is loose.
-                if (!converged && lvl < N_levels - 1) {
-                    converged = (errRp < tol_lvl);
-                }
-
                 if (converged) {
-                    // Early exit from this homotopy level. If this is the final level,
-                    // set terminal status; else warm-jump to the next (tighter) level.
-                    level_converged = true;
-                    if (lvl == N_levels - 1) {
-                        res.base.status = RK_OK;
-                        // za9r: pin the convergence-firing iter here rather than
-                        // letting oris_finalize read res.base.iterations at exit
-                        // (robust if any post-convergence work advances the counter).
-                        res.base.convergence_iter = res.base.iterations;
-                    }
+                    res.base.status = RK_OK;
+                    res.base.convergence_iter = iter;
                     break;
                 }
             }
         }
-    }  // end for (iter_in_lvl)
-        total_iters = res.base.iterations;  // global iter counter; picks up partial level
-        if (level_converged && lvl == N_levels - 1) {
-            homotopy_break = true;
-        }
-    }  // end homotopy level loop
+    }
 
     if (mark > 0 && !(be.best.best_metric < tol_met)) {
         // Sweeps that meet the tolerance win: their weights are the closest to the design weights.
