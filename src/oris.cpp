@@ -414,6 +414,14 @@ ORISResult oris_solve(CalibState& st) {
     const double empty_threshold_abs  = kEmptyBucketThreshold * ct.W_input;
     const double log_empty_threshold  = std::log(empty_threshold_abs);
 
+    // GH1-F64: at `mark`, the regular check where the best margin KL b misses the tolerance and either
+    // fell by less than 0.1% since the last check or the stop rule fired, kl_refine starts from the best
+    // masses. The choice of `mark` does not read the budget.
+    KlRefined ref;
+    int mark = 0;
+    double best_prev = std::numeric_limits<double>::infinity();
+    const double tol_met = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
+
     for (int lvl = 0; lvl < N_levels && !homotopy_break; lvl++) {
         const double frac   = (N_levels == 1) ? 0.0
             : static_cast<double>(lvl) / static_cast<double>(N_levels - 1);
@@ -1433,6 +1441,19 @@ ORISResult oris_solve(CalibState& st) {
                 }
                 if (converged && converged_abs) absolute_tol_fired = true;
 
+                const double b = be.best.best_metric;
+                if (metric == CalibMetric::MARGINAL_KL && lvl == N_levels - 1 && mark == 0 &&
+                    iter % kErrCheckInterval == 0 && !(b < tol_met) &&
+                    (converged || b > (1.0 - 1e-3) * best_prev)) {
+                    mark = iter;
+                    ref  = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - mark);
+                    if (ref.out_of_reach) {  // the targets cannot be met: the sweeps end, no rule fired
+                        res.final_alpha = alpha;
+                        break;
+                    }
+                }
+                best_prev = b;
+
                 // Intermediate homotopy levels: allow warm-jump when errRp is loose.
                 if (!converged && lvl < N_levels - 1) {
                     converged = (errRp < tol_lvl);
@@ -1466,6 +1487,12 @@ ORISResult oris_solve(CalibState& st) {
             homotopy_break = true;
         }
     }  // end homotopy level loop
+
+    if (mark > 0 && !(be.best.best_metric < tol_met)) {
+        // Sweeps that meet the tolerance win: their weights are the closest to the design weights.
+        res.base.iterations = std::max(res.base.iterations, mark + ref.steps);
+        be.offer(ref.X, mark + ref.steps);
+    }
 
     // ════════════════════ Post-loop: ALM projection + obs expansion + bounds ════════════════════
     oris_finalize(st, res, ct,

@@ -1188,6 +1188,52 @@ inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
                               std::numeric_limits<double>::epsilon() * size;
 }
 
+/// The slope of the margin KL in the mass of a cell, times n, at the category sums S of a point with
+/// total n: s_c = the sum of dl over the categories of cell c (a missing row has none). dl[a] is
+/// n times the slope of kl_bin(S_a, D, t_a) summed over the margin, D = margin_total. With p_j the
+/// shares and s_j the slope of kl_bin in the share j, it is (n / D) (s_j - sum p_i s_i), and
+/// sum p_i s_i = -kMetricEps sum_{t_i > 0} s_i, so no difference of close numbers occurs. A margin
+/// without missing rows has the constant total n: dl = s_j. level = true gives the slope of
+/// D(y) / D KL_k(y) in a margin with missing rows, which adds KL_k: that function is convex in y.
+inline void margin_kl_slope(const CalibState& st, const CellTable& ct, const int* off, const double* S,
+                            double n, bool level, double* dl, double* s) {
+    std::fill(s, s + ct.M_cell, 0.0);
+    for (int k = 0; k < st.K; k++) {
+        const int nj = st.cat_counts[k];
+        const double *Sk = S + off[k], *t = st.targets[k];
+        double* d = dl + off[k];
+        const double tot = margin_total(ct, k, Sk, nj, n);
+        double add = 0.0;
+        for (int j = 0; j < nj; j++) {
+            d[j] = t[j] > 0.0 ? std::fma(-t[j], tot, Sk[j]) / n / (Sk[j] / n + kMetricEps * (tot / n)) : 1.0;
+            add += (level ? kl_bin(Sk[j], tot, t[j]) : 0.0) + (t[j] > 0.0 ? kMetricEps * d[j] : 0.0);
+        }
+        if (ct.has_na[k]) for (int j = 0; j < nj; j++) d[j] = (d[j] + add) * (n / tot);
+        const int* g = ct.g_per_cell[k].data();
+        for (int c = 0; c < ct.M_cell; c++) s[c] += g[c] >= 0 ? d[g[c]] : 0.0;
+    }
+}
+
+/// The tangent bound of a convex function of the cell masses with slope s / n at X: no masses in the
+/// box [L, U] with the total of X have a value more than this below the present one. Every multiplier
+/// gives a valid bound, and every term is >= 0. The lower of two is used: the mean of s over the free
+/// mass F, and the smallest s of a cell that can move.
+inline double tangent_gap(int M, const double* s, const double* X, const double* F, const double* L,
+                          const double* U, double n) noexcept {
+    double W = 0.0, mean = 0.0, lo = DBL_MAX, gap1 = 0.0, gap2 = 0.0;
+    for (int c = 0; c < M; c++) {
+        W += F[c];
+        mean += F[c] * s[c];
+        if (U[c] > L[c]) lo = std::min(lo, s[c]);
+    }
+    if (W > 0.0) mean /= W;
+    for (int c = 0; c < M; c++) {
+        gap1 += (s[c] - mean) * (X[c] - (s[c] > mean ? L[c] : U[c]));
+        gap2 += (s[c] - lo) * (X[c] - L[c]);
+    }
+    return std::min(gap1, gap2) / n;
+}
+
 /// Populate standard convergence metadata on a result struct.
 /// ResT must have: .base.status (int), .base.convergence_metric (int),
 ///                 .base.convergence_rule (int), .base.convergence_tol (double),
@@ -1405,6 +1451,9 @@ struct BestExit {
     }
 
     void offer(const std::vector<double>& X, int step) { score(X); keep(X, step); }
+
+    /// The cell masses of the last score: total n, inside the box.
+    const std::vector<double>& exit_cells() const noexcept { return Y_; }
 
 private:
     const CalibState& st_;

@@ -59,7 +59,9 @@ def test_sor_omega_max_is_wired():
     def run(omax):
         r = harvest(df, tg, method="oris", min_weight=0.5, max_weight=1.6,
                     sor={"auto": True, "omega_mode_id": 1, "omega_max": omax},
-                    max_iterations=1000, attach_weights=False)
+                    max_iterations=1000, attach_weights=False,
+                    # The sweeps alone: with marginal_kl both runs refine to the same fit (GH1-F64).
+                    convergence={"metric": "max_err", "rule": "threshold", "tol": 1e-12})
         w = r.get("weights") if isinstance(r, dict) else r
         return np.asarray(w, dtype=float)
 

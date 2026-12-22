@@ -7,12 +7,91 @@
 #include "leafblower.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <utility>
 #include <vector>
 
 namespace lbw {
+
+/// Lowers the margin KL inside the exit box, from the cell masses X0, by entropic mirror descent:
+/// X <- the exit projection of X exp(-eta s), s = margin_kl_slope. A step is kept only when it lowers
+/// the KL. be: a copy, its box is changed. Ends at the tolerance, at a tangent bound of kGap KL, or
+/// after max_steps trials.
+/// A cell of a zero-target category that lies at its minimum stays there, as in the sweeps. The bound
+/// covers the weights that do the same. An exact solution has no weight there, so out_of_reach is a
+/// complete proof that the targets cannot be met; a lower KL with weight there can exist.
+KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>& X0, int max_steps) {
+    constexpr double kGap = 1e-3, kGrow = 1.5, kShrink = 0.3, kEtaMin = 1e-12;
+    const CellTable& ct = be.ct;
+    const int M = ct.M_cell;
+    const double n = st.n;
+    const double tol = std::max(convergence_abs_tol(st.convergence_cfg, st.tol_abs),
+                                kl_rounding_level(CalibMetric::MARGINAL_KL, st.n, st.K));
+    KlRefined r;
+    be.score(X0);
+    r.X  = be.exit_cells();
+    r.kl = be.cm.marginal_kl;
+    bool any_na = false;
+    for (int k = 0; k < st.K; k++) {
+        any_na |= ct.has_na[k] != 0;
+        for (int c = 0; c < M; c++) {
+            const int j = ct.g_per_cell[k][c];
+            if (j >= 0 && !(st.targets[k][j] * ct.W_input > 0.0) && r.X[c] <= be.L[c]) be.U[c] = be.L[c];
+        }
+    }
+    std::vector<int> off;
+    const int nc = build_cat_offset(st.K, st.cat_counts, off);
+    std::vector<double> dl(nc), s(M), y(M), S, s0, x0;
+    const auto gap = [&](bool level) {
+        margin_kl_slope(st, ct, off.data(), S.data(), n, level, dl.data(), s.data());
+        for (int c = 0; c < M; c++) y[c] = r.X[c] > be.L[c] && r.X[c] < be.U[c] ? r.X[c] : 0.0;
+        return tangent_gap(M, s.data(), r.X.data(), y.data(), be.L.data(), be.U.data(), n);
+    };
+    // Missing rows: the KL is not convex, so its bound proves nothing. The convex form weighs KL_k by
+    // D(y) / D <= n / D, so its lower bound must stay above the tolerance times the largest n / D.
+    const auto na_proof = [&] {
+        double worst = 1.0;
+        for (int k = 0; k < st.K; k++)
+            if (const double* Sk = S.data() + off[k]; ct.has_na[k])
+                worst = std::max(worst, n / std::accumulate(Sk, Sk + st.cat_counts[k], 0.0));
+        return r.kl - gap(true) >= tol * worst;  // D = 0: worst = Inf, no proof
+    };
+    double eta = 1.0;
+    bool moved = true;
+    while (std::isfinite(r.kl) && !(r.kl < tol)) {
+        if (moved) {
+            S = be.bucket;
+            s0 = s;
+            r.gap = gap(false);
+            if (!x0.empty()) {  // Barzilai-Borwein: the curvature along the last move, in the entropy metric
+                double num = 0.0, den = 0.0;
+                for (int c = 0; c < M; c++) {
+                    const double dx = r.X[c] - x0[c], m = r.X[c] + x0[c];
+                    if (m > 0.0) num += 2.0 * dx * (dx / m);
+                    den += dx * (s[c] - s0[c]);
+                }
+                if (num > 0.0 && den > 0.0) eta = num / den;
+            }
+            if (r.gap <= kGap * r.kl) {
+                r.out_of_reach = (1.0 - kGap) * r.kl >= tol && (!any_na || na_proof());
+                break;
+            }
+            if (!std::isfinite(r.gap)) break;
+        }
+        if (r.steps == max_steps || eta < kEtaMin) break;
+        r.steps++;
+        for (int c = 0; c < M; c++) y[c] = -eta * s[c];
+        bulk_exp_clipped(y.data(), y.data(), M, 600.0);
+        // The floor lets a cell at 0 come back before the projection.
+        for (int c = 0; c < M; c++) y[c] *= be.D[c] > 0.0 ? std::max({r.X[c], 1e-20 * be.D[c], DBL_MIN}) : 0.0;
+        moved = be.score(y) && be.W > 0.0 && be.cm.marginal_kl < r.kl;
+        eta *= moved ? kGrow : kShrink;
+        if (moved) { x0 = r.X; r.X = be.exit_cells(); r.kl = be.cm.marginal_kl; }
+    }
+    return r;
+}
 
 void oris_finalize(
     CalibState&                               st,

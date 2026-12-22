@@ -29,6 +29,11 @@ inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
                        static_cast<double>(n), L_cell.data(), U_cell.data(), g);
 }
 
+// The best cell masses of kl_refine (total n, inside the exit box), their margin KL, its tangent
+// bound, and the trials taken. out_of_reach: proven that no weights within the caps meet the targets.
+struct KlRefined { std::vector<double> X; double kl = 0.0, gap = 0.0; int steps = 0; bool out_of_reach = false; };
+KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>& X0, int max_steps);
+
 // Trajectory diagnostics (driven by LBW_TRAJECTORY_AT / LBW_TRAJECTORY_OUT env
 // vars). Definitions live in oris_trajectory.cpp (uu8r.1).
 std::vector<int> parse_trajectory_iters();

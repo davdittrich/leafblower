@@ -58,7 +58,9 @@ typedef struct {
     double          min_weight;      /* default 0.0; must be finite and >= 0 */
     double          max_weight;      /* default 5.0 */
     int             inner_max_iter;  /* step cap of every solver, the oris warm-start sweeps of
-                                       * chebyshev included; >= 1, default 500 */
+                                       * chebyshev included; >= 1, default 500. oris with
+                                       * marginal_kl: the sweeps and the refinement each count
+                                       * from the sweep where the refinement starts */
     int             _reserved_outer_max_iter; /* was outer_max_iter; kept for ABI compat; ignored */
     double          tol_abs;         /* convergence tolerance, default 1e-6.
                                        * ORIS: max absolute primal error max_k max_j |S_kj/W - tau_kj|.

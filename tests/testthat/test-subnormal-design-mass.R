@@ -187,13 +187,16 @@ test_that("oris holds a zero-target category at the lower bound on every path (Z
 })
 
 test_that("a subnormal linear factor moves oris to the log path (T, R28)", {
+  # max_err: the two paths are compared on their sweeps alone (GH1-F64).
+  cv <- list(metric = "max_err")
   for (m in c("oris", "oris_soft")) {
-    r <- f6_run(f6_fx$T, m)
+    r <- f6_run(f6_fx$T, m, convergence = cv)
     expect_identical(r$min_alpha_seen, 1, label = m)
     expect_lte(abs(r$max_error - .25), 1e-12, label = m)
     expect_lte(max(abs(r$w - c(.5, 1.5))), 1e-12, label = m)
     for (s in c("round_robin", "greedy")) {
-      r <- f6_run(f6_fx$R28, m, scheduler = s); log_run <- f6_run(f6_fx$R28, m, scheduler = s, path = "log")
+      r <- f6_run(f6_fx$R28, m, scheduler = s, convergence = cv)
+      log_run <- f6_run(f6_fx$R28, m, scheduler = s, path = "log", convergence = cv)
       expect_identical(r$min_alpha_seen, 1, label = paste("R28", m, s))
       # The first linear sweep and the log sweeps fit equally well, and the first one stays the
       # best. Its c00 weight is exact; the log path clips log masses at -700 (3.7e-304, 1.6e-300).

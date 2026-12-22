@@ -25,7 +25,8 @@
 #'   Sets the augmented-Lagrangian penalty weight used by the ALM path.
 #' @param method Calibration method (ORIS: Over-Relaxed Iterative Scaling). One of
 #'   \code{"auto"} (default: ORIS or raking based on M_cell/n ratio),
-#'   \code{"oris"} (paper-faithful ORIS), \code{"oris_soft"} (ORIS with augmented
+#'   \code{"oris"} (over-relaxed iterative scaling with hard caps, then a
+#'   margin-KL refinement), \code{"oris_soft"} (ORIS with augmented
 #'   Lagrangian soft capacity enforcement; better than \code{"oris"} on tight-bounds
 #'   problems where cells hit \code{max_weight}),
 #'   \code{"raking"} (IPF + water-filling box projection (KL projection, Csiszar-Tusnady 1984)), \code{"sinkhorn"} (KL Bregman Dykstra),
@@ -46,6 +47,9 @@
 #'   reported \code{iterations} field counts f_evals for both. The pure
 #'   (non-accelerated) paths report their native unit: \code{greenkhorn} counts single
 #'   greedy margin steps, other solvers count full BCD sweeps.
+#'   \code{"oris"} with the metric \code{marginal_kl} lowers the margin KL further when its
+#'   sweeps stall. The sweeps and this refinement each count from the sweep where the refinement
+#'   starts. If no proof ends the sweeps, both can use the rest of \code{max_iterations}.
 #' @param start_weights Starting weights vector or NULL (uniform). Any positive scale:
 #'   the core scales them to sum n.
 #' @param attach_weights If TRUE, return data frame with weights column. Default TRUE.
@@ -218,7 +222,9 @@
 #'           scores the start weights and its iterates on the weights it
 #'           would return at that point (\code{sum(w)=n}, then the bounds step) and returns
 #'           the best one. \code{best_iter} is its iteration (0 = the start weights), and a
-#'           larger \code{max_iterations} never returns a worse value. \code{"sinkhorn"} and
+#'           larger \code{max_iterations} never returns a worse value. Exception: \code{"oris"} stops when it proves that
+#'           no weights within the caps meet the targets, and can then return a margin KL up to
+#'           about .1% higher. \code{"sinkhorn"} and
 #'           \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
 #'           other methods every iteration. For \code{"l1_weight"} it is the smallest weight
 #'           change of one sweep, not a property of \code{best_weights}.
