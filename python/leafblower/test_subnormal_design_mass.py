@@ -65,14 +65,26 @@ def test_newton_lifts_a_subnormal_non_na_total():
     assert res["max_error"] < 1e-6
 
 
-def test_oris_factor_range_after_rebuild(monkeypatch):
-    monkeypatch.delenv("LBW_ORIS_FORCE_PATH", raising=False)
+def _r28(**kw):
     lv = [f"c{i:02d}" for i in range(64)]
     t = [2.0 ** -1028] + [2.0 ** -20] * 62
     t.append(1 - sum(t))
-    _, res = _run(pd.DataFrame({"a": pd.Categorical(lv, categories=lv)}), {"a": dict(zip(lv, t))},
-                  np.ones(64), "oris", min_weight=0, max_weight=1.5)
+    return _run(pd.DataFrame({"a": pd.Categorical(lv, categories=lv)}), {"a": dict(zip(lv, t))},
+                np.ones(64), "oris", min_weight=0, max_weight=1.5, **kw)
+
+
+def test_oris_factor_range_after_rebuild(monkeypatch):
+    monkeypatch.delenv("LBW_ORIS_FORCE_PATH", raising=False)
+    _, res = _r28()
     assert res["min_alpha_seen"] == 1
+
+
+def test_oris_log_path_keeps_a_mass_below_exp_minus_700(monkeypatch):
+    # GH1-F72. No cap binds on the first two cells, so their weights keep the ratio of their targets.
+    monkeypatch.setenv("LBW_ORIS_FORCE_PATH", "log")
+    w, _ = _r28(convergence={"metric": "max_err"})
+    assert abs(w[0] / 2.0 ** -1008 / w[1] - 1) <= 1e-11
+    assert w[0] == pytest.approx(3.674961e-304, rel=1e-6, abs=0)
 
 
 def test_warning_names_non_finite_weights(monkeypatch):

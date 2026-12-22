@@ -643,7 +643,7 @@ ORISResult oris_solve(CalibState& st) {
                     lv_max = std::max(lv_max, s);
                 }
                 if (!std::isfinite(lv_max)) { if (has_na) log_S[j] = kNegInf; else record_empty(k, j); continue; }
-                // The largest term is 1, so a term clipped at exp(-700) cannot change the sum.
+                // The largest term is 1, so a term below exp(-700) cannot change the sum.
                 double sum = 0.0;
 #pragma omp simd
                 for (int r = 0; r < m; r++) v[r] -= lv_max;
@@ -1023,16 +1023,11 @@ ORISResult oris_solve(CalibState& st) {
 
         // Convergence check.
         if (iter == 1 || iter % kErrCheckInterval == 0 || iter_in_lvl == budget_lvl) {
-            // A non-positive total mass has no shares to score: infeasible.
-            if (be.W <= 0.0) {
-                res.base.status = RK_ERR_INFEAS;
-                res.base.max_error = std::numeric_limits<double>::infinity();
-                if (st.verbose >= 1) st.log("ORIS: non-positive total mass");
-                break;
-            }
             const double errRp   = cm.errRp;
-            res.marginal_kl_at_iter = cm.marginal_kl;
-            res.base.max_error = errRp;
+            if (be.W > 0.0) {  // a sweep without a score does not stop the levels
+                res.marginal_kl_at_iter = cm.marginal_kl;
+                res.base.max_error = errRp;
+            }
 
             // Omega adaptation (auto mode only; suppressed during burnin).
             // modes 0 and 1: per-margin, based on per-margin errRp.
