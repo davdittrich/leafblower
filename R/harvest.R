@@ -113,18 +113,10 @@
 #'   The same stop applies in cell mode, where a cell
 #'   whose rows all have design weight 0 counts at \code{min_weight}, not
 #'   \code{max_weight}. A positive \code{min_weight} on such a cell is infeasible.
-#' @param homotopy_levels Number of homotopy levels (default 1 = disabled). Values > 1
-#'   move max_weight from \code{homotopy_start_factor * max_weight} to \code{max_weight}
-#'   across n levels. The last level always solves at \code{max_weight}.
-#' @param homotopy_start_factor Starting max_weight multiplier (default 1.0 = no change).
-#' @param homotopy_budget_p Budget split fraction across homotopy levels (default 0.5).
-#' @param scheduler Margin sweep scheduler: "round_robin" (default) or "greedy"
-#'   (Greenkhorn priority).
-#' @param eta_schedule Schedule of the damping factor across homotopy levels, for \code{"oris"}
-#'   with \code{homotopy_levels} > 1: "fixed" (default) or "tang_dynamic".
-#' @param eta_start Multiplier of the damping at the first level (default 1.0).
-#' @param eta_end Multiplier of the damping at the last level (default 1.0).
-#' @param eta_schedule_power Power for Tang-eta schedule interpolation (default 0.5).
+#' @param scheduler Order of the margins in a sweep of \code{method="raking"}:
+#'   \code{"round_robin"} (default) or \code{"greedy"} (largest error first).
+#'   \code{accelerate = TRUE} always uses \code{"round_robin"}. \code{"greedy"} with any other
+#'   method stops with an error.
 #' @param accelerate Logical. Enable Safeguarded Regularized Anderson Acceleration
 #'   (SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.
 #'   Default \code{FALSE}. Setting \code{accelerate = TRUE} for any other method
@@ -213,11 +205,6 @@
 #'           \code{"budget"} (\code{max_iterations} spent before the criterion was met),
 #'           \code{"stall"} (stopped early without progress), or
 #'           \code{"best_reached"} (status 6).
-#'         \item \code{sraa_demoted}: logical; \code{TRUE} iff SRAA-m
-#'           acceleration was requested with \code{scheduler="greedy"} and the
-#'           greedy scheduler was demoted to round-robin (greedy is incompatible
-#'           with SRAA's fixed-point geometry). \code{FALSE} for every solver
-#'           except raking, and whenever no demotion occurred.
 #'       }
 #'     }
 #'     \item{\code{algorithm}}{Character name of the solver used.}
@@ -271,16 +258,7 @@ harvest <- function(
   convergence      = list(),
   sor              = NULL,
   bounds_mode      = "cell",
-  # --- new overlay knobs (all default off / identity) ---
-  homotopy_levels       = 1L,
-  homotopy_start_factor = 1.0,
-  homotopy_budget_p     = 0.5,
-  scheduler             = c("round_robin", "greedy"),
-  eta_schedule          = c("fixed", "tang_dynamic"),
-  eta_start             = 1.0,
-  eta_end               = 1.0,
-  eta_schedule_power    = 0.5,
-  # --- end new ---
+  scheduler        = c("round_robin", "greedy"),
   accelerate       = FALSE,
   add_na_proportion = FALSE,
   auto_collapse    = FALSE,
@@ -418,12 +396,7 @@ harvest <- function(
   bounds_mode_int  <- match(bounds_mode_char, c("cell", "unit")) - 1L
 
   # Overlay arg resolution
-  scheduler    <- match.arg(scheduler)
-  eta_schedule <- match.arg(eta_schedule)
-  # R8: raking-only guard. Greedy re-sorts within each F_eval for raking (non-stationary).
-  # greenkhorn sorts ONCE at F_eval entry (stationary); scheduler param irrelevant to it.
-  if (accelerate_bool && method == "raking" && scheduler == "greedy")
-    scheduler <- "round_robin"
+  scheduler <- match.arg(scheduler)
 
   # CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL
   # META.2: pct alias resolved to l1_weight in parse_convergence; no duplicate entry here
@@ -452,14 +425,7 @@ harvest <- function(
                sw_vec,
                as.double(if (conv$absolute_tol > 0) conv$absolute_tol else 1e-6),  # legacy tol_abs
                as.integer(bounds_mode_int),
-               as.integer(homotopy_levels),
-               as.double(homotopy_start_factor),
-               as.double(homotopy_budget_p),
                as.character(scheduler),
-               as.character(eta_schedule),
-               as.double(eta_start),
-               as.double(eta_end),
-               as.double(eta_schedule_power),
                ## Convergence config (WU-A)
                as.double(conv$pct_tol),
                as.double(conv$absolute_tol),
@@ -542,51 +508,10 @@ harvest <- function(
   iters    <- calib_result$iterations
   mstr     <- calib_result$convergence_used$metric
   if (is.na(mstr)) mstr <- "<metric>"
-  if (!is.null(calib_result$status) && calib_result$status == 4L) {
-    tol_used <- if (conv$absolute_tol > 0) conv$absolute_tol else conv$pct_tol
-
-    # Use the asymptotic rate from last check interval if available.
-    e_prev    <- calib_result$metric_prev_check
-    prev_iter <- calib_result$prev_check_iter
-    interval  <- b_iter - prev_iter
-    # The geometric-rate extrapolation r_est = (e_final/e_prev)^(1/interval)
-    # models linear convergence (e_k ~ C*r^k) and is valid only for
-    # geometrically-convergent solvers (raking/sinkhorn/greenkhorn = linearly
-    # convergent IPF/Sinkhorn). It is NOT valid for oris: under active box
-    # constraints oris converges piecewise-linearly / slow-rate (O(t^-1/2)),
-    # so a geometric projection of "iterations needed" is meaningless. This
-    # also avoids the y2ks.13 clamp-state split for oris (post-clamp best_error
-    # vs pre-clamp metric_prev_check) -- the ratio must never mix clamp states.
-    # Keyed on the RESOLVED algorithm_used so method="auto" -> oris is covered.
-    is_oris <- calib_result$algorithm_used == "oris"
-    has_prev  <- !is_oris &&
-                 is.numeric(e_prev) && is.finite(e_prev) &&
-                 is.numeric(e_final) && is.finite(e_final) &&
-                 e_prev > e_final && e_final > 0 &&
-                 interval > 0L && is.numeric(tol_used) && tol_used > 0
-
-    if (has_prev) {
-      r_est  <- (e_final / e_prev)^(1 / interval)
-      if (is.finite(r_est) && r_est > 0 && r_est < 1) {
-        n_more  <- ceiling(log(tol_used / e_final) / log(r_est))
-        n_total <- b_iter + n_more
-        warning(sprintf(
-          "leafblower: budget exhausted -- %s=%.2e at %d iters. Asymptotic rate r=%.4f (last %d iters): ~%.0f total iterations needed.",
-          mstr, e_final, iters, r_est, interval, n_total),
-          call. = FALSE)
-      } else {
-        warning(sprintf(
-          "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
-          mstr, e_final, iters),
-          call. = FALSE)
-      }
-    } else {
-      warning(sprintf(
-        "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
-        mstr, e_final, iters),
-        call. = FALSE)
-    }
-  }
+  if (!is.null(calib_result$status) && calib_result$status == 4L)
+    warning(sprintf(
+      "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
+      mstr, e_final, iters), call. = FALSE)
   # dtkn.15: guard the bare status-equality branches (NULL == 5L -> logical(0), which
   # errors in `if`), matching the 2L/3L/4L guards (dtkn.10). Defensive-parity only --
   # the C layer always returns a status.

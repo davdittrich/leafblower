@@ -1,5 +1,28 @@
 # leafblower 0.1.2
 
+* `"oris"` no longer damps its steps. The damping acted only when the targets contradict each other
+  or a category has almost no weight, and it did not help there. The arguments `eta_schedule`,
+  `eta_start`, `eta_end` and `eta_schedule_power`, the result fields `min_alpha_seen`,
+  `final_alpha` and `eta_final`, and the environment variable `LBW_ORIS_FORCE_DAMPING` are gone.
+
+* `"oris"` solves at `max_weight` only. The arguments `homotopy_levels`, `homotopy_start_factor` and
+  `homotopy_budget_p`, which first solved with a looser cap, and the result fields
+  `homotopy_levels_used` and `homotopy_final_factor` are gone. At least 400 of 420 test problems kept
+  the same fit, and the levels took 1.8 to 5.4 times the run time on 100,000 rows. For the smallest
+  `max_err` when the targets cannot be met, use `"chebyshev"`. In R, the arguments after
+  them move forward, so give them by name. The C struct `rk_homotopy_cfg_t` is gone, and
+  `rk_params_t` keeps its slot.
+
+* `scheduler = "greedy"` is now an option of `"raking"` only. Every other method stops with an error.
+  In `"oris"` it changed the fit in 18 of 420 test problems, 9 for the better and 9 for the worse,
+  and it took 1.5 to 4.3 times the run time on 100,000 rows. The other methods ignored it. The result
+  field `greedy_sweeps_taken` is gone.
+
+* The result fields `metric_first_check`, `metric_prev_check`, `prev_check_iter` and (R only)
+  `sraa_demoted` are gone. The first three were filled for `"oris"` only, and nothing used them
+  there. `sraa_demoted` was always `FALSE`. The warning of status 4 no longer has a text about an
+  asymptotic rate, which could never appear. The C struct keeps reserved slots.
+
 * `"oris"` needs far fewer sweeps when margins overlap or caps bind. Between two sweeps it now takes
   one longer step, and only when this step cannot move it away from the solution. It also stops as
   soon as it can prove that no weights within the caps meet the targets. On 4,500 random

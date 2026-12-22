@@ -183,15 +183,13 @@ test_that("xxyy unit cap 1.5: ORIS reports its best", {
   .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg), m)
 })
 
-# --- homotopy: each level refills the box through the owner -----------------
-
-test_that("1e unit mode: ORIS homotopy (start 2) meets the targets at 3 and 5 levels", {
-  m <- "oris"
-  for (lv in c(3L, 5L)) {
-    o <- .run1e(m, homotopy_levels = lv, homotopy_start_factor = 2)
-    .expect_1e_met(o, m, zero_at = 0)
-    expect_identical(as.integer(o$r$homotopy_levels_used), lv, label = paste(m, lv))
-  }
+test_that("oris: a capacity below n at max_weight stops at preentry", {
+  df <- withr::with_seed(5, data.frame(a = factor(sample(c("x", "y"), 300L, TRUE)), b = factor(sample(c("p", "q"), 300L, TRUE)),
+                                       cc = factor(sample(c("m", "o"), 300L, TRUE))))
+  tg <- list(a = c(x = .5, y = .5), b = c(p = .5, q = .5), cc = c(m = .5, o = .5))
+  expect_error(.hq(df, tg, method = "oris", max_weight = 0.8, attach_weights = FALSE), "sum\\(U_c\\)=240 < n=300")
+  # feasible control: capacity 1.2 n
+  expect_identical(attr(.hq(df, tg, method = "oris", max_weight = 1.2, attach_weights = FALSE), "result")$status, 0L)
 })
 
 test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentinel", {
@@ -221,14 +219,13 @@ test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentin
 test_that("F13 gate: status 0 needs the last weight change under the tolerance", {
   m <- "oris"
   # GH #1 T4b: after 10 sweeps the smallest change of one sweep is above the tolerance,
-  # after 500 it is below, on the final level too.
+  # after 500 it is below.
   r <- .f13(m, .f13_pct, 2, 10L)
   expect_identical(r$status, 4L, label = m)
   expect_gt(r$l1_weight_change, 1e-6, label = m)
-  r3 <- .f13(m, .f13_pct, 2, homotopy_levels = 3L)
-  expect_identical(as.integer(r3$homotopy_levels_used), 3L, label = m)
-  expect_identical(r3$status, 0L, label = paste(m, "3 levels"))
-  expect_lt(r3$l1_weight_change, 1e-6, label = paste(m, "3 levels"))
+  r <- .f13(m, .f13_pct, 2)
+  expect_identical(r$status, 0L, label = m)
+  expect_lt(r$l1_weight_change, 1e-6, label = m)
   r <- .f13("auto", .f13_pct, 2, 10L)
   expect_identical(r$status, 5L)  # the newton_kl retry fits better; no fit meets the targets at cap 2
   expect_identical(r$algorithm_used, "newton_kl")
