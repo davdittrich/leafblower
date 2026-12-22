@@ -203,3 +203,26 @@ test_that("bound invariant holds across 50 fixed stratified datasets and 9 solve
   # count to 34/50, below this floor).
   expect_gte(n_engaged, 40L)
 })
+
+# GH1-F85: a finite cap above the unbounded sentinel is the same as the sentinel.
+.f85_run <- function(method, max_weight, bounds_mode) {
+  df <- data.frame(a = factor(rep(c("1", "2"), c(90, 10))),
+                   b = factor(rep(c("x", "y", "x", "y"), c(85, 5, 5, 5))))
+  res <- suppressWarnings(harvest(df, list(a = c("1" = .5, "2" = .5), b = c(x = .9, y = .1)),
+                                  method = method, max_weight = max_weight,
+                                  min_weight = .2, bounds_mode = bounds_mode))
+  list(w = res$weights, status = attr(res, "result")$status)
+}
+
+# logit rejects an infinite cap, so its reference is the sentinel itself.
+test_that("a cap of 1e308 gives the result of an unbounded cap (GH1-F85)", {
+  for (m in c("logit", "oris", "oris_soft", "raking", "sinkhorn", "chebyshev", "greg",
+              "greenkhorn", "newton_kl")) {
+    for (mode in c("cell", "unit")) {
+      big <- .f85_run(m, 1e308, mode)
+      ref <- .f85_run(m, if (m == "logit") 1e300 else Inf, mode)
+      expect_identical(big$status, ref$status, info = paste(m, mode))
+      expect_equal(big$w, ref$w, tolerance = 1e-9, info = paste(m, mode))
+    }
+  }
+})

@@ -272,13 +272,12 @@ def test_f34_logit_long_flat_phase():
     assert (r["status"], r["iterations"]) == (4, 60)
 
 
-def test_f34_logit_numerical_failure_returns_the_best_weights():
-    w, r, log = _f34_logit(*_F34_JOINT, max_weight=1e308, min_weight=.2)
-    assert r["status"] == 1
-    assert r["message"].startswith("logit: numerical failure")
-    assert any("logit: numerical failure" in m for m in log)
-    assert np.isfinite(w).all()
-    assert w.sum() == pytest.approx(100, rel=1e-9)
+@pytest.mark.parametrize("mode", ["cell", "unit"])
+def test_f85_logit_cap_1e308_equals_cap_1e300(mode):
+    w, r, _ = _f34_logit(*_F34_JOINT, max_weight=1e308, min_weight=.2, bounds_mode=mode)
+    w0, r0, _ = _f34_logit(*_F34_JOINT, max_weight=1e300, min_weight=.2, bounds_mode=mode)
+    assert r["status"] == r0["status"]
+    np.testing.assert_allclose(w, w0, rtol=0, atol=1e-9)
 
 
 def test_logit_l1_and_objective_populated_eb79_20():

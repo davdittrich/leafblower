@@ -447,7 +447,7 @@
   to 20,000 iterations, while the plain path reached 5e-3 by 20). ORIS carries the
   capacity multipliers and, in `"oris_soft"`, the ALM multipliers, so it is not a
   fixed-point map of the log factors alone. `accelerate = TRUE` is now an error for
-  both methods. Their result slot `aa_accepted_count` stays and is always 0.
+  both methods.
 
 * AUTO routing for severe-skew margins (K >= 5, zero compression, target skew > 5)
   still tries ORIS first, but no longer forces acceleration. Plain ORIS can exhaust

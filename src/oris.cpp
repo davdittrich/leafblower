@@ -463,8 +463,7 @@ ORISResult oris_solve(CalibState& st) {
         }
 
         // Recompute U_cell for this level's current_max_weight.
-        double hi = std::isfinite(current_max_weight) ? current_max_weight : kUnboundedSentinel;
-        compute_cell_bounds(ct, st.min_weight, hi, st.bounds_mode, L_cell, U_cell);
+        compute_cell_bounds(ct, st.min_weight, resolve_hi(current_max_weight), st.bounds_mode, L_cell, U_cell);
 
         res.homotopy_levels_used  = lvl + 1;
         res.homotopy_final_factor = factor;

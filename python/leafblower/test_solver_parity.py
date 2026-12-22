@@ -344,3 +344,28 @@ def test_sinkhorn_default_rule_parity():
     )
     # Weight parity over the shared fixture.
     _assert_parity("sinkhorn", conv_py={}, conv_r="list()")
+
+
+def test_logit_cap_1e308_parity():
+    """GH1-F85: R and Python give one status and one set of weights at max_weight 1e308."""
+    a = ["1"] * 90 + ["2"] * 10
+    b = ["x"] * 85 + ["y"] * 5 + ["x"] * 5 + ["y"] * 5
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = harvest(pd.DataFrame({"a": pd.Categorical(a), "b": pd.Categorical(b)}),
+                      {"a": {"1": .5, "2": .5}, "b": {"x": .9, "y": .1}},
+                      method="logit", max_weight=1e308, min_weight=.2, attach_weights=True)
+    r_script = (
+        'df <- data.frame(a=factor(rep(c("1","2"), c(90,10))),'
+        ' b=factor(rep(c("x","y","x","y"), c(85,5,5,5))));'
+        ' res <- suppressWarnings(leafblower::harvest(df,'
+        ' list(a=c("1"=.5,"2"=.5), b=c(x=.9,y=.1)), method="logit",'
+        ' max_weight=1e308, min_weight=.2));'
+        ' cat(jsonlite::toJSON(list(status=attr(res,"result")$status,'
+        ' weights=as.numeric(res$weights)), auto_unbox=TRUE, digits=15))'
+    )
+    proc = subprocess.run(["Rscript", "-e", r_script], capture_output=True, text=True, timeout=90)
+    assert proc.returncode == 0, proc.stderr
+    r_out = json.loads(proc.stdout.strip())
+    assert res.attrs["result"]["status"] == r_out["status"]
+    np.testing.assert_allclose(res["weights"].to_numpy(), r_out["weights"], rtol=1e-6, atol=0.0)

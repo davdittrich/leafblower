@@ -46,7 +46,6 @@ struct SRAAStepResult {
 struct SRAAState {
     int M = 0, m = 0, head = 0, count = 0;
     bool has_prev = false;
-    int aa_accepted_count = 0; // cumulative; NOT reset by clear()
 
     // Slot-contiguous: buf[slot*M + cell]. Each slot is contiguous M doubles -> SIMD dot products.
     std::vector<double> dX_buf;   // m x M: ΔX differences
@@ -87,7 +86,7 @@ struct SRAAState {
         clear();
     }
 
-    // Resets history. aa_accepted_count NOT reset (cumulative).
+    // Resets history.
     // prev_resid_norm reset to 0 (safe sentinel; never read when has_prev=false).
     void clear() { head = 0; count = 0; has_prev = false; prev_resid_norm = 0.0; }
 };
@@ -249,7 +248,6 @@ SRAAStepResult sraa_step(
     // level restarts in log space. No effect on the normal case (isfinite(finite)).
     if (err_AA <= err_plain && std::isfinite(err_plain)) {
         std::swap(X, state.scratch);    // O(1); X = F(X_AA)
-        state.aa_accepted_count++;
         return {true, 2, err_AA};
     } else {
         state.clear();                  // bad step; reset history
