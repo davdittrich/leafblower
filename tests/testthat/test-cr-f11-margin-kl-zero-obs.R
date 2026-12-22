@@ -39,7 +39,7 @@ test_that("single-pass and K-pass margin_kl are both finite at a zero-obs/zero-t
 test_that("a > 1e-12 target on a zero-obs level is finite: zero mass, smoothed KL (GH1-T3)", {
   set.seed(2); n <- 60
   w <- rep(1, n)
-  # K-pass: 'z' has 0 obs but a non-negligible target 0.2 → zero mass, term 0.2*log((0.2+e)/e).
+  # K-pass: 'z' has 0 obs but a non-negligible target 0.2 → zero mass, term t*log(t/e) - 0.2, t = 0.2+e.
   df2 <- data.frame(
     a = factor(sample(c("x", "y"), n, TRUE), levels = c("x", "y", "z")),
     b = factor(sample(c("p", "q"), n, TRUE))
@@ -48,7 +48,6 @@ test_that("a > 1e-12 target on a zero-obs level is finite: zero mass, smoothed K
   mk <- cqm(w, tg2, df2)$margin_kl
   expect_true(is.finite(mk))
   # Independent expectation: w == 1, so the shares are plain counts / n; z has share 0.
-  sm <- function(T, S) sum(T * log((T + 1e-10) / (S + 1e-10)))
   Sa <- as.vector(table(df2$a)) / n; Sb <- as.vector(table(df2$b)) / n
-  expect_equal(mk, sm(c(0.4, 0.4, 0.2), Sa) + sm(c(0.5, 0.5), Sb), tolerance = 1e-12)
+  expect_equal(mk, gh1_kl(c(0.4, 0.4, 0.2), Sa) + gh1_kl(c(0.5, 0.5), Sb), tolerance = 1e-12)
 })

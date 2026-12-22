@@ -385,8 +385,7 @@ RakingResult raking_solve(CalibState& st) {
                 lbw::CellMetrics m_conv = last_F_metrics;
                 // m_conv.errRp already populated by F_eval (accepted iterate);
                 // no need to override with proxy.
-                if (lbw::check_convergence(st.convergence_cfg, m_conv,
-                                           prev_metric_for_rule, st.tol_abs)) {
+                if (lbw::check_convergence(st, m_conv, prev_metric_for_rule)) {
                     // CR-C5b (jy0m): same feasibility gate as the flat loop — a
                     // scale-blind metric plateau is only RK_OK if margins are met
                     // (errRp ≤ 1pp) or the user's explicit absolute tol is met.
@@ -493,8 +492,7 @@ RakingResult raking_solve(CalibState& st) {
                     st.log(msg);
                 }
 
-                if (lbw::check_convergence(st.convergence_cfg, m,
-                                           prev_metric_for_rule, st.tol_abs)) {
+                if (lbw::check_convergence(st, m, prev_metric_for_rule)) {
                     // CR-C5b (jy0m): the improvement/pct rule fires on a metric
                     // PLATEAU, which is scale-blind — it cannot tell a feasibly-
                     // converged run (margins met) from a bounds-blocked one whose

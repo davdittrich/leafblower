@@ -102,6 +102,7 @@ SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
+SEXP C_lbw_margin_kl(SEXP, SEXP, SEXP);
 SEXP C_lbw_chebyshev_warm(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 }
 
@@ -174,6 +175,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
         {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   8},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
+        {"C_lbw_margin_kl",      (DL_FUNC)&C_lbw_margin_kl,      3},
         {"C_lbw_chebyshev_warm", (DL_FUNC)&C_lbw_chebyshev_warm, 6},
         {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           5},
         {NULL, NULL, 0}
@@ -1062,6 +1064,17 @@ extern "C" SEXP C_lbw_expand_obs(SEXP d, SEXP cell, SEXP X, SEXP D) {
     }
     UNPROTECT(1);
     return out;
+}
+
+// KL of one margin for result$margin_kl: the sum of kl_bin over masses S of total W.
+extern "C" SEXP C_lbw_margin_kl(SEXP S, SEXP W, SEXP T) {
+    const int nj = Rf_length(S);
+    hook_check_real(S, nj, "S");
+    hook_check_real(T, nj, "T");
+    const double W_tot = scalar_real(W, "W");
+    double kl = 0.0;
+    for (int j = 0; j < nj; j++) kl += lbw::kl_bin(REAL(S)[j], W_tot, REAL(T)[j]);
+    return Rf_ScalarReal(kl);
 }
 
 // test-only: the metric and status chain of an exit on given weights. metrics =

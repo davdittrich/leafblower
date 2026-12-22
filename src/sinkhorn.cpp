@@ -257,7 +257,7 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
                             iter, X);
             }
 
-            if (lbw::check_convergence(st.convergence_cfg, m, prev_metric_for_rule, st.tol_abs)) {
+            if (lbw::check_convergence(st, m, prev_metric_for_rule)) {
                 lbw::mark_converged(res, st.convergence_cfg, iter, st.tol_abs);
                 break;
             }

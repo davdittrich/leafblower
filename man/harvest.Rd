@@ -132,7 +132,8 @@ the core scales them to sum n.}
   \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
   \itemize{
     \item \code{oris}, \code{oris_soft}, \code{auto}: \code{marginal_kl}
-      (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj)).
+      (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj), each share plus
+      1e-10; a sum of terms that are never negative, exact also near a perfect fit).
     \item \code{raking}, \code{greenkhorn}, \code{sinkhorn}, \code{newton_kl}: \code{kl}.
     \item \code{greg}: \code{chi2}.
     \item \code{chebyshev}, \code{logit}: \code{max_err}.
