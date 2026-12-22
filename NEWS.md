@@ -40,6 +40,10 @@
   (1.58 million rows) this value falls at `max_weight = 5` from 19241 to 11341, in 1.2 instead of
   2.5 seconds.
 
+  This holds for the chi-square that `greg` reports, also on data with missing values. There it
+  stops when the value is proved to be at most .1% above the smallest one, or when it no longer
+  falls. The second is no proof: with extreme targets the value can be higher.
+
   Rows of a category with target 0 stay at `min_weight`, unless all other rows are at
   `max_weight`. This can make the chi-square larger than before. For `max_err` without a
   solution, `greg` still minimizes the chi-square, so its `max_error` can be higher than before.
