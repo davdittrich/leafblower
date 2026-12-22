@@ -132,7 +132,7 @@ int cholesky_factor_inplace(double* A, size_t n, double eps_perturb)
     return RK_OK;
 }
 
-int cholesky_factor_upper(double* A, size_t n)
+static int cholesky_factor_upper(double* A, size_t n)
 {
     char uplo = 'L';  // column-major lower is row-major upper
     int n_int = static_cast<int>(n), info = 0;

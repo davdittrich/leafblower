@@ -78,7 +78,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     std::vector<double> x(M), sl(M, 1.0), sh(M, 1.0), zl(M), zh(M), D(M), h(M), dx(M), dzl(M), dzh(M),
                         cl(M), ch(M), atl(M), Rx(M), X(M);
     std::vector<double> r(nct), su(nct), sd(nct), p(nct, 0.5 / nct), q(p), Pi(nct), w(nct), wu(nct), wd(nct),
-                        a(nct), e(nct), dl(nct), Vw(nct), J(nct), dr(nct), dp(nct), dq(nct), cu(nct), cd(nct),
+                        a(nct), e(nct + K), dl(nct), Vw(nct), J(nct), dr(nct), dp(nct), dq(nct), cu(nct), cd(nct),
                         N(nn * nn), sPi(K), sw(K);
     std::vector<int> ref(K);
     const std::vector<char>& has_na = ct.has_na;
@@ -169,6 +169,14 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             Pi[m] = 1.0 / F; wu[m] = 2.0 * td / F; wd[m] = 2.0 * tu / F; w[m] = (tu - td) / F;
             wVw += tu * wu[m] * 2.0;
         }
+        for (int k = 0; k < K; k++) {
+            if (!has_na[k]) continue;
+            const int* g = ct.g_per_cell[k].data();
+            double miss = 0.0;
+#pragma omp simd reduction(+:miss)
+            for (int c = 0; c < M; c++) miss += g[c] < 0 ? D[c] : 0.0;
+            e[nct + k] = miss;
+        }
         normal_rows(st, ct, off.data(), N.data(), nn, e.data(), var.data(), d0);
         for (int k = 0; k < K; k++) {
             const int a0 = off[k], a1 = off[k + 1];
@@ -180,7 +188,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             for (int i = a0; i < a1; i++) {
                 double rest = sPi[k] - Pi[i];
                 if (Pi[i] > rest) { rest = 0.0; for (int j = a0; j < a1; j++) if (j != i) rest += Pi[j]; }
-                // The variance of a margin with missing rows has differences of masses: its rounding is eps N_ii.
+                // The covariances of a margin with missing rows are differences: their rounding is eps N_ii.
                 const double floor = has_na[k] ? std::max(kEps * N[i * nn + i], DBL_MIN) : DBL_MIN;
                 J[i] = i == ref[k] ? 0.0 : 1.0 / std::sqrt(std::max((has_na[k] ? var[i] : e[i] * (1.0 - e[i] / d0)) + Pi[i] * (rest / sPi[k]), floor));
                 w[i] -= Pi[i] * (sw[k] / sPi[k]);
