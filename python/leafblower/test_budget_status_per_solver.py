@@ -118,7 +118,7 @@ def test_t5_accelerated_greenkhorn_scores_the_step_that_spends_the_budget():
 
 
 @pytest.mark.parametrize("B,want,reason", [
-    (5, (4, 5), "budget"), (40, (4, 40), "budget"), (50, (5, 40), "stall_kl")])
+    (5, (4, 5), "budget"), (40, (4, 40), "budget"), (50, (5, 40), "stall")])
 def test_t6_greenkhorn_returns_5_only_before_the_budget(B, want, reason):
     r = _run(_g(), "greenkhorn", B, max_weight=5., convergence={"improvement": 1e-15})
     assert _si(r) == want
@@ -183,4 +183,5 @@ def test_a_non_finite_chebyshev_iterate_is_status_1_and_names_its_cause():
                       min_weight=0., design_weights=d, convergence={"absolute": 1e-9},
                       attach_weights=False)
     assert out["result"]["status"] == 1
+    assert out["result"]["convergence_used"]["convergence_reason"] == "failed"
     assert np.isfinite(out["weights"]).all()

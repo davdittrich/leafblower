@@ -867,8 +867,6 @@ inline void regate_status(CalibResult& base, double returned_metric, double tol,
                           int demoted = RK_ERR_STALL) noexcept {
     if (base.status == RK_OK && !(returned_metric < tol)) {
         base.status           = demoted;
-        if (demoted == RK_ERR_STALL)
-            base.stall_kind   = 2;   // stopped without progress (harvest: "stall_kl")
         base.convergence_iter = -1;  // no valid convergence — matches other non-OK exits
     }
 }
@@ -1063,7 +1061,6 @@ struct DispatchResult {
     double          metric_first_check           = std::numeric_limits<double>::infinity();
     double          metric_prev_check            = std::numeric_limits<double>::infinity();
     int             prev_check_iter              = -1;
-    int             stall_kind                   = 0;
     int             n_bounds_violated            = 0;
     int             n_bounds_clamped             = 0;
     char            solver_message[256]          = {};
@@ -1156,7 +1153,6 @@ inline void check_returned_weights(rk_algorithm_t alg, const CalibState& st, Dis
     // Slot for GH1-F20 (leafblower-5gyp.22): the returned-total check (reads ret and snap).
     if (ret.nonfinite == 0 && snap.nonfinite == 0) return;
     out.status = RK_ERR_NOCONV;
-    out.stall_kind = 0;
     out.convergence_iter = -1;
     if (have_snap)
         std::snprintf(out.solver_message, sizeof(out.solver_message),
@@ -1213,7 +1209,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1242,7 +1237,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1271,7 +1265,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1300,7 +1293,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1355,7 +1347,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1390,7 +1381,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1428,7 +1418,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1490,7 +1479,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1541,7 +1529,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.metric_first_check           = res.base.metric_first_check;
             out.metric_prev_check            = res.base.metric_prev_check;
             out.prev_check_iter              = res.base.prev_check_iter;
-            out.stall_kind                   = res.base.stall_kind;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);

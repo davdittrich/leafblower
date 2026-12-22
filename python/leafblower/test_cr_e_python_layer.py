@@ -41,7 +41,7 @@ def test_stall_accelerate_warning(monkeypatch):
     _patch_status(monkeypatch, 5)
     with pytest.warns(UserWarning, match="stopped without progress at"):
         out = harvest(df, tgts, method="raking", accelerate=True, attach_weights=False)
-    assert out["result"]["convergence_used"]["convergence_reason"] == "stall_wchange"
+    assert out["result"]["convergence_used"]["convergence_reason"] == "stall"
 
 
 # ── 5ye4.4: unknown kwargs rejected (typos no longer swallowed) ─────────────

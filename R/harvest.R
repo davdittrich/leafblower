@@ -241,11 +241,10 @@
 #'           before use.
 #'         \item \code{convergence_used$convergence_reason}: Character.
 #'           Why the solver exited: \code{"criterion"} (convergence criterion met),
+#'           \code{"failed"} (numerical failure or rejected result, status 1),
 #'           \code{"budget"} (\code{max_iterations} spent before the criterion was met),
-#'           \code{"best_reached"} (status 6),
-#'           \code{"stall_kl"} (stopped without progress: metric plateau),
-#'           \code{"stall_wchange"} (stopped without progress: SRAA-m weight-change plateau),
-#'           \code{"infeasible"}, \code{"error"}, or \code{"legacy"}.
+#'           \code{"stall"} (stopped early without progress), or
+#'           \code{"best_reached"} (status 6).
 #'         \item \code{alm_capacity_mu_final}: final ALM penalty after adaptive scaling (\code{0} if not \code{oris_soft}).
 #'         \item \code{alm_n_growth_events}: adaptive penalty growth fire count.
 #'         \item \code{alm_max_dual_norm}: max absolute Lagrange dual at solver exit.
@@ -720,26 +719,11 @@ harvest <- function(
       if (is.null(s) || is.na(s)) NA_character_
       else switch(as.character(s),
         "0" = "criterion",
+        "1" = "failed",
         "4" = "budget",
+        "5" = "stall",
         "6" = "best_reached",
-        "3" = "error",
-        "2" = "infeasible",
-        "1" = "legacy",
-        # leafblower-8eod: use solver-emitted convergence_stall_kind (set at RK_ERR_STALL
-        # emission site) instead of the user-input accelerate_bool heuristic.
-        # raking's flat (!st.accelerate) branch emits stall_kind=2, its SRAA
-        # (accelerate=TRUE) branch emits stall_kind=1. ORIS never emits status 5.
-        # stall_kind=0 -> NA (no stall).
-        "5" = {
-          sk <- calib_result$convergence_stall_kind
-          if (is.null(sk) || is.na(sk)) sk <- 0L
-          switch(as.character(sk),
-            "1" = "stall_wchange",
-            "2" = "stall_kl",
-            NA_character_
-          )
-        },
-        NA_character_  # default
+        NA_character_
       )
     }
   )
