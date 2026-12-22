@@ -166,7 +166,7 @@ Raking is the dominant weighting method in public opinion research, market resea
 **Worse than or comparable to common implementations when:**
 - A continuous auxiliary variable appears in the calibration model: `survey::calibrate` handles these directly via the GREG formulation; leafblower's IPF operates on categorical cell tables only.
 - Variance estimation is needed: leafblower does not yet expose the calibration residuals required for correct linearisation-based SE estimation; `survey` does.
-- Conflicting/soft margins are needed: `regrake` with ADMM handles infeasible constraints gracefully; leafblower flags infeasibility and exits with best-effort weights.
+- Conflicting/soft margins are needed: `regrake` with ADMM handles infeasible constraints gracefully; leafblower raises an error for some infeasible problems and can return non-converged best-effort weights for others (see "Tight bounds → infeasibility" above).
 - Only two or three margins with no bounds: `survey::calibrate` Newton–Raphson converges in very few iterations; leafblower's IPF pays per-cycle overhead.
 
 ---

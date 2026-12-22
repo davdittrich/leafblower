@@ -9,13 +9,17 @@
   one within the same limit.
 
   A tolerance below the rounding level of the KL, `K * g^2 / 2` with `g = 8 (n + 4) 2^-53` (`K`
-  is 1 for `kl`), ends the run at that level. The status is then 5 (6 for `"oris"` and `"oris_soft"`), not 0. Before, noise
-  could return 0 for such a tolerance: `"newton_kl"` did at `tol = 1e-300` with a KL of 4e-16.
+  is 1 for `kl`), ends the run at that level. The status is then 5 (6 for `"oris"` and
+  `"oris_soft"`), not 0. Before, noise could return 0 for such a tolerance: `"newton_kl"` did
+  at `tol = 1e-300` with a KL of 4e-16.
   Under `rule = "plateau"`, a KL of 1e-15 or less has stopped improving, as under
   `rule = "improvement"`. On a synthetic set of 100,000 rows and 6 margins some runs get
   shorter (`"raking"` .51 to .14 seconds, `"sinkhorn"` .20 to .10), and three get longer:
   `"greenkhorn"` by up to 24% at `max_weight = 3` and up to 16% without a real cap, and
   `"auto"` by up to 17% without a real cap.
+
+* C API: an `algorithm` number that names no method returns `RK_ERR_BADARG` with a message.
+  Before, it ran the automatic choice without notice, also for the removed methods 2 and 7.
 
 * `"chebyshev"` no longer stops with an "infeasible" error when its interior-point steps break
   down. It returns the best weights it reached with status 1, and the warning names the cause.
