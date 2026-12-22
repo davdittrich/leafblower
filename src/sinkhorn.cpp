@@ -5,67 +5,14 @@
 #include "leafblower.h"
 #include <cmath>
 #include <cstring>
-#include <cstdio>
 #include <algorithm>
 #include <limits>
 
 namespace lbw {
 
-// Fast variant: accepts pre-computed exp_a[c]=exp(a[c]) so bisection eval is
-// exp_a[c]*exp(mu) — one scalar exp per step instead of M_cell vector exps.
-static bool bisect_capacity_fast(
-    const std::vector<double>& X,
-    const double* exp_a_data,
-    const std::vector<double>& L,
-    const std::vector<double>& U,
-    int M_cell, double target_mass,
-    double& mu_out, std::vector<double>& X_proj)
-{
-    double sum_L = 0.0, sum_U = 0.0;
-    for (int c = 0; c < M_cell; c++) { sum_L += L[c]; sum_U += U[c]; }
-    if (sum_L > target_mass + 1e-9 || sum_U < target_mass - 1e-9) return false;
-
-    auto f = [&](double mu_val) -> double {
-        const double exp_mu = std::exp(mu_val);
-        double s = 0.0;
-        for (int c = 0; c < M_cell; c++)
-            s += std::clamp(X[c] * exp_a_data[c] * exp_mu, L[c], U[c]);
-        return s - target_mass;
-    };
-
-    // Data-derived bracket: in this fast path the per-cell coefficient is
-    // X[c]*exp_a_data[c]; clamp threshold is mu = log(L_or_U[c]) - log(coef).
-    // See bisect_capacity_fast (this file) for derivation; same fix replaces the broken
-    // lo*=2.0 negative-doubling expansion.
-    constexpr double kEpsLU = 1e-300;
-    double lo = std::numeric_limits<double>::infinity();
-    double hi = -std::numeric_limits<double>::infinity();
-    for (int c = 0; c < M_cell; c++) {
-        const double coef = std::max(X[c] * exp_a_data[c], kEpsLU);
-        const double lo_c = std::log(std::max(L[c], kEpsLU)) - std::log(coef);
-        const double hi_c = std::log(std::max(U[c], kEpsLU)) - std::log(coef);
-        if (lo_c < lo) lo = lo_c;
-        if (hi_c > hi) hi = hi_c;
-    }
-    lo -= 1.0;
-    hi += 1.0;
-    if (!std::isfinite(lo) || !std::isfinite(hi) || lo >= hi) return false;
-    if (f(lo) > 0.0 || f(hi) < 0.0) return false;
-    for (int i = 0; i < 80; i++) {
-        double mid = 0.5 * (lo + hi);
-        if (f(mid) < 0.0) lo = mid; else hi = mid;
-        if (hi - lo < 1e-12) break;
-    }
-    mu_out = 0.5 * (lo + hi);
-    const double exp_mu_out = std::exp(mu_out);
-    for (int c = 0; c < M_cell; c++)
-        X_proj[c] = std::clamp(X[c] * exp_a_data[c] * exp_mu_out, L[c], U[c]);
-    return true;
-}
-
 SinkhornResult sinkhorn_solve(CalibState& st) {
     static constexpr int    kErrCheckInterval = 10;
-    static constexpr double kAmax             = 30.0;  // exp(30)≈1e13 >> max practical weight ratio
+    static const double     kQmax             = std::exp(30.0);  // ≈1e13 >> max practical weight ratio
 
     SinkhornResult res;
     res.base.status               = RK_ERR_NOCONV;
@@ -93,10 +40,15 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     res.M_cell = ct.M_cell;
     std::vector<double> X(X_init);  // working copy; X_init kept for obs-expansion
 
-    // log-domain Dykstra correction for capacity box
-    std::vector<double> a(ct.M_cell, 0.0);
-    // exp_a[c] = exp(a[c]); a init=0 → exp=1. Updated via bulk_scaled_exp after each a[] write.
-    std::vector<double> exp_a(ct.M_cell, 1.0);
+    // Dykstra correction of the capacity box: 1 on a free cell, above 1 at a cap, below 1 at a floor.
+    // GH1-F17: 0, for the whole run, on a cell of a zero-target category.
+    std::vector<double> q(ct.M_cell, 1.0);
+    bool q_is_one = true;  // no cell was at a bound yet: the steps skip q, which costs up to 10%
+    for (int k = 0; k < st.K; k++)
+        for (int c = 0; c < ct.M_cell; c++) {
+            const int j = ct.g_per_cell[k][c];
+            if (j >= 0 && st.targets[k][j] == 0.0) { q[c] = 0.0; q_is_one = false; }
+        }
 
     int max_cats = lbw::max_cats_count(st.K, st.cat_counts);
 
@@ -106,35 +58,25 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
 
     std::vector<double> bucket(max_cats);
     std::vector<double> scale(max_cats);
-    std::vector<double> X_proj(ct.M_cell);
+    std::vector<double> X_q(ct.M_cell), X_proj(ct.M_cell);
+    std::vector<int> idx(ct.M_cell);  // scratch of the projection
+    double g = 1.0;                   // its multiplier, the start of the next one
     std::vector<double> X_prev(X);
     double prev_metric_for_rule = std::numeric_limits<double>::infinity();
-    // j98p.1: track whether Dykstra accumulator a[] is still all-zero.
-    // Short-circuit is only safe when a[] is zero; non-zero a[] means bisection
-    // must run even when X is in bounds to maintain the fixed-point invariant.
-    bool a_is_zero = true;
-    // tsyw: track cells clamped to lower bound by bisect_capacity_fast.
-    // at_lower[c]=true → cell is frozen at L_cell[c]; exclude from Dykstra
-    // correction to prevent unbounded a[c] growth for perma-clamped cells.
-    // Stability: frozen cells' exp_a[c] stays at last valid value; bisect still
-    // clamps them correctly. Release occurs when bisect raises X[c] above L_cell[c].
-    std::vector<bool> at_lower(ct.M_cell, false);
 
     for (int iter = 1; iter <= st.inner_max_iter; iter++) {
         res.base.iterations = iter;
         const bool candidate = iter <= kErrCheckInterval || iter % kErrCheckInterval == 0;
         if (candidate && be.l1) be.X_prev = X;  // the change of this one sweep
 
-        double W_total = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_total += X[c];
-
+        // The start (entry scaling) and every projection have the total n.
         for (int k = 0; k < st.K; k++) {
             lbw::aggregate_to_margin(ct, X, k, st.cat_counts[k], bucket.data());
             std::fill(scale.begin(), scale.begin() + st.cat_counts[k], 1.0);
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 if (bucket[j] < 1e-300) continue;
-                double ratio = st.targets[k][j] * W_total / bucket[j];
-                if (ratio <= 0.0) continue;
+                double ratio = st.targets[k][j] * st.n / bucket[j];
+                if (ratio <= 0.0) continue;  // target 0: the capacity step empties these cells
                 scale[j] = ratio;
             }
             for (int c = 0; c < ct.M_cell; c++) {
@@ -143,76 +85,38 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
             }
         }
 
-        // j98p.2: target_mass must be st.n, not Σ X[c]. Post-sweep X[c] values
-        // drift below n when capacity bounds clamp cells; using Σ X[c] as the
-        // bisection target propagates that drift into mu, corrupting subsequent
-        // Bregman projections. When no clamping occurs Σ X[c] == n exactly, so
-        // this fix is a no-op on the unclamped path.
-        const double target_mass = static_cast<double>(st.n);
-
-        // Short-circuit: if X already within capacity bounds AND a[] is all-zero,
-        // bisection is a no-op (projection is identity; Dykstra correction adds 0).
-        // j98p.1: when a[] carries accumulated corrections the bisection still
-        // needs to run even when X is in bounds, to maintain the fixed-point.
-        bool needs_projection = !a_is_zero;
-        if (!needs_projection) {
+        // Capacity step: the KL projection of X * q onto sum n within the cell box. The sum is n,
+        // not the sweep's total, which drifts from n when a sweep loses mass. A zero-target cell
+        // goes to its floor. Only when the other cells cannot hold n even at their caps do the
+        // zero-target cells share the rest, in the shape of X, which fits the other margins.
+        if (!q_is_one)
+            for (int c = 0; c < ct.M_cell; c++) X_q[c] = X[c] * q[c];
+        const double* in = q_is_one ? X.data() : X_q.data();
+        lbw::kl_box_project_all(in, 1.0, X_proj.data(), idx.data(), ct.M_cell,
+                                static_cast<double>(st.n), L_cell.data(), U_cell.data(), g,
+                                X.data());
+        // Dykstra: the next projection starts from the point before this one, so q = input / output.
+        // The factor g only sets the scale (it cancels in the projection) and gives q = 1 on a
+        // free cell. A cell without input keeps its q.
+        if (q_is_one) {
+            double bound = 0.0;  // the cells on a bound (a free cell holds exactly g * in)
+#pragma omp simd reduction(+:bound)
+            for (int c = 0; c < ct.M_cell; c++) bound += (g * in[c] != X_proj[c]) ? 1.0 : 0.0;
+            q_is_one = bound == 0.0;
+        }
+        if (!q_is_one) {
+#pragma omp simd
             for (int c = 0; c < ct.M_cell; c++) {
-                if (X[c] < L_cell[c] - 1e-12 || X[c] > U_cell[c] + 1e-12) {
-                    needs_projection = true;
-                    break;
-                }
+                const double r = std::min(std::max(g * in[c] / X_proj[c], 1.0 / kQmax), kQmax);
+                q[c] = (in[c] > 0.0 && X_proj[c] > 0.0) ? r : q[c];
             }
         }
-        double mu = 0.0;
-        if (needs_projection) {
-            if (!bisect_capacity_fast(X, exp_a.data(), L_cell, U_cell, ct.M_cell, target_mass, mu, X_proj)) {
-                res.base.status = RK_ERR_INFEAS;
-                // CR-C11: populate the (previously empty) message with the capacity reason.
-                // The feasible cell-mass interval is [Σ L_cell, Σ U_cell]; infeasible iff it
-                // excludes target_mass. (r_bridge.cpp:876 documented the empty-message case.)
-                double sum_L = 0.0, sum_U = 0.0;
-                for (int c = 0; c < ct.M_cell; c++) { sum_L += L_cell[c]; sum_U += U_cell[c]; }
-                if (sum_L > target_mass + 1e-9 || sum_U < target_mass - 1e-9)
-                    std::snprintf(res.message, sizeof(res.message),
-                        "sinkhorn: infeasible — cell capacity interval [%.6g, %.6g] excludes "
-                        "target mass %.6g; loosen weight bounds", sum_L, sum_U, target_mass);
-                else
-                    std::snprintf(res.message, sizeof(res.message),
-                        "sinkhorn: infeasible — capacity bisection failed to bracket the "
-                        "scaling at target mass %.6g", target_mass);
-                break;
-            }
-            // Dykstra correction: accumulate log-space adjustment.
-            // Sign convention: a[] is added INSIDE the bisection eval (X*exp(a+mu)),
-            // so a[] must store log(X_pre/X_post) so that next iter's X*exp(a) reconstructs
-            // the pre-clamp value the previous bisection saw. exp(+a) un-projects;
-            // hence log(X) - log(X_proj), the OPPOSITE of the textbook
-            // a += log(X_proj) - log(X) form (which assumes exp(-a) un-projects).
-            // Verified by fixed-point trace: at convergence the update yields zero. (B11)
-            for (int c = 0; c < ct.M_cell; c++) {
-                if (at_lower[c]) continue;  // tsyw: no Dykstra correction for at-bound cells
-                if (X[c] > 1e-300 && X_proj[c] > 1e-300)
-                    a[c] += std::log(X[c]) - std::log(X_proj[c]);
-                a[c] = std::clamp(a[c], -kAmax, kAmax);
-            }
-            a_is_zero = false;  // j98p.1: a[] now carries non-zero corrections
-            lbw::bulk_scaled_exp(1.0, a.data(), exp_a.data(), ct.M_cell);
-            // 773f.5: apply projection result to X only on projection path. No-op copy eliminated.
-            for (int c = 0; c < ct.M_cell; c++) X[c] = X_proj[c];
-            // tsyw: update at_lower after X <- X_proj copy; freeze if at lower bound
-            // tsyw: hysteresis prevents flag thrashing — freeze at L+1e-12 (numerical floor), release at L+1e-9 (3-decade dead band)
-            for (int c = 0; c < ct.M_cell; c++) {
-                if (X[c] <= L_cell[c] + 1e-12) at_lower[c] = true;
-                else if (X[c] >= L_cell[c] + 1e-9) at_lower[c] = false;  // tsyw: release
-            }
-        }
-        // B10: On non-projection path, X unchanged — do NOT zero a[]. Accumulated correction from prior
-        // projected iterations is valid history; zeroing would corrupt subsequent bisect_capacity calls.
+        X.swap(X_proj);
 
         if (candidate) be.offer(X, iter);
 
         if (iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter) {
-            // B10: recompute W after sweeps+bisection — X mass may have shifted
+            // B10: recompute W after the capacity step — X mass may have shifted
             double W_current = 0.0;
             for (int c = 0; c < ct.M_cell; ++c) W_current += X[c];
             const double W = W_current;

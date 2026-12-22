@@ -60,8 +60,7 @@ test_that("Test 3: l1_weight returns the smallest change of one sweep", {
                                          convergence = .br_thr("l1_weight")))
     expect_identical(c(x[[1]]$r$best_iter, x[[2]]$r$best_iter), 4:5, label = m)
     cells <- vapply(x, function(o) tapply(o$w, f$d$cell, sum), numeric(nlevels(f$d$cell)))
-    expect_equal(x[[2]]$r$l1_weight_change, sum(abs(cells[, 2] - cells[, 1])) / nrow(f$d),
-                 tolerance = 1e-10, label = m)
+    .expect_resid(x[[2]]$r$l1_weight_change, sum(abs(cells[, 2] - cells[, 1])) / nrow(f$d), m)
   }
 })
 
@@ -84,9 +83,10 @@ test_that("Test 4: the chebyshev warm start does not depend on the budget", {
 
 test_that("Test 5: scoring a candidate does not change when a loop stops", {
   g <- gh1_gen_small()
-  # status and iterations at cfa7e81, before BestExit
+  # status and iterations at cfa7e81, before BestExit (sinkhorn max_err: 40 since GH1-F17, which
+  # empties the zero-target categories, so the plateau comes sooner)
   for (x in list(list("raking", "marginal_kl", 5L, 140L), list("raking", "max_err", 5L, 70L),
-                 list("sinkhorn", "marginal_kl", 4L, 150L), list("sinkhorn", "max_err", 5L, 110L),
+                 list("sinkhorn", "marginal_kl", 4L, 150L), list("sinkhorn", "max_err", 5L, 40L),
                  list("greenkhorn", "marginal_kl", 4L, 150L), list("greenkhorn", "max_err", 4L, 150L))) {
     r <- .br_run(g$d, g$tg, x[[1]], 150L, max_weight = 4, min_weight = 0,
                  convergence = if (x[[2]] == "max_err") NULL else .br_thr(x[[2]]))

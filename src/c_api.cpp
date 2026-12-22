@@ -236,13 +236,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         rk_result_init(result);
     }
 
-    // Resolve algorithm before validation so the singularity guard knows which
-    // link function will be used. Guard against null cat_counts/group_ids/targets
-    // or invalid K/n — AUTO routing dereferences group_ids (estimate_M_cell) and
-    // targets[k][j] before validate_inputs runs (CR-D1/j7x8.1: direct C-ABI callers
-    // with algorithm=AUTO + NULL pointers segfaulted here; pybind pre-validates but
-    // other FFI callers do not). On a failed guard we fall through to the else and
-    // let validate_inputs reject the NULL/invalid inputs with RK_ERR_BADARG.
     // GH1-F75: a number that names no method is an error, never a silent AUTO run.
     const int requested = static_cast<int>(p->algorithm);
     if (requested != RK_ALG_AUTO &&
@@ -254,10 +247,14 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         }
         return RK_ERR_BADARG;
     }
+    // Before AUTO routing, which reads group_ids, targets and cat_counts[k] + 1.
+    int rc = validate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result, p->algorithm);
+    if (rc != RK_OK) return rc;
+
     rk_algorithm_t alg = p->algorithm;
     bool auto_selected = false;
     int m_cell_est_cache = -1;  // SC1 (plan 07): in/out cache for lbw::route_auto
-    if (alg == RK_ALG_AUTO && cat_counts && group_ids && targets && K > 0 && n > 0) {
+    if (alg == RK_ALG_AUTO) {
         // SC1 (leafblower-rywn): the routing DECISION lives in the single
         // lbw::route_auto() (calib_dispatch.hpp, plan 07), shared with
         // r_bridge.cpp's "auto" branch.
@@ -266,9 +263,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         alg           = route.algorithm;
         auto_selected = true;  // route_auto ran
     }
-
-    int rc = validate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result, alg);
-    if (rc != RK_OK) return rc;
 
     // j7x8.21: reject non-finite / non-positive homotopy factors at the c_api boundary
     // (mirrors the r_bridge .Call check). A NaN/Inf factor flows into the geometric

@@ -8,7 +8,7 @@ test_that("S1: raking KL value matches reference after bulk_log vectorization", 
   expect_lt(attr(res,"result")$max_error, 1e-3)
 })
 
-test_that("S4: sinkhorn produces same result after bisect_capacity_fast", {
+test_that("S4: sinkhorn produces same result after the capacity projection", {
   set.seed(42)
   n <- 200L
   df <- data.frame(

@@ -1,5 +1,25 @@
 # leafblower 0.1.2
 
+* `"sinkhorn"` now empties a category with target 0. Before, such a category kept its rows' mass.
+  On 300 rows with targets .6 / .4 / 0, the third category kept a share of .002 at status 4;
+  now 0 at status 0. On 200,000 rows with 8 margins and `max_weight = 4`, a solvable problem
+  ended after 2,000 steps with a `margin_kl` of 3.7e-4; it now reaches 6.7e-13 in 210 steps.
+  Where the caps cannot hold n without the zero-target rows, those rows share the rest.
+  When no solution exists, `margin_kl` is lower in most runs (.0387 to .0169 on the same rows
+  with population targets), but it can be higher. The clearest case is a category with a
+  positive target whose rows all belong to zero-target categories: it is now empty.
+  With a positive `min_weight` it can be higher too: no step looks for the best fit there.
+
+  Each step now projects onto the cell bounds exactly, not by bisection. Bounds that pass the
+  entry check no longer stop with "infeasible", and the advice to loosen the bounds is gone.
+  With a positive `min_weight`, a cell at its lower bound keeps its correction up to date:
+  4 of 808 solvable test runs that missed the tolerance now reach it. A run at binding caps
+  takes about a third of the time.
+
+* A category level without rows is now valid for every method when its target is 0. Before,
+  a margin with more levels than rows stopped with "more categories than observations". The C
+  function `rk_calibrate()` now checks all inputs before the automatic choice of a method.
+
 * `"chebyshev"` now reaches the smallest possible `max_err` within the caps. Before, its
   interior-point steps used a wrong direction and stopped at the first bound. On the stepstone
   data (9 margins) at `max_weight = 5`, `max_err` goes from .00301 to .00119, the minimum of the

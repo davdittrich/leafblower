@@ -533,9 +533,9 @@ inline double resolve_hi(const CalibState& st) noexcept {
 /// Exact KL box projection: x_i <- clamp(g * v_i, lo_i, hi_i) with sum x = S,
 /// where v_i = x_i on entry. The ONE owner of every "fixed total under box
 /// bounds" projection (cell-mass bound (bound_cell_mass), unit-mode finalize, raking
-/// category fill, oris_soft exit, Chebyshev warm start). Variable fixing (Bitran-Hax
+/// category fill, sinkhorn capacity step, oris_soft exit, Chebyshev warm start). Variable fixing (Bitran-Hax
 /// 1981; Kiwiel 2008, JOTA 136): per pass the trial is t_i = g * v_i with g = (S - C) / sum v (multiply
-/// only); only when sum v or g is not finite (overflow) the free set is scaled
+/// only); only when sum v or g is not finite, or |g| < DBL_MIN, the free set is scaled
 /// by its max v, t_i = g' * (v_i / vmax), g' = (S - C) / sum(v_i / vmax). The
 /// violation side with the larger total excess (Up = sum(t_i - hi_i), Dn =
 /// sum(lo_i - t_i)) is fixed at its bound, both sides when Up == Dn. C and the
@@ -622,10 +622,10 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
         for (int t = nf; t < m; ++t) C += x[idx[t]];
         // Fast path: g = (S - C) / sum v, trial g * v (multiply only). With a
         // finite sum and finite g, v <= sum v bounds g * v by |S - C| (no
-        // overflow). Otherwise rescale by vmax (vs = 1 / vmax; v * vs <= 1).
+        // overflow). Otherwise, and when g underflows, rescale by vmax (vs = 1 / vmax; v * vs <= 1).
         double mp = (S - C) / ssum;
         double vs = 1.0;
-        if (!std::isfinite(ssum) || !std::isfinite(mp)) {
+        if (!std::isfinite(ssum) || !std::isfinite(mp) || std::fabs(mp) < DBL_MIN) {
             double vmax = 0.0;
             for (int t = 0; t < nf; ++t) vmax = std::max(vmax, x[idx[t]]);
             ssum = 0.0;

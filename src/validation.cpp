@@ -68,9 +68,11 @@ int validate_calibrate_inputs(int n, int K,
     for (int k = 0; k < K; k++) {
         if (cat_counts[k] <= 0)
             return err("cat_counts[k] must be > 0 for all k");
-        if (cat_counts[k] > n)
-            return err("cat_counts[k] > n: more categories than observations");
         total_cats += (size_t)cat_counts[k];
+        // A level without rows is valid at target 0, so n is no bound. The levels plus one NA
+        // code per margin must fit int (cell keys, category offsets).
+        if (total_cats + (size_t)(k + 1) > (size_t)std::numeric_limits<int>::max())
+            return err("too many categories: sum of (cat_counts[k] + 1) exceeds INT_MAX");
     }
     if (total_cats > 0 && (size_t)n > SIZE_MAX / 2 / (size_t)total_cats)
         return err("problem too large for platform size_t");

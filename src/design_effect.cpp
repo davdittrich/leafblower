@@ -298,7 +298,7 @@ int design_effect_compute(
                 "cat_counts[%d]=%d must be >= 2", k, cat_counts[k]);
             return RK_ERR_BADARG;
         }
-        // CR-D14: cap cat_counts at n (mirror validation.cpp:47).
+        // CR-D14: cap cat_counts at n (regression columns).
         if (cat_counts[k] > n) {
             std::snprintf(out->message, sizeof(out->message),
                 "cat_counts[%d]=%d > n=%d: more categories than observations", k, cat_counts[k], n);

@@ -10,8 +10,7 @@ test_that("tsyw: sinkhorn Sigma_w=n holds under tight bounds", {
   data <- arrow::read_parquet(bench_data)
   tgt_raw <- jsonlite::fromJSON(bench_tgt)
   target <- lapply(tgt_raw, function(x) { v <- unlist(x); v / sum(v) })
-  # min_weight=0.3 forces bisect_capacity_fast to clamp many cells to lower bound;
-  # without at_lower[] tracking this causes Sigma_w != n at solver exit.
+  # min_weight=0.3 makes the capacity projection clamp many cells to their lower bound.
   suppressWarnings(
     w <- leafblower::harvest(data, target,
                              method = "sinkhorn",
