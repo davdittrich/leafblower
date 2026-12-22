@@ -30,9 +30,8 @@
 #'   each step takes the margin with the largest KL to its targets within the bounds; supports
 #'   \code{accelerate=TRUE}. Distinct from \code{scheduler="greedy"} on raking,
 #'   which sorts all K margins but still sweeps all per round),
-#'   \code{"logit"} (Deville-Sarndal 1992 logit-distance Newton calibration; bounds
-#'   enforced analytically -- no clamping; typically converges in 10-20 Newton steps;
-#'   equivalent to \code{autumn::calibrate()}).
+#'   \code{"logit"} (Newton calibration with a logistic link: the bounds hold without
+#'   clamping; see \strong{Logit calibration} for the distance it minimizes).
 #' @param verbose Integer verbosity: 0=silent, 1=progress, 2=debug.
 #' @param max_iterations Largest number of steps of every method: sweeps, Newton steps or
 #'   interior-point steps. The \code{"oris"} warm start of \code{"chebyshev"} counts toward
@@ -261,11 +260,17 @@
 #' meet the targets, it stops with status 5 and its best fit.
 #' \code{accelerate=TRUE} applies SRAA-m to the log factors.
 #'
-#' \strong{Logit calibration}: \code{method="logit"} implements Deville-Sarndal
-#' (1992) logit-distance Newton calibration. Bounds are enforced analytically
-#' through the logit link -- no post-hoc weight clamping is required. The logit
-#' method typically converges in 10-20 Newton steps and is equivalent to
-#' \code{autumn::calibrate()} with a logit distance function.
+#' \strong{Logit calibration}: \code{method="logit"} returns the weights within the bounds
+#' that meet the targets and are closest to the design weights. For the summed weight
+#' \eqn{w}, the design weight \eqn{D} and the bounds \eqn{L} and \eqn{U} of each
+#' combination of categories, the distance is the sum of
+#' \eqn{(w-L)\log((w-L)/(D-L)) + (U-w)\log((U-w)/(U-D))}{(w-L) log((w-L)/(D-L)) + (U-w) log((U-w)/(U-D))}.
+#' The solver uses at least \eqn{.01 D} for \eqn{D-L} and \eqn{U-D}, and then scales both
+#' to the sum \eqn{U-L}. With equal design weights this is the logit distance of Deville
+#' and Sarndal (1992), as in \code{autumn::calibrate()}. With unequal design weights it is
+#' not, because \code{min_weight} and \code{max_weight} limit the weight, not its ratio to
+#' the design weight. With a large \code{max_weight} the result approaches raking. A
+#' logistic link holds the bounds without clamping. Most runs need 5 to 35 Newton steps.
 #' @examples
 #' \dontrun{
 #' df  <- data.frame(sex = factor(sample(c("M","F"), 500, TRUE)))
@@ -274,7 +279,7 @@
 #' # Greenkhorn (greedy coordinate-descent IPF)
 #' r_grk <- harvest(df, tgt, method = "greenkhorn")
 #'
-#' # Logit-distance Newton calibration (Deville-Sarndal 1992)
+#' # Newton calibration with a logistic link
 #' r_logit <- harvest(df, tgt, method = "logit")
 #' }
 #' @export

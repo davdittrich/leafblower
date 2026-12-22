@@ -38,12 +38,36 @@
   rows with 6 margins at `max_weight = 3` go from .12 to .18 seconds, and from .13 to .16 seconds
   with `accelerate = TRUE`.
 
+* `"logit"` now returns the weights closest to the design weights. Before, the design weights set
+  only the start, and a converged run returned the weights closest to the middle of the bounds. On
+  200 rows, 50 in each cell of a 2x2 table, a design weight of 8 for one cell changed nothing: the
+  cell got a total of 60 with and without it. Now it gets 85.1 (`"raking"`: 82.7). With unequal
+  design weights all converged weights change. With equal design weights and no missing values
+  they stay the same, up to the tolerance.
+
+  The distance is `(w - L) log((w - L) / (D - L)) + (U - w) log((U - w) / (U - D))`, summed over
+  the combinations of categories, with design weight `D` and bounds `L` and `U`; see `?harvest`
+  for a design weight close to a bound. With equal design weights this is the logit distance of
+  Deville and Sarndal and of `autumn::calibrate()`. With unequal design weights it is not, although
+  the documentation said so. `convergence_used$solver_objective` reports this distance.
+
+  Runs also need fewer steps. On 465 random solvable problems with `max_iterations = 2000`, all now
+  meet the tolerance (before 448), and the longest takes 127 steps (before 1900). A
+  `max_weight` of 1e8 or more no longer makes a solvable run spend `max_iterations`. The full stepstone data (1.58
+  million rows, 9 margins) takes 3.0 to 4.2 seconds, before 3.2 to 5.7; at `max_weight = 10.439`,
+  `marginal_kl` goes from .0058 to .0010.
+
+  Limits: on 339 random problems without a solution, `marginal_kl` is lower in 74 and higher in
+  92, in 4 of them by more than 10% (at most 1.4 times). On the 200,000-row stepstone sample,
+  which has no solution, a run takes .54 to .60 seconds, before .47 to .52, with a `marginal_kl`
+  that is 1 to 2% lower.
+
 * `"logit"` now returns its best capped weights with status 5 when no capped weighting can meet
   the targets. Before, a category above its capacity was an error, and targets that conflict only
   together spent all of `max_iterations`. Three rows (x, z, z) with targets 1 / 0 and
   `max_weight = 2` stopped with an error; now `(2, .5, .5)` with `max_error` 1/3. On the stepstone
   data (9 margins) at `max_weight = 5` the error is now a fit with `max_error` .00119 and a
-  `margin_kl` of .0063 after 129 steps. The solver stops early only when a step no longer improves
+  `margin_kl` of .0063 after 120 steps. The solver stops early only when a step no longer improves
   the fit and it can prove that the targets are out of reach. A solvable problem can still spend
   `max_iterations` (status 4).
 

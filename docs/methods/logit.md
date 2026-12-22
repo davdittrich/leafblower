@@ -1,48 +1,67 @@
-# LOGIT — Bounded Logit-Link Newton Calibration (Deville–Särndal 1992)
+# LOGIT — Bounded Logit-Link Newton Calibration
 
 > Enum: `RK_ALG_LOGIT = 10`
 > Source: `src/logit_calib.cpp`, `src/logit_calib.hpp`
 
 ## Overview
 
-The **logit distance function** from Deville & Särndal (1992) — the standard *bounded* calibration estimator. Each cell mass is forced into `[L_c, U_c]` by a **logistic link**, so bounds are satisfied *by construction* (no clamping, no active set). The dual multipliers are found by **Newton on the normal equations with Armijo line search**. This is the "autumn::calibrate" style. Compared with GREG (χ², bounds via active set) and raking (KL, bounds via water-fill), LOGIT bakes the box into the parametrisation itself.
+LOGIT returns the weights that meet the targets, stay within the bounds and are closest to the design weights. A **logistic link** forces each cell mass into `[L_c, U_c]`, so the bounds hold *by construction* (no clamping, no active set). **Newton's method with a line search** finds the multipliers.
+
+With equal design weights the distance is the **logit distance of Deville and Särndal (1992)**. With unequal design weights it is not: their bounds limit the ratio of the weight to the design weight, and the bounds here limit the weight itself.
 
 ## Mathematical formulation
 
-### Link and objective
+### Distance
+
+For the cell masses `w`, the design masses `D` (the design weights of a cell, scaled to total `n`) and the bounds `L`, `U`, the solver minimizes
 
 ```
-z[c] = Σ_k λ[k, g_k(c)]                        (linear predictor from duals)
-σ[c] = 1 / (1 + exp(−z[c]))                     (logistic)
-w[c] = L_c + (U_c − L_c)·σ[c]                   (bounded weight — always in [L,U])
+Σ_c (w − L)·log((w − L)/a₀) + (U − w)·log((U − w)/b₀)        subject to the margins
+
+a₀ = (U − L)·a/(a + b),   a = max(D − L, .01·D)
+b₀ = (U − L)·b/(a + b),   b = max(U − D, .01·D)
 ```
 
-This is the calibration weight implied by the Deville–Särndal logit distance; minimising that distance s.t. the margins gives the Newton system below. Bounds `L_c ≤ w[c] ≤ U_c` hold identically because `σ ∈ (0,1)`.
+- When `D` is inside the bounds by at least 1% of `D`, then `a₀ = D − L` and `b₀ = U − D`: the two slacks of the design mass.
+- A design mass at or outside a bound has no finite distance in that form. The edge `.01·D` moves its centre to a point just inside the bound.
+- The distance is the Kullback–Leibler (KL) distance of the pair of slacks `(w − L, U − w)` to `(a₀, b₀)`. It is never negative, and 0 only at the centre.
+- As the cap grows, the result approaches the raking result.
+- `convergence_used$solver_objective` reports this distance for the returned weights.
 
-### Newton step (verified, `logit_calib.cpp`)
+### Link
 
 ```
-D_eff[c] = max( kDeffFloor·range_c , range_c·σ[c]·(1−σ[c]) )      range_c = U_c − L_c
-N = Aᵀ D_eff A
-b[m] = T[m]·n − Σ_c w[c]                          (margin defect, scaled by n)
-solve  LDLᵀ(N) δλ = b
-λ ← λ + α·δλ                                       (Armijo, sufficient-decrease c=0.01)
+z[c] = z₀[c] + Σ_k λ[k, g_k(c)]        z₀[c] = log(a/b)
+w[c] = L_c + (U_c − L_c)·σ(z[c])       σ(z) = 1/(1 + exp(−z))
 ```
 
-- **D_eff floor** `kDeffFloor = 1e-6·range` prevents the Newton step `b/D_eff` blowing up when σ saturates (σ→0 or 1). The inverse-scaling alternative was tested and **rejected** (source comment).
-- **Armijo norm guard**: step capped so no `z` coordinate shifts > ~2 (prevents divergence into saturation).
-- **Warm start (Layer 2)**: solve `(AAᵀ)λ₀ = A·z_target` with `z_target = logit(σ_target)`, `σ_target = clip((X_init−L)/range, ε, 1−ε)` — places λ₀ in the convergence basin. Rejected if any component > 10 (would saturate).
+At `λ = 0`, `w` is the centre, thus the design mass when it is inside the bounds. A cell with `L = U` keeps its mass.
+
+### Newton step (`logit_calib.cpp`)
+
+The dual function `F(λ) = T'λ − Σ_c [L·z + (U − L)·log(1 + exp(z))]` is concave. Its gradient is the vector of margin residuals `b = T − A·w` (`T` = targets times `n`).
+
+```
+N = A·diag(dw/dz)·Aᵀ                    dw/dz = (U − L)·σ·(1 − σ)
+solve  (N + |b|/4·I) d = b              (Cholesky)
+α = 1;  halve α while b(λ + α·d)'d < −0.1·b'd
+λ ← λ + α·d
+```
+
+- **Damping** `|b|/4` keeps `|d| ≤ 4`, so no `z` moves by more than `4·√K ≤ 32` in one step. It goes to 0 with the residual, so the last steps are fast. It also makes copies of a margin harmless.
+- **Line search**: the test uses the slope of `F` along the step, not the squared residual. Close to a bound `N` is almost singular and the squared residual is flat far from the solution, but `F` still rises there.
+- **Rounding**: the smaller of `σ` and `1 − σ` comes from `exp(−|z|)`, so nothing cancels close to a bound.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
     A[c_api] --> B[logit solve]
-    B --> C[Layer 2 warm start: λ₀ from logit-inverse]
-    C --> D[compute w = L+(U-L)σ(z), D_eff]
-    D --> E[normal equations N, defect b]
-    E --> F[LDLT solve δλ]
-    F --> G[Armijo line search + norm guard]
+    B --> C[z₀ from the design masses, λ = 0]
+    C --> D[compute w = L+(U-L)σ(z), dw/dz]
+    D --> E[normal equations N, residual b]
+    E --> F[damped Cholesky solve for the step d]
+    F --> G[line search on the slope of the dual]
     G --> H{selected metric below tolerance?}
     H -- yes --> I[return_best]
     H -- no --> J{flat step and proof that the targets are out of reach?}
@@ -56,46 +75,45 @@ flowchart TD
   - Status 1: a step fails numerically. The message starts with `logit: numerical failure`. The best weights reached before it are returned.
   - Status 0: the selected metric of the returned weights is below its tolerance. This is the only success test.
   - Status 4 (budget): `max_iterations` Newton steps are spent and the tolerance is not met.
-  - Status 5 (stall): the targets are out of reach of every capped weighting with total `n`, and the last step did not improve the fit. The best weights reached are returned. A run also ends with status 5 when a candidate met a tolerance below the rounding error of the metric and the returned weights miss it.
+  - Status 5 (stall): the targets are out of reach of every capped weighting with total `n`, and the last step did not improve the fit. The best weights reached are returned. A run also ends with status 5 when a step is too small to change any `z` and the tolerance is not met. A run also ends with status 5 when a candidate met a tolerance below the rounding error of the metric and the returned weights miss it.
 - **Proof that the targets are out of reach** (`proven_out_of_reach`): let `r` be the margin residuals in counts, `T` the targets times `n`, `g_c = Σ_k r[k, g_ck]`, and `ν` any number. Each weighting `u` with `L ≤ u ≤ U` and `Σu = n` that meets the targets has `r'T = g'u ≤ ν·n + Σ_c max((g_c − ν)·L_c, (g_c − ν)·U_c)`. When `r'T` is larger by more than the rounding bound, no such weighting exists. The test needs the residual only, not the tolerance and not `max_iterations`.
-- **Flat step**: no tested step length lowers the squared residual by one part in 10⁶. This alone is no reason to stop: solvable problems can stay flat for hundreds of steps. The proof alone is no reason either, because the fit still improves after it holds.
-- **D_eff cache**: `w` and `D_eff` recomputed post-step so the convergence check sees post-step weights.
-- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start point and every Newton step. Each is scored on the weights the exit would return for it.
+- **Flat step**: the step does not lower the squared residual by one part in 10⁶. This alone is no reason to stop, because a solvable problem can have flat steps. The proof alone is no reason either, because the fit still improves after it holds.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the design weights and every Newton step. Each is scored on the weights the exit would return for it.
 
 ## Advantages
 
-- **Bounds satisfied exactly by construction** — no clamping, no active set, no water-fill; the iterate is always strictly inside `(L,U)`.
-- **Second-order** (Newton) with Armijo globalisation → fast and safe when feasible.
+- **Bounds satisfied exactly by construction** — no clamping, no active set, no water-fill; the iterate never leaves `[L,U]`.
+- **Second-order** (Newton) with a line search on the concave dual. On 465 random solvable problems half of the runs need at most 15 steps, 90% at most 35, and the longest 127 (`max_err` below 1e-8).
 - Smooth everywhere (logistic) → well-defined Hessian, unlike the kinked active-set/water-fill methods.
-- Canonical survey-calibration estimator with established inferential properties.
+- With equal design weights it is the logit estimator of Deville and Särndal, with established inferential properties.
 
 ## Drawbacks
 
-- **Saturation pathology**: as cells approach a bound, `σ(1−σ)→0`, `D_eff→0`, and Newton steps explode. The solver needs the floor and the norm guard.
-- Near the limit of what the bounds can hold, a solvable problem can need hundreds of steps, and a run can spend `max_iterations`.
-- Requires forming/factorising normal equations each iteration — O(K²·M)-ish.
-- Convergence basin sensitivity → needs the Layer-2 warm start to behave.
+- With unequal design weights the result is not the logit estimator of Deville and Särndal (see *How leafblower deviates*).
+- Close to the limit of what the bounds can hold, a solvable problem needs more steps (127 at most in the test set above).
+- When no capped weighting meets the targets, no step looks for the best fit. The returned weights are the best ones reached.
+- Each step forms and factorises the normal equations: `O(M·K² + J³)` for `M` cells and `J` categories.
 
 ## Mathematical guarantees and proofs
 
 | Claim | Status | Basis |
 |-------|--------|-------|
-| Logit distance yields bounded calibration weights with the stated form | **Strong** | Deville & Särndal (1992), *JASA*; the logit `G`-function is one of their canonical distances. |
-| Weights stay in `[L,U]` for all iterates | **Strong** | Algebraic: `σ∈(0,1) ⇒ w∈(L,U)` identically (verified in update rule). |
-| Newton + Armijo converges | **Moderate** | A step that passes the Armijo test lowers the residual enough. If every halving fails, the solver still takes the best tested step, which can fail that test (`src/logit_calib.cpp`). This repository has no global convergence proof. |
+| Weights of the link form that meet the targets minimize the stated distance | **Strong** | Convex duality: the distance is strictly convex on the box and its gradient is `z − z₀ = Aᵀλ`. On 40 random problems the cell shares agree with a conic solver to 1.6e-7. |
+| With equal design weights the result is that of Deville & Särndal | **Strong** | Deville & Särndal (1992), *JASA*, logit distance; the weights agree with `survey::calibrate(calfun = "logit")` to 4e-16. |
+| Weights stay in `[L,U]` for all iterates | **Strong** | Algebraic: `σ ∈ [0,1] ⇒ w ∈ [L,U]`. |
+| Each step raises the dual `F` | **Moderate** | Along a step, `dw/dz` changes by at most the factor `exp(abs(Δz))`. With this limit and the slope test, the worst case still raises `F` when no `z` moves by more than 33.5 (computed numerically). The damping keeps the move at 32 or less for the largest `K` of 64. This is no proof of a convergence rate. |
 | Stop on targets that no capped weighting can meet | **Strong** for the proof, **Weak** for the fit | The proof is Farkas' lemma with a rounding bound (`proven_out_of_reach`). The returned weights are the best ones reached; nothing proves that they are the best possible. |
-| Step-explosion control at saturation | **Moderate** | Floor + norm guard are tuned engineering safeguards (profiled across seeds), not a proof. |
 
-**Appraisal: Strong for the estimator and bound-feasibility; Moderate for convergence.** The Deville–Särndal logit method is a rigorously-established calibration estimator and the box-feasibility is algebraically guaranteed. The practical risk is the saturation regime, mitigated by guards rather than theorems.
+**Appraisal: Strong for the distance and the bounds; Moderate for convergence.**
 
 ## Code references
 
 | Component | File | Key symbols |
 |-----------|------|-------------|
-| Link + Newton weight | `src/logit_calib.cpp` | `σ`, `w = L+(U−L)σ`, `D_eff` |
-| D_eff floor | `src/logit_calib.cpp` | `kDeffFloor`, rejected inverse-scaling note |
-| Warm start | `src/logit_calib.cpp` | Layer-2 `(AAᵀ)λ₀ = A z_target` |
-| Armijo guard | `src/logit_calib.cpp` | `kArmijoC`, `kMaxHalvings`, norm guard |
+| Centre `z₀` and edge | `src/logit_calib.cpp` | `kEdge`, `log_slack`, `z0` |
+| Link, `dw/dz`, residuals | `src/logit_calib.cpp` | `evaluate` |
+| Damped step and line search | `src/logit_calib.cpp` | loop comments (1) and (2) |
+| Reported distance | `src/logit_calib.cpp`, `src/calib_dispatch.hpp` | `solver_obj`, `weight_kl_term` |
 
 ---
 
@@ -168,22 +186,11 @@ Standard CALMAR-style logit calibration (and its `survey`/`sampling` implementat
 **Cell-level bounds.**  
 Leafblower applies per-cell bounds `[L_c, U_c]` derived from the `CalibState` (set by the caller per cell). This is strictly more general than a global [L, U]: it subsumes the standard case when all cells share the same bounds but enables heterogeneous per-cell box constraints that CALMAR and `survey::calibrate` do not natively expose (those tools apply bounds multiplicatively to the individual design weight d_k, which is equivalent only if all d_k are equal).
 
-**Logistic link on the cell weight directly, not the g-weight.**  
-Standard CALMAR applies the logit link to the *ratio* g_k = w_k/d_k (so the distance function is G(g_k, 1) in Deville-Särndal notation, applied to the ratio relative to the design weight). Leafblower applies the logistic link to `w_c = L_c + (U_c − L_c)·σ(z_c)` — the absolute weight, not the ratio. The two parametrisations are equivalent when d_k = 1 or when the design weights are absorbed into L_c/U_c by the caller, but differ numerically when per-cell bounds encode heterogeneous design-weight information. This is a deliberate choice: it makes the bound constraint exact in the weight scale, not in the g-weight scale.
+**Bounds and link on the weight, not on the ratio to the design weight.**  
+Standard CALMAR applies the logit link to the *ratio* g_k = w_k/d_k and bounds that ratio. Leafblower bounds the weight itself and puts the design mass at the centre of the link: `w_c = L_c + (U_c − L_c)·σ(z₀_c + Σ_k λ_k)`. The two agree when all design weights are equal. With unequal design weights they give different weights that meet the same targets. A version with the exact scale factor of the Deville–Särndal distance per cell was tested. That factor goes to infinity as the design mass nears a bound, and the version needed 2.2 times the steps or failed on 105 of 465 solvable problems.
 
-**D_eff floor and step cap (better near-bound stability).**  
-Standard implementations (survey's `grake.R`, CALMAR Newton loop) do not document explicit handling of the σ → 0/1 saturation pathology beyond iteration budgets. Leafblower adds:
-- `kDeffFloor = 1e-6 · range_c` prevents the Hessian from going singular by flooring the logistic derivative;
-- `kMaxDeltaZ` caps the dual step to prevent runaway z outside the linear regime.
-
-These guards make leafblower more robust on near-infeasible tight-bound configurations at the cost of potentially missing solutions that a bare Newton method (with sufficient iterations and step damping) could find.
-
-**Armijo line search (vs. Newton with fixed step).**  
-Standard CALMAR uses a Newton method with unit step. `survey::calibrate` via `grake.R` uses a similar update. Leafblower uses Armijo sufficient-decrease backtracking: it tests at most `kMaxHalvings = 10` step sizes, halving α after each failure, and accepts the first whose squared residual norm is below `(1 − kArmijoC·α)` times the current one (`kArmijoC = 0.01`). If none passes, it takes the tested step with the smallest residual norm, even if the residual grows, so the residual does not always decrease. Backtracking costs more residual evaluations per iteration and is more conservative near bounds.
-
-**When these choices help vs. hurt:**
-- *Help*: near-infeasible configurations, tight per-cell bounds, heterogeneous design weights. The D_eff floor, the step cap and the Armijo line search limit the Newton step near the bounds.
-- *Hurt*: well-conditioned problems far from bounds where standard Newton converges in 5–10 steps — leafblower's guards add overhead (floor, step clipping, backtracking evaluations). In that regime, the standard `grake` approach is faster and numerically equivalent.
+**Damped Newton step and a line search on the dual.**  
+Standard CALMAR and `survey::calibrate` (`grake.R`) take the undamped Newton step. Leafblower adds the damping `|b|/4` and halves a step that goes too far past the maximum along its direction. Without the damping, solvable problems need fewer steps (median 8 instead of 11 in one test set), but out of reach of the targets the fit is worse by more than 10% in 239 of 339 problems.
 
 ---
 

@@ -1176,7 +1176,7 @@ test_that("T8: logit max_err within 2x of raking on tight-bounds problem", {
   expect_lt(me_rk, 1e-4, label="raking must converge on 5-cat tight-bounds")
 })
 
-test_that("T_logit_armijo: logit converges on K=5 tight-bound problem", {
+test_that("T_logit_line_search: logit converges on K=5 tight-bound problem", {
   # Problem designed to stress Newton: 5 margins, many conflicting constraints
   set.seed(42); n <- 20000L
   df <- data.frame(
@@ -1216,13 +1216,8 @@ test_that("T_logit_init: logit converges in few Newton steps from design-weight 
   n_iters <- attr(r,"result")$iterations
   me <- attr(r,"result")$max_error
   w <- as.numeric(r)
-  # eb79.16: max_err is now the honest absolute-count residual. On this fixture
-  # logit budgets (status=4) at ~4.8e-3 absolute residual / ~1% Sum(w) drift within
-  # the 50-iter cap — pre-eb79.16 the scale-blind proportion metric reported this
-  # as <1e-3 "converged". Reaching a tighter absolute tol here is the E2/eb79.18
-  # convergence-quality gap. Honest bound: absolute residual < 1e-2; weights valid.
   expect_lt(me, 1e-2,
-    label=sprintf("logit design-weight init (honest absolute max_err): got %.2e", me))
+    label=sprintf("logit design-weight init (max_err): got %.2e", me))
   expect_lte(n_iters, 50L,
     label=sprintf("logit iters: got %d, max_outer_iter=50", n_iters))
   expect_true(max(w) <= 3.0 + 1e-9)

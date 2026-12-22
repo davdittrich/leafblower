@@ -107,7 +107,7 @@ def test_weight_parity(method, tmp_path):
     # relaxation here. Two candidate mechanisms were considered and found not
     # load-bearing on this fixture: the R-vs-Python build asymmetry (Python
     # compiles at -O3, R takes the user/site level with no package -O), and
-    # the Newton-with-Armijo-line-search conditioning in logit_calib.cpp. The
+    # the conditioning of the Newton steps in logit_calib.cpp. The
     # special case is removed rather than documented because no measured
     # divergence supports keeping it.
     tol = 1e-10

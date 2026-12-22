@@ -110,10 +110,8 @@ def test_logit_collinear_consistent_converges_parity():
 
     Mirrors R's tests/testthat/test-logit.R eb79.18 collinear case (seed 23,
     n=200, min_weight=0.1, 6 collinear margins). base/base2 each split 50/50, so
-    w==1 satisfies all 6 redundant margins with Sum(w)==n. E1 (eb79.16) made the
-    rank-deficient collapse an HONEST stall; E2 (eb79.18) replaced the ridge-
-    Cholesky warm-start with a min-norm dsyevd pseudo-inverse, so logit now starts
-    at the feasible design point and converges there (status=0, Sum(w)=n) —
+    w==1 satisfies all 6 redundant margins with Sum(w)==n. logit starts at the design
+    weights and converges there (status=0, Sum(w)=n) —
     matching raking/oris and the R side (R/Python parity).
     """
     import pandas as pd
@@ -147,8 +145,7 @@ def test_logit_collinear_inconsistent_stays_infeasible():
     """eb79.18: INCONSISTENT redundant margins must stay honestly STALL/INFEAS.
 
     Same variable with contradictory targets (0.5/0.5 vs 0.8/0.2) — genuinely
-    infeasible. The min-norm warm-start must not let projection-onto-range be
-    misread as convergence.
+    infeasible.
     """
     import pandas as pd
     from leafblower import harvest
@@ -247,7 +244,7 @@ def test_f34_logit_status_0_needs_the_selected_metric():
     assert (used["metric"], used["rule"], used["tol"]) == ("chi2", "threshold", .01)
 
 
-def test_f34_logit_long_flat_phase():
+def test_f34_logit_close_to_the_bounds():
     cols = {"v1": "002022202002211200020220020220", "v2": "001100201100110000010001000210",
             "v3": "100010001000000010010000100100", "v4": "111100111111110111010100111101"}
     dw = np.array([
@@ -267,9 +264,72 @@ def test_f34_logit_long_flat_phase():
     _, r, _ = _f34_logit(cols, tg, **kw)
     assert r["status"] == 0
     assert r["chi2"] < 1e-6
+    # GH1-F84, F86: the line search on the squared residual needed 398 steps here.
+    assert r["iterations"] <= 30
     # max_iterations is the only step cap.
-    _, r, _ = _f34_logit(cols, tg, max_iterations=60, **kw)
-    assert (r["status"], r["iterations"]) == (4, 60)
+    _, r, _ = _f34_logit(cols, tg, max_iterations=10, **kw)
+    assert (r["status"], r["iterations"]) == (4, 10)
+
+
+# GH1-F88 (leafblower-5gyp.88, .84, .86): mirror of the F88 blocks of tests/testthat/test-logit.R.
+_F88_COLS = {"a": (["x"] * 50 + ["y"] * 50) * 2, "b": ["p"] * 100 + ["q"] * 100}
+_F88_TG = {"a": {"x": .6, "y": .4}, "b": {"p": .5, "q": .5}}
+_F88_DW = np.repeat([8., 1., 1., 1.], 50)
+
+
+def _f88_err(tol):
+    return {"metric": "max_err", "absolute": tol}
+
+
+@pytest.mark.parametrize("mode", ["cell", "unit"])
+def test_f88_logit_design_weights_decide(mode):
+    w, r, _ = _f34_logit(_F88_COLS, _F88_TG, design_weights=_F88_DW, min_weight=0., max_weight=5.,
+                         bounds_mode=mode, convergence=_f88_err(1e-10))
+    assert r["status"] == 0
+    # The root of the one free equation, from uniroot in the R twin.
+    np.testing.assert_allclose(w.reshape(4, 50).sum(1),
+                               [85.127279709, 14.872720291, 34.872720291, 65.127279709], rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize("cap", [1e8, 1e308])
+def test_f88_logit_large_cap(cap):
+    _, r, _ = _f34_logit(_F88_COLS, _F88_TG, design_weights=_F88_DW, min_weight=0., max_weight=cap,
+                         convergence=_f88_err(1e-9))
+    assert r["status"] == 0
+    assert r["iterations"] <= 10
+
+
+def test_f88_logit_forty_copies_of_one_margin():
+    cols = {f"v{k}": ["x"] * 10 + ["y"] * 10 for k in range(40)}
+    _, r, _ = _f34_logit(cols, {k: {"x": .5, "y": .5} for k in cols}, design_weights=np.repeat([1., .1], 10),
+                         min_weight=0., max_weight=1.5, convergence=_f88_err(1e-8), max_iterations=200)
+    assert r["status"] == 0
+    assert r["iterations"] <= 20
+
+
+def test_f88_logit_design_weights_that_meet_the_targets():
+    s = _F88_DW.sum()
+    tg = {k: {j: _F88_DW[np.array(v) == j].sum() / s for j in dict.fromkeys(v)} for k, v in _F88_COLS.items()}
+    w, r, _ = _f34_logit(_F88_COLS, tg, design_weights=_F88_DW, min_weight=0., max_weight=5.)
+    assert r["status"] == 0
+    np.testing.assert_allclose(w, _F88_DW * 200 / s, rtol=0, atol=1e-12)
+    assert abs(r["convergence_solver_objective"]) < 1e-20
+
+
+def test_f88_logit_smallest_design_weight_can_move():
+    w, r, _ = _f34_logit({"a": "xy"}, {"a": {"x": .5, "y": .5}}, design_weights=np.array([2. ** -1074, 2.]),
+                         min_weight=.1, max_weight=5.)
+    assert r["status"] == 0
+    np.testing.assert_allclose(w, [1, 1], rtol=1e-5)
+    assert np.isfinite(r["convergence_solver_objective"])
+
+
+def test_f88_logit_ends_when_a_step_changes_nothing():
+    w, r, _ = _f34_logit({"a": "xy"}, {"a": {"x": .5 + 1e-14, "y": .5 - 1e-14}}, min_weight=0.,
+                         max_weight=1e306, convergence=_f88_err(1e-16))
+    assert r["status"] == 5
+    assert r["iterations"] < 500
+    np.testing.assert_allclose(w, [1, 1], rtol=1e-12)
 
 
 @pytest.mark.parametrize("mode", ["cell", "unit"])
@@ -285,8 +345,7 @@ def test_logit_l1_and_objective_populated_eb79_20():
 
     Before eb79.20 both stayed at struct defaults (l1_weight_change=0,
     convergence_solver_objective=+inf sentinel from c_api.cpp:124). Now logit_calib.cpp
-    computes l1 = Sigma_i|w_out-w_in|/n and the midpoint-referenced Fermi-Dirac logit
-    distance D_L. Deterministic fixture bit-identical to R's test-logit.R eb79.20 case.
+    computes l1 = Sigma_i|w_out-w_in|/n and the logit distance D_L to the design weights. Deterministic fixture bit-identical to R's test-logit.R eb79.20 case.
     """
     import pandas as pd
     from leafblower import harvest
@@ -312,7 +371,7 @@ def test_logit_l1_and_objective_populated_eb79_20():
     # the +inf default (proves the field is now populated, not the c_api sentinel).
     obj = result["convergence_solver_objective"]
     assert np.isfinite(obj), f"convergence_solver_objective must be finite (was +inf), got {obj}"
-    assert obj >= 0.0, f"D_L is >= 0 (midpoint minimum), got {obj}"
+    assert obj >= 0.0, f"D_L is >= 0 (0 at the design weights), got {obj}"
 
 
 def _make_fixture(n=1000):

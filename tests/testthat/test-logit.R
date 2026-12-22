@@ -27,26 +27,9 @@ test_that("H'(u) = F(u) holds near safe_exp clamp boundary (u=559 for L=0,U=5)",
 })
 
 # ---------------------------------------------------------------------------
-# eb79.3 (T3): signed-Δz Newton step-norm guard (logit_calib.cpp:238-249)
-#
-# The step-size cap now accumulates the SIGNED per-cell logit shift
-# Δz_c = Σ_k Δλ[k,g] and takes |·| once, matching the actual (signed) cell
-# coordinate z_c = Σ_k λ[k,g]. The prior abs-per-margin sum over-estimated
-# |Δz_c| (triangle inequality) and throttled alpha on every K>=2 cell.
-#
-# INVARIANT (build-independent): the fix only changes throttling, NOT the
-# fixed point. A converged logit solution must (a) recover every margin
-# target, (b) have finite weights inside [min_weight, max_weight]. On the
-# collinear K>=6 fixture, (b) is also the observable guard for the agy RISK:
-# dual-λ null-space drift / catastrophic cancellation in z_c would surface as
-# non-finite weights or bound violations. The dual λ itself is not exposed to
-# R, so max|λ| non-inflation is verified in C++ by the orchestrator; the R
-# layer asserts the visible symptom is absent.
-#
-# CROSS-VERSION assertions (identical weights vs pre-fix, iterations not
-# worse, max|λ| not inflated) require running BOTH pre-fix and post-fix
-# builds; those reference numbers are filled by the orchestrator (constants
-# flagged with ORCH_FILL below). Do NOT self-certify pass/fail on them.
+# eb79.3 (T3): a converged logit solution recovers every margin target and has finite weights
+# inside [min_weight, max_weight]. On the collinear K >= 6 fixture this also shows that the
+# multipliers do not drift along the null space of the margins.
 # ---------------------------------------------------------------------------
 
 test_that("eb79.3: K>=2 logit converges to a valid fixed point (targets recovered, in-bounds)", {
@@ -71,11 +54,7 @@ test_that("eb79.3: K>=2 logit converges to a valid fixed point (targets recovere
   expect_equal(sum(w[data$b == "x"]), n/2, tolerance = 1e-4)
   expect_equal(sum(w), n, tolerance = 1e-6)
 
-  # Regression guard: signed-Δz must not increase iterations vs the pre-fix
-  # abs-sum guard. Orchestrator measured both builds on this fixture (seed 11):
-  # pre-fix iters=14, post-fix iters=14 (iteration-neutral here — abs vs signed
-  # only differ on cells with >=2 opposing-sign active margins; this 2-margin
-  # fixture rarely hits that). Hard constant so any future regression trips it.
+  # 14 steps before GH1-F88. Any later rise trips the limit.
   ITERS_PREFIX_K2 <- 14L
   expect_lte(r$iterations, ITERS_PREFIX_K2)
 })
@@ -89,8 +68,7 @@ test_that("eb79.3: collinear K>=6 fixture — no λ null-space blowup (agy RISK)
   # 6 margins, deliberately rank-deficient: v1..v3 are identical copies of base
   # (perfectly collinear), v4..v6 identical copies of base2 → AA^T is rank-3
   # (basis {1_A,1_B,1_P,1_Q} with the single dependency 1_A+1_B=1_P+1_Q=𝟙) embedded
-  # in a 12-column dual space, i.e. a large null space. This is exactly the setting
-  # the signed-Δz cap could expose to dual drift.
+  # in a 12-column dual space, i.e. a large null space.
   data <- data.frame(
     v1 = base, v2 = base, v3 = base,
     v4 = base2, v5 = base2, v6 = base2
@@ -110,15 +88,8 @@ test_that("eb79.3: collinear K>=6 fixture — no λ null-space blowup (agy RISK)
   expect_true(all(w >= 0.1 - 1e-9 & w <= 10 + 1e-9),
               label = "collinear fixture: weights within bounds (no null-space λ drift blowup)")
 
-  # This fully-collinear fixture is CONSISTENT and feasible: base and base2 each
-  # split 50/50, so the design weights (w == 1) already satisfy all 6 redundant
-  # margins with Sum(w) == n. eb79.18 (E2) replaced the rank-deficient ridge-
-  # Cholesky warm-start with a MIN-NORM (dsyevd) pseudo-inverse, which distributes
-  # z_target across the redundant duals (each = z_target/R) instead of summing R
-  # copies of z_target. logit now starts at the feasible design point and
-  # converges to it — matching raking/oris — rather than collapsing every cell to
-  # min_weight (the pre-eb79.18 STALL). E1 (eb79.16) had made that collapse an
-  # HONEST failure (status!=0); E2 makes the consistent case SUCCEED.
+  # The fixture is consistent and feasible: base and base2 each split 50/50, so the design
+  # weights (w == 1) already meet all 6 redundant margins with sum n. logit starts there.
   expect_equal(r$status, 0L,
     label = "collinear (consistent): converges to feasible optimum (eb79.18 E2)")
   expect_equal(sum(w), n, tolerance = 1e-6)
@@ -152,10 +123,7 @@ test_that("eb79.18: consistent collinear fixture converges to the feasible optim
                max_iterations = 500L, attach_weights = FALSE)
   r <- attr(w, "result")
 
-  # E1 (eb79.16) made the rank-deficient collapse an honest STALL; E2 (eb79.18)
-  # makes the CONSISTENT collinear case succeed: the min-norm dsyevd warm-start
-  # starts at the feasible design point (w==1 satisfies all 6 redundant margins,
-  # Sum(w)==n) and converges there — matching raking/oris.
+  # logit starts at the design weights, which meet all 6 redundant margins with sum n.
   expect_equal(r$status, 0L, label = "consistent collinear: converges (eb79.18 E2)")
   expect_equal(sum(w), n, tolerance = 1e-6)
   expect_lt(r$max_error, 1e-6)
@@ -167,8 +135,7 @@ test_that("eb79.18: INCONSISTENT redundant margins stay honestly infeasible (STA
   n <- 200
   base <- factor(c(rep("A", n/2), rep("B", n/2)))
   # v1 and v2 are the SAME variable (base) with CONTRADICTORY targets: 0.5/0.5 vs
-  # 0.8/0.2. No weighting can satisfy both — genuinely infeasible. The min-norm
-  # warm-start must NOT let projection-onto-range be misread as convergence.
+  # 0.8/0.2. No weighting can satisfy both — genuinely infeasible.
   data <- data.frame(v1 = base, v2 = base)
   target <- list(v1 = c(A = 0.5, B = 0.5), v2 = c(A = 0.8, B = 0.2))
 
@@ -188,9 +155,7 @@ test_that("eb79.18: consistent collinear with HETEROGENEOUS design weights still
   data <- data.frame(v1 = base, v2 = base, v3 = base2, v4 = base2)
   target <- list(v1 = c(A = 0.5, B = 0.5), v2 = c(A = 0.5, B = 0.5),
                  v3 = c(P = 0.5, Q = 0.5), v4 = c(P = 0.5, Q = 0.5))
-  # Heterogeneous per-obs design weights ⇒ z_target is NOT constant across cells,
-  # so min-norm gives the best L2 projection rather than an exact iter-0 solution.
-  # It must still reach the feasible optimum (Sum(w)==sum(base_w), margins met).
+  # Unequal design weights: the start does not meet the targets, the run must still reach them.
   base_w <- runif(n, 0.5, 2.0)
   w <- harvest(data, target, method = "logit", design_weights = base_w,
                min_weight = 0.05, max_weight = 20, max_iterations = 500L,
@@ -385,7 +350,7 @@ test_that("F34: status 0 needs the selected metric below its tolerance", {
   expect_identical(o$r$convergence_used$tol, .01)
 })
 
-test_that("F34: a long flat phase before the solution is not a stop", {
+test_that("F34: a small solvable problem close to its bounds is solved (GH1-F84, F86: in few steps)", {
   r <- function(s) factor(strsplit(s, "")[[1]])
   d <- data.frame(v1 = r("002022202002211200020220020220"), v2 = r("001100201100110000010001000210"),
                   v3 = r("100010001000000010010000100100"), v4 = r("111100111111110111010100111101"))
@@ -402,8 +367,83 @@ test_that("F34: a long flat phase before the solution is not a stop", {
   o <- .f34_logit(d, tg, design_weights = dw, max_weight = 10, min_weight = 0, convergence = cv)
   expect_identical(o$r$status, 0L)
   expect_lt(o$r$chi2, 1e-6)
+  # The line search on the squared residual needed 398 steps here.
+  expect_lte(o$r$iterations, 30L)
   # max_iterations is the only step cap.
   b <- .f34_logit(d, tg, design_weights = dw, max_weight = 10, min_weight = 0, convergence = cv,
-                  max_iterations = 60L)
-  expect_identical(c(b$r$status, b$r$iterations), c(4L, 60L))
+                  max_iterations = 10L)
+  expect_identical(c(b$r$status, b$r$iterations), c(4L, 10L))
+})
+
+# ---------------------------------------------------------------------------
+# GH1-F88 (leafblower-5gyp.88, .84, .86): the design weights are the centre of the logit distance.
+# ---------------------------------------------------------------------------
+
+.f88_df <- expand.grid(i = 1:50, a = c("x", "y"), b = c("p", "q"))[, 2:3]
+.f88_tg <- list(a = c(x = .6, y = .4), b = c(p = .5, q = .5))
+.f88_cell <- interaction(.f88_df$a, .f88_df$b)           # x.p, y.p, x.q, y.q
+.f88_dw <- ifelse(.f88_cell == "x.p", 8, 1)
+.f88_D <- tapply(.f88_dw * 200 / sum(.f88_dw), .f88_cell, sum)
+.f88_err <- function(tol) list(metric = "max_err", absolute = tol)
+
+test_that("F88: the design weights decide which weights that meet the targets are returned", {
+  # The margins leave one free cell x. The nearest weights have no interaction in logit(w) - logit(D).
+  k <- function(x) {
+    w <- c(x, 100 - x, 120 - x, x - 20)
+    sum(c(1, -1, -1, 1) * (log(w / (250 - w)) - log(.f88_D / (250 - .f88_D))))
+  }
+  x <- uniroot(k, c(20.0001, 99.999), tol = 1e-13)$root
+  expect_equal(x, 85.127279709, tolerance = 1e-9)
+  for (mode in c("cell", "unit")) {
+    o <- .f34_logit(.f88_df, .f88_tg, design_weights = .f88_dw, min_weight = 0, max_weight = 5,
+                    bounds_mode = mode, convergence = .f88_err(1e-10))
+    expect_identical(o$r$status, 0L, label = mode)
+    expect_lt(max(abs(tapply(o$w, .f88_cell, sum) - c(x, 100 - x, 120 - x, x - 20))), 1e-6, label = mode)
+  }
+})
+
+test_that("F88: a large cap costs no steps and approaches raking", {
+  rk <- as.numeric(harvest(.f88_df, .f88_tg, method = "raking", design_weights = .f88_dw, min_weight = 0,
+                           max_weight = 1e8, convergence = .f88_err(1e-12), attach_weights = FALSE))
+  for (cap in c(1e8, 1e308)) {
+    o <- .f34_logit(.f88_df, .f88_tg, design_weights = .f88_dw, min_weight = 0, max_weight = cap,
+                    convergence = .f88_err(1e-9))
+    expect_identical(o$r$status, 0L, label = format(cap))
+    expect_lte(o$r$iterations, 10L, label = format(cap))
+    expect_lt(max(abs(o$w - rk)), 1e-6, label = format(cap))
+  }
+})
+
+test_that("F88: 40 copies of one margin do not make the steps too long", {
+  d <- as.data.frame(rep(list(factor(rep(c("x", "y"), each = 10))), 40))
+  names(d) <- paste0("v", 1:40)
+  tg <- setNames(rep(list(c(x = .5, y = .5)), 40), names(d))
+  o <- .f34_logit(d, tg, design_weights = rep(c(1, .1), each = 10), min_weight = 0, max_weight = 1.5,
+                  convergence = .f88_err(1e-8), max_iterations = 200L)
+  expect_identical(o$r$status, 0L)
+  expect_lte(o$r$iterations, 20L)
+})
+
+test_that("F88: design weights that meet the targets come back, at distance 0", {
+  tg <- lapply(.f88_df, function(v) { p <- tapply(.f88_dw, v, sum) / sum(.f88_dw); setNames(as.numeric(p), names(p)) })
+  o <- .f34_logit(.f88_df, tg, design_weights = .f88_dw, min_weight = 0, max_weight = 5)
+  expect_identical(o$r$status, 0L)
+  expect_lt(max(abs(o$w - .f88_dw * 200 / sum(.f88_dw))), 1e-12)
+  expect_lt(abs(o$r$convergence_used$solver_objective), 1e-20)
+})
+
+test_that("F88: a row with the smallest design weight can still move", {
+  o <- .f34_logit(data.frame(a = factor(c("x", "y"))), list(a = c(x = .5, y = .5)),
+                  design_weights = c(2^-1074, 2), min_weight = .1, max_weight = 5)
+  expect_identical(o$r$status, 0L)
+  expect_equal(o$w, c(1, 1), tolerance = 1e-5)
+  expect_true(is.finite(o$r$convergence_used$solver_objective))
+})
+
+test_that("F88: a run ends when a step no longer changes the weights", {
+  o <- .f34_logit(data.frame(a = factor(c("x", "y"))), list(a = c(x = .5 + 1e-14, y = .5 - 1e-14)),
+                  min_weight = 0, max_weight = 1e306, convergence = .f88_err(1e-16))
+  expect_identical(o$r$status, 5L)
+  expect_lt(o$r$iterations, 500L)
+  expect_equal(o$w, c(1, 1), tolerance = 1e-12)
 })
