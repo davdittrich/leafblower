@@ -56,6 +56,27 @@ test_that("cell compression: sort determinism (same input → same cell ids)", {
   expect_equal(out1$cell_of, out2$cell_of)
 })
 
+# One order rule for every margin count: the last margin first, then the one before it, and a
+# missing category (-1) after the last category (GH #1 F109).
+test_that("cell order: last margin first, NA last, for few, many and wide margins", {
+  set.seed(109)
+  shapes <- list(few = c(3, 1, 5), many = rep(3, 10), wide = c(40, 300, 7),
+                 large = c(70000, 4), wide_key = rep(600, 8))
+  for (nm in names(shapes)) {
+    J <- shapes[[nm]]
+    n <- 3000
+    pool <- lapply(J, function(j) sample(c(seq_len(j) - 1L, -1L), 400, TRUE))
+    row <- sample(400, n, TRUE)
+    g <- lapply(pool, function(v) v[row])
+    enc <- lapply(g, function(v) ifelse(v < 0, .Machine$integer.max, v))
+    key <- do.call(paste, enc)
+    cells <- unique(key[do.call(order, rev(enc))])
+    out <- probe(g, n)
+    expect_identical(out$cell_of, match(key, cells) - 1L, label = nm)
+    expect_identical(out$n_per_cell, tabulate(match(key, cells)), label = nm)
+  }
+})
+
 # eb79.4: TYPEOF guard on r_group_ids_list in the probe entry point. Pre-fix,
 # a non-list group_ids goes straight into Rf_length()/VECTOR_ELT() on a
 # non-VECSXP, which can segfault; isolate the check in a callr subprocess so
