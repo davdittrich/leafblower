@@ -270,8 +270,9 @@
 #' Each step takes the single margin with the largest KL to its targets, exactly and
 #' within the bounds -- unlike raking, which sweeps all K margins every round. The
 #' solver keeps one log factor per category, so a solvable problem gives the weights
-#' closest to the design weights. When the fit is flat and the solver proves that no
-#' weights within the bounds meet the targets, it stops with status 5 and its best fit.
+#' closest to the design weights. When the fit is flat (not needed with
+#' \code{accelerate=TRUE}) and the solver proves that no weights within the bounds
+#' meet the targets, it stops with status 5 and its best fit.
 #' \code{accelerate=TRUE} applies SRAA-m to the log factors.
 #'
 #' \strong{Logit calibration}: \code{method="logit"} implements Deville-Sarndal
