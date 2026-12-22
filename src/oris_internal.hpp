@@ -19,12 +19,12 @@
 namespace lbw {
 
 // oris_soft (ALM) exit projection: exact KL box projection of the cell masses X
-// onto sum X = n within [L_cell, U_cell] (kl_box_project_all). idx: M_cell scratch.
+// onto sum X = n within [L_cell, U_cell] (kl_box_project_all, g its start). idx: M_cell scratch.
 inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
                              const std::vector<double>& L_cell,
-                             const std::vector<double>& U_cell, int n) {
+                             const std::vector<double>& U_cell, int n, double& g) {
     kl_box_project_all</*keep_zero=*/false>(X.data(), idx.data(), static_cast<int>(X.size()),
-                                            static_cast<double>(n), L_cell.data(), U_cell.data());
+                                            static_cast<double>(n), L_cell.data(), U_cell.data(), g);
 }
 
 // GH #1 S2b: cell sums of the weights oris_exit (oris_finalize.cpp) returns for
@@ -36,7 +36,8 @@ inline void oris_alm_project(std::vector<double>& X, std::vector<int>& idx,
 // cell mode bound_cell_mass (exit_lo/exit_hi: the cell bounds). Equal to the
 // returned cell sums up to the rounding of the expansion: per cell at most n_c / 2 units of
 // 2^-1074 for subnormal rows and about n_c / 2 ulps of the largest row otherwise. Writes Y (M_cell), returns sum Y.
-// idx: M_cell scratch.
+// idx: M_cell scratch. g_alm, g_box: multipliers of the two projections, kept from one sweep
+// to the next as their start (kl_box_project_all).
 inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
                               const std::vector<double>& X,
                               const std::vector<double>& X_init,
@@ -44,11 +45,12 @@ inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
                               const std::vector<double>& U_cell, bool alm_active,
                               const std::vector<double>& exit_lo,
                               const std::vector<double>& exit_hi,
-                              std::vector<double>& Y, std::vector<int>& idx) {
+                              std::vector<double>& Y, std::vector<int>& idx,
+                              double& g_alm, double& g_box) {
     const int M = ct.M_cell;
     if (alm_active) {
         std::copy(X.begin(), X.end(), Y.begin());
-        oris_alm_project(Y, idx, L_cell, U_cell, st.n);
+        oris_alm_project(Y, idx, L_cell, U_cell, st.n, g_alm);
     }
     const std::vector<double>& src = alm_active ? Y : X;
     const bool scaled = scale_cell_masses(src.data(), X_init.data(), M, st.n, Y.data());
@@ -62,7 +64,7 @@ inline double oris_exit_cells(const CalibState& st, const CellTable& ct,
         for (int c = 0; c < M; c++) s += y[c];
         return s;
     };
-    if (!unit && scaled) bound_cell_mass(Y, idx, exit_lo, exit_hi, static_cast<double>(st.n));
+    if (!unit && scaled) bound_cell_mass(Y, idx, exit_lo, exit_hi, static_cast<double>(st.n), g_box);
     return total();
 }
 

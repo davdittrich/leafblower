@@ -24,7 +24,8 @@ static void oris_exit(const CalibState& st, const CellTable& ct, std::vector<dou
                       int& n_bounds_violated, int& n_bounds_clamped) {
     if (alm_active) {
         std::vector<int> idx(ct.M_cell);
-        oris_alm_project(X, idx, L_cell, U_cell, st.n);
+        double g = 1.0;
+        oris_alm_project(X, idx, L_cell, U_cell, st.n, g);
     }
     // Sanctioned order: scale to n → bounds dispatch; no rescale after it. Unit
     // mode: a cell with no room keeps its bounds (GH #1 N1). Cell mode: bound_cell_mass
