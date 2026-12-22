@@ -355,7 +355,7 @@ def test_all_6_metrics_present():
     df, tgts = _make_fixture(n=1000)
     res = harvest(df, tgts, max_weight=5, method="oris")
     r = res.attrs.get("result", {})
-    for key in ("max_error", "mean_error", "kl", "chi2", "l1_weight_change", "grake_norm"):
+    for key in ("max_error", "mean_error", "kl", "margin_kl", "chi2", "l1_weight_change", "grake_norm"):
         assert key in r, f"Missing metric: {key}"
 
 

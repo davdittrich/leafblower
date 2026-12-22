@@ -83,6 +83,7 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
     dst->algorithm_used               = dres.alg_used;
     dst->mean_error                   = dres.mean_error;
     dst->kl                           = dres.kl;
+    dst->margin_kl                    = dres.marginal_kl;
     dst->chi2                         = dres.chi2;
     dst->l1_weight_change             = dres.l1_weight_change;
     dst->grake_norm                   = dres.grake_norm;

@@ -191,3 +191,5 @@ def test_t12_the_retry_of_auto_after_a_last_sweep_stall_is_never_worse(B):
     w_au, au = _raw(_r20(), "auto", B, **kw)
     assert rk["status"] == au["status"] == 4
     assert margin_kl(w_au) <= margin_kl(w_rk)
+    # GH #1 F104: the retry of AUTO reports the margin KL of the weights it returns.
+    assert au["margin_kl"] == pytest.approx(margin_kl(w_au), rel=1e-6, abs=1e-9)

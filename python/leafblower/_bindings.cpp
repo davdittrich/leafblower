@@ -179,6 +179,7 @@ PYBIND11_MODULE(_leafblower, m) {
             // Extended result fields (WU-G)
             result_dict["mean_error"]          = result.mean_error;
             result_dict["kl"]                  = result.kl;
+            result_dict["margin_kl"]           = result.margin_kl;
             result_dict["chi2"]                = result.chi2;
             result_dict["l1_weight_change"]    = result.l1_weight_change;
             result_dict["grake_norm"]          = result.grake_norm;
