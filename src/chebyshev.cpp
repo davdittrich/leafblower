@@ -11,6 +11,9 @@
 namespace lbw {
 
 // min delta  s.t.  |A x - t| <= delta,  l <= x <= u,  sum x = 1,  in shares of n.
+// In a margin with missing rows, (A x)_j is the share s_j = S_j / T of the non-missing weight T, a ratio
+// of two sums over x. Each step uses its derivative at the last x: the row (dS_j - s_j dT) / T of A.
+// The largest error is quasi-convex in x, so a point that no step can improve is the minimum (GH1-F100).
 // Mehrotra's predictor-corrector (SIAM J. Optim. 2, 1992). Pairs (slack, multiplier):
 //   (x - l, zl), (u - x, zh), (delta - r, p), (delta + r, q) with r = A x - t; nu belongs to sum x = 1.
 // Newton for the margins, with D = 1 / (zl/sl + zh/sh) and Pi = 1 / (p/su + q/sd), both diagonal:
@@ -23,6 +26,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
 {
     static constexpr double kStep     = 0.995;  // fraction to the boundary
     static constexpr double kGap      = 1e-6;   // relative gap at which the steps stop
+    static constexpr double kGapNa    = 1e-5;   // the same with missing rows: one step less, 4e-7 of the error on average
     static constexpr double kEps      = DBL_EPSILON;
     static constexpr double kBump     = 1e-14;  // diagonal shift of the unit-diagonal K
     static constexpr int    kPatience = 8;      // steps without progress; 2 once the gap is below 1e-4
@@ -43,26 +47,37 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
 
     std::vector<double> t(nct), na(K);
     for (int k = 0; k < K; k++) std::copy(st.targets[k], st.targets[k] + st.cat_counts[k], t.begin() + off[k]);
-    auto to_margins = [&](const std::vector<double>& v, std::vector<double>& a) {  // a = A v
-        aggregate_all_margins(st, ct, v.data(), a.data(), na.data());
-        for (int k = 0; k < K; k++) {  // row j of a margin with missing rows: S_j - t_j D
+    std::vector<double> s(nct), tot(K, 1.0), dtot(K), mult(nct);  // s_j, T and dT
+    CalibState model = st;  // s in place of the targets: the rows dS_j - s_j dT
+    std::vector<const double*> shares(K);
+    for (int k = 0; k < K; k++) shares[k] = s.data() + off[k];
+    model.targets = shares.data();
+    auto set_shares = [&](const std::vector<double>& v) {
+        aggregate_all_margins(st, ct, v.data(), s.data(), na.data());
+        for (int k = 0; k < K; k++) {
             if (!ct.has_na[k]) continue;
-            const double tot = std::accumulate(a.begin() + off[k], a.begin() + off[k + 1], 0.0);
-            for (int i = off[k]; i < off[k + 1]; i++) a[i] -= t[i] * tot;
+            tot[k] = margin_total(ct, k, s.data() + off[k], st.cat_counts[k], 1.0);  // 1 when no row has weight
+            for (int i = off[k]; i < off[k + 1]; i++) s[i] /= tot[k];
         }
     };
-    std::vector<double> rhs(t), mult(nct);  // right side of the rows
-    for (int k = 0; k < K; k++) if (ct.has_na[k]) std::fill(rhs.begin() + off[k], rhs.begin() + off[k + 1], 0.0);
-    auto to_cells = [&](const std::vector<double>& a_in, std::vector<double>& v) {    // v = A' a
-        mult = a_in;
-        row_multipliers(st, ct, off.data(), mult.data());
+    auto to_margins = [&](const std::vector<double>& v, std::vector<double>& a) {  // a = A v
+        aggregate_all_margins(st, ct, v.data(), a.data(), na.data());
+        for (int k = 0; k < K; k++) {
+            if (!ct.has_na[k]) continue;
+            dtot[k] = std::accumulate(a.begin() + off[k], a.begin() + off[k + 1], 0.0);
+            for (int i = off[k]; i < off[k + 1]; i++) a[i] = (a[i] - s[i] * dtot[k]) / tot[k];
+        }
+    };
+    auto to_cells = [&](const CalibState& rows, const std::vector<double>& a_in, std::vector<double>& v) {  // v = A' a
+        for (int k = 0; k < K; k++) for (int i = off[k]; i < off[k + 1]; i++) mult[i] = a_in[i] / tot[k];
+        row_multipliers(rows, ct, off.data(), mult.data());
         const std::vector<double>& a = mult;
         std::fill(v.begin(), v.end(), 0.0);
-        for (int k = 0; k < K; k++) {
+        for (int c0 = 0; c0 < M; c0 += 1024) for (int k = 0; k < K; k++) {  // blocks that stay in the L1 cache
             const int* g = ct.g_per_cell[k].data();
             const double* ak = a.data() + off[k];
             double* o = v.data();
-            for (int c = 0; c < M; c++) o[c] += g[c] >= 0 ? ak[g[c]] : 0.0;
+            for (int c = c0, c1 = std::min(M, c0 + 1024); c < c1; c++) o[c] += g[c] >= 0 ? ak[g[c]] : 0.0;
         }
     };
 
@@ -76,7 +91,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     const double tau = width > 0.0 ? std::clamp((1.0 - sum_l) / width, 0.0, 1.0) : 0.0;
     const bool interior = tau > 0.0 && tau < 1.0;
     std::vector<double> x(M), sl(M, 1.0), sh(M, 1.0), zl(M), zh(M), D(M), h(M), dx(M), dzl(M), dzh(M),
-                        cl(M), ch(M), atl(M), Rx(M), X(M);
+                        cl(M), ch(M), atl(M), yT(M), Rx(M), X(M);
     std::vector<double> r(nct), su(nct), sd(nct), p(nct, 0.5 / nct), q(p), Pi(nct), w(nct), wu(nct), wd(nct),
                         a(nct), e(nct + K), dl(nct), Vw(nct), J(nct), dr(nct), dp(nct), dq(nct), cu(nct), cd(nct),
                         N(nn * nn), sPi(K), sw(K);
@@ -89,9 +104,9 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         if (wc > 0.0 && interior) { sl[c] = tau * wc; sh[c] = (1.0 - tau) * wc; }
         else L[c] = U[c] = x[c];  // a fixed cell: D = 0, and its pairs stay (1, mu)
     }
-    to_margins(x, r);
+    set_shares(x);
     double d_max = 0.0, nu = 0.0, mu = 0.0;
-    for (int m = 0; m < nct; m++) { r[m] -= rhs[m]; d_max = std::max(d_max, std::fabs(r[m])); }
+    for (int m = 0; m < nct; m++) { r[m] = s[m] - t[m]; d_max = std::max(d_max, std::fabs(r[m])); }
     d_max = 2.0 * d_max + 1.0 / nct;
     for (int m = 0; m < nct; m++) { su[m] = d_max - r[m]; sd[m] = d_max + r[m]; mu += p[m] * su[m] + q[m] * sd[m]; }
     mu /= 2.0 * nct;
@@ -104,22 +119,10 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     // candidate, lb is rounded down.
     BestExit be(st, ct, X_init);
     double best = be.W > 0.0 ? be.cm.errRp : inf, lb = 0.0, gap = inf, mu_min = inf;
-    // The largest row error of the last score, the quantity of the bracket.
-    auto row_error = [&] {
-        double err = 0.0;
-        for (int k = 0; k < K; k++) {
-            const double* S = be.bucket.data() + off[k];
-            const double tot = margin_total(ct, k, S, st.cat_counts[k], be.W);
-            for (int j = 0; j < st.cat_counts[k]; j++) err = std::max(err, std::fabs(S[j] - st.targets[k][j] * tot) / be.W);
-        }
-        return err;
-    };
     const bool any_na = std::count(has_na.begin(), has_na.end(), 1) > 0;
-    if (any_na && be.W > 0.0) best = row_error();
     auto offer = [&](int step) {
         be.offer(X, step);
-        const double err = any_na ? row_error() : be.cm.errRp;
-        if (be.W > 0.0 && err < best) best = err;  // false for NaN
+        if (be.W > 0.0 && be.cm.errRp < best) best = be.cm.errRp;  // false for NaN
     };
     if (static_cast<int>(w_warm_obs.size()) == st.n) {
         std::fill(X.begin(), X.end(), 0.0);
@@ -133,22 +136,59 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     double W = 0.0;
     for (int c = 0; c < M; c++) W += x[c];
     for (int idle = 0; interior && !(be.best.best_metric < tol);) {
-        // Any (a, nu) with |a|_1 <= 1 bounds the minimax error from below: minimize over the box.
+        // No x of the box has all errors < z when f(z) > 0: the smallest value over the box of
+        // sum_j y_j (S_j - t_j T) - z |y_j| T, y = a / T of the last x, plus nu (1 - sum x) (T = 1 in a
+        // margin without missing rows). f is concave, so the chord between two z crosses 0 below its root.
         // x >= 0, so a smaller cost cc gives a smaller minimum. e_cc bounds the rounding of cc, and
         // the last factor bounds the rounding of the sum and of the box in shares.
-        double l1 = 0.0, tl = 0.0;
-        for (int m = 0; m < nct; m++) { a[m] = p[m] - q[m]; l1 += std::fabs(a[m]); tl += rhs[m] * std::fabs(a[m]); }
-        to_cells(a, atl);
-        const double e_cc = (K + 2.0) * kEps * (l1 + std::fabs(nu));
-        double low = nu, size = std::fabs(nu) + tl;
-        for (int m = 0; m < nct; m++) low -= rhs[m] * a[m];
-        for (int c = 0; c < M; c++) {
-            const double cc = atl[c] - nu, cl_ = cc - e_cc, v = cl_ * (cl_ >= 0.0 ? L[c] : U[c]);
-            low += v; size += std::fabs(v);
-            Rx[c] = cc - zl[c] + zh[c];
+        double l1 = 0.0, tl = 0.0, low = nu;  // the margins without missing rows
+        double l1_na = 0.0, y_na = 0.0;       // the sums of |a_j| and |y_j| over the others
+        for (int k = 0; k < K; k++) for (int m = off[k]; m < off[k + 1]; m++) {
+            a[m] = p[m] - q[m];
+            if (has_na[k]) { l1_na += std::fabs(a[m]); y_na += std::fabs(a[m]) / tot[k]; }
+            else { l1 += std::fabs(a[m]); tl += t[m] * std::fabs(a[m]); low -= t[m] * a[m]; }
         }
-        low -= (M + nct + 8.0) * kEps * size;
-        lb = std::max(lb, low / (std::max(1.0, l1) * (1.0 + (nct + 4.0) * kEps)));
+        to_cells(st, a, atl);
+        for (int c = 0; c < M; c++) Rx[c] = atl[c] - nu - zl[c] + zh[c];
+        const double e_cc = (K + 2.0) * kEps * (l1 + l1_na + std::fabs(nu)) + (K + nct + 4.0) * kEps * y_na;
+        if (!any_na) {  // f is linear in z
+            double size = std::fabs(nu) + tl;
+            for (int c = 0; c < M; c++) {
+                const double cc = atl[c] - nu - e_cc, v = cc * (cc >= 0.0 ? L[c] : U[c]);
+                low += v; size += std::fabs(v);
+            }
+            low -= (M + nct + 8.0) * kEps * size;
+            lb = std::max(lb, low / (std::max(1.0, l1) * (1.0 + (nct + 4.0) * kEps)));
+        } else {
+            std::fill(yT.begin(), yT.end(), 0.0);
+            for (int k = 0; k < K; k++) {
+                if (!has_na[k]) continue;
+                double as = 0.0, aa = 0.0;  // the steps use the rows with s_j, not t_j
+                for (int m = off[k]; m < off[k + 1]; m++) { as += a[m] * (s[m] - t[m]); aa += std::fabs(a[m]); }
+                as /= tot[k]; aa /= tot[k];
+                const int* g = ct.g_per_cell[k].data();
+                for (int c = 0; c < M; c++) { Rx[c] -= g[c] >= 0 ? as : 0.0; yT[c] += g[c] >= 0 ? aa : 0.0; }
+            }
+            // nu rises by l1_na (best - z), so that the cost of an average cell does not depend on z.
+            auto f = [&](double z, double& drop) {  // drop: -f'(z)
+                const double up = l1_na * (best - z);
+                double v = low + up - z * l1, size = std::fabs(nu) + up + tl + z * l1, d = l1 + l1_na;
+#pragma omp simd reduction(+:v, size, d)
+                for (int c = 0; c < M; c++) {
+                    const double cc = atl[c] - z * yT[c] - (nu + up) - e_cc, xc = cc >= 0.0 ? L[c] : U[c], u = cc * xc;
+                    v += u; size += std::fabs(u); d += (yT[c] - l1_na) * xc;
+                }
+                drop = d;
+                return v - (M + nct + 8.0) * kEps * size;
+            };
+            double drop;
+            const double f0 = f(best, drop);
+            if (f0 > 0.0) lb = best;
+            else if (drop > 0.0) {
+                const double z1 = std::max(best + 2.0 * f0 / drop, 0.0), f1 = f(z1, drop);
+                if (f1 > 0.0) lb = std::max(lb, (z1 + (best - z1) * (f1 / (f1 - f0))) * (1.0 - 4.0 * kEps));  // rounded down
+            }
+        }
 
         // Progress is a smaller bracket or a smaller mu; without either, rounding rules the direction.
         // Below the rounding of best, 2 (M + nct) mu is no part of the gap, so a smaller mu is no progress.
@@ -156,7 +196,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         gap = best - lb;
         idle = (gap < 0.99 * gap0 || (mu < 0.9 * mu_min && 2.0 * (M + nct) * mu_min > kEps * best)) ? 0 : idle + 1;
         mu_min = std::min(mu_min, mu);
-        if (gap <= kGap * best || idle >= (gap <= 1e-4 * best ? 2 : kPatience)) break;
+        if (gap <= (any_na ? kGapNa : kGap) * best || idle >= (gap <= 1e-4 * best ? 2 : kPatience)) break;
         if (step >= st.inner_max_iter) break;
         step++;
 
@@ -177,7 +217,13 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             for (int c = 0; c < M; c++) miss += g[c] < 0 ? D[c] : 0.0;
             e[nct + k] = miss;
         }
-        normal_rows(st, ct, off.data(), N.data(), nn, e.data(), var.data(), d0);
+        normal_rows(model, ct, off.data(), N.data(), nn, e.data(), var.data(), d0);
+        for (int k = 0; any_na && k < K; k++) for (int i = off[k]; i < off[k + 1]; i++) {  // the division by T
+            double* Ni = N.data() + i * nn;
+            e[i] /= tot[k]; var[i] = var[i] / tot[k] / tot[k];
+            for (int k2 = k; k2 < K; k2++)  // only the upper triangle is read below
+                for (int j = std::max(i, off[k2]); j < off[k2 + 1]; j++) Ni[j] = Ni[j] / tot[k] / tot[k2];
+        }
         for (int k = 0; k < K; k++) {
             const int a0 = off[k], a1 = off[k + 1];
             const std::vector<double>& size = has_na[k] ? var : e;
@@ -245,7 +291,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             dnu = 0.0;
             for (int m = 0; m < nct; m++) { dl[m] -= dd * Vw[m]; dnu += e[m] * dl[m]; }
             dnu = nh + dnu / d0;
-            to_cells(dl, dx);
+            to_cells(model, dl, dx);
             for (int c = 0; c < M; c++) {
                 dx[c] = D[c] * (h[c] + dnu - dx[c]);
                 dzl[c] = (smu - cl[c] - zl[c] * dx[c]) / sl[c] - zl[c];
@@ -262,6 +308,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         double ap, ad;
         auto lengths = [&](double f) {
             double ip = 0.0, id = 0.0;
+#pragma omp simd reduction(max:ip, id)
             for (int c = 0; c < M; c++) {
                 ip = std::max(ip, std::max(-dx[c] / sl[c], dx[c] / sh[c]));
                 id = std::max(id, std::max(-dzl[c] / zl[c], -dzh[c] / zh[c]));
@@ -270,6 +317,8 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
                 ip = std::max(ip, std::max((dr[m] - dd) / su[m], -(dr[m] + dd) / sd[m]));
                 id = std::max(id, std::max(-dp[m] / p[m], -dq[m] / q[m]));
             }
+            // The shares of a margin are near linear only while its weight T stays between half and twice its value.
+            for (int k = 0; k < K; k++) if (has_na[k]) ip = std::max(ip, std::max(-2.0 * dtot[k], dtot[k]) / tot[k]);
             ap = std::min(1.0, f / ip); ad = std::min(1.0, f / id);
         };
         auto comp = [&](double sp, double sy) {
@@ -289,13 +338,39 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         // Mehrotra's second-order term: the target of each pair is smu - ds_aff dy_aff.
         for (int c = 0; c < M; c++) { cl[c] = dx[c] * dzl[c]; ch[c] = -dx[c] * dzh[c]; }
         for (int m = 0; m < nct; m++) { cu[m] = (dd - dr[m]) * dp[m]; cd[m] = (dd + dr[m]) * dq[m]; }
+        // The rows of A move with x. Without the first-order change of A' a along the first step, ap (dx, dr),
+        // each step leaves a new residual in Rx, and the run needs more steps. While lb = 0 the targets may be
+        // reachable; then the multipliers fall to 0, and their change is noise.
+        for (int k = 0; lb > 0.0 && k < K; k++) {
+            if (!has_na[k]) continue;
+            const double turn = dtot[k] / tot[k];
+            double sa = 0.0, ar = 0.0;
+            for (int m = off[k]; m < off[k + 1]; m++) { a[m] = p[m] - q[m]; sa += s[m] * a[m]; ar += a[m] * dr[m]; }
+            for (int m = off[k]; m < off[k + 1]; m++) mult[m] = -ap * (turn * (a[m] - sa) + ar) / tot[k];
+            const int* g = ct.g_per_cell[k].data();
+            const double* b = mult.data() + off[k];
+            for (int c = 0; c < M; c++) Rx[c] += g[c] >= 0 ? b[g[c]] : 0.0;
+        }
         newton(std::min(1.0, ratio * ratio * ratio) * mu);
         lengths(kStep);
-        mu = comp(ap, ad);
-        for (int c = 0; c < M; c++) { sl[c] += ap * dx[c]; sh[c] -= ap * dx[c]; zl[c] += ad * dzl[c]; zh[c] += ad * dzh[c]; }
-        for (int m = 0; m < nct; m++) {
-            su[m] += ap * (dd - dr[m]); sd[m] += ap * (dd + dr[m]); p[m] += ad * dp[m]; q[m] += ad * dq[m];
+        // A share changes by dr T / (T + dT), not by dr. A larger delta covers the difference, so every
+        // slack stays positive.
+        double lift = 0.0;
+        for (int k = 0; k < K; k++) {
+            if (!has_na[k]) continue;
+            const double tot1 = tot[k] + ap * dtot[k], rest = ap * dtot[k] / tot1, scale = tot[k] / tot1;
+            for (int m = off[k]; m < off[k + 1]; m++) { lift = std::max(lift, std::fabs(ap * dr[m] * rest)); dr[m] *= scale; }
         }
+        mu = 0.0;
+        for (int c = 0; c < M; c++) {
+            sl[c] += ap * dx[c]; sh[c] -= ap * dx[c]; zl[c] += ad * dzl[c]; zh[c] += ad * dzh[c];
+            mu += sl[c] * zl[c] + sh[c] * zh[c];
+        }
+        for (int m = 0; m < nct; m++) {
+            su[m] += ap * (dd - dr[m]); sd[m] += ap * (dd + dr[m]); su[m] += lift; sd[m] += lift; p[m] += ad * dp[m]; q[m] += ad * dq[m];
+            mu += su[m] * p[m] + sd[m] * q[m];
+        }
+        mu /= 2.0 * M + 2.0 * nct;
         nu += ad * dnu;
         W = 0.0;
         for (int c = 0; c < M; c++) {
@@ -303,6 +378,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             W += x[c];
             X[c] = x[c] * n_d;
         }
+        if (any_na) set_shares(x);
         // mu sums every pair, so one non-finite slack or multiplier shows here.
         if (!(std::isfinite(W) && std::isfinite(nu) && std::isfinite(mu) && mu > 0.0)) { failed = true; break; }
         offer(step);

@@ -1,5 +1,11 @@
 # leafblower 0.1.2
 
+* `"chebyshev"` now returns the smallest `max_err` that it reports (proven within a factor of 1.00001 where
+  rounding allows) when a variable has missing values and no weights meet the targets. Before, it minimized
+  the error relative to the total weight, not relative to the non-missing weight of the variable. On 7,200
+  random problems the error fell by more than 1% in half of the runs without a solution; in one run it rose,
+  by .03%.
+
 * `"oris"`, `"raking"`, `"sinkhorn"` and `"greenkhorn"` no longer stop early on some problems that
   weights within the caps can solve. This happened when a target needs a cell with a tiny design
   weight, because the fit stays the same for many steps while that cell grows. The rules

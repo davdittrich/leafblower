@@ -47,3 +47,16 @@ def test_rounding_at_the_end_is_not_a_failure():
                 convergence={"metric": "max_err", "absolute": 1e-9})["result"]
     assert r["status"] == 5
     assert r["max_error"] <= 1.12e-4
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_the_reported_max_error_is_minimal_with_missing_rows():
+    # GH1-F100: by hand, 3 / (3 + y) - .05 = (y - 1.9) / 17 with y = the weight of the y rows.
+    n = [4, 2, 4, 6, 1]
+    data = {"a": np.repeat(np.array(["x", "x", "y", None, None], dtype=object), n).tolist(),
+            "b": np.repeat(["p", "q", "q", "p", "q"], n).tolist()}
+    r = harvest(data, {"a": {"x": .05, "y": .95}, "b": {"p": .8, "q": .2}}, method="chebyshev", min_weight=.5,
+                max_weight=2, max_iterations=500, attach_weights=False,
+                convergence={"metric": "max_err", "absolute": 1e-9})["result"]
+    assert r["status"] == 5
+    assert r["max_error"] == pytest.approx((((1.95**2 + 4 * 54.15) ** .5 - 1.95) / 2 - 1.9) / 17, rel=1e-6)
