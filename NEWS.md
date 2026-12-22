@@ -11,12 +11,20 @@
   weight, because the fit stays the same for many steps while that cell grows. The rules
   `"improvement"` and `"plateau"` now also ask whether the run still moves toward the targets. Of
   340 random problems with tiny design weights and a solution, `"sinkhorn"` now solves 171 and not
-  102, and `"oris"` 277 and not 251. Such runs take more steps, and some now end with status 4: give
+  102, and `"oris"` 326 and not 251. Such runs take more steps, and some now end with status 4: give
   them a larger `max_iterations`. Problems with ordinary design weights take the same steps as
   before, apart from a few runs.
 
   With `accelerate = TRUE`, `"raking"` goes on with plain steps when the accelerated ones repeat.
-  `"sinkhorn"` no longer skips a category whose weight is below 1e-300.
+  `"sinkhorn"` no longer skips a category whose weight is below 1e-300, and it keeps a design weight
+  as small as 5e-324.
+
+* `"oris"` now meets the targets in more problems with tiny design weights.
+    * It uses weights below 1e-285 in every step. Before, it took them for 0 within a sweep.
+    * When the targets cannot be met and no value is missing, the fit is now within .1% of the best one
+      also when a category with a tiny design weight needs weight.
+    * When its second stage meets the tolerance first, the run goes on to the weights that are closest
+      to the design weights. A few runs take more steps, up to `max_iterations`.
 
 * `"oris"` no longer damps its steps. The damping acted only when the targets contradict each other
   or a category has almost no weight, and it did not help there. The arguments `eta_schedule`,

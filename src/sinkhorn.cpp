@@ -94,7 +94,9 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
             if (check) for (int j = 0; j < st.cat_counts[k]; j++) r[cat_offset[k] + j] = std::log(scale[j]);
             for (int c = 0; c < ct.M_cell; c++) {
                 int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k]) X[c] *= scale[g];
+                if (g < 0 || g >= st.cat_counts[k]) continue;
+                // A product below the smallest double would round to 0, and an empty cell never comes back.
+                X[c] = X[c] > 0.0 ? std::max(X[c] * scale[g], DBL_TRUE_MIN) : 0.0;
             }
         }
 
