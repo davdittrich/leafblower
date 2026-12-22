@@ -58,10 +58,11 @@ def test_newton_keeps_smallest_row():
     assert w[9] == TRUE_MIN
 
 
-def test_newton_residual_on_subnormal_non_na_total():
+def test_newton_lifts_a_subnormal_non_na_total():
     df = pd.DataFrame({"a": pd.Categorical(["p", "q", None, None], categories=["p", "q"])})
     _, res = _run(df, {"a": {"p": .5, "q": .5}}, [1e-310, 1e-310, 2, 2], "newton_kl")
-    assert res["max_error"] == 0
+    assert res["status"] == 0
+    assert res["max_error"] < 1e-6
 
 
 def test_oris_factor_range_after_rebuild(monkeypatch):

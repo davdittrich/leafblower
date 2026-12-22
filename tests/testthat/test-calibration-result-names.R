@@ -52,6 +52,6 @@ test_that("result list has no aa_accepted_count slot and no gap (GH1-F31)", {
     expect_false("aa_accepted_count" %in% names(r), info = m)
     expect_false(anyNA(names(r)) || any(names(r) == ""), info = m)
     expect_type(r$sraa_demoted, "logical")
-    expect_type(r$n_projected_dims, "integer")
+    expect_type(r$lm_mu_final, "double")
   }
 })

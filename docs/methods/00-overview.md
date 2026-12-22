@@ -21,7 +21,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
 | **Greenkhorn** | 9 | Greedy coordinate IPF on log factors | bounded KL | 1st | exact KL box projection each step | cheap/step | ✅ | metric improvement / plateau; proof that no solution exists | Moderate→Strong |
 | **Chebyshev** | 5 | Mehrotra interior-point LP | minimax (L∞) margin error | 2nd | LP box inequalities | heavy | ❌ | gap to a lower bound ≤ 1e-6 of the error | Strong |
 | **GREG** | 6 | Active-set Newton (QP) | χ² (Deville–Särndal linear) | 2nd | active set (clamp + KKT release) | medium-heavy | ❌ | no active-set change (KKT) | Strong |
-| **Newton-KL** | 11 | TSVD trust-region Newton (dual) | KL via smooth dual `log Z − T·λ` | 2nd | finalize | heavy (eig/iter) | ❌ | dual gap ‖∇g‖∞ < tol | Strong (in regime) |
+| **Newton-KL** | 11 | Damped Newton on the bounded dual | KL on margins+box | 2nd | inline `kl_box_project_all` (hard, each step) | heavy (Cholesky/iter) | ❌ | selected metric and largest share error within tolerance, or tangent bound ≤ 1% | Strong if a solution exists |
 | **Logit** | 10 | Newton + Armijo (GLM) | logit distance (Deville–Särndal) | 2nd | **by construction** (logistic link) | medium-heavy | ❌ | margin count residual within tolerance | Strong est. / Moderate conv. |
 
 ### Reading the table
@@ -86,5 +86,5 @@ RK_ALG_GREG       = 6   // active-set Newton (χ², Deville–Särndal)
 RK_ALG_ORIS_SOFT  = 8   // ORIS + ADMM soft capacity
 RK_ALG_GREENKHORN = 9   // greedy coordinate-descent IPF (largest margin KL)
 RK_ALG_LOGIT      = 10  // logit-link Newton (Deville–Särndal 1992)
-RK_ALG_NEWTON_KL  = 11  // TSVD trust-region Newton on dual KL
+RK_ALG_NEWTON_KL  = 11  // damped Newton on the dual of the bounded KL
 ```

@@ -65,8 +65,8 @@ def _cr_d5():
     return n, G, [np.array([.34, .33, .33]), np.array([.5, .5]), np.array([.5, .5])]
 
 
-def _keep():
-    rng, n = np.random.default_rng(1), 300
+def _keep(seed=1):
+    rng, n = np.random.default_rng(seed), 300
     G = [rng.integers(0, 5, n).astype(np.int32) for _ in range(5)]
     return n, G, [np.array([.7, .075, .075, .075, .075])] * 5
 
@@ -116,8 +116,8 @@ def test_early_stop_above_the_tolerance_is_status_6(gen_small):
 
 @pytest.mark.parametrize("bounds_mode", [0, 1])
 def test_auto_drops_a_worse_retry(bounds_mode):
-    f = _cr_d5()
-    p = dict(inner_max_iter=8, max_weight=5., metric=6, bounds_mode=bounds_mode)
+    f = _keep(36)  # grake_norm 1.56 for oris, 1.81 for newton_kl
+    p = dict(inner_max_iter=50, max_weight=5., metric=4, bounds_mode=bounds_mode)
     w, r, _ = _raw(f, algorithm=0, **p)
     w_oris, r_oris, _ = _raw(f, algorithm=1, **p)
     assert (r["algorithm_used"], r["status"]) == (1, r_oris["status"])

@@ -869,9 +869,8 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
 /// grake_norm) from the RETURNED obs weights `w` (aggregated to cell masses, W = sum w),
 /// so a solver whose iterate differs from what finalize_weights_buf returns (unit
 /// water-fill, cell-mode pre-bounds scale, best-iterate expansion) never reports the
-/// iterate. This is the proportion-space residual of compute_cell_metrics; solvers
-/// with their own documented residual (newton_kl: non-NA total)
-/// score their returned weights by that definition instead. Zero returned mass: every
+/// iterate. This is the proportion-space residual of compute_cell_metrics, for every
+/// solver. Zero returned mass: every
 /// achieved proportion is 0, so the honest max_error is the largest target (the other
 /// fields are left unchanged). Non-finite returned mass: every field and the return
 /// value are NaN.
@@ -1153,7 +1152,7 @@ inline double compute_weight_kl(
     return wkl + tail;
 }
 
-/// GH1-F23: the ONE best rule and exit of the solvers (newton_kl keeps its own). A candidate is
+/// GH1-F23: the ONE best rule and exit of the solvers. A candidate is
 /// a vector of cell masses X. It is scored by the run's selected metric on the cell sums of the
 /// weights the exit returns for it: one bound_cell_mass on the exit box (max_weight, never a
 /// homotopy level's wider box), as in finalize_weights_buf. The winner is the candidate with the
@@ -1303,7 +1302,6 @@ struct DispatchResult {
     /* SUPERSET-ONLY: status 1, 4 or 6 before the returned-total check (auto_retry_newton_kl). */
     bool            auto_retry                   = false;
     /* SUPERSET-ONLY (no rk_result_t field, Task 1 inventory): newton_kl diagnostics. */
-    int             n_projected_dims             = 0;
     double          lm_mu_final                  = 0.0;
     /* SUPERSET-ONLY: raking SRAA scheduler-demotion flag (ORIS has no SRAA path). */
     bool            sraa_demoted                 = false;
@@ -1343,18 +1341,16 @@ struct DispatchResult {
     std::vector<double> best_weights;
 };
 
-/// Prefixes of the messages that name their cause: newton_kl's LAPACK failure, chebyshev's
-/// and logit's numerical failure, the validator's, and ORIS's log overflow. The R bridge surfaces a status-0
+/// Prefixes of the messages that name their cause: chebyshev's and logit's numerical failure,
+/// the validator's, and ORIS's log overflow. The R bridge surfaces a status-0
 /// or status-1 message that starts with one of them, and harvest() (R and Python) turns a
 /// status-1 one into the warning.
-inline constexpr char kEigFailTag[]          = "newton_kl: eigenvalue solver failed";
 inline constexpr char kIpmFailTag[]          = "chebyshev: numerical failure";
 inline constexpr char kLogitFailTag[]        = "logit: numerical failure";
 inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
 inline constexpr char kLogOverflowTag[]      = "log-factor overflow:";
 inline bool names_noconv_cause(const char* msg) noexcept {
-    return std::strncmp(msg, kEigFailTag, sizeof(kEigFailTag) - 1) == 0 ||
-           std::strncmp(msg, kIpmFailTag, sizeof(kIpmFailTag) - 1) == 0 ||
+    return std::strncmp(msg, kIpmFailTag, sizeof(kIpmFailTag) - 1) == 0 ||
            std::strncmp(msg, kLogitFailTag, sizeof(kLogitFailTag) - 1) == 0 ||
            std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0 ||
            std::strncmp(msg, kLogOverflowTag, sizeof(kLogOverflowTag) - 1) == 0;
@@ -1374,7 +1370,7 @@ inline BufScan scan_weights(const double* w, int n) noexcept {
 
 /// GH1-F6: the ONE check of the weights a run returns (owner decision 2026-12-21: non-finite
 /// weights give status 1 and a message that names them). Every method returns st.weights. A
-/// best_weights snapshot is published too, and newton_kl's can differ, so it is scanned as well.
+/// best_weights snapshot is published too, so it is scanned as well.
 /// An all-zero snapshot is the "no best" sentinel. INFEAS and BADARG return no weights.
 /// GH1-F20: a total that is not n (total_off_n; finite entries can still overflow it) gives
 /// status 2 and a message with the total.
@@ -1424,12 +1420,6 @@ inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
 // Solver-by-solver migration (D-01, 02-CONTEXT.md) adds one case arm per plan.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
     normalize_to_sum_n(st.weights, st.n);   // GH1-F16: the solve is scale-free in d
-    // GH1-F13: l1_weight is the solver's own weight change. newton_kl keeps no such change, so
-    // it judges the metric as max_err and reports max_err. The other solvers without one reject
-    // the metric at entry (l1_weight_supported, validation.cpp).
-    const bool l1_fallback = alg == RK_ALG_NEWTON_KL &&
-        st.convergence_cfg.metric == CalibMetric::L1_WEIGHT;
-    if (l1_fallback) st.convergence_cfg.metric = CalibMetric::MAX_ERR;
     switch (alg) {
         case RK_ALG_SINKHORN: {
             auto res = lbw::sinkhorn_solve(st);
@@ -1775,16 +1765,8 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_NEWTON_KL;
             // SUPERSET-ONLY (no rk_result_t field): newton_kl's own diagnostics.
-            out.n_projected_dims             = res.n_projected_dims;
             out.lm_mu_final                  = res.lm_mu_final;
-            // Violation guard (newton_calib.cpp: frac_violated > 0.05) leaves
-            // res.base.best_weights empty/default; fall back to a zero-filled
-            // sentinel of length st.n — the same fallback both bridges applied
-            // per-callsite before this migration.
-            if (!res.base.best_weights.empty())
-                out.best_weights = std::move(res.base.best_weights);
-            else
-                out.best_weights.assign(st.n, 0.0);
+            out.best_weights                 = std::move(res.base.best_weights);
             // newton never sets ORIS-only diagnostics (n_xcur_writes_per_iter_last,
             // min_alpha_seen, ..., alm_sum_drift); DispatchResult's default-
             // constructed values for those members ARE the documented non-ORIS
@@ -1796,7 +1778,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             break;  // not yet migrated (D-01); caller's existing branch handles it
     }
     check_returned_weights(st, out);
-    if (l1_fallback) out.convergence_metric = static_cast<int>(CalibMetric::MAX_ERR);
 }
 
 // Lazily-cached lbw::estimate_M_cell (eb79.15). ANY caller that needs
@@ -1919,8 +1900,6 @@ inline bool auto_retry_newton_kl(CalibState& st, rk_algorithm_t primary, bool el
                                  const std::vector<double>& design, DispatchResult& out) {
     if (primary == RK_ALG_NEWTON_KL || !eligible) return false;
     if (st.verbose >= 1) st.log("auto: primary did not meet its criterion; retrying with newton_kl");
-    // Read before the dispatch: newton_kl overwrites an l1_weight metric with max_err.
-    const CalibMetric requested = st.convergence_cfg.metric;
     const std::vector<double> w_primary(st.weights, st.weights + st.n);
     std::copy(design.begin(), design.end(), st.weights);
     st.oris_auto_selected = false;
@@ -1932,8 +1911,8 @@ inline bool auto_retry_newton_kl(CalibState& st, rk_algorithm_t primary, bool el
                 weights_usable(st, ct, st.weights);
     if (keep && weights_usable(st, ct, w_primary.data())) {
         CalibState rank = st;
-        rank.convergence_cfg.metric =
-            (requested == CalibMetric::L1_WEIGHT) ? CalibMetric::MARGINAL_KL : requested;
+        if (rank.convergence_cfg.metric == CalibMetric::L1_WEIGHT)
+            rank.convergence_cfg.metric = CalibMetric::MARGINAL_KL;
         CalibResult unused;
         keep = report_returned_metrics(rank, ct, st.weights, unused) <
                report_returned_metrics(rank, ct, w_primary.data(), unused);

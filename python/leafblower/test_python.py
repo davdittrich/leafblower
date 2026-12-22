@@ -392,7 +392,7 @@ def test_per_method_default_metric():
         ("raking",      _METRIC_MAP["kl"]),
         ("greenkhorn",  _METRIC_MAP["kl"]),
         ("sinkhorn",    _METRIC_MAP["kl"]),
-        ("newton_kl",   _METRIC_MAP["kl"]),
+        ("newton_kl",   _METRIC_MAP["marginal_kl"]),
         ("greg",        _METRIC_MAP["chi2"]),
         ("chebyshev",   _METRIC_MAP["max_err"]),
         ("logit",       _METRIC_MAP["max_err"]),
@@ -650,8 +650,8 @@ def test_accelerate_raw_c_api_rejects_unsupported_and_auto():
     assert status == 0
 
 
-# eb79.10: positive-finite-scalar validation for alm_penalty, capacity_penalty,
-# newton_tsvd_ratio (mirrors R harvest.R:372-411). Bad values must raise
+# eb79.10: positive-finite-scalar validation for alm_penalty and
+# capacity_penalty (mirrors R harvest.R). Bad values must raise
 # ValueError before reaching the C solver; good values must pass through.
 @pytest.mark.parametrize("bad", [float("nan"), -1.0, 1e20])
 def test_capacity_penalty_rejects_bad_values(bad):
@@ -667,26 +667,6 @@ def test_alm_penalty_rejects_bad_values(bad):
     df, tgts = _make_fixture(n=200)
     with pytest.raises(ValueError, match="alm_penalty must be"):
         harvest(df, tgts, alm_penalty=bad, max_iterations=1)
-
-
-# newton_tsvd_ratio has NO upper bound in R (harvest.R:406-411) — only non-finite
-# / <=0 are rejected, so 1e20 is NOT bad (unlike capacity/alm).
-@pytest.mark.parametrize("bad", [float("nan"), -1.0])
-def test_newton_tsvd_ratio_rejects_bad_values(bad):
-    from leafblower import harvest
-    df, tgts = _make_fixture(n=200)
-    with pytest.raises(ValueError, match="newton_tsvd_ratio must be"):
-        harvest(df, tgts, newton_tsvd_ratio=bad, max_iterations=1)
-
-
-def test_newton_tsvd_ratio_large_value_accepted():
-    """R has no >1e15 stop for newton_tsvd_ratio; a large value must NOT raise
-    at validation (unlike capacity/alm which reject >1e15)."""
-    from leafblower import harvest
-    df, tgts = _make_fixture(n=200)
-    # Must run without a ValueError from validation (real solver, 1 iter).
-    harvest(df, tgts, newton_tsvd_ratio=1e20, max_iterations=1,
-            attach_weights=False)
 
 
 def test_alm_penalty_none_not_rejected_and_valid_passthrough():
@@ -727,12 +707,11 @@ def test_alm_penalty_none_not_rejected_and_valid_passthrough():
         _h.harvest(df, tgts, alm_penalty=None, max_iterations=1, attach_weights=False)
         assert "alm_penalty" not in captured["params"]
 
-        # Valid values pass through unchanged for all three params.
+        # Valid values pass through unchanged for both params.
         _h.harvest(df, tgts, capacity_penalty=2.5, alm_penalty=0.1,
-                   newton_tsvd_ratio=1e-6, max_iterations=1, attach_weights=False)
+                   max_iterations=1, attach_weights=False)
         assert captured["params"]["capacity_penalty"] == 2.5
         assert captured["params"]["alm_penalty"] == 0.1
-        assert captured["params"]["newton_tsvd_ratio"] == 1e-6
     finally:
         _h.calibrate = _orig_calibrate
 

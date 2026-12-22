@@ -227,10 +227,10 @@ def test_newton_kl_parity():
 
 def test_newton_kl_spent_budget_parity():
     """GH1-F14: R and Python stop newton_kl at the same max_iterations with status 4."""
-    w_py, ri_py = _run_py("newton_kl", max_iterations=2)
-    r_out = _run_r("newton_kl", max_iterations=2)
-    assert (r_out["status"], r_out["iterations"]) == (4, 2)
-    assert (ri_py["status"], ri_py["iterations"]) == (4, 2)
+    w_py, ri_py = _run_py("newton_kl", max_iterations=1)
+    r_out = _run_r("newton_kl", max_iterations=1)
+    assert (r_out["status"], r_out["iterations"]) == (4, 1)
+    assert (ri_py["status"], ri_py["iterations"]) == (4, 1)
     np.testing.assert_allclose(np.array(r_out["weights"]), w_py, rtol=1e-6, atol=0.0)
 
 

@@ -76,8 +76,8 @@ static void pack_solver_result(rk_result_t* dst, const R& src, rk_algorithm_t al
 }
 
 // SC1 (leafblower-rywn): narrow the shared, unconstrained lbw::DispatchResult
-// (calib_dispatch.hpp) into the ABI-frozen rk_result_t. The 4 superset-only
-// fields (n_projected_dims, lm_mu_final, sraa_demoted, plus the obs-level
+// (calib_dispatch.hpp) into the ABI-frozen rk_result_t. The 3 superset-only
+// fields (lm_mu_final, sraa_demoted, plus the obs-level
 // best_weights vector) have no rk_result_t counterpart and are deliberately
 // NOT copied here (matches Python's existing, already-accepted behavior).
 static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
@@ -178,7 +178,6 @@ void rk_params_init(rk_params_t* p) {
     p->sor_burnin              = 20;
     p->sor_omega_mode_id       = 2;   /* default: iterate-change ||dX_free||^2 (e18t.9 SHIP) */
     p->_pad_aa_33kz            = 0;
-    p->newton_tsvd_ratio       = 1e-8;  /* Epic-H WH-e: newton_kl TSVD truncation default */
     p->ridge_lambda            = 0.0;   /* Tikhonov ridge on dual λ; 0.0 = off */
 }
 
@@ -324,7 +323,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.sor_cfg.omega_max            = p->sor_omega_max;
     st.sor_cfg.burnin               = p->sor_burnin;
     st.sor_cfg.omega_mode_id        = p->sor_omega_mode_id;
-    st.newton_tsvd_ratio            = p->newton_tsvd_ratio;  /* Epic-H WH-e */
     if (p->accelerate)                  /* PY-2: explicit opt-in to SRAA (raking, greenkhorn) */
         st.accelerate = true;
     if (p->alm_penalty > 0.0)           /* PY-2: ALM penalty coefficient */

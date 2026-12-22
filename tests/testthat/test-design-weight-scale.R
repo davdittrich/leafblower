@@ -5,14 +5,14 @@
 TINY <- 2^-1074
 BIG  <- .Machine$double.xmax
 
-# 38-argument C_rk_calibrate payload (mirrors R/harvest.R; see test-cr-wave10-call-guards.R).
+# 37-argument C_rk_calibrate payload (mirrors R/harvest.R; see test-cr-wave10-call-guards.R).
 .call_solve <- function(method, d, cap, gid, cats, tgt, max_iter = 500L) {
   .Call(leafblower:::C_rk_calibrate, gid, cats, tgt, length(d),
         0.0, cap, method, 0L, max_iter, d,
         -1.0, -1.0, 1e-6, 0L, 1L, 1.0, 0.5,
         "round_robin", "fixed", 1.0, 1.0, 0.5,
         0.001, 0.0, 0L, 1L, 0L, 0L, 0L, 1.0, 0.3, 1.5, -1.0, 20L, 2L,
-        0L, 1e-8, 0.0)
+        0L, 0.0)
 }
 
 test_that("GH1-F16: d and 2d give one result for every method", {
@@ -55,7 +55,7 @@ test_that("GH1-F16: a positive design weight stays positive; DBL_MAX does not ov
                                         method = "newton_kl", design_weights = d,
                                         max_weight = 100, attach_weights = FALSE))
   expect_gt(one(c(TINY, 7.8, .1, .1))[1], 0)
-  expect_identical(one(rep(BIG, 4)), rep(1 - 2^-53, 4))
+  expect_lte(max(abs(one(rep(BIG, 4)) - 1)), 4 * 2^-53)
 })
 
 test_that("GH1-F16: design_effect is scale-free in the weights", {
