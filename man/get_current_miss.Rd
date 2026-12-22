@@ -14,17 +14,9 @@ get_current_miss(data, target, weights)
 \item{weights}{Numeric weight vector. Must be >= 0 (a negative weight is an error).}
 }
 \value{
-Named numeric vector of max absolute errors per variable.
+Named numeric vector of max absolute errors per variable, the largest
+  \code{error_weighted} of \code{\link{diagnose_weights}}.
 }
 \description{
 Current calibration miss (matching autumn's export name)
-}
-\details{
-An \code{"NA"} entry in \code{target} is treated as the missing-data
-  bin: a row counts toward it if it is \code{NA} \emph{or} its value is the
-  literal string \code{"NA"} (conflation), matching how
-  \code{harvest(add_na_proportion = TRUE)} encodes the injected NA bin. For a
-  hand-built target that names a real category \code{"NA"} without
-  \code{add_na_proportion}, genuinely-missing rows are also counted there (a
-  documented collision; see \code{?harvest}).
 }

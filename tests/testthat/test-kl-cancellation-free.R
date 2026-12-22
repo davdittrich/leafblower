@@ -28,16 +28,6 @@ test_that("mass outside the positive targets counts once, as its share", {
   expect_identical(.kl_probe(c(.5, .5, m), c(.5, .5), c(0L, 1L, -1L)), 0)
 })
 
-test_that("result$margin_kl uses the same term", {
-  t <- .5 + 1e-10
-  for (p in c(26, 30, 40)) {
-    d <- 2^-p
-    kl <- leafblower:::compute_quality_metrics(c(1 + d, 1 - d), list(a = c(x = .5, y = .5)),
-                                               data.frame(a = factor(c("x", "y"))))$margin_kl
-    expect_lte(abs(kl / (-t * log1p(-(d / 2 / t)^2)) - 1), 1e-14, label = paste("2^-", p))
-  }
-})
-
 .kl_solve <- function(method, conv, ...) {
   d <- gh1_k5(9)$d
   tg <- lapply(d, function(f) setNames(c(.3, .25, .2, .15, .1), levels(f)))

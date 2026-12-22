@@ -158,3 +158,79 @@ test_that("every method meets 40 random targets that have a solution, and report
     }
   }
 })
+
+test_that("add_na_proportion pins the missing share at the design-weighted sample share", {
+  f <- .f8a(); miss <- is.na(f$d$a); s <- sum(f$dw[miss]) / sum(f$dw)
+  expect_equal(s, .0965845305, tolerance = 1e-8)
+  # Targets with a sum of 1 + 9e-7 are divided first, so the category with the pinned share fits exactly.
+  tg <- f$tg; tg$a[["a1"]] <- .3000009
+  for (m in .na_methods) for (t in list(f$tg, tg)) {
+    x <- .na_fit(f$d, t, m, design_weights = f$dw, add_na_proportion = TRUE)
+    expect_identical(x$status, 0L, label = m)
+    expect_equal(sum(x$w[miss]) / 400, s, tolerance = 1e-7, label = m)
+    expect_equal(sum(x$w[which(f$d$a == "a3")]) / 400, t$a[["a3"]] / sum(t$a) * (1 - s), tolerance = 1e-7, label = m)
+  }
+  # The category is the same as one added by hand.
+  own <- f$d; own$a[miss] <- "none"
+  y <- .na_fit(own, list(a = c(f$tg$a * (1 - s), none = s), b = f$tg$b), "oris", design_weights = f$dw)
+  expect_equal(.na_fit(f$d, f$tg, "oris", design_weights = f$dw, add_na_proportion = TRUE)$w, y$w, tolerance = 1e-7)
+  # Both shares of a pinned margin keep their digits when one of them is tiny.
+  x <- .na_fit(data.frame(a = c("a", "b", NA)), list(a = c(a = .5, b = .5)), "raking", design_weights = c(1e-18, 1e-18, 1),
+               add_na_proportion = TRUE)
+  expect_equal(x$w[1:2], c(3e-18, 3e-18), tolerance = 1e-10)
+})
+
+test_that("a level with the name \"NA\" is not a missing value", {
+  f <- .f8a(); f$d$b[withr::with_seed(4, sample(400, 60))] <- rep(c("NA", NA), 30)
+  tg <- list(a = f$tg$a, b = c(b1 = .4, b2 = .5, `NA` = .1))
+  for (pin in c(FALSE, TRUE)) {
+    x <- .na_fit(f$d, tg, "oris", design_weights = f$dw, add_na_proportion = pin)
+    expect_identical(x$status, 0L)
+    dg <- diagnose_weights(f$d, tg, x$w)
+    expect_lte(max(abs(dg$error_weighted)), 1e-7)
+    expect_equal(dg$prop_original[dg$level == "NA"], 30 / 370)
+    expect_lte(max(get_current_miss(f$d, tg, x$w)), 1e-7)
+  }
+  # auto_collapse merges it like any other rare level, and keeps the missing rows missing.
+  tg$b[] <- c(.4, .595, .005)
+  x <- .na_fit(f$d, tg, "oris", auto_collapse = TRUE)
+  expect_equal(sum(x$w[which(f$d$b == "NA")]) / sum(x$w[!is.na(f$d$b)]), .005, tolerance = 1e-6)
+})
+
+test_that("a value without a target is an error in every function that reads targets", {
+  f <- .f8a(); f$d$a[1:20] <- "a9"
+  for (d in list(f$d, transform(f$d, a = factor(a)))) {
+    msg <- "variable 'a': 20 row(s) have a value without a target: 'a9'"
+    expect_error(harvest(d, f$tg), msg, fixed = TRUE)
+    expect_error(harvest(d, f$tg, auto_collapse = TRUE), msg, fixed = TRUE)
+    expect_error(diagnose_weights(d, f$tg, rep(1, 400)), msg, fixed = TRUE)
+    expect_error(get_current_miss(d, f$tg, rep(1, 400)), msg, fixed = TRUE)
+  }
+  # A level without rows is no error, and NA as a factor level is a missing value.
+  ok <- .f8a(); ok$d$a <- addNA(factor(ok$d$a, levels = c("a1", "a2", "a3", "a9")))
+  expect_identical(.na_fit(ok$d, ok$tg, "oris")$status, 0L)
+  expect_equal(.na_fit(ok$d, ok$tg, "oris")$w, .na_fit(.f8a()$d, ok$tg, "oris")$w)
+})
+
+test_that("the reports read a target as a share of the non-missing weight", {
+  f <- .f8a(); ok <- !is.na(f$d$a); tg <- f$tg; tg$a[["a1"]] <- .3000009
+  dg <- diagnose_weights(f$d, tg, f$dw)
+  share <- tapply(f$dw, f$d$a, sum) / sum(f$dw[ok]); t <- tg$a / sum(tg$a)
+  expect_equal(dg$prop_weighted[1:3], as.vector(share))
+  expect_equal(dg$target[1:3], as.vector(t))
+  expect_equal(get_current_miss(f$d, tg, f$dw)[["a"]], max(abs(share - t)))
+  expect_error(diagnose_weights(f$d, list(a = c(a1 = .3, a2 = .3, a3 = .3)), f$dw), "does not sum to 1")
+})
+
+test_that("margin_kl is the score of the returned weights, for a pinned margin too", {
+  f <- .f8a(); miss <- is.na(f$d$a); s <- sum(f$dw[miss]) / sum(f$dw)
+  for (m in .na_methods) {
+    r <- suppressWarnings(harvest(f$d, f$tg, method = m, design_weights = f$dw, add_na_proportion = TRUE,
+      max_weight = 1.6, max_iterations = 50L, convergence = list(metric = "marginal_kl", absolute = 1e-9),
+      attach_weights = FALSE))
+    own <- f$d; own$a[miss] <- "none"; own[] <- lapply(own, factor)
+    kl <- gh1_mkl_solver(as.numeric(r), own, list(a = c(f$tg$a * (1 - s), none = s), b = f$tg$b))
+    expect_lte(abs(attr(r, "result")$margin_kl - kl), 1e-13, label = m)
+    expect_lte(abs(attr(r, "result")$margin_kl - attr(r, "result")$best_error), 1e-13, label = m)
+  }
+})
