@@ -14,7 +14,7 @@ test_that("unit mode, no room: the full cell takes its caps and the other cell t
   # at 1.1 and gives row 2 the rest .7, above .3.
   expect_equal(res$weights, c(1.1, .7, 1.1, 1.1), tolerance = 1e-10)
   .expect_total_n(res$weights, 4)
-  expect_equal(attr(res, "result")$status, 4L)  # returned error .2 at the full budget
+  expect_equal(attr(res, "result")$status, 6L)  # the caps rule the targets out: error .2
 })
 
 test_that("unit mode, with room: sum w = n and every weight in bounds", {

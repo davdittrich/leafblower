@@ -29,7 +29,6 @@ test_that("best_error is honest (metric-family, not a spurious ~0)", {
 
 test_that("BUDGET-exit best_error is honest at the harvest warning surface", {
   skip_if_not_installed("arrow")
-  skip_if_not_installed("withr")
   pq  <- testthat::test_path("fixtures/stepstone_small.parquet")
   rds <- testthat::test_path("fixtures/stepstone_small_targets.rds")
   skip_if_not(file.exists(pq))
@@ -37,13 +36,7 @@ test_that("BUDGET-exit best_error is honest at the harvest warning surface", {
   ss  <- arrow::read_parquet(pq)
   tgt <- readRDS(rds)
   for (nm in names(tgt)) ss[[nm]] <- factor(ss[[nm]])
-  # Forced-linear on a high-compression problem overflows → log fallback, then
-  # exhausts a short budget → status==4L (BUDGET), the harvest.R:727 warning surface.
-  withr::with_envvar(c(LBW_ORIS_FORCE_PATH = "linear"), {
-    r <- suppressWarnings(
-      harvest(ss, tgt, method = "oris", accelerate = FALSE, max_iterations = 40L)
-    )
-  })
+  r <- suppressWarnings(harvest(ss, tgt, method = "oris", accelerate = FALSE, max_iterations = 40L))
   res <- attr(r, "result")
   expect_equal(res$status, 4L, label = "status is BUDGET (4L)")
   expect_true(is.finite(res$best_error), label = "best_error finite")
@@ -54,7 +47,6 @@ test_that("BUDGET-exit best_error is honest at the harvest warning surface", {
 
 test_that("oris BUDGET exit emits the generic budget message, never a geometric-rate projection (hyfk / CR-B13b)", {
   skip_if_not_installed("arrow")
-  skip_if_not_installed("withr")
   pq  <- testthat::test_path("fixtures/stepstone_small.parquet")
   rds <- testthat::test_path("fixtures/stepstone_small_targets.rds")
   skip_if_not(file.exists(pq))
@@ -63,17 +55,12 @@ test_that("oris BUDGET exit emits the generic budget message, never a geometric-
   tgt <- readRDS(rds)
   for (nm in names(tgt)) ss[[nm]] <- factor(ss[[nm]])
   msgs <- character(0)
-  withr::with_envvar(c(LBW_ORIS_FORCE_PATH = "linear"), {
-    r <- withCallingHandlers(
-      harvest(ss, tgt, method = "oris", accelerate = FALSE, max_iterations = 40L,
-              attach_weights = FALSE),
-      warning = function(cond) { msgs <<- c(msgs, conditionMessage(cond)); invokeRestart("muffleWarning") })
-  })
+  r <- withCallingHandlers(
+    harvest(ss, tgt, method = "oris", accelerate = FALSE, max_iterations = 40L,
+            attach_weights = FALSE),
+    warning = function(cond) { msgs <<- c(msgs, conditionMessage(cond)); invokeRestart("muffleWarning") })
   res <- attr(r, "result")
-  # Forced-linear on this high-compression fixture reliably reaches BUDGET (the
-  # sibling test above asserts status==4L unconditionally on the same inputs), so
-  # assert it directly rather than skipping — a silent skip would hide coverage.
-  expect_equal(res$status, 4L, label = "forced-linear oris reaches BUDGET (4L)")
+  expect_equal(res$status, 4L, label = "oris reaches BUDGET (4L)")
   budget_msg <- grep("budget exhausted", msgs, value = TRUE)
   expect_length(budget_msg, 1L)
   # oris is box-constrained water-fill: under active clamps it converges

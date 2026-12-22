@@ -18,16 +18,14 @@ expect_capped_fit <- function(d, tg, cap, lab) {
 test_that("oris reaches a capped solution whose cap binds hard", {
   # Cells (x,p) (x,q) (y,p) (y,q) with 10, 10, 10 and 370 rows. Targets are the margins of
   # w = (2, 1.9, 1.9, wD), cap 2: cell (x,p) sits at the cap, where the raked weight is
-  # 1.9 * 1.9 / wD = 3.9. Both sweep paths run their own copy of the cap step.
+  # 1.9 * 1.9 / wD = 3.9.
   n_c <- c(10, 10, 10, 370)
   w_sol <- c(2, 1.9, 1.9, (400 - 10 * (2 + 1.9 + 1.9)) / 370)
   d <- data.frame(a = factor(rep(c("x", "x", "y", "y"), n_c)),
                   b = factor(rep(c("p", "q", "p", "q"), n_c)))
   ws <- rep(w_sol, n_c)
   tg <- lapply(d, function(f) { t <- tapply(ws, f, sum) / sum(ws); setNames(as.numeric(t), levels(f)) })
-  for (path in c("linear", "log")) {
-    withr::with_envvar(c(LBW_ORIS_FORCE_PATH = path), expect_capped_fit(d, tg, 2, path))
-  }
+  expect_capped_fit(d, tg, 2, "2 x 2")
 })
 
 test_that("oris meets the gen(2) and gen(3) capped targets at cap 4", {

@@ -39,19 +39,19 @@ f6_fx <- list(
   Z  = f6_two(.a400, .b400, NULL, list(a = c(x = 0, y = 1), b = c(p = .3, q = .7)),
               min_weight = .1, max_weight = 5, max_iterations = 300),
   T  = f6_one(c("x", "y"), NULL, list(a = c(x = 1e-310, y = 1)), min_weight = 0, max_weight = 1.5),
-  # a zero-target cell whose start mass lies below ORIS's empty-bucket cutoff
+  # a zero-target cell whose start mass lies is tiny
   ZB = f6_one(c("x", "y"), c(2^-60, 2), list(a = c(x = 0, y = 1)), min_weight = 0, max_weight = 3),
   R28 = local({
     lv <- sprintf("c%02d", 0:63); t <- c(2^-1028, rep(2^-20, 62)); t <- c(t, 1 - sum(t))
     f6_one(factor(lv, levels = lv), NULL, list(a = stats::setNames(t, lv)), min_weight = 0, max_weight = 1.5)
   }),
-  # F10's S5 at design mass 1e-310: a capped cell needs log X_tilde of about 704
+  # F10's S5 at design mass 1e-310
   S5 = f6_two(c("a1", "a1", "a2", "a2"), c("b1", "b2", "b1", "b2"), c(1e-310, 4/3, 4/3, 4/3),
               list(a = c(a1 = .6, a2 = .4), b = c(b1 = .5, b2 = .5)), min_weight = 0, max_weight = 1.3,
               max_iterations = 5000, convergence = list(rule = "threshold", absolute = 1e-9))
 )
 f6_fx$Z0 <- f6_fx$Z; f6_fx$Z0$args$min_weight <- 0
-f6_big <- function(n_y, tx) { # one or two margins on 60000 x rows and n_y y rows (log path, no design)
+f6_big <- function(n_y, tx) { # one or two margins on 60000 x rows and n_y y rows (no design)
   a <- rep(c("x", "y"), c(60000, n_y)); tol <- list(metric = "max_err", rule = "threshold", tol = 1e-12)
   if (tx < 1e-100) return(f6_one(a, NULL, list(a = c(x = tx, y = 1 - tx)), method = "oris",
                                  min_weight = .95, max_weight = 5, convergence = tol))
@@ -60,13 +60,10 @@ f6_big <- function(n_y, tx) { # one or two margins on 60000 x rows and n_y y row
          min_weight = .95, max_weight = 5, convergence = tol)
 }
 
-f6_run <- function(fx, method, ..., path = NA) {
+f6_run <- function(fx, method, ...) {
   args <- utils::modifyList(fx$args, list(...))
   args <- utils::modifyList(list(data = fx$df, target = fx$tg, method = method, attach_weights = FALSE), args)
   if (!is.null(fx$d)) args$design_weights <- fx$d
-  old <- Sys.getenv("LBW_ORIS_FORCE_PATH", NA)
-  on.exit(if (is.na(old)) Sys.unsetenv("LBW_ORIS_FORCE_PATH") else Sys.setenv(LBW_ORIS_FORCE_PATH = old))
-  if (is.na(path)) Sys.unsetenv("LBW_ORIS_FORCE_PATH") else Sys.setenv(LBW_ORIS_FORCE_PATH = path)
   w <- suppressWarnings(do.call(harvest, args))
   c(list(w = as.numeric(w)), attr(w, "result"))
 }
@@ -121,7 +118,7 @@ test_that("raking's KL objective counts the mass of subnormal cells (F)", {
   expect_equal(r$convergence_used$solver_objective, sum(X * (log(X) - log(D))) / 400, tolerance = 1e-10)
 })
 
-test_that("the log sweep reads the true multiplier of a capped cell (L, V)", {
+test_that("no category loses its mass on a capped fit (L, V)", {
   runs <- list(L = f6_run(f6_big(20000, .99), "oris", max_iterations = 300),
                L10 = f6_run(f6_big(10000, .99), "oris", max_iterations = 300),
                V = f6_run(f6_big(20000, 4e-155), "oris", max_iterations = 50))
@@ -172,51 +169,38 @@ test_that("cells of design mass 2^-1074 reach their targets (M, E)", {
   }
 })
 
-test_that("oris holds a zero-target category at the lower bound on every path (Z, Z0, ZB)", {
+test_that("oris holds a zero-target category at the lower bound (Z, Z0, ZB)", {
   x <- .a400 == "x"; p <- .b400 == "p"
   m <- "oris"
-  for (path in c(NA, "linear", "log")) for (s in c("round_robin", "greedy")) {
-    lab <- paste(m, path, s)
-    r <- f6_run(f6_fx$Z, m, path = path, scheduler = s)
+  for (s in c("round_robin", "greedy")) {
+    lab <- paste(m, s)
+    r <- f6_run(f6_fx$Z, m, scheduler = s)
     expect_lte(max(abs(r$w[x] - .1)), 1e-12, label = paste("Z", lab))
     expect_lte(abs(sum(r$w[p]) / sum(r$w) - .3), 1e-3, label = paste("Z b share", lab))
-    r <- f6_run(f6_fx$Z0, m, path = path, scheduler = s)
+    r <- f6_run(f6_fx$Z0, m, scheduler = s)
     expect_identical(r$w[x], rep(0, 200), label = paste("Z0", lab))
     expect_identical(r$status, 0L, label = paste("Z0", lab))
-    r <- f6_run(f6_fx$ZB, m, path = path, scheduler = s)
+    r <- f6_run(f6_fx$ZB, m, scheduler = s)
     expect_identical(r$w[1], 0, label = paste("ZB", lab))
   }
 })
 
-test_that("a subnormal linear factor moves oris to the log path (T, R28)", {
-  # max_err: the two paths are compared on their sweeps alone (GH1-F64).
-  cv <- list(metric = "max_err")
-  m <- "oris"
-  r <- f6_run(f6_fx$T, m, convergence = cv)
-  expect_identical(r$min_alpha_seen, 1, label = m)
-  expect_lte(abs(r$max_error - .25), 1e-12, label = m)
-  expect_lte(max(abs(r$w - c(.5, 1.5))), 1e-12, label = m)
-  for (s in c("round_robin", "greedy")) {
-    r <- f6_run(f6_fx$R28, m, scheduler = s, convergence = cv)
-    log_run <- f6_run(f6_fx$R28, m, scheduler = s, path = "log", convergence = cv)
-    expect_identical(r$min_alpha_seen, 1, label = paste("R28", m, s))
-    # The first linear sweep and the log sweeps fit equally well, and the first one stays the
-    # best.
-    expect_lte(max(abs(r$w - log_run$w)), 1e-12, label = paste("R28", m, s))
-    expect_lte(r$best_error, log_run$best_error, label = paste("R28", m, s))
-  }
+test_that("oris fits targets with a subnormal share within the cap (T)", {
+  r <- f6_run(f6_fx$T, "oris", convergence = list(metric = "max_err"))
+  expect_lte(abs(r$max_error - .25), 1e-12)
+  expect_lte(max(abs(r$w - c(.5, 1.5))), 1e-12)
 })
 
-test_that("the oris log path keeps a cell mass below exp(-700) exact (R28)", {
+test_that("oris keeps a cell mass below exp(-700) exact (R28)", {
   # GH1-F72. No cap binds on the first two cells, so their weights keep the ratio of their targets.
   for (s in c("round_robin", "greedy")) {
-    w <- f6_run(f6_fx$R28, "oris", path = "log", scheduler = s, convergence = list(metric = "max_err"))$w
+    w <- f6_run(f6_fx$R28, "oris", scheduler = s, convergence = list(metric = "max_err"))$w
     expect_lte(abs(w[1] / 2^-1008 / w[2] - 1), 1e-11, label = s)
     expect_equal(w[1] / 3.674961e-304, 1, tolerance = 1e-6, label = s)
   }
 })
 
-test_that("a zero-target category with min_weight 0 stays on the linear path (D2p)", {
+test_that("oris fits exactly with a zero-target category and min_weight 0 (D2p)", {
   i <- 0:299
   fx <- f6_two(i %% 3L, i %% 2L, .2 + (37 * i) %% 11,
                list(a = c("0" = .6, "1" = .4, "2" = 0), b = c("0" = .5, "1" = .5)),
@@ -224,7 +208,7 @@ test_that("a zero-target category with min_weight 0 stays on the linear path (D2
   m <- "oris"
   for (s in c("round_robin", "greedy")) {
     # max_err: a max_error of 1e-11 changes marginal_kl by about 1e-22, which cannot rank sweeps.
-    r <- f6_run(fx, m, path = "linear", scheduler = s, convergence = list(metric = "max_err"))
+    r <- f6_run(fx, m, scheduler = s, convergence = list(metric = "max_err"))
     expect_identical(r$status, 0L, label = paste(m, s))
     expect_lte(r$max_error, 1e-15, label = paste(m, s))
   }

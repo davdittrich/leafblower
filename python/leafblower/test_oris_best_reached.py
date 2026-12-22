@@ -144,27 +144,3 @@ def test_auto_retry_stays_inside_the_allowance():
     w8, _, _ = _raw(f, algorithm=0, inner_max_iter=8, **_KEEP)
     assert r["iterations"] <= 8
     np.testing.assert_array_equal(w, w8)
-
-
-def test_log_overflow_returns_the_best_iterate_with_status_1(monkeypatch):
-    monkeypatch.setenv("LBW_ORIS_FORCE_PATH", "log")
-    f = (4, [np.array([0, 0, 1, 1], np.int32), np.array([0, 1, 0, 1], np.int32)],
-         [np.array([.7, .3]), np.array([.4, .6])])
-    w, r, log = _raw(f, np.array([1., 2, 3, 4]), algorithm=1, max_weight=float("inf"),
-                     min_weight=0., sor_auto=0, sor_omega_fixed=3., metric=0, rule=0,
-                     pct_tol=1e-12, inner_max_iter=50, verbose=2)
-    assert r["status"] == 1
-    assert w.sum() == pytest.approx(4, rel=1e-12)
-    assert r["max_error"] < .6
-    assert r["message"].startswith("log-factor overflow:")
-    assert any("ORIS log-factor overflow in" in m for m in log)
-
-
-def test_harvest_prints_the_overflow_message(monkeypatch):
-    monkeypatch.setenv("LBW_ORIS_FORCE_PATH", "log")
-    d = pd.DataFrame({"a": list("xxyy"), "b": list("pqpq")})
-    with pytest.warns(UserWarning, match="^leafblower: log-factor overflow:"):
-        harvest(d, {"a": {"x": .7, "y": .3}, "b": {"p": .4, "q": .6}}, method="oris",
-                start_weights=np.array([1., 2, 3, 4]), max_weight=np.inf, min_weight=0,
-                sor={"auto": False, "omega": 3}, max_iterations=50,
-                convergence={"metric": "max_err", "rule": "threshold", "tol": 1e-12})

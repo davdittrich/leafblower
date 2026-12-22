@@ -1,4 +1,4 @@
-# GH #1 / T1: ORIS has no SRAA path. Metrics come from the returned weights.
+# GH #1 / T1: metrics come from the returned weights.
 # Fixture: rows x y y y, target x = .63, y = .37, max_weight = 2.5.
 
 .t1_fixture <- function() {

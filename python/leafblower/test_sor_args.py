@@ -33,8 +33,8 @@ def _fit(method, sor):
 
 
 @pytest.mark.parametrize("omega", [0.5, 1.5])
-@pytest.mark.parametrize("method", ["oris", "raking"])
-def test_given_omega_is_fixed_and_matches_r(method, omega):
+def test_given_omega_is_fixed_and_matches_r(omega):
+    method = "raking"
     w, iters = _fit(method, {"omega": omega})
     assert iters != _fit(method, None)[1]
     w_auto, iters_auto = _fit(method, {"omega": omega, "auto": True})

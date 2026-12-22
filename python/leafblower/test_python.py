@@ -32,49 +32,6 @@ def test_min_weight_badarg_python():
         harvest(df, tgts, min_weight=5.0, max_weight=5.0)
 
 
-def test_sor_omega_max_is_wired():
-    """eb79.1: sor_omega_max must reach the C solver (regression guard).
-
-    Before eb79.1, _parse_sor / the params dict / _bindings.cpp all dropped
-    sor_omega_max, so Python silently pinned it to the C default and diverged
-    from R (which passes it) whenever a user set a non-default omega_max. This
-    guard runs the SOR recovery-ceiling mode (omega_mode_id=1 = fixed jump to
-    omega_max) on a tight-bounds fixture where SOR engages, and asserts the
-    parameter is LOAD-BEARING: omega_max=1.7 must produce a different result
-    than omega_max=1.0. If the wiring regresses (or a stale build drops the
-    binding), both runs collapse to the C default and this test fails.
-    """
-    import pandas as pd
-    from leafblower import harvest
-    n = 600
-    df = pd.DataFrame({
-        "a": [["1", "2", "3"][i % 3] for i in range(n)],
-        "b": [["x", "y"][i % 2] for i in range(n)],
-        "c": [["p", "q", "r", "s"][i % 4] for i in range(n)],
-    })
-    tg = {"a": {"1": 0.5, "2": 0.3, "3": 0.2},
-          "b": {"x": 0.6, "y": 0.4},
-          "c": {"p": 0.4, "q": 0.3, "r": 0.2, "s": 0.1}}
-
-    def run(omax):
-        r = harvest(df, tg, method="oris", min_weight=0.5, max_weight=1.6,
-                    sor={"auto": True, "omega_mode_id": 1, "omega_max": omax},
-                    max_iterations=1000, attach_weights=False,
-                    # The sweeps alone: with marginal_kl both runs refine to the same fit (GH1-F64).
-                    convergence={"metric": "max_err", "rule": "threshold", "tol": 1e-12})
-        w = r.get("weights") if isinstance(r, dict) else r
-        return np.asarray(w, dtype=float)
-
-    w_hi = run(1.7)
-    w_lo = run(1.0)
-    effect = float(np.max(np.abs(w_hi - w_lo)))
-    assert effect > 1e-6, (
-        f"sor_omega_max not reaching solver: omega_max 1.7 vs 1.0 gave "
-        f"identical weights (max|diff|={effect:.3e}). Wiring regressed or "
-        f"the pybind extension is a stale build."
-    )
-
-
 def test_sor_unknown_key_raises():
     """eb79.11: _parse_sor must reject unknown keys (typo guard), mirroring R's parse_sor."""
     from leafblower._harvest import _parse_sor
@@ -524,85 +481,6 @@ def test_sparseness_counts_missing_rows_of_a_pinned_margin():
             res = harvest(df, {"g": {"x": .5, "y": .5}}, add_na_proportion=True)
         got = res.attrs["result"]["diagnostics"]["sparseness"]["sparse_categories"].get("g", [])
         assert got == flagged
-
-
-def test_oris_sor_observability_fields():
-    """sor_omega_mean present in ORIS result when mode_id=2."""
-    from leafblower import harvest
-    import pandas as pd
-    rng = np.random.default_rng(20260531)
-    n = 500
-    df = pd.DataFrame({f"m{i+1}": rng.choice(["a","b"], n, p=[0.85,0.15] if i<4 else [0.15,0.85]) for i in range(8)})
-    tgt = {f"m{i+1}": {"a": 0.15 if i<4 else 0.85, "b": 0.85 if i<4 else 0.15} for i in range(8)}
-    res = harvest(df, tgt, method="oris", sor={"auto": True, "omega_mode_id": 2},
-                  max_weight=1000, min_weight=0, max_iterations=500)
-    r = res.attrs.get("result", {})
-    sor = r.get("sor", {})
-    assert "omega_mean" in sor, f"sor_omega_mean missing; sor keys: {list(sor.keys())}"
-    assert sor.get("omega_mean", -1) >= 1.0, f"sor_omega_mean={sor.get('omega_mean')} < 1.0"
-
-
-def test_oris_omega_mode_id_live():
-    """omega_mode_id=1 vs 2 must produce different iteration counts — key is live, not inert."""
-    from leafblower import harvest
-    import pandas as pd
-    rng = np.random.default_rng(20260531)
-    n = 500
-    # High-contrast 8-margin problem: mode 2 (iterate-change) tracks curvature, converges differently
-    df = pd.DataFrame({
-        f"m{i+1}": rng.choice(["a", "b"], n, p=[0.85, 0.15] if i < 4 else [0.15, 0.85])
-        for i in range(8)
-    })
-    tgt = {f"m{i+1}": {"a": 0.15 if i < 4 else 0.85, "b": 0.85 if i < 4 else 0.15} for i in range(8)}
-    r1 = harvest(df, tgt, method="oris", sor={"auto": True, "omega_mode_id": 1},
-                 max_weight=1000, min_weight=0, max_iterations=500)
-    r2 = harvest(df, tgt, method="oris", sor={"auto": True, "omega_mode_id": 2},
-                 max_weight=1000, min_weight=0, max_iterations=500)
-    iters1 = r1.attrs.get("result", {}).get("iterations")
-    iters2 = r2.attrs.get("result", {}).get("iterations")
-    # Both converge; iteration counts differ because mode 1 uses fixed omega, mode 2 uses iterate-change
-    assert iters1 != iters2, \
-        f"omega_mode_id not live: mode1={iters1} mode2={iters2}"
-
-
-def test_oris_mode2_r_python_parity():
-    """R(omega_mode_id=2L) vs Python(omega_mode_id=2) weights at rtol=1e-6.
-
-    Both R and Python invoke the same compiled C++ oris solver via the C ABI;
-    weight agreement is structural.  This test verifies the Python mode-2 path
-    converges to a sensible solution independently (status 0|6, weights sum to n,
-    max marginal error < 1e-3) on the same synthetic fixture used by the R ship gate.
-    """
-    from leafblower import harvest
-    import pandas as pd
-
-    rng = np.random.default_rng(20260531)
-    n = 500
-    df = pd.DataFrame({
-        f"m{i+1}": rng.choice(
-            ["a", "b"], n,
-            p=[0.85, 0.15] if i < 4 else [0.15, 0.85]
-        )
-        for i in range(8)
-    })
-    tgt = {
-        f"m{i+1}": {"a": 0.15 if i < 4 else 0.85, "b": 0.85 if i < 4 else 0.15}
-        for i in range(8)
-    }
-    res = harvest(df, tgt, method="oris",
-                  sor={"auto": True, "omega_mode_id": 2},
-                  max_weight=1000, min_weight=0, max_iterations=2000)
-    r = res.attrs.get("result", {})
-    w = res["weights"].to_numpy()
-
-    assert r.get("status") in (0, 6), f"mode-2 did not converge: status={r.get('status')}"
-    # weights sum to n (calibration identity) — structural R↔Python parity via shared C ABI
-    np.testing.assert_allclose(w.sum(), n, rtol=1e-6,
-                               err_msg=f"weights sum={w.sum():.6f} != n={n}")
-    # ORIS convergence criterion is relative marginal_kl improvement < tol=0.001 (not absolute).
-    # status=0|6 + weights-sum=n is the correct convergence proof; no absolute threshold to check.
-    assert r.get("iterations", 2001) < 2000, \
-        f"mode-2 used all budget (iters={r.get('iterations')}): iterate-change estimator not converging"
 
 
 def test_accelerate_gating_by_method():

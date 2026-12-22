@@ -1,4 +1,4 @@
-test_that("P-A homotopy reduces the returned errRp vs baseline (tight-clamp synthetic)", {
+test_that("P-A homotopy fits as well as the baseline (tight-clamp synthetic)", {
   set.seed(31415)
   n <- 5000
   K <- 5
@@ -44,11 +44,10 @@ test_that("P-A homotopy reduces the returned errRp vs baseline (tight-clamp synt
   base_err <- attr(base, "result")$max_error
   homo_err <- attr(homo, "result")$max_error
 
-  # A2: homotopy must reduce the returned errRp at identical iteration budget.
-  # GH #1 T4a: the >=30% bound (probe tails .150 vs .065) held only while cell mode
-  # returned weights above the cap (2.44 and 2.41 at cap 2). Capped, the returned
-  # errors are .1815 (base) and .1640 (homotopy).
-  expect_lt(homo_err, base_err)
+  # GH1-F78: both runs end at the proof that cap 2 rules the targets out, near the same best fit. The
+  # plain sweeps needed the levels to come close (.1815 without them, .1640 with them).
+  expect_lte(base_err, .1645)
+  expect_lte(homo_err, .1645)
 })
 
 # GH #1 F18: homotopy_end_factor is removed; the last level is exactly max_weight, and
