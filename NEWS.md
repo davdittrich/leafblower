@@ -1,5 +1,8 @@
 # leafblower 0.1.2
 
+* C API: an `algorithm` number that names no method returns `RK_ERR_BADARG` with a message.
+  Before, it ran the automatic choice without notice, also for the removed methods 2 and 7.
+
 * `"chebyshev"` no longer stops with an "infeasible" error when its interior-point steps break
   down. It returns the best weights it reached with status 1, and the warning names the cause.
 
