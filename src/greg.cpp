@@ -23,6 +23,7 @@ GregResult greg_solve(CalibState& st) {
     static constexpr double kTry     = 1e-6;   // eps of the first step: one step solves a problem without active bounds
     static constexpr double kPenalty = 1e-1;   // first eps when bounds are active
     static constexpr double kShrink  = 1e-2;   // eps of the next round, while a round gains less than a factor of 10
+    static constexpr double kNear    = 0.15;   // the same once curved: that quadratic holds only near its point
     static constexpr double kSolved  = 1e-16;  // a round is solved: squared residual relative to the squared shift
     static constexpr double kSearch  = 1e-6;   // line search: part of the first slope that may be left
     static constexpr double kKeep    = 0.1;    // a shorter step hit a bound at once: the matrix keeps the old free cells
@@ -65,13 +66,49 @@ GregResult greg_solve(CalibState& st) {
         w[c] = d[c] > 0.0 ? std::max(d[c], kRound * n) : 0.0;
     }
 
-    // A margin with missing rows: t follows the weight D of its categories (row S_j - t_j D).
+    // A margin with missing rows: t follows the weight D of its categories (row S_j - t_j D). Its chi2
+    // sum (S_j - t_j D)^2 / (t_j D) is convex, but not quadratic: D also stands below. The first rounds
+    // divide by t_j n; that is enough when a solution exists. Once the targets are proved out of reach
+    // (curved), each round minimizes the quadratic that has the value and the slope of the chi2 at the
+    // last point (S0, D0): rows S_j - t_j D - (m_j - t_j) (D - D0), m_j = (t_j + S0_j / D0) / 2, divided
+    // by t_j D0.
+    const bool any_na = std::count(ct.has_na.begin(), ct.has_na.end(), 1) > 0;
+    bool curved = false;
+    std::vector<double> m(nn), D0(K, 0.0);
+    std::vector<const double*> rows(K);
+    for (int k = 0; k < K; k++) {
+        rows[k] = m.data() + off[k];
+        std::copy(st.targets[k], st.targets[k] + st.cat_counts[k], m.begin() + off[k]);
+    }
+    CalibState model = st;
+    model.targets = rows.data();
     auto set_targets = [&] {
         for (int k = 0; k < K; k++) {
             if (!ct.has_na[k]) continue;
             const double tot = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], n);
-            for (int j = 0; j < st.cat_counts[k]; j++) t[off[k] + j] = st.targets[k][j] * tot;
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                const double tj = st.targets[k][j];
+                t[off[k] + j] = tj * tot + (m[off[k] + j] - tj) * (tot - D0[k]);
+            }
         }
+    };
+    auto set_model = [&] {  // at the margins S; the chi2 leaves out the same categories (compute_cell_metrics)
+        for (int k = 0; k < K; k++) {
+            D0[k] = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], n);
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                const size_t i = off[k] + j;
+                t[i] = st.targets[k][j] * D0[k];
+                p[i] = t[i] > kMetricEps ? t[i] : 0.0;
+                if (ct.has_na[k]) m[i] = 0.5 * (st.targets[k][j] + S[i] / D0[k]);
+            }
+        }
+    };
+    auto all_weighted = [&] {
+        for (int k = 0; k < K; k++) {
+            const auto Sk = S.begin() + off[k];
+            if (std::none_of(Sk, Sk + st.cat_counts[k], [](double x) { return x > 0.0; })) return false;
+        }
+        return true;
     };
     double nu = 0.0;
     // X1 = clamp(v + w (s du + nu), L, U) with total n: Newton on a piecewise linear function, in a bracket.
@@ -125,12 +162,11 @@ GregResult greg_solve(CalibState& st) {
     std::vector<double> mult(nn), e(nn);
     auto spread = [&](double c0, const std::vector<double>& m_in, std::vector<double>& out) {  // c0 + A'm
         mult = m_in;
-        row_multipliers(st, ct, off.data(), mult.data());
-        const std::vector<double>& m = mult;
+        row_multipliers(model, ct, off.data(), mult.data());
         std::fill(out.begin(), out.end(), c0);
         for (int k = 0; k < K; k++) {
             const int* gk = ct.g_per_cell[k].data();
-            const double* mk = m.data() + off[k];
+            const double* mk = mult.data() + off[k];
             for (int c = 0; c < M; c++) if (gk[c] >= 0) out[c] += mk[gk[c]];
         }
     };
@@ -164,6 +200,12 @@ GregResult greg_solve(CalibState& st) {
             rest += g[i] * g[i] / p[i];
         }
         if (step > 0 && rest <= std::max(kSolved * gap, kRound * kRound * n)) {  // the round is solved
+            if (curved) {
+                set_model();
+                factor = true;
+                gap = 0.0;
+                for (size_t i = 0; i < nn; i++) if (p[i] > 0.0) gap += (t[i] - S[i]) * (t[i] - S[i]) / p[i];
+            }
             // Upper bound of chi2/2 - min chi2/2: the linear program max e'(z - X), L <= z <= U, 1'z = n,
             // with e = A'(t - S)/p + eps nu (Frank-Wolfe gap). It is 0 at the closest fit.
             for (size_t i = 0; i < nn; i++) y[i] = p[i] > 0.0 ? (t[i] - S[i]) / p[i] : 0.0;
@@ -191,14 +233,26 @@ GregResult greg_solve(CalibState& st) {
             }
             const bool exact = bound <= kRound * n;                   // no more digits in the margins
             const bool met   = be.best.best_metric < res.base.convergence_tol;
-            if (bound <= (flat ? kProof : kCert) * gap || (exact && (met || flat))) break;
-            if (eps > kTry || bound > 0.1 * last_bound) {
+            // bound is the most that e'(z - X) reaches, and a z that meets t needs e'(z - X) = gap: bound < gap
+            // proves that none exists (.7: room for rounding; .9 was no faster). A late switch costs
+            // time: the rounds before it aim at another point, and a small eps makes them slow. A margin
+            // without weight in its categories has no D, so the bound says nothing about it.
+            if (any_na && !curved && !met && gap > kRound * n && bound < 0.7 * gap && all_weighted()) {
+                curved = true;
+                last_gap = last_bound = kInf;
+                continue;
+            }
+            // Curved: the chi2 is proved within kProof of the smallest one, or a round at the last eps gained
+            // nothing (flat). The second is a stall exit for runs that rounding holds, not a proof.
+            if (curved ? flat || 2.0 * bound <= kProof * (gap - 2.0 * bound) : bound <= (flat ? kProof : kCert) * gap) break;
+            if (exact && (met || flat)) break;
+            if ((eps > kTry && !curved) || bound > 0.1 * last_bound) {
                 // At the last eps a round moves the multiplier of a light cell by too little, always in the
                 // same direction: go on in that direction without a penalty.
                 ray = flat;
                 if (ray) { da = a; dn = nu_round; }
                 factor |= eps > eps_min;
-                eps = std::max(kShrink * eps, eps_min);
+                eps = std::max((curved ? kNear : kShrink) * eps, eps_min);
             }
             last_gap = gap;
             last_bound = bound;
@@ -213,7 +267,7 @@ GregResult greg_solve(CalibState& st) {
             for (int c = 0; c < M; c++) D[c] = side[c] == 0 || (keep && D[c] > 0.0) ? w[c] : 0.0;
             compute_normal_equations(ct, D.data(), N.data(), off.data(), K, nn);
             for (size_t i = 0; i < nn; i++) e[i] = N[i * nn + i];
-            normal_rows(st, ct, off.data(), N.data(), nn, e.data(), nullptr, 0.0);
+            normal_rows(model, ct, off.data(), N.data(), nn, e.data(), nullptr, 0.0);
             for (size_t i = 0; i < nn; i++) {
                 z[i] = e[i];
                 J[i] = p[i] > 0.0 ? 1.0 / std::sqrt(N[i * nn + i] + eps * p[i]) : 0.0;

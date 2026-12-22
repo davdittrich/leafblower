@@ -67,3 +67,19 @@ def test_target_near_1e_9_next_to_a_very_light_cell():
     assert r["result"]["status"] == 0
     assert x.max() <= 2 * (1 + 1e-12) and x.sum() == pytest.approx(6, rel=1e-12)
     assert max(abs(x[df[v] == j].sum() / 6 - t) for v in tg for j, t in tg[v].items()) <= 1e-9
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("mode", ["cell", "unit"])
+def test_smallest_reported_chi2_when_a_margin_has_missing_rows(mode):
+    n = [4, 2, 4, 6, 1]
+    df = pd.DataFrame({"a": np.repeat(np.array(["x", "x", "y", None, None], dtype=object), n),
+                       "b": np.repeat(["p", "q", "q", "p", "q"], n)})
+    r = harvest(df, {"a": {"x": .05, "y": .95}, "b": {"p": .8, "q": .2}}, method="greg", min_weight=.5, max_weight=2,
+                bounds_mode=mode, max_iterations=500, attach_weights=False,
+                convergence={"metric": "chi2", "absolute": 1e-18})
+    w = np.asarray(r["weights"])
+    assert r["result"]["status"] == 5
+    assert r["result"]["chi2"] <= 21.18510875 * 1.001  # reference: Clarabel, cone program
+    assert w.max() <= 2 * (1 + 1e-12) and w.min() >= .5 * (1 - 1e-12)
+    assert w.sum() == pytest.approx(17, rel=1e-12)

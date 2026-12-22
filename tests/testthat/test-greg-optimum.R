@@ -138,3 +138,32 @@ test_that("greg meets targets near 1e-9 next to very light cells", {
                    c = c("b", "b", "e", "d", "e", "c")),
         c(.43, 1.4, 1.4, 5e-8, 1.4, 1.4), c(2.7e-10, 1, 1.2e-10, .66, .061, 4.3), 1.4, "unit")
 })
+
+test_that("greg returns the smallest reported chi2 when a margin has missing rows", {
+  n  <- c(4, 2, 4, 6, 1)
+  df <- data.frame(a = rep(c("x", "x", "y", NA, NA), n), b = rep(c("p", "q", "q", "p", "q"), n))
+  for (mode in c("cell", "unit")) {
+    w <- suppressWarnings(harvest(df, list(a = c(x = .05, y = .95), b = c(p = .8, q = .2)), method = "greg",
+      min_weight = .5, max_weight = 2, bounds_mode = mode, max_iterations = 500L, attach_weights = FALSE,
+      convergence = list(metric = "chi2", absolute = 1e-18)))
+    r <- attr(w, "result")
+    expect_identical(r$status, 5L, label = mode)
+    expect_lte(r$chi2, 21.18510875 * 1.001, label = mode)  # reference: Clarabel, cone program
+    expect_lte(max(w), 2 * (1 + 1e-12), label = mode)
+    expect_gte(min(w), .5 * (1 - 1e-12), label = mode)
+    expect_equal(sum(w), 17, tolerance = 1e-12, label = mode)
+  }
+})
+
+test_that("greg aims at the reported chi2 as soon as the targets are proved out of reach", {
+  # A later switch solves rounds that aim at another point (65 steps).
+  set.seed(32)
+  draw <- function() rexp(40) + .05
+  df <- data.frame(a = factor(sample(40, 5000, TRUE, prob = draw()), 1:40),
+                   b = factor(sample(40, 5000, TRUE, prob = draw()), 1:40))
+  df$b[seq(1, 5000, 7)] <- NA
+  tg <- lapply(df, function(x) { p <- draw(); setNames(p / sum(p), levels(x)) })
+  w <- suppressWarnings(harvest(df, tg, method = "greg", min_weight = 0, max_weight = 5, attach_weights = FALSE))
+  expect_identical(attr(w, "result")$status, 5L)
+  expect_lt(attr(w, "result")$iterations, 45L)
+})
