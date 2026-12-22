@@ -80,7 +80,6 @@ run <- function(method, label = method, ...) {
 ITERS <- 5000L
 cat("=== leafblower methods ===\n")
 r_oris        <- run("oris",       max_iterations = ITERS)
-r_oris_greedy <- run("oris",       label = "oris+greedy",     max_iterations = ITERS, scheduler = "greedy")
 r_raking       <- run("raking",      max_iterations = ITERS)
 r_raking_sraa  <- run("raking",      label = "raking+sraa",      max_iterations = ITERS, accelerate = TRUE)
 r_raking_greedy <- run("raking",     label = "raking+greedy",    max_iterations = ITERS, scheduler = "greedy")
@@ -106,7 +105,6 @@ cat("\n=== autumn (reference — cached) ===\n")
 
 cat("\n=== Pearson r vs ORIS ===\n")
 pairs <- list(
-  oris_greedy  = "oris+greedy",
   raking        = "raking",
   raking_sraa   = "raking+sraa",
   raking_greedy = "raking+greedy",

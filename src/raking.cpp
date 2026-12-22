@@ -154,12 +154,11 @@ RakingResult raking_solve(CalibState& st) {
     std::vector<double> errRp_k(st.K, 1.0 / st.K);
     std::vector<int> margin_order(st.K);
     std::iota(margin_order.begin(), margin_order.end(), 0);
-    const bool use_greedy = (st.scheduler.mode == SchedulerMode::GREEDY);
+    const bool use_greedy = (st.scheduler == SchedulerMode::GREEDY);
     // R8: greedy reordering breaks SRAA-m's fixed-point geometry; demote silently.
     bool use_greedy_effective = use_greedy;
     if (st.accelerate && use_greedy_effective) {
         use_greedy_effective = false;
-        res.sraa_demoted = true;
         st.log("[raking] greedy scheduler disabled under SRAA-m acceleration; using round_robin");
     }
 

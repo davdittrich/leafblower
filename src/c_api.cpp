@@ -60,9 +60,6 @@ static void pack_solver_result(rk_result_t* dst, const R& src, rk_algorithm_t al
     dst->grake_norm                   = src.base.grake_norm;
     dst->l1_weight_change             = src.base.l1_weight_change;
     dst->algorithm_used               = alg;
-    dst->metric_first_check           = src.base.metric_first_check;
-    dst->metric_prev_check            = src.base.metric_prev_check;
-    dst->prev_check_iter              = src.base.prev_check_iter;
     std::strncpy(dst->message, src.message, sizeof(dst->message) - 1);
     dst->message[sizeof(dst->message) - 1] = '\0';  // CXX.4: strncpy may not NUL-terminate
     // CR-D11 (j7x8.11): surface the bound-violation diagnostic for results that
@@ -74,8 +71,8 @@ static void pack_solver_result(rk_result_t* dst, const R& src, rk_algorithm_t al
 }
 
 // SC1 (leafblower-rywn): narrow the shared, unconstrained lbw::DispatchResult
-// (calib_dispatch.hpp) into the ABI-frozen rk_result_t. The 3 superset-only
-// fields (lm_mu_final, sraa_demoted, plus the obs-level
+// (calib_dispatch.hpp) into the ABI-frozen rk_result_t. The superset-only
+// fields (lm_mu_final, plus the obs-level
 // best_weights vector) have no rk_result_t counterpart and are deliberately
 // NOT copied here (matches Python's existing, already-accepted behavior).
 static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
@@ -96,31 +93,10 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
     dst->convergence_solver_objective = dres.convergence_solver_objective;
     dst->best_error                   = dres.best_error;
     dst->best_iter                    = dres.best_iter;
-    dst->metric_first_check           = dres.metric_first_check;
-    dst->metric_prev_check            = dres.metric_prev_check;
-    dst->prev_check_iter              = dres.prev_check_iter;
     dst->n_bounds_violated            = dres.n_bounds_violated;
     dst->n_bounds_clamped             = dres.n_bounds_clamped;
     std::strncpy(dst->message, dres.solver_message, sizeof(dst->message) - 1);
     dst->message[sizeof(dst->message) - 1] = '\0';
-}
-
-// Plan 02-05 (leafblower-rywn SC1): oris-only diagnostic fields
-// (homotopy_*/min_alpha_seen/
-// final_alpha/greedy_sweeps_taken/eta_final). rk_result_t already carries all
-// of these (pack_oris_result_c wrote them before this migration); the shared
-// pack_dispatch_result_c deliberately does NOT touch them so every OTHER
-// migrated solver keeps rk_result_init's memset/1.0 defaults untouched.
-// Called only from the RK_ALG_ORIS and RK_ALG_NEWTON_KL dispatch branches,
-// immediately after pack_dispatch_result_c.
-static void pack_dispatch_oris_extras_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
-    if (!dst) return;
-    dst->min_alpha_seen        = dres.min_alpha_seen;
-    dst->final_alpha           = dres.final_alpha;
-    dst->homotopy_levels_used  = dres.homotopy_levels_used;
-    dst->homotopy_final_factor = dres.homotopy_final_factor;
-    dst->greedy_sweeps_taken   = dres.greedy_sweeps_taken;
-    dst->eta_final             = dres.eta_final;
 }
 
 extern "C" {
@@ -139,14 +115,7 @@ void rk_params_init(rk_params_t* p) {
     p->log_fn        = nullptr;
     p->log_ctx       = nullptr;
     p->bounds_mode   = RK_BOUNDS_CELL;  /* explicit for clarity; memset=0 already gives this */
-    p->homotopy.n_levels       = 1;
-    p->homotopy.start_factor   = 1.0;
-    p->homotopy.budget_split_p = 0.5;
     p->scheduler               = RK_SCHED_ROUND_ROBIN;
-    p->eta_mode                = RK_ETA_FIXED;
-    p->eta_start               = 1.0;
-    p->eta_end                 = 1.0;
-    p->eta_schedule_power      = 0.5;
     p->pct_tol                 = 0.001;
     p->absolute_tol            = 0.0;
     p->metric                  = 0;  /* MAX_ERR */
@@ -169,9 +138,6 @@ void rk_result_init(rk_result_t* r) {
     r->convergence_rule                 = 1;      /* IMPROVEMENT */
     r->convergence_tol                  = 0.001;
     r->convergence_iter                 = -1;     /* -1 = did not converge */
-    r->metric_first_check  = std::numeric_limits<double>::infinity();  /* Inf sentinel: not yet captured */
-    r->metric_prev_check   = std::numeric_limits<double>::infinity();  /* Inf sentinel: not yet captured */
-    r->prev_check_iter     = -1;                                       /* -1: not yet captured */
 }
 
 static int validate_inputs(int n, int K,
@@ -243,17 +209,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         auto_selected = true;  // route_auto ran
     }
 
-    // j7x8.21: reject non-finite / non-positive homotopy factors at the c_api boundary
-    // (mirrors the r_bridge .Call check). A NaN/Inf factor flows into the geometric
-    // schedule k_start*pow(1/k_start,frac) → NaN current_max_weight; a NaN
-    // start_factor also silently disables the tightest-level guard.
-    if (!std::isfinite(p->homotopy.start_factor) || p->homotopy.start_factor <= 0.0) {
-        if (result)
-            std::snprintf(result->message, sizeof(result->message),
-                "homotopy_start_factor must be finite and > 0");
-        return RK_ERR_BADARG;
-    }
-
     // Build CalibState
     lbw::CalibState st;
     st.n = n; st.K = K;
@@ -278,18 +233,9 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.log_fn        = p->log_fn;
     st.log_ctx       = p->log_ctx;
     // Thread overlay config
-    st.homotopy.n_levels        = p->homotopy.n_levels;
-    st.homotopy.start_factor    = p->homotopy.start_factor;
-    st.homotopy.budget_split_p  = p->homotopy.budget_split_p;
-    st.scheduler.mode           = (p->scheduler == RK_SCHED_GREEDY)
+    st.scheduler                = (p->scheduler == RK_SCHED_GREEDY)
                                     ? lbw::SchedulerMode::GREEDY
                                     : lbw::SchedulerMode::ROUND_ROBIN;
-    st.eta_schedule.mode        = (p->eta_mode == RK_ETA_TANG_DYNAMIC)
-                                    ? lbw::EtaScheduleMode::TANG_DYNAMIC
-                                    : lbw::EtaScheduleMode::FIXED;
-    st.eta_schedule.eta_start     = p->eta_start;
-    st.eta_schedule.eta_end       = p->eta_end;
-    st.eta_schedule.schedule_power = p->eta_schedule_power;
     st.convergence_cfg.pct_tol      = p->pct_tol;
     st.convergence_cfg.absolute_tol = p->absolute_tol;
     st.convergence_cfg.metric       = static_cast<lbw::CalibMetric>(p->metric);
@@ -316,9 +262,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     if (alg == RK_ALG_RAKING) {
         // SC1 (leafblower-rywn): routed through the shared dispatch table
         // instead of calling the raking solver + a manual field copy
-        // directly. sraa_demoted is a superset-only DispatchResult field
-        // with no rk_result_t counterpart (pack_dispatch_result_c) — Python's
-        // result dict is unaffected, exactly as before this migration.
+        // directly.
         lbw::DispatchResult dres_rk;
         lbw::dispatch_solver(alg, st, dres_rk);
         pack_dispatch_result_c(result, dres_rk);
@@ -368,17 +312,10 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     } else if (alg == RK_ALG_NEWTON_KL) {
         // SC1 (leafblower-rywn): routed through the shared dispatch table
         // instead of calling lbw::newton_calibrate + pack_newton_result_c
-        // directly. Reusing pack_dispatch_oris_extras_c here (rather than a near-duplicate
-        // "newton extras" packer) is exact: DispatchResult's default-
-        // constructed ORIS-only-field values (min_alpha_seen=1.0,
-        // final_alpha=1.0, homotopy_final_factor=1.0, all others 0/0.0) are
-        // byte-identical to what pack_newton_result_c hardcoded, and the
-        // new RK_ALG_NEWTON_KL dispatch arm deliberately leaves those fields
-        // untouched — so this reproduces the pre-migration reset exactly.
+        // directly.
         lbw::DispatchResult dres_nk;
         lbw::dispatch_solver(alg, st, dres_nk);
         pack_dispatch_result_c(result, dres_nk);
-        pack_dispatch_oris_extras_c(result, dres_nk);
         for (int i = 0; i < n; i++) weights[i] = st.weights[i];
         return dres_nk.status;
     } else {
@@ -406,16 +343,11 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
             iterations = dres_or.iterations;
             max_error = dres_or.max_error;
             used = RK_ALG_ORIS;
-            if (result) {
-                pack_dispatch_result_c(result, dres_or);
-                pack_dispatch_oris_extras_c(result, dres_or);
-            }
+            pack_dispatch_result_c(result, dres_or);
         }
     }
 
-    // GH #1 T4b: the newton_kl retry of AUTO; auto_retry_newton_kl owns the decision. The
-    // default-constructed ORIS-only fields of a fresh DispatchResult are the documented
-    // non-ORIS values, so packing the retry resets them.
+    // GH #1 T4b: the newton_kl retry of AUTO; auto_retry_newton_kl owns the decision.
     if (p->algorithm == RK_ALG_AUTO) {
         lbw::DispatchResult dres_fb;
         if (lbw::auto_retry_newton_kl(st, alg, auto_retry, weights_backup, dres_fb)) {
@@ -423,10 +355,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
             iterations = dres_fb.iterations;
             max_error  = dres_fb.max_error;
             used       = RK_ALG_NEWTON_KL;
-            if (result) {
-                pack_dispatch_result_c(result, dres_fb);
-                pack_dispatch_oris_extras_c(result, dres_fb);
-            }
+            pack_dispatch_result_c(result, dres_fb);
         }
     }
 

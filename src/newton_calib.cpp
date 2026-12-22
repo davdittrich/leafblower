@@ -120,8 +120,15 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     const double* S = be.bucket.data();
     const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
     const double level = kl_rounding_level(CalibMetric::MARGINAL_KL, st.n, K);
+    const double step_level = kl_rounding_level(CalibMetric::KL, st.n, K);
     const bool any_na = std::count(has_na.begin(), has_na.end(), 1) > 0;
     double kl_ref = std::numeric_limits<double>::infinity();
+    // With missing rows the KL can stay flat while a category that is too heavy falls to the level of a
+    // light one. A Newton step lowers its log mass by about 1, so the run gets one more step for each
+    // unit of the log range of the design masses.
+    double b_min = DBL_MAX, b_max = -DBL_MAX;
+    for (int c = 0; c < M; c++) if (D[c] > 0.0) { b_min = std::min(b_min, base[c]); b_max = std::max(b_max, base[c]); }
+    const int patience = 5 * kIdle + static_cast<int>(b_max - b_min);
     int idle = 0;
     double mu = kDamp0;
     int step = 0;
@@ -129,7 +136,10 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     while (!(be.best.best_metric < tol && be.cm.errRp < st.tol_abs) && step < st.inner_max_iter) {
         for (int k = 0; k < K; k++) {
             const double tot = margin_total(ct, k, S + off[k], st.cat_counts[k], n_d);
-            for (int a = off[k]; a < off[k + 1]; a++) G[a] = std::fma(-T[a], tot, S[a]) / n_d;
+            for (int a = off[k]; a < off[k + 1]; a++) {
+                G[a] = std::fma(-T[a], tot, S[a]) / n_d;
+                P[a] = std::max(mu * (S[a] / n_d + kMetricEps * (tot / n_d)), kTiny);  // the damping
+            }
         }
         for (int i = 0; i < m; i++) y[i] = p.x[i] > lo[i] && p.x[i] < hi[i] ? p.x[i] / n_d : 0.0;
         sum_cells(y, F);  // the free mass
@@ -146,23 +156,24 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         // l1_weight measures steps, not fit: it needs a first step, and an exact fit does not end it.
         // With missing rows the bound is not one of the KL, so it cannot end the loop alone; gap < KL
         // still proves that no weights meet the targets. The loop then stops when the KL stays within
-        // 1% of its best for kIdle steps, without that proof for 5 kIdle steps.
+        // 1% of its best for kIdle steps, without that proof for `patience` steps.
         if (be.cm.marginal_kl < (1.0 - kGap) * kl_ref) { kl_ref = be.cm.marginal_kl; idle = 0; } else idle++;
-        const bool stop = any_na ? idle >= (gap < be.cm.marginal_kl ? kIdle : 5 * kIdle)
+        const bool stop = any_na ? idle >= (gap < be.cm.marginal_kl ? kIdle : patience)
                                  : gap <= kGap * be.cm.marginal_kl;
         if ((be.cm.marginal_kl < level ? !be.l1 : stop) &&
             std::isfinite(be.best.best_metric)) break;
 
         // Hessian: covariance of the categories over the free mass, damped, with a unit diagonal. The
-        // damping of a category is mu times its share P. Its row in a margin with missing rows is
-        // S_j - t_j D, and normal_rows gives the covariance of these rows.
+        // damping P of a category is mu times its smoothed mass, the weight that margin_kl_slope gives
+        // it: relative to the total of its margin, so a light margin has light damping. Its row in a
+        // margin with missing rows is S_j - t_j D, and normal_rows gives the covariance of these rows.
+        // It stays positive, so that a category whose mass is all at a bound still gets a step.
         // f (1 - f / W) = f f_rest / W, with f_rest = the free mass outside the category.
         if (const int rc = compute_normal_equations(ct, F.data(), H.data(), off.data(), K, nn); rc != RK_OK) {
             res.base.status = rc;
             return res;
         }
         aggregate_all_margins(st, ct, F.data(), f.data(), f.data() + nc);
-        for (int a = 0; a < nc; a++) P[a] = mu * (S[a] / n_d + kMetricEps);  // the damping
         outside(f, f_rest);
         normal_rows(st, ct, off.data(), H.data(), nn, f.data(), var.data(), W);
         for (int k = 0; k < K; k++) for (int a = off[k]; a < off[k + 1]; a++)
@@ -176,12 +187,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
             dl[a] = G[a] * sc[a];
         }
         step++;
-        if (cholesky_factor_upper(H.data(), nn) != RK_OK) {
-            mu *= 100.0;
-            if (std::isfinite(mu)) continue;
-            failed = true;
-            break;
-        }
+        if (cholesky_factor_shifted(H.data(), nn) != RK_OK) { failed = true; break; }
         cholesky_solve(H.data(), nn, dl.data());
         double gd = 0.0, s_min = DBL_MAX, s_max = -DBL_MAX;
         for (int a = 0; a < nc; a++) { dl[a] *= sc[a]; gd += G[a] * dl[a]; }
@@ -208,7 +214,9 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
                     B += dx * (std::isnormal(z) ? std::log(z) : std::log(g) + std::log(v[i]) - std::log(x1));
                 }
             }
-            accepted = B / n_d <= (1.0 - 1e-4) * al * gd;
+            // With missing rows a step can fit a light margin while the rounding of the heavy rows alone
+            // gives B / n up to about the KL rounding level: a B below it cannot refuse the step.
+            accepted = B / n_d <= (1.0 - 1e-4) * al * gd || (any_na && B / n_d <= step_level);
         }
         if (!accepted) { failed = !std::isfinite(B); break; }
         lam = trial;

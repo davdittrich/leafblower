@@ -119,10 +119,13 @@ test_that("raking's KL objective counts the mass of subnormal cells (F)", {
 })
 
 test_that("no category loses its mass on a capped fit (L, V)", {
-  runs <- list(L = f6_run(f6_big(20000, .99), "oris", max_iterations = 300),
-               L10 = f6_run(f6_big(10000, .99), "oris", max_iterations = 300),
-               V = f6_run(f6_big(20000, 4e-155), "oris", max_iterations = 50))
-  for (i in names(runs)) expect_identical(runs[[i]]$min_alpha_seen, 1, label = i)
+  runs <- list(L = list(f6_big(20000, .99), 300), L10 = list(f6_big(10000, .99), 300),
+               V = list(f6_big(20000, 4e-155), 50))
+  for (i in names(runs)) {
+    fx <- runs[[i]][[1]]
+    w <- f6_run(fx, "oris", max_iterations = runs[[i]][[2]])$w
+    for (v in names(fx$df)) expect_gt(min(tapply(w, fx$df[[v]], sum)), 0, label = paste(i, v))
+  }
 })
 
 test_that("a capped cell of design mass 1e-310 leaves finite oris weights (S5)", {
@@ -172,17 +175,14 @@ test_that("cells of design mass 2^-1074 reach their targets (M, E)", {
 test_that("oris holds a zero-target category at the lower bound (Z, Z0, ZB)", {
   x <- .a400 == "x"; p <- .b400 == "p"
   m <- "oris"
-  for (s in c("round_robin", "greedy")) {
-    lab <- paste(m, s)
-    r <- f6_run(f6_fx$Z, m, scheduler = s)
-    expect_lte(max(abs(r$w[x] - .1)), 1e-12, label = paste("Z", lab))
-    expect_lte(abs(sum(r$w[p]) / sum(r$w) - .3), 1e-3, label = paste("Z b share", lab))
-    r <- f6_run(f6_fx$Z0, m, scheduler = s)
-    expect_identical(r$w[x], rep(0, 200), label = paste("Z0", lab))
-    expect_identical(r$status, 0L, label = paste("Z0", lab))
-    r <- f6_run(f6_fx$ZB, m, scheduler = s)
-    expect_identical(r$w[1], 0, label = paste("ZB", lab))
-  }
+  r <- f6_run(f6_fx$Z, m)
+  expect_lte(max(abs(r$w[x] - .1)), 1e-12, label = "Z")
+  expect_lte(abs(sum(r$w[p]) / sum(r$w) - .3), 1e-3, label = "Z b share")
+  r <- f6_run(f6_fx$Z0, m)
+  expect_identical(r$w[x], rep(0, 200), label = "Z0")
+  expect_identical(r$status, 0L, label = "Z0")
+  r <- f6_run(f6_fx$ZB, m)
+  expect_identical(r$w[1], 0, label = "ZB")
 })
 
 test_that("oris fits targets with a subnormal share within the cap (T)", {
@@ -193,11 +193,9 @@ test_that("oris fits targets with a subnormal share within the cap (T)", {
 
 test_that("oris keeps a cell mass below exp(-700) exact (R28)", {
   # GH1-F72. No cap binds on the first two cells, so their weights keep the ratio of their targets.
-  for (s in c("round_robin", "greedy")) {
-    w <- f6_run(f6_fx$R28, "oris", scheduler = s, convergence = list(metric = "max_err"))$w
-    expect_lte(abs(w[1] / 2^-1008 / w[2] - 1), 1e-11, label = s)
-    expect_equal(w[1] / 3.674961e-304, 1, tolerance = 1e-6, label = s)
-  }
+  w <- f6_run(f6_fx$R28, "oris", convergence = list(metric = "max_err"))$w
+  expect_lte(abs(w[1] / 2^-1008 / w[2] - 1), 1e-11)
+  expect_equal(w[1] / 3.674961e-304, 1, tolerance = 1e-6)
 })
 
 test_that("oris fits exactly with a zero-target category and min_weight 0 (D2p)", {
@@ -206,12 +204,10 @@ test_that("oris fits exactly with a zero-target category and min_weight 0 (D2p)"
                list(a = c("0" = .6, "1" = .4, "2" = 0), b = c("0" = .5, "1" = .5)),
                min_weight = 0, max_weight = 50)
   m <- "oris"
-  for (s in c("round_robin", "greedy")) {
-    # max_err: a max_error of 1e-11 changes marginal_kl by about 1e-22, which cannot rank sweeps.
-    r <- f6_run(fx, m, scheduler = s, convergence = list(metric = "max_err"))
-    expect_identical(r$status, 0L, label = paste(m, s))
-    expect_lte(r$max_error, 1e-15, label = paste(m, s))
-  }
+  # max_err: a max_error of 1e-11 changes marginal_kl by about 1e-22, which cannot rank sweeps.
+  r <- f6_run(fx, m, convergence = list(metric = "max_err"))
+  expect_identical(r$status, 0L)
+  expect_lte(r$max_error, 1e-15)
 })
 
 test_that("newton_kl does not count rows of design weight 0 as bound violations (N5)", {

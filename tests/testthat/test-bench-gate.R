@@ -1,23 +1,11 @@
-test_that("stepstone-fulldata AB config meets merge floor (errRp) + Pearson agreement", {
+# GH1-F52: the owner's rule for the full stepstone data. benchmarks/stepstone_fulldata_gate.R writes the report.
+test_that("stepstone fulldata: default oris fits no worse than autumn and agrees with it", {
   skip_on_cran()
   # Only run when explicitly triggered (not in normal devtools::test() runs).
   skip_if(Sys.getenv("LBW_BENCH_GATE") == "")
-  rpt_path <- bench_path("stepstone_fulldata_homotopy_report.rds")
-  report   <- readRDS(rpt_path)
-  ab_row   <- report[report$config == "leafblower_AB", ]
-  # Gate uses internal errRp (comparable to lb_max_error=0.00222 in reference commit 9a97cc8).
-  # tapply max_err and errRp are different metrics — gate uses errRp column.
-  errRp_col <- if ("errRp" %in% names(report)) "errRp" else "max_err"
-  expect_lte(ab_row[[errRp_col]], 1.60e-3)
-  expect_gte(attr(report, "pearson_r")[["AB"]], 0.99)
-})
-
-test_that("stepstone-fulldata rate slope <= -0.75 (beats O(t^-0.5) baseline)", {
-  skip_on_cran()
-  skip_if(Sys.getenv("LBW_BENCH_GATE") == "")
-  rds_path <- bench_path("final_rate_slope.rds")
-  res <- readRDS(rds_path)
-  expect_lte(res$slope, -0.75)
+  r <- readRDS(bench_path("stepstone_fulldata_gate_report.rds"))
+  expect_lte(r$margin_kl[r$config == "oris"], r$margin_kl[r$config == "autumn"])
+  expect_gte(r$cor_autumn[r$config == "oris"], .99)
 })
 
 test_that("honest gate: leafblower_oris medium_100k_5margins bound/accuracy", {

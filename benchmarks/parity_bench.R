@@ -88,10 +88,8 @@ run <- function(label, conv, ...) {
 
 cfg <- list(
   list("oris",                  DEF, method = "oris"),
-  list("oris_greedy",           DEF, method = "oris",      scheduler = "greedy"),
   list("raking",                 DEF, method = "raking"),
   list("greenkhorn",             DEF, method = "greenkhorn"),
-  list("greenkhorn_greedy",      DEF, method = "greenkhorn", scheduler = "greedy"),
   list("greenkhorn_accel",       DEF, method = "greenkhorn", accelerate = TRUE),
   list("sinkhorn",               DEF, method = "sinkhorn"),
   list("chebyshev",              DEF, method = "chebyshev"),

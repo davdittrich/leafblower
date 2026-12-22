@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # benchmarks/allmethod_bench.py
-# Python/R parity benchmark: all methods + accel/greedy on stepstone fulldata.
+# Python/R parity benchmark: all methods + accel on stepstone fulldata.
 # Uses improvement rule (stall detection) matching allmethod_bench.R.
 # Tier-1 metrics: marginal_kl + wall_time.
 
@@ -99,11 +99,9 @@ def run(label, conv, **kwargs):
 cfg = [
     # oris family — natural: marginal_kl
     ("oris",                  KL,   {"method": "oris"}),
-    ("oris + greedy",         KL,   {"method": "oris",      "scheduler": "greedy"}),
     # raking/greenkhorn family — natural: weight-kl (Csiszar-Tusnady monotone)
     ("raking",                 WKL,  {"method": "raking"}),
     ("greenkhorn",             WKL,  {"method": "greenkhorn"}),
-    ("greenkhorn + greedy",    WKL,  {"method": "greenkhorn", "scheduler": "greedy"}),
     ("greenkhorn + accel",     WKL,  {"method": "greenkhorn", "accelerate": True}),
     # KL/dual family
     ("sinkhorn",               WKL,  {"method": "sinkhorn"}),

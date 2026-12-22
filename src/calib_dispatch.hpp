@@ -172,7 +172,7 @@ inline bool apply_rule(
 
     // Route A: early-return on short-circuit halt — prev retains at-convergence
     // baseline value, NOT the post-halt curr.  This prevents prev from leaking
-    // the halting curr into any re-entry path (homotopy restart, SRAA, diagnostics).
+    // the halting curr into any re-entry path (SRAA, diagnostics).
     if (converged) return true;
 
     prev = curr;   // sliding-window baseline for next call (only when not converged)
@@ -411,7 +411,8 @@ inline void row_multipliers(const CalibState& st, const CellTable& ct, const int
 
 /// N = A diag(D) A' of the categories to P N P', the matrix of the rows S_j - t_j D, for the margins
 /// with missing rows. e: A D 1 on entry, P A D 1 on return. v (optional, size nn): there the
-/// diagonal of P N P' - e e' / d0 as a sum of non-negative terms (d0 = sum D).
+/// diagonal of P N P' - e e' / d0 as a sum of non-negative terms (d0 = sum D). It needs the missing
+/// mass of margin k in e[nn + k]: d0 - e_i would lose a rest far below e_i.
 inline void normal_rows(const CalibState& st, const CellTable& ct, const int* off, double* N,
                         std::size_t nn, double* e, double* v, double d0) {
     std::vector<double> s(nn);
@@ -436,7 +437,7 @@ inline void normal_rows(const CalibState& st, const CellTable& ct, const int* of
             for (int j = 0; j < nj; j++)
                 N[(a0 + i) * nn + a0 + j] = i == j ? u * u * p + t[i] * t[i] * o
                                                    : t[i] * t[j] * E - t[j] * p - t[i] * e[a0 + j];
-            if (v) v[a0 + i] = d0 > 0.0 ? (u * u * p * (d0 - p) + t[i] * t[i] * o * (d0 - o) + 2.0 * t[i] * u * p * o) / d0 : 0.0;
+            if (v) v[a0 + i] = d0 > 0.0 ? u * u * p * ((o + e[nn + k]) / d0) + t[i] * t[i] * o * ((p + e[nn + k]) / d0) + 2.0 * t[i] * u * p * (o / d0) : 0.0;
         }
         for (int j = 0; j < nj; j++) s[j] = e[a0 + j];
         for (int j = 0; j < nj; j++) {
@@ -688,7 +689,7 @@ inline void expand_obs(const CellTable& ct, const double* X, const double* D,
 /// rtol=1e-6 vs prior literal-1e300 build is the gate.
 inline constexpr double kUnboundedSentinel = 1e300;
 
-/// Default of rk_params_t::inner_max_iter. ORIS sizes its early homotopy levels from it.
+/// Default of rk_params_t::inner_max_iter.
 inline constexpr int kDefaultMaxIter = 500;
 
 /// Minimum total weight for which the Σw=n renormalization (norm = n/total_w) is
@@ -702,10 +703,9 @@ inline constexpr double kMinSafeTotalWeight = 1e-100;
 #endif
 
 /// The cap a box uses: at most kUnboundedSentinel, so that cap × cell count stays finite.
-inline double resolve_hi(double max_weight) noexcept {
-    return std::min(max_weight, kUnboundedSentinel);
+inline double resolve_hi(const CalibState& st) noexcept {
+    return std::min(st.max_weight, kUnboundedSentinel);
 }
-inline double resolve_hi(const CalibState& st) noexcept { return resolve_hi(st.max_weight); }
 
 // The per-cell box owner is cell_box / compute_cell_bounds in cell_table.hpp.
 
@@ -1430,8 +1430,8 @@ inline double compute_weight_kl(
 
 /// GH1-F23: the ONE best rule and exit of the solvers. A candidate is
 /// a vector of cell masses X. It is scored by the run's selected metric on the cell sums of the
-/// weights the exit returns for it: one bound_cell_mass on the exit box (max_weight, never a
-/// homotopy level's wider box), as in finalize_weights_buf. The winner is the candidate with the
+/// weights the exit returns for it: one bound_cell_mass on the exit box, as in
+/// finalize_weights_buf. The winner is the candidate with the
 /// lowest finite score (wins() has the tie rule); X is kept, not its scaled copy.
 /// The start is step 0, a candidate at every budget. For l1_weight the score is the change
 /// sum |X - X_prev| / n of one sweep, and the start scores +Inf (it has no sweep).
@@ -1574,9 +1574,6 @@ struct DispatchResult {
     double          convergence_solver_objective = 0.0;
     double          best_error                   = std::numeric_limits<double>::infinity();
     int             best_iter                    = 0;
-    double          metric_first_check           = std::numeric_limits<double>::infinity();
-    double          metric_prev_check            = std::numeric_limits<double>::infinity();
-    int             prev_check_iter              = -1;
     int             n_bounds_violated            = 0;
     int             n_bounds_clamped             = 0;
     char            solver_message[256]          = {};
@@ -1584,22 +1581,6 @@ struct DispatchResult {
     bool            auto_retry                   = false;
     /* SUPERSET-ONLY (no rk_result_t field, Task 1 inventory): newton_kl diagnostics. */
     double          lm_mu_final                  = 0.0;
-    /* SUPERSET-ONLY: raking SRAA scheduler-demotion flag (ORIS has no SRAA path). */
-    bool            sraa_demoted                 = false;
-    /* ORIS-only diagnostics (plan 02-05). rk_result_t (leafblower.h)
-     * already carries every one of these — pack_oris_result_c wrote them
-     * directly from ORISResult before this migration. pack_dispatch_result_c
-     * (c_api.cpp, shared by every OTHER migrated solver) deliberately does
-     * NOT copy them, so a non-oris solver correctly leaves rk_result_init's
-     * memset/1.0 defaults untouched; c_api.cpp's oris branch calls
-     * a dedicated pack_dispatch_oris_extras_c after pack_dispatch_result_c.
-     * Defaults mirror r_bridge.cpp's res_* locals / ORISResult's own defaults. */
-    double          min_alpha_seen               = 1.0;
-    double          final_alpha                  = 1.0;
-    int             homotopy_levels_used         = 0;
-    double          homotopy_final_factor        = 1.0;
-    int             greedy_sweeps_taken          = 0;
-    double          eta_final                    = 0.0;
     /* SUPERSET-ONLY: obs-level snapshot, distinct from rk_calibrate's in-place
      * `weights` output param. Heap-backed — callers holding a function-scope
      * DispatchResult across an Rf_error() call site must swap-release this
@@ -1703,9 +1684,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1731,9 +1709,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1759,9 +1734,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1787,9 +1759,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1841,9 +1810,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1875,16 +1841,10 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_RAKING;
-            // SUPERSET-ONLY: r_bridge's res_sraa_demoted local is R-only
-            // (rk_result_t has no counterpart — see pack_dispatch_result_c).
-            out.sraa_demoted                 = res.sraa_demoted;
             out.best_weights                 = std::move(res.base.best_weights);
             break;
         }
@@ -1912,20 +1872,10 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_ORIS;
-            out.min_alpha_seen               = res.min_alpha_seen;
-            out.final_alpha                  = res.final_alpha;
-            out.homotopy_levels_used         = res.homotopy_levels_used;
-            out.homotopy_final_factor        = res.homotopy_final_factor;
-            out.greedy_sweeps_taken          = res.greedy_sweeps_taken;
-            out.eta_final                    = res.eta_final;
-            out.sraa_demoted                 = res.sraa_demoted;
             out.best_weights                 = std::move(res.base.best_weights);
             break;
         }
@@ -1947,9 +1897,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1957,10 +1904,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             // SUPERSET-ONLY (no rk_result_t field): newton_kl's own diagnostics.
             out.lm_mu_final                  = res.lm_mu_final;
             out.best_weights                 = std::move(res.base.best_weights);
-            // newton never sets ORIS-only diagnostics (min_alpha_seen, ..., eta_final); DispatchResult's default-
-            // constructed values for those members ARE the documented non-ORIS
-            // defaults (1.0/0/1.0/... — see struct comment above), so this arm
-            // leaves them untouched by design.
             break;
         }
         default:

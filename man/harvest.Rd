@@ -18,14 +18,7 @@ harvest(
   convergence = list(),
   sor = NULL,
   bounds_mode = "cell",
-  homotopy_levels = 1L,
-  homotopy_start_factor = 1,
-  homotopy_budget_p = 0.5,
   scheduler = c("round_robin", "greedy"),
-  eta_schedule = c("fixed", "tang_dynamic"),
-  eta_start = 1,
-  eta_end = 1,
-  eta_schedule_power = 0.5,
   accelerate = FALSE,
   add_na_proportion = FALSE,
   auto_collapse = FALSE,
@@ -165,25 +158,10 @@ The same stop applies in cell mode, where a cell
 whose rows all have design weight 0 counts at \code{min_weight}, not
 \code{max_weight}. A positive \code{min_weight} on such a cell is infeasible.}
 
-\item{homotopy_levels}{Number of homotopy levels (default 1 = disabled). Values > 1
-move max_weight from \code{homotopy_start_factor * max_weight} to \code{max_weight}
-across n levels. The last level always solves at \code{max_weight}.}
-
-\item{homotopy_start_factor}{Starting max_weight multiplier (default 1.0 = no change).}
-
-\item{homotopy_budget_p}{Budget split fraction across homotopy levels (default 0.5).}
-
-\item{scheduler}{Margin sweep scheduler: "round_robin" (default) or "greedy"
-(Greenkhorn priority).}
-
-\item{eta_schedule}{Schedule of the damping factor across homotopy levels, for \code{"oris"}
-with \code{homotopy_levels} > 1: "fixed" (default) or "tang_dynamic".}
-
-\item{eta_start}{Multiplier of the damping at the first level (default 1.0).}
-
-\item{eta_end}{Multiplier of the damping at the last level (default 1.0).}
-
-\item{eta_schedule_power}{Power for Tang-eta schedule interpolation (default 0.5).}
+\item{scheduler}{Order of the margins in a sweep of \code{method="raking"}:
+\code{"round_robin"} (default) or \code{"greedy"} (largest error first).
+\code{accelerate = TRUE} always uses \code{"round_robin"}. \code{"greedy"} with any other
+method stops with an error.}
 
 \item{accelerate}{Logical. Enable Safeguarded Regularized Anderson Acceleration
 (SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.
@@ -282,11 +260,6 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           \code{"budget"} (\code{max_iterations} spent before the criterion was met),
           \code{"stall"} (stopped early without progress), or
           \code{"best_reached"} (status 6).
-        \item \code{sraa_demoted}: logical; \code{TRUE} iff SRAA-m
-          acceleration was requested with \code{scheduler="greedy"} and the
-          greedy scheduler was demoted to round-robin (greedy is incompatible
-          with SRAA's fixed-point geometry). \code{FALSE} for every solver
-          except raking, and whenever no demotion occurred.
       }
     }
     \item{\code{algorithm}}{Character name of the solver used.}

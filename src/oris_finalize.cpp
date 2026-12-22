@@ -1,5 +1,5 @@
 // Cold post-loop finalization for ORIS, split out of oris.cpp (uu8r.2).
-// Called once per oris_solve() after the homotopy level loop exits: obs
+// Called once per oris_solve() after the sweep loop exits: obs
 // expansion, bounds enforcement, the one status classification,
 // and final diagnostics. Not on the hot path.
 

@@ -1,5 +1,4 @@
 from __future__ import annotations
-import math
 import warnings
 import numpy as np
 import pandas as pd
@@ -212,14 +211,7 @@ def harvest(
     convergence: Optional[Dict] = None,
     sor: Optional[Dict] = None,
     bounds_mode: str = "cell",
-    homotopy_levels: int = 1,
-    homotopy_start_factor: float = 1.0,
-    homotopy_budget_p: float = 0.5,
     scheduler: str = "round_robin",
-    eta_schedule: str = "fixed",
-    eta_start: float = 1.0,
-    eta_end: float = 1.0,
-    eta_schedule_power: float = 0.5,
     accelerate: bool = False,
     add_na_proportion: bool = False,
     auto_collapse: bool = False,
@@ -304,6 +296,9 @@ def harvest(
         weight, and their total share is free. True: their share is held at their share of the
         design weights, and the targets are met among the other rows. A margin with no row with
         a value raises ValueError. A level with the name "NA" is an ordinary level.
+    scheduler : order of the margins in a sweep of "raking": "round_robin" (default) or "greedy"
+        (largest error first). accelerate=True always uses "round_robin". "greedy" with any other
+        method raises ValueError.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
         method "raking" or "greenkhorn" (there on the log factors). True with any other method (including
         "oris", which has no accelerated path) raises ValueError
@@ -328,7 +323,7 @@ def harvest(
         "select_params":  "use method= and scheduler= instead",
         "select_function": "not supported in leafblower; use method=",
         "error_function":  "not supported in leafblower",
-        "adaptive_order":  "use scheduler='greedy' instead",
+        "adaptive_order":  "use method='raking', scheduler='greedy' instead",
         "enforce_mean":    "leafblower always enforces sum(w)=n; param removed",
     }
     for _p, _hint in _REMOVED_PARAMS.items():
@@ -406,12 +401,6 @@ def harvest(
     if scheduler not in _scheduler_map:
         raise ValueError(f"scheduler must be 'round_robin' or 'greedy', got {scheduler!r}")
     _scheduler_int = _scheduler_map[scheduler]
-
-    # eta_schedule: str → int (maps to C field eta_mode)
-    _eta_map = {"fixed": 0, "tang_dynamic": 1}
-    if eta_schedule not in _eta_map:
-        raise ValueError(f"eta_schedule must be 'fixed' or 'tang_dynamic', got {eta_schedule!r}")
-    _eta_mode_int = _eta_map[eta_schedule]
 
     # CR-C15 (kxna.15): reject max_iterations < 1, mirroring R harvest.R. R's wrapper
     # already guards this; Python bypassed it, so max_iterations=0 collapsed the solver
@@ -501,16 +490,8 @@ def harvest(
         "sor_omega_init": sor_omega_init,
         "sor_omega_min":  sor_omega_min,
         "sor_omega_fixed": sor_omega_fixed,
-        # Homotopy config (PY-1)
-        "homotopy_levels":       homotopy_levels,
-        "homotopy_start_factor": homotopy_start_factor,
-        "homotopy_budget_p":     homotopy_budget_p,
-        # Scheduler / eta (PY-1)
+        # Scheduler (PY-1)
         "scheduler":             _scheduler_int,
-        "eta_mode":              _eta_mode_int,
-        "eta_start":             eta_start,
-        "eta_end":               eta_end,
-        "eta_schedule_power":    eta_schedule_power,
         # SRAA (PY-2)
         "accelerate":            int(accelerate),
         "ridge_lambda":          ridge_lambda,
@@ -576,46 +557,10 @@ def harvest(
     iters   = result_dict.get("iterations", 0)
     mstr    = result_dict["convergence_used"]["metric"]
     if result_dict["status"] == 4:  # RK_ERR_BUDGET
-        tol_used  = absolute_tol if absolute_tol > 0.0 else pct_tol
-
-        e_prev    = result_dict.get("metric_prev_check", float("inf"))
-        prev_iter = result_dict.get("prev_check_iter", -1)
-        interval  = b_iter - prev_iter
-        # Geometric-rate extrapolation r_est=(e_final/e_prev)^(1/interval)
-        # models linear convergence (e_k ~ C*r^k) — valid only for
-        # geometrically-convergent solvers (raking/sinkhorn/greenkhorn). NOT
-        # valid for oris: under active box constraints its convergence is
-        # piecewise-linear / slow-rate O(t^-1/2), so a geometric "iterations
-        # needed" projection is meaningless. This also avoids the y2ks.13
-        # clamp-state split (post-clamp best_error vs pre-clamp
-        # metric_prev_check). Keyed on resolved algorithm_used (int):
-        # 1 = RK_ALG_ORIS (c_api.cpp static_assert).
-        is_oris   = result_dict.get("algorithm_used") == 1
-        has_prev  = (not is_oris and
-                     math.isfinite(e_prev) and math.isfinite(e_final) and
-                     e_prev > e_final > 0 and
-                     interval > 0 and
-                     math.isfinite(tol_used) and tol_used > 0)
-        if has_prev:
-            r_est = (e_final / e_prev) ** (1.0 / interval)
-            if 0 < r_est < 1:
-                n_more  = math.ceil(math.log(tol_used / e_final) / math.log(r_est))
-                n_total = b_iter + n_more
-                warnings.warn(
-                    f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                    f"at {iters} iters. Asymptotic rate r={r_est:.4f} "
-                    f"(last {interval} iters): ~{n_total:.0f} total iterations needed.",
-                    UserWarning, stacklevel=2)
-            else:
-                warnings.warn(
-                    f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                    f"at {iters} iters; the convergence criterion is not met.",
-                    UserWarning, stacklevel=2)
-        else:
-            warnings.warn(
-                f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                f"at {iters} iters; the convergence criterion is not met.",
-                UserWarning, stacklevel=2)
+        warnings.warn(
+            f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
+            f"at {iters} iters; the convergence criterion is not met.",
+            UserWarning, stacklevel=2)
     if result_dict["status"] == 5:  # RK_ERR_STALL
         warnings.warn(
             f"leafblower: stopped without progress at {iters} iterations; "

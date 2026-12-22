@@ -131,24 +131,9 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.sor_omega_min = params_dict["sor_omega_min"].cast<double>();
             if (params_dict.contains("sor_omega_fixed"))
                 p.sor_omega_fixed = params_dict["sor_omega_fixed"].cast<double>();
-            // Homotopy (PY-1)
-            if (params_dict.contains("homotopy_levels"))
-                p.homotopy.n_levels = params_dict["homotopy_levels"].cast<int>();
-            if (params_dict.contains("homotopy_start_factor"))
-                p.homotopy.start_factor = params_dict["homotopy_start_factor"].cast<double>();
-            if (params_dict.contains("homotopy_budget_p"))
-                p.homotopy.budget_split_p = params_dict["homotopy_budget_p"].cast<double>();
-            // Scheduler / eta (PY-1)
+            // Scheduler (PY-1)
             if (params_dict.contains("scheduler"))
                 p.scheduler = (rk_scheduler_t)params_dict["scheduler"].cast<int>();
-            if (params_dict.contains("eta_mode"))
-                p.eta_mode = (rk_eta_mode_t)params_dict["eta_mode"].cast<int>();
-            if (params_dict.contains("eta_start"))
-                p.eta_start = params_dict["eta_start"].cast<double>();
-            if (params_dict.contains("eta_end"))
-                p.eta_end = params_dict["eta_end"].cast<double>();
-            if (params_dict.contains("eta_schedule_power"))
-                p.eta_schedule_power = params_dict["eta_schedule_power"].cast<double>();
             // SRAA (PY-2)
             if (params_dict.contains("accelerate"))
                 p.accelerate = params_dict["accelerate"].cast<int>();
@@ -165,7 +150,6 @@ PYBIND11_MODULE(_leafblower, m) {
 
             rk_result_t result;
             rk_result_init(&result);  // sets sentinel +Inf on best_error,
-                                      // prev_check_iter=-1,
                                       // convergence_tol=0.001 etc. Bare memset()
                                       // here would zero those — Python callers
                                       // saw best_error=0.0 on solver failure.
@@ -205,20 +189,6 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["convergence_solver_objective"]   = result.convergence_solver_objective;
             result_dict["best_error"]          = result.best_error;
             result_dict["best_iter"]           = result.best_iter;
-            // Convergence health check fields (PYR-T3)
-            result_dict["metric_first_check"]  = result.metric_first_check;
-            result_dict["metric_prev_check"]   = result.metric_prev_check;
-            result_dict["prev_check_iter"]     = result.prev_check_iter;
-            // CR-E8 (5ye4.8): solver-outcome fields present in R (r_bridge.cpp) but
-            // previously dropped by the Python binding, despite harvest() accepting
-            // homotopy_levels/scheduler/eta params that drive them. Flat rk_result_t
-            // fields (leafblower.h) — snake_case names match R's exposure.
-            result_dict["homotopy_levels_used"]  = result.homotopy_levels_used;
-            result_dict["homotopy_final_factor"] = result.homotopy_final_factor;
-            result_dict["greedy_sweeps_taken"]   = result.greedy_sweeps_taken;
-            result_dict["eta_final"]             = result.eta_final;
-            result_dict["min_alpha_seen"]        = result.min_alpha_seen;
-            result_dict["final_alpha"]           = result.final_alpha;
 
             return py::make_tuple(rc, weights_out, result_dict);
         },

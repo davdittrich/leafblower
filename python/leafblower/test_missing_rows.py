@@ -140,3 +140,14 @@ def test_logit_meets_the_targets_of_light_rows_next_to_a_heavy_missing_row(e, ca
     assert min(w[0], w[1]) > 0
     np.testing.assert_allclose(w[0], w[1], rtol=1e-7)
     assert w.sum() == pytest.approx(3, rel=1e-12)
+
+
+@pytest.mark.parametrize("dw, light", [((1e-40, 2e-40, 3), 2), ((1e-300, 2e-300, 3), 2), ((1e-100, 1, 1), 1)])
+def test_newton_kl_meets_the_targets_next_to_light_rows(dw, light):
+    w, r = _fit(pd.DataFrame({"a": ["a", "b", None]}), {"a": {"a": .5, "b": .5}}, "newton_kl", max_weight=10,
+                design_weights=np.array(dw, dtype=float))
+    assert r["status"] == 0
+    assert r["iterations"] <= (10 if light == 2 else 150)
+    want = np.sqrt(2) * dw[0] if light == 2 else w[2] * np.sqrt(dw[0])
+    np.testing.assert_allclose(w[:2], [want, want], rtol=1e-6)
+    assert w.sum() == pytest.approx(3, rel=1e-12)
