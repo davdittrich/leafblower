@@ -523,10 +523,11 @@ inline constexpr int kDefaultMaxIter = 500;
 inline constexpr double kMinSafeTotalWeight = 1e-100;
 #endif
 
-/// Returns st.max_weight if finite, else kUnboundedSentinel.
-inline double resolve_hi(const CalibState& st) noexcept {
-    return std::isfinite(st.max_weight) ? st.max_weight : kUnboundedSentinel;
+/// The cap a box uses: at most kUnboundedSentinel, so that cap × cell count stays finite.
+inline double resolve_hi(double max_weight) noexcept {
+    return std::min(max_weight, kUnboundedSentinel);
 }
+inline double resolve_hi(const CalibState& st) noexcept { return resolve_hi(st.max_weight); }
 
 // The per-cell box owner is cell_box / compute_cell_bounds in cell_table.hpp.
 
