@@ -43,7 +43,7 @@ KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>
     }
     std::vector<int> off;
     const int nc = build_cat_offset(st.K, st.cat_counts, off);
-    std::vector<double> dl(nc), s(M), y(M), S, s0, x0;
+    std::vector<double> dl(nc), s(M), y(M), step(M), S, s0, x0;
     const auto gap = [&](bool level) {
         margin_kl_slope(st, ct, off.data(), S.data(), n, level, dl.data(), s.data());
         for (int c = 0; c < M; c++) y[c] = r.X[c] > be.L[c] && r.X[c] < be.U[c] ? r.X[c] : 0.0;
@@ -82,8 +82,8 @@ KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>
         }
         if (r.steps == max_steps || eta < kEtaMin) break;
         r.steps++;
-        for (int c = 0; c < M; c++) y[c] = -eta * s[c];
-        bulk_exp_clipped(y.data(), y.data(), M, 600.0);
+        for (int c = 0; c < M; c++) step[c] = -eta * s[c];
+        bulk_exp_clipped(step.data(), y.data(), M, 600.0);
         // The floor lets a cell at 0 come back before the projection.
         for (int c = 0; c < M; c++) y[c] *= be.D[c] > 0.0 ? std::max({r.X[c], 1e-20 * be.D[c], DBL_MIN}) : 0.0;
         moved = be.score(y) && be.W > 0.0 && be.cm.marginal_kl < r.kl;
