@@ -208,11 +208,6 @@
 #'           \code{"budget"} (\code{max_iterations} spent before the criterion was met),
 #'           \code{"stall"} (stopped early without progress), or
 #'           \code{"best_reached"} (status 6).
-#'         \item \code{sraa_demoted}: logical; \code{TRUE} iff SRAA-m
-#'           acceleration was requested with \code{scheduler="greedy"} and the
-#'           greedy scheduler was demoted to round-robin (greedy is incompatible
-#'           with SRAA's fixed-point geometry). \code{FALSE} for every solver
-#'           except raking, and whenever no demotion occurred.
 #'       }
 #'     }
 #'     \item{\code{algorithm}}{Character name of the solver used.}
@@ -410,10 +405,6 @@ harvest <- function(
 
   # Overlay arg resolution
   scheduler <- match.arg(scheduler)
-  # R8: raking-only guard. Greedy re-sorts within each F_eval for raking (non-stationary).
-  # greenkhorn sorts ONCE at F_eval entry (stationary); scheduler param irrelevant to it.
-  if (accelerate_bool && method == "raking" && scheduler == "greedy")
-    scheduler <- "round_robin"
 
   # CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL
   # META.2: pct alias resolved to l1_weight in parse_convergence; no duplicate entry here
@@ -528,51 +519,10 @@ harvest <- function(
   iters    <- calib_result$iterations
   mstr     <- calib_result$convergence_used$metric
   if (is.na(mstr)) mstr <- "<metric>"
-  if (!is.null(calib_result$status) && calib_result$status == 4L) {
-    tol_used <- if (conv$absolute_tol > 0) conv$absolute_tol else conv$pct_tol
-
-    # Use the asymptotic rate from last check interval if available.
-    e_prev    <- calib_result$metric_prev_check
-    prev_iter <- calib_result$prev_check_iter
-    interval  <- b_iter - prev_iter
-    # The geometric-rate extrapolation r_est = (e_final/e_prev)^(1/interval)
-    # models linear convergence (e_k ~ C*r^k) and is valid only for
-    # geometrically-convergent solvers (raking/sinkhorn/greenkhorn = linearly
-    # convergent IPF/Sinkhorn). It is NOT valid for oris: under active box
-    # constraints oris converges piecewise-linearly / slow-rate (O(t^-1/2)),
-    # so a geometric projection of "iterations needed" is meaningless. This
-    # also avoids the y2ks.13 clamp-state split for oris (post-clamp best_error
-    # vs pre-clamp metric_prev_check) -- the ratio must never mix clamp states.
-    # Keyed on the RESOLVED algorithm_used so method="auto" -> oris is covered.
-    is_oris <- calib_result$algorithm_used == "oris"
-    has_prev  <- !is_oris &&
-                 is.numeric(e_prev) && is.finite(e_prev) &&
-                 is.numeric(e_final) && is.finite(e_final) &&
-                 e_prev > e_final && e_final > 0 &&
-                 interval > 0L && is.numeric(tol_used) && tol_used > 0
-
-    if (has_prev) {
-      r_est  <- (e_final / e_prev)^(1 / interval)
-      if (is.finite(r_est) && r_est > 0 && r_est < 1) {
-        n_more  <- ceiling(log(tol_used / e_final) / log(r_est))
-        n_total <- b_iter + n_more
-        warning(sprintf(
-          "leafblower: budget exhausted -- %s=%.2e at %d iters. Asymptotic rate r=%.4f (last %d iters): ~%.0f total iterations needed.",
-          mstr, e_final, iters, r_est, interval, n_total),
-          call. = FALSE)
-      } else {
-        warning(sprintf(
-          "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
-          mstr, e_final, iters),
-          call. = FALSE)
-      }
-    } else {
-      warning(sprintf(
-        "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
-        mstr, e_final, iters),
-        call. = FALSE)
-    }
-  }
+  if (!is.null(calib_result$status) && calib_result$status == 4L)
+    warning(sprintf(
+      "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
+      mstr, e_final, iters), call. = FALSE)
   # dtkn.15: guard the bare status-equality branches (NULL == 5L -> logical(0), which
   # errors in `if`), matching the 2L/3L/4L guards (dtkn.10). Defensive-parity only --
   # the C layer always returns a status.

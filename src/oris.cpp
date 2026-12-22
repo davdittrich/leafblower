@@ -30,8 +30,6 @@ ORISResult oris_solve(CalibState& st) {
     res.base.status = RK_ERR_NOCONV;
     res.base.iterations = 0;
     res.base.max_error = 1.0;
-    res.M_cell = 0;
-    res.n_cap_active = 0;
     res.n_bounds_violated = 0;
     res.n_bounds_clamped  = 0;
 
@@ -45,7 +43,6 @@ ORISResult oris_solve(CalibState& st) {
             return res;
         }
     }
-    res.M_cell = ct.M_cell;
 
     // Cell-aggregate initial weights.
     std::vector<double> X_init(ct.M_cell, 0.0);
@@ -198,8 +195,6 @@ ORISResult oris_solve(CalibState& st) {
         // reset improvement/plateau baseline at each homotopy level.
         prev_metric_for_rule = std::numeric_limits<double>::infinity();
 
-        double nat_metric_prev_nonavec = std::numeric_limits<double>::infinity();
-        int    nat_iter_prev_nonavec   = -1;
         for (int iter_in_lvl = 1; iter_in_lvl <= budget_lvl; iter_in_lvl++) {
         const int iter = total_iters + iter_in_lvl;
         if (!greedy) {
@@ -234,7 +229,7 @@ ORISResult oris_solve(CalibState& st) {
         } else {
             for (int k = 0; k < st.K; k++) margin_step(s, k);
         }
-        end_sweep(s, X, res.n_cap_active);
+        end_sweep(s, X);
 
         // GH #1 T4b: score every sweep, on the weights the exit returns for this X. A cadence that
         // depends on the budget would make the candidate set depend on it too. The check below reads
@@ -247,7 +242,6 @@ ORISResult oris_solve(CalibState& st) {
         if (iter == 1 || iter % kErrCheckInterval == 0 || iter_in_lvl == budget_lvl) {
             const double errRp   = cm.errRp;
             if (be.W > 0.0) {  // a sweep without a score does not stop the levels
-                res.marginal_kl_at_iter = cm.marginal_kl;
                 res.base.max_error = errRp;
             }
 
@@ -278,17 +272,13 @@ ORISResult oris_solve(CalibState& st) {
             }
             if (st.verbose >= 1) {
                 char msg[256];
-                // Per design §8b: verbose=1 reports only errRp; n_cap lives in verbose=2.
                 std::snprintf(msg, sizeof(msg),
                               "ORIS iter %d: errRp=%.3e", iter, errRp);
                 st.log(msg);
             }
             if (st.verbose >= 2) {
-                // verbose=2: n_cap_active + log10 max/min of f[k][j] per margin for ill-conditioning debug.
+                // verbose=2: log10 max/min of f[k][j] per margin for ill-conditioning debug.
                 char msg[256];
-                std::snprintf(msg, sizeof(msg),
-                              "  n_cap_active=%d", res.n_cap_active);
-                st.log(msg);
                 for (int k = 0; k < st.K; k++) {
                     double lf_max = -std::numeric_limits<double>::infinity();
                     double lf_min =  std::numeric_limits<double>::infinity();
@@ -317,15 +307,6 @@ ORISResult oris_solve(CalibState& st) {
 
                 // Step 1: active metric value of this check.
                 const double curr_metric = l1_metric ? l1_weight : lbw::select_metric(metric, cm);
-                if (res.base.metric_first_check == std::numeric_limits<double>::infinity())
-                    res.base.metric_first_check = curr_metric;
-                if (std::isfinite(nat_metric_prev_nonavec)) {
-                    res.base.metric_prev_check = nat_metric_prev_nonavec;
-                    res.base.prev_check_iter   = nat_iter_prev_nonavec;
-                }
-                nat_metric_prev_nonavec = curr_metric;
-                nat_iter_prev_nonavec   = iter;
-
                 // Step 2: apply stopping rule. apply_rule(prev&) updates prev_metric_for_rule
                 // in-place (sets prev=curr). This is the ONLY update inside the loop body.
                 const double kl_level = lbw::kl_rounding_level(metric, st.n, st.K);

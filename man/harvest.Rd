@@ -267,11 +267,6 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           \code{"budget"} (\code{max_iterations} spent before the criterion was met),
           \code{"stall"} (stopped early without progress), or
           \code{"best_reached"} (status 6).
-        \item \code{sraa_demoted}: logical; \code{TRUE} iff SRAA-m
-          acceleration was requested with \code{scheduler="greedy"} and the
-          greedy scheduler was demoted to round-robin (greedy is incompatible
-          with SRAA's fixed-point geometry). \code{FALSE} for every solver
-          except raking, and whenever no demotion occurred.
       }
     }
     \item{\code{algorithm}}{Character name of the solver used.}

@@ -16,7 +16,8 @@ def _run(method, **kw):
 
 @pytest.mark.parametrize("method", ["oris", "newton_kl"])
 def test_result_has_no_field_of_a_removed_option(method):
-    assert not {"min_alpha_seen", "final_alpha", "eta_final"} & set(_run(method)["result"])
+    assert not {"min_alpha_seen", "final_alpha", "eta_final", "metric_first_check", "metric_prev_check",
+                "prev_check_iter"} & set(_run(method)["result"])
 
 
 @pytest.mark.parametrize("option", [{"eta_schedule": "tang_dynamic"}, {"eta_start": 5.}, {"eta_end": 1.},

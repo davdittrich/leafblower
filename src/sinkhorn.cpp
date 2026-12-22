@@ -38,7 +38,6 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     if (lbw::solver_setup_ct(st, ct, X_init, hi_eff, L_cell, U_cell,
                               cat_offset, n_cats_total, res) != RK_OK)
         return res;
-    res.M_cell = ct.M_cell;
     std::vector<double> X(X_init);  // working copy; X_init kept for obs-expansion
 
     // Dykstra correction of the capacity box: 1 on a free cell, above 1 at a cap, below 1 at a floor.

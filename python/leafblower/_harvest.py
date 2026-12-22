@@ -1,5 +1,4 @@
 from __future__ import annotations
-import math
 import warnings
 import numpy as np
 import pandas as pd
@@ -560,46 +559,10 @@ def harvest(
     iters   = result_dict.get("iterations", 0)
     mstr    = result_dict["convergence_used"]["metric"]
     if result_dict["status"] == 4:  # RK_ERR_BUDGET
-        tol_used  = absolute_tol if absolute_tol > 0.0 else pct_tol
-
-        e_prev    = result_dict.get("metric_prev_check", float("inf"))
-        prev_iter = result_dict.get("prev_check_iter", -1)
-        interval  = b_iter - prev_iter
-        # Geometric-rate extrapolation r_est=(e_final/e_prev)^(1/interval)
-        # models linear convergence (e_k ~ C*r^k) — valid only for
-        # geometrically-convergent solvers (raking/sinkhorn/greenkhorn). NOT
-        # valid for oris: under active box constraints its convergence is
-        # piecewise-linear / slow-rate O(t^-1/2), so a geometric "iterations
-        # needed" projection is meaningless. This also avoids the y2ks.13
-        # clamp-state split (post-clamp best_error vs pre-clamp
-        # metric_prev_check). Keyed on resolved algorithm_used (int):
-        # 1 = RK_ALG_ORIS (c_api.cpp static_assert).
-        is_oris   = result_dict.get("algorithm_used") == 1
-        has_prev  = (not is_oris and
-                     math.isfinite(e_prev) and math.isfinite(e_final) and
-                     e_prev > e_final > 0 and
-                     interval > 0 and
-                     math.isfinite(tol_used) and tol_used > 0)
-        if has_prev:
-            r_est = (e_final / e_prev) ** (1.0 / interval)
-            if 0 < r_est < 1:
-                n_more  = math.ceil(math.log(tol_used / e_final) / math.log(r_est))
-                n_total = b_iter + n_more
-                warnings.warn(
-                    f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                    f"at {iters} iters. Asymptotic rate r={r_est:.4f} "
-                    f"(last {interval} iters): ~{n_total:.0f} total iterations needed.",
-                    UserWarning, stacklevel=2)
-            else:
-                warnings.warn(
-                    f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                    f"at {iters} iters; the convergence criterion is not met.",
-                    UserWarning, stacklevel=2)
-        else:
-            warnings.warn(
-                f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-                f"at {iters} iters; the convergence criterion is not met.",
-                UserWarning, stacklevel=2)
+        warnings.warn(
+            f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
+            f"at {iters} iters; the convergence criterion is not met.",
+            UserWarning, stacklevel=2)
     if result_dict["status"] == 5:  # RK_ERR_STALL
         warnings.warn(
             f"leafblower: stopped without progress at {iters} iterations; "

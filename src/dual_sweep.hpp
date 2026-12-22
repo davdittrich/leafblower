@@ -188,28 +188,25 @@ inline void rebuild(DualSweep& s) {
 
 /// Ends a sweep: applies the waiting factors and writes the bounded masses to Y. When a live mass left
 /// the safe range, X comes from lf again, so a flushed cell returns with its exact mass before the score.
-/// n_cap: the cells that a bound moved.
-inline void end_sweep(DualSweep& s, std::vector<double>& Y, int& n_cap) {
+inline void end_sweep(DualSweep& s, std::vector<double>& Y) {
     for (bool rebuilt = false;; rebuilt = true) {
-        int pos = 0, cap = 0;
+        int pos = 0;
         double lo = DBL_MAX, hi = 0.0;
         for (int b = 0; b < s.M; b += DualSweep::kBlock) {
             const int m = std::min(DualSweep::kBlock, s.M - b);
             apply_factors(s, b, m);
             const double *x = s.X.data() + b, *l = s.L.data() + b, *h = s.U.data() + b;
             double* yb = Y.data() + b;
-#pragma omp simd reduction(+:pos, cap) reduction(min:lo) reduction(max:hi)
+#pragma omp simd reduction(+:pos) reduction(min:lo) reduction(max:hi)
             for (int c = 0; c < m; c++) {
-                const double v = x[c], u = std::min(std::max(v, l[c]), h[c]);
-                yb[c] = u;
+                const double v = x[c];
+                yb[c] = std::min(std::max(v, l[c]), h[c]);
                 pos += v > 0.0;
-                cap += v > 0.0 && u != v;
                 lo = std::min(lo, v > 0.0 ? v : DBL_MAX);
                 hi = std::max(hi, v);
             }
         }
         s.kp = -1;
-        n_cap = cap;
         s.in_range = pos == s.n_live && lo >= DualSweep::kMinLive && hi <= DualSweep::kMaxLive;
         if (s.in_range || rebuilt) return;
         rebuild(s);

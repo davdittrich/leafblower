@@ -447,14 +447,8 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     double res_best_error        = std::numeric_limits<double>::infinity();
     int    res_best_iter   = 0;
     double res_conv_objective          = 0.0;
-    /* SRAA scheduler-demotion flag (raking only; FALSE elsewhere).
-       TRUE iff accelerate=TRUE AND greedy scheduler was demoted to round_robin. */
-    int    res_sraa_demoted            = 0;
     /* Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
     double res_lm_mu_final             = 0.0;
-    double res_metric_first_check      = std::numeric_limits<double>::infinity();
-    double res_metric_prev_check       = std::numeric_limits<double>::infinity();
-    int    res_prev_check_iter         = -1;
     std::vector<double> res_best_weights;  // obs-level, length n
     // SC1 (leafblower-rywn): scratch struct for the shared dispatch table
     // (calib_dispatch.hpp). Solvers not yet migrated (D-01) leave this
@@ -545,9 +539,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_conv_objective     = dres.convergence_solver_objective;
         res_best_error         = dres.best_error;
         res_best_iter          = dres.best_iter;
-        res_metric_first_check = dres.metric_first_check;
-        res_metric_prev_check  = dres.metric_prev_check;
-        res_prev_check_iter    = dres.prev_check_iter;
         res_n_bounds_violated  = dres.n_bounds_violated;
         res_n_bounds_clamped   = dres.n_bounds_clamped;
         // eb79.25/CR-D11: dres.solver_message is already correctly populated
@@ -563,7 +554,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         res_homotopy_levels_used   = dres.homotopy_levels_used;
         res_homotopy_final_factor  = dres.homotopy_final_factor;
         res_greedy_sweeps_taken    = dres.greedy_sweeps_taken;
-        res_sraa_demoted       = dres.sraa_demoted ? 1 : 0;
         // newton_kl-only diagnostic: same no-op-elsewhere argument.
         res_lm_mu_final        = dres.lm_mu_final;
         // best_weights: dispatch_solver's CHEBYSHEV arm already
@@ -644,7 +634,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     std::vector<const double*>().swap(targets);
     std::vector<double>().swap(dres.best_weights);  // SC1: DispatchResult is dead past this point
 
-    // Build return list: list(weights=numeric[n], result=list(29 fields))
+    // Build return list: list(weights=numeric[n], result=list(25 fields))
     // PROTECT out first so wts/res_list/res_names sit above it on the stack;
     // each is UNPROTECTed immediately after adoption, in LIFO order.
     SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));  // owns wts + res_list below
@@ -652,7 +642,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 29;
+    constexpr int N_RESULT_FIELDS = 25;
     SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));
     SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
@@ -714,21 +704,11 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     /* convergence_objective (Task 1) */
     SET_STRING_ELT(res_names, 22, Rf_mkChar("solver_objective"));
     SET_VECTOR_ELT(res_list,  22, Rf_ScalarReal(res_conv_objective));
-    /* SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
-    SET_STRING_ELT(res_names, 23, Rf_mkChar("sraa_demoted"));
-    SET_VECTOR_ELT(res_list,  23, Rf_ScalarLogical(res_sraa_demoted));
     /* Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
-    SET_STRING_ELT(res_names, 24, Rf_mkChar("lm_mu_final"));
-    SET_VECTOR_ELT(res_list,  24, Rf_ScalarReal(res_lm_mu_final));
-    /* first-check metric value (oris only; Inf elsewhere) */
-    SET_STRING_ELT(res_names, 25, Rf_mkChar("metric_first_check"));
-    SET_VECTOR_ELT(res_list,  25, Rf_ScalarReal(res_metric_first_check));
-    SET_STRING_ELT(res_names, 26, Rf_mkChar("metric_prev_check"));
-    SET_VECTOR_ELT(res_list,  26, Rf_ScalarReal(res_metric_prev_check));
-    SET_STRING_ELT(res_names, 27, Rf_mkChar("prev_check_iter"));
-    SET_VECTOR_ELT(res_list,  27, Rf_ScalarInteger(res_prev_check_iter));
-    SET_STRING_ELT(res_names, 28, Rf_mkChar("margin_kl"));
-    SET_VECTOR_ELT(res_list,  28, Rf_ScalarReal(res_margin_kl));
+    SET_STRING_ELT(res_names, 23, Rf_mkChar("lm_mu_final"));
+    SET_VECTOR_ELT(res_list,  23, Rf_ScalarReal(res_lm_mu_final));
+    SET_STRING_ELT(res_names, 24, Rf_mkChar("margin_kl"));
+    SET_VECTOR_ELT(res_list,  24, Rf_ScalarReal(res_margin_kl));
     Rf_setAttrib(res_list, R_NamesSymbol, res_names);
     UNPROTECT(1);  // res_names adopted by res_list
 

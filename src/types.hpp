@@ -67,7 +67,7 @@ struct CalibSorCfg {
 
 // ── CalibResult: shared base fields present in every solver result struct ────
 // Solver structs embed CalibResult and add solver-specific extras (message,
-// M_cell, n_factorizations, ORIS internals, etc.).
+// n_factorizations, ORIS internals, etc.).
 // Invariant: no ORIS-private diagnostics here.
 struct CalibResult {
     int    status              = RK_ERR_NOCONV;
@@ -85,9 +85,6 @@ struct CalibResult {
     int    convergence_iter    = -1;
     double best_error          = std::numeric_limits<double>::infinity();
     int    best_iter           = 0;
-    double metric_first_check  = std::numeric_limits<double>::infinity();
-    double metric_prev_check   = std::numeric_limits<double>::infinity();
-    int    prev_check_iter     = -1;
     std::vector<double> best_weights;
     double convergence_solver_objective = std::numeric_limits<double>::infinity();
 };

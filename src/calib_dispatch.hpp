@@ -1513,9 +1513,6 @@ struct DispatchResult {
     double          convergence_solver_objective = 0.0;
     double          best_error                   = std::numeric_limits<double>::infinity();
     int             best_iter                    = 0;
-    double          metric_first_check           = std::numeric_limits<double>::infinity();
-    double          metric_prev_check            = std::numeric_limits<double>::infinity();
-    int             prev_check_iter              = -1;
     int             n_bounds_violated            = 0;
     int             n_bounds_clamped             = 0;
     char            solver_message[256]          = {};
@@ -1523,8 +1520,6 @@ struct DispatchResult {
     bool            auto_retry                   = false;
     /* SUPERSET-ONLY (no rk_result_t field, Task 1 inventory): newton_kl diagnostics. */
     double          lm_mu_final                  = 0.0;
-    /* SUPERSET-ONLY: raking SRAA scheduler-demotion flag (ORIS has no SRAA path). */
-    bool            sraa_demoted                 = false;
     /* ORIS-only diagnostics (plan 02-05). rk_result_t (leafblower.h)
      * already carries every one of these — pack_oris_result_c wrote them
      * directly from ORISResult before this migration. pack_dispatch_result_c
@@ -1639,9 +1634,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1667,9 +1659,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1695,9 +1684,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1723,9 +1709,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1777,9 +1760,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1811,16 +1791,10 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_RAKING;
-            // SUPERSET-ONLY: r_bridge's res_sraa_demoted local is R-only
-            // (rk_result_t has no counterpart — see pack_dispatch_result_c).
-            out.sraa_demoted                 = res.sraa_demoted;
             out.best_weights                 = std::move(res.base.best_weights);
             break;
         }
@@ -1848,9 +1822,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
@@ -1858,7 +1829,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.homotopy_levels_used         = res.homotopy_levels_used;
             out.homotopy_final_factor        = res.homotopy_final_factor;
             out.greedy_sweeps_taken          = res.greedy_sweeps_taken;
-            out.sraa_demoted                 = res.sraa_demoted;
             out.best_weights                 = std::move(res.base.best_weights);
             break;
         }
@@ -1880,9 +1850,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.convergence_solver_objective = res.base.convergence_solver_objective;
             out.best_error                   = res.base.best_error;
             out.best_iter                    = res.base.best_iter;
-            out.metric_first_check           = res.base.metric_first_check;
-            out.metric_prev_check            = res.base.metric_prev_check;
-            out.prev_check_iter              = res.base.prev_check_iter;
             out.n_bounds_violated            = res.n_bounds_violated;
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);

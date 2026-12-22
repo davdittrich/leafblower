@@ -6,8 +6,9 @@
 .f52_run <- function(...) harvest(.f52$df, .f52$tg, max_weight = 5, min_weight = 0, attach_weights = FALSE, ...)
 
 test_that("the result has no field of a removed option", {
-  gone <- c("min_alpha_seen", "final_alpha", "eta_final")
-  for (m in c("oris", "newton_kl"))
+  gone <- c("min_alpha_seen", "final_alpha", "eta_final", "sraa_demoted", "metric_first_check", "metric_prev_check",
+            "prev_check_iter")
+  for (m in c("oris", "newton_kl", "raking"))
     expect_identical(intersect(names(attr(.f52_run(method = m), "result")), gone), character(), label = m)
 })
 
@@ -22,4 +23,10 @@ test_that("LBW_ORIS_FORCE_DAMPING does not change the weights", {
   a <- .f52_run(method = "oris")
   b <- withr::with_envvar(c(LBW_ORIS_FORCE_DAMPING = "on"), .f52_run(method = "oris"))
   expect_identical(as.numeric(b), as.numeric(a))
+})
+
+test_that("verbose = 2 logs no count of capped cells", {
+  log <- capture.output(.f52_run(method = "oris", verbose = 2L))
+  expect_true(any(grepl("log10(f) range", log, fixed = TRUE)))
+  expect_false(any(grepl("n_cap_active", log)))
 })

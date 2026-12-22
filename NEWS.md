@@ -5,6 +5,11 @@
   `eta_start`, `eta_end` and `eta_schedule_power`, the result fields `min_alpha_seen`,
   `final_alpha` and `eta_final`, and the environment variable `LBW_ORIS_FORCE_DAMPING` are gone.
 
+* The result fields `metric_first_check`, `metric_prev_check`, `prev_check_iter` and (R only)
+  `sraa_demoted` are gone. The first three were filled for `"oris"` only, and nothing used them
+  there. `sraa_demoted` was always `FALSE`. The warning of status 4 no longer has a text about an
+  asymptotic rate, which could never appear. The C struct keeps reserved slots.
+
 * `"oris"` needs far fewer sweeps when margins overlap or caps bind. Between two sweeps it now takes
   one longer step, and only when this step cannot move it away from the solution. It also stops as
   soon as it can prove that no weights within the caps meet the targets. On 4,500 random

@@ -149,10 +149,10 @@ typedef struct {
     int             _reserved_alm_n_growth_events;
     double          _reserved_alm_max_dual_norm;
     double          _reserved_alm_sum_drift;
-    /* ── Convergence health checks ── */
-    double          metric_first_check;  /* calibration metric at first kErrCheckInterval; Inf if not set */
-    double          metric_prev_check;   /* calibration metric at second-to-last check; Inf if not set */
-    int             prev_check_iter;     /* iteration at which metric_prev_check was captured; -1 if not set */
+    /* removed GH #1 F52 (convergence health checks): ABI slots kept; always 0 */
+    double          _reserved_metric_first_check;
+    double          _reserved_metric_prev_check;
+    int             _reserved_prev_check_iter;
     /* ── End extended quality metrics ── */
 } rk_result_t;
 

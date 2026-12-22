@@ -157,7 +157,6 @@ PYBIND11_MODULE(_leafblower, m) {
 
             rk_result_t result;
             rk_result_init(&result);  // sets sentinel +Inf on best_error,
-                                      // prev_check_iter=-1,
                                       // convergence_tol=0.001 etc. Bare memset()
                                       // here would zero those — Python callers
                                       // saw best_error=0.0 on solver failure.
@@ -197,10 +196,6 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["convergence_solver_objective"]   = result.convergence_solver_objective;
             result_dict["best_error"]          = result.best_error;
             result_dict["best_iter"]           = result.best_iter;
-            // Convergence health check fields (PYR-T3)
-            result_dict["metric_first_check"]  = result.metric_first_check;
-            result_dict["metric_prev_check"]   = result.metric_prev_check;
-            result_dict["prev_check_iter"]     = result.prev_check_iter;
             // CR-E8 (5ye4.8): solver-outcome fields present in R (r_bridge.cpp) but
             // previously dropped by the Python binding, despite harvest() accepting
             // homotopy_levels/scheduler params that drive them. Flat rk_result_t
