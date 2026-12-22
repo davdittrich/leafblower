@@ -21,11 +21,6 @@
   list(df = data.frame(a = factor(j %% 5), b = factor(j %/% 5)),
        tg = list(a = setNames(c(.6, .1, .1, .1, .1), 0:4), b = setNames(rep(.25, 4), 0:3)))
 }
-.f14_F2 <- function() {
-  i <- 0:59
-  list(df = data.frame(a = factor(i %% 3), b = factor(i %% 4)),
-       tg = list(a = setNames(c(.2, .3, .5), 0:2), b = setNames(c(.1, .2, .3, .4), 0:3)))
-}
 .f14_run <- function(f, method, B, ..., max_weight = 4,
                      convergence = list(absolute = 1e-12)) {
   w <- suppressWarnings(harvest(f$df, f$tg, method = method, max_iterations = B,
@@ -89,24 +84,24 @@ test_that("T4: accelerated runs never exceed max_iterations evaluations", {
 })
 
 test_that("T5: accelerated greenkhorn scores the step that spends the budget", {
-  f <- .f14_F2()
-  run <- function(B) .f14_run(f, "greenkhorn", B, accelerate = TRUE, max_weight = 20,
+  g <- gh1_gen_capped(2)
+  run <- function(B) .f14_run(list(df = g$d, tg = g$tg), "greenkhorn", B, accelerate = TRUE, max_weight = g$cap,
                               convergence = list(absolute = 1e-6))
-  r <- run(6L)
-  expect_identical(c(r$status, r$iterations), c(0L, 6L))
+  r <- run(40L)
+  expect_identical(c(r$status, r$iterations), c(0L, 40L))
   expect_lt(r$max_error, 1e-6)
-  expect_identical(run(5L)$status, 4L)
+  expect_identical(run(39L)$status, 4L)
 })
 
 test_that("T6: greenkhorn returns 5 only when it stops before the budget", {
   run <- function(B) .f14_run(.f14_G(), "greenkhorn", B, max_weight = 5,
                               convergence = list(improvement = 1e-15))
-  for (B in c(5L, 40L)) {
+  for (B in c(5L, 20L)) {
     r <- run(B)
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("B", B))
   }
   r <- run(50L)
-  expect_identical(c(r$status, r$iterations), c(5L, 40L))
+  expect_identical(c(r$status, r$iterations), c(5L, 20L))
   expect_identical(r$convergence_used$convergence_reason, "stall")
 })
 

@@ -87,7 +87,7 @@ test_that("Test 5: scoring a candidate does not change when a loop stops", {
   # empties the zero-target categories, so the plateau comes sooner)
   for (x in list(list("raking", "marginal_kl", 5L, 140L), list("raking", "max_err", 5L, 70L),
                  list("sinkhorn", "marginal_kl", 4L, 150L), list("sinkhorn", "max_err", 5L, 40L),
-                 list("greenkhorn", "marginal_kl", 4L, 150L), list("greenkhorn", "max_err", 4L, 150L))) {
+                 list("greenkhorn", "marginal_kl", 4L, 150L), list("greenkhorn", "max_err", 5L, 20L))) {
     r <- .br_run(g$d, g$tg, x[[1]], 150L, max_weight = 4, min_weight = 0,
                  convergence = if (x[[2]] == "max_err") NULL else .br_thr(x[[2]]))
     expect_identical(c(r$status, r$iter), c(x[[3]], x[[4]]), label = paste(x[[1]], x[[2]]))

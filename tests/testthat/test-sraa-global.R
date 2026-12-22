@@ -35,7 +35,7 @@ test_that("T_sraa_adaptive_K9: greenkhorn+AA K=9 kl <= plain (stepstone)", {
   skip_if_not_installed("arrow"); skip_if_not_installed("jsonlite")
   skip_if(!file.exists(bench_path("stepstone_fulldata_bench_data.parquet")),
           "stepstone benchmark data not available")
-  skip("waits for leafblower-k0om: greenkhorn+AA stays in a worse basin than plain")
+
   df  <- arrow::read_parquet(bench_path("stepstone_fulldata_bench_data.parquet"))
   df$uuid <- NULL
   tgt <- lapply(jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json")),

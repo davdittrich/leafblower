@@ -106,7 +106,7 @@ test_that("CXX.2: NON-converging metric=kl reports best_error on KL scale, not e
   w <- suppressWarnings(harvest(df, tgt,
     method = "greenkhorn",
     convergence = list(metric = "kl", rule = "threshold", tol = 1e-12),
-    max_iterations = 4L, attach_weights = FALSE))
+    max_iterations = 2L, attach_weights = FALSE))
   r <- attr(w, "result")
   ww <- as.numeric(w)
 

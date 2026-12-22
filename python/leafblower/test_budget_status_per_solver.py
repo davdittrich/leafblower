@@ -51,10 +51,17 @@ def _r20():
                  "b": {str(k): .25 for k in range(4)}})
 
 
-def _f2():
-    i = np.arange(60)
-    return _fix({"a": i % 3, "b": i % 4},
-                {"a": {"0": .2, "1": .3, "2": .5}, "b": {"0": .1, "1": .2, "2": .3, "3": .4}})
+def _capped(cap):
+    """gh1_gen_capped() in helper-gh1-fixtures.R: w is the closest vector for its own shares."""
+    z = np.arange(400)
+    g = {"a": z // 80, "b": (z + 37 * (z % 3)) % 400 // 80, "c": (z + 61 * (z % 2)) % 400 // 100}
+    w = np.exp(np.array([0, .8, -.5, 1.1, -.9])[g["a"]] + np.array([.6, -.7, .9, -.3, 0])[g["b"]]
+               + np.array([-.4, .7, 0, .5])[g["c"]])
+    for _ in range(200):
+        w = np.minimum(w / w.mean(), cap)
+    w /= w.mean()
+    tg = {k: {str(j): w[v == j].sum() / w.sum() for j in range(v.max() + 1)} for k, v in g.items()}
+    return _fix(g, tg), w, w.max() * (1 + 1e-7)
 
 
 def _run(f, method, B, max_weight=4., convergence=ABS12, **kw):
@@ -114,15 +121,16 @@ def test_t4_accelerated_runs_never_exceed_max_iterations(B):
 
 
 def test_t5_accelerated_greenkhorn_scores_the_step_that_spends_the_budget():
-    kw = dict(accelerate=True, max_weight=20., convergence={"absolute": 1e-6})
-    r = _run(_f2(), "greenkhorn", 6, **kw)
-    assert _si(r) == (0, 6)
+    f, _, cap = _capped(2.)
+    kw = dict(accelerate=True, max_weight=cap, convergence={"absolute": 1e-6})
+    r = _run(f, "greenkhorn", 40, **kw)
+    assert _si(r) == (0, 40)
     assert r["max_error"] < 1e-6
-    assert _run(_f2(), "greenkhorn", 5, **kw)["status"] == 4
+    assert _run(f, "greenkhorn", 39, **kw)["status"] == 4
 
 
 @pytest.mark.parametrize("B,want,reason", [
-    (5, (4, 5), "budget"), (40, (4, 40), "budget"), (50, (5, 40), "stall")])
+    (5, (4, 5), "budget"), (20, (4, 20), "budget"), (50, (5, 20), "stall")])
 def test_t6_greenkhorn_returns_5_only_before_the_budget(B, want, reason):
     r = _run(_g(), "greenkhorn", B, max_weight=5., convergence={"improvement": 1e-15})
     assert _si(r) == want
