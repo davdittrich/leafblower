@@ -80,7 +80,8 @@
 #'   \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
 #'   \itemize{
 #'     \item \code{oris}, \code{oris_soft}, \code{auto}: \code{marginal_kl}
-#'       (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj)).
+#'       (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj), each share plus
+#'       1e-10; a sum of terms that are never negative, exact also near a perfect fit).
 #'     \item \code{raking}, \code{greenkhorn}, \code{sinkhorn}, \code{newton_kl}: \code{kl}.
 #'     \item \code{greg}: \code{chi2}.
 #'     \item \code{chebyshev}, \code{logit}: \code{max_err}.
@@ -1155,17 +1156,15 @@ compute_quality_metrics <- function(weights, target_list, df, na_margins = chara
   # (cheap observation-level path). H&V 2015 4-arg deff_H lives in design_effect(w, y, data, target).
   deff <- n * sum(weights^2) / Z^2
 
-  # Per-margin KL helper: shared finalization across both single-pass and K-pass.
-  # Inputs: T_k (named target probs), W_k (named observed probs aligned to a level set).
-  # The ONE smoothed per-bin term of the C++ owner (compute_cell_metrics,
-  # src/calib_dispatch.hpp): T * log((T + e) / (S + e)), e = 1e-10, over bins with
-  # T > 0 (a ratio of positive terms, so no cancellation). A targeted level absent
-  # from the observed set has zero mass S = 0 and stays finite.
-  margin_kl_one <- function(T_k, W_k) {
-    S   <- as.vector(W_k[names(T_k)])            # NA = level absent from W_k
+  # KL of one margin from the C++ owner of the term (kl_bin, src/calib_dispatch.hpp).
+  # Inputs: T_k (named target probs), M_k (named masses), Z_k (their total). A targeted
+  # level without a mass counts as 0; the mass of levels without a target is one more bin
+  # with target 0.
+  margin_kl_one <- function(T_k, M_k, Z_k) {
+    S <- as.vector(M_k[names(T_k)])
     S[is.na(S)] <- 0
-    pos <- T_k > 0                               # limit: 0 * log(0/S) = 0
-    sum(T_k[pos] * log((T_k[pos] + 1e-10) / (S[pos] + 1e-10)))
+    other <- sum(M_k[!names(M_k) %in% names(T_k)])
+    .Call(C_lbw_margin_kl, c(S, other), Z_k, c(as.numeric(T_k), 0))
   }
 
   # B2 dispatch: single-pass cell-key aggregation when no NA in margin cols
@@ -1211,13 +1210,13 @@ compute_quality_metrics <- function(weights, target_list, df, na_margins = chara
         T_k <- target_list[[k]]
         # Aggregate cell-level weights to margin-k levels.
         cell_levels_k <- df[[k]][cell_to_row]
-        W_k <- tapply(vec_w_cell, cell_levels_k, sum) / Z
+        W_k <- tapply(vec_w_cell, cell_levels_k, sum)
         # tapply over a factor emits NA for a level with zero observations; drop it
         # so the level reads as "absent" (matching the K-pass droplevels() path),
         # letting margin_kl_one treat a zero-obs level uniformly across both paths
         # (dtkn.11: was NA here vs Inf in K-pass for a zero-obs/zero-target level).
         W_k <- W_k[!is.na(W_k)]
-        margin_kl_one(T_k, W_k)
+        margin_kl_one(T_k, W_k, Z)
       }, numeric(1)))
     } else {
       # K-pass fallback: handles NA in margin cols (per-margin valid mask) and
@@ -1244,8 +1243,8 @@ compute_quality_metrics <- function(weights, target_list, df, na_margins = chara
           obs_chr[is.na(obs_k)] <- "NA"
           Z_k <- sum(weights)
           if (Z_k == 0) return(NA_real_)
-          W_k <- tapply(weights, obs_chr, sum) / Z_k
-          return(margin_kl_one(T_k, W_k))
+          W_k <- tapply(weights, obs_chr, sum)
+          return(margin_kl_one(T_k, W_k, Z_k))
         }
         valid <- !is.na(obs_k)                  # exclude NA-coded observations
         w_v   <- weights[valid]
@@ -1254,8 +1253,8 @@ compute_quality_metrics <- function(weights, target_list, df, na_margins = chara
         obs_kv <- obs_k[valid]
         # droplevels() has no character method -- guard to factor; tapply coerces char/numeric/logical itself [mb06]
         grp    <- if (is.factor(obs_kv)) droplevels(obs_kv) else obs_kv
-        W_k    <- tapply(w_v, grp, sum) / Z_k
-        margin_kl_one(T_k, W_k)
+        W_k    <- tapply(w_v, grp, sum)
+        margin_kl_one(T_k, W_k, Z_k)
       }), na.rm = FALSE)
     }
   }, error = function(e) { warning("margin_kl: ", conditionMessage(e), call. = FALSE); NA_real_ })

@@ -1,5 +1,23 @@
 # leafblower 0.1.2
 
+* `kl` and `marginal_kl` are now accurate near a perfect fit and never negative. Before, they
+  were a sum of terms with both signs, so below about 1e-16 the value was rounding noise and
+  could be negative. That noise ended runs, chose the best iterate and ranked the two runs of
+  `method = "auto"`. The new sum has only terms >= 0. The value moves by at most 2.4e-9 per bin:
+  a missing category with target .1 gives 1.977502121774 for 1.977502119713. Rows with a
+  missing category count as one more bin with target 0, so the value for such data is the old
+  one within the same limit.
+
+  A tolerance below the rounding level of the KL, `K * g^2 / 2` with `g = 8 (n + 4) 2^-53` (`K`
+  is 1 for `kl`), ends the run at that level. The status is then 5 (6 for `"oris"` and
+  `"oris_soft"`), not 0. Before, noise could return 0 for such a tolerance: `"newton_kl"` did
+  at `tol = 1e-300` with a KL of 4e-16.
+  Under `rule = "plateau"`, a KL of 1e-15 or less has stopped improving, as under
+  `rule = "improvement"`. On a synthetic set of 100,000 rows and 6 margins some runs get
+  shorter (`"raking"` .51 to .14 seconds, `"sinkhorn"` .20 to .10), and three get longer:
+  `"greenkhorn"` by up to 24% at `max_weight = 3` and up to 16% without a real cap, and
+  `"auto"` by up to 17% without a real cap.
+
 * C API: an `algorithm` number that names no method returns `RK_ERR_BADARG` with a message.
   Before, it ran the automatic choice without notice, also for the removed methods 2 and 7.
 
@@ -258,8 +276,8 @@
   `alm_max_dual_norm` can now exceed the old limit. `"oris"` results are unchanged.
 
 * `marginal_kl` now has one definition. Per margin bin with target `T > 0` and achieved
-  share `S` the term is `T * log((T + 1e-10) / (S + 1e-10))`, summed over bins and
-  margins. The `"oris"` and `"oris_soft"` convergence check, the cell metrics of every
+  share `S` the term is `(S - T) - t * log((S + 1e-10) / t)` with `t = T + 1e-10`; a bin
+  with `T = 0` adds `S`. The terms are summed over bins and margins. The `"oris"` and `"oris_soft"` convergence check, the cell metrics of every
   other solver and `result$margin_kl` all use it. Before, the ORIS check dropped bins
   with `S <= 1e-300` (start weights `(1e-100, 4/3, 4/3, 4/3)`, targets `.1/.9`: first
   check 22.83 against 1.9775 here; a zero bin could even give a negative KL), and

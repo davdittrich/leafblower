@@ -101,7 +101,7 @@ test_that("raking SRAA (accelerate=TRUE) returns real diagnostics, not zeros (CR
   W <- sum(w)
   kl_ref <- max(vapply(names(tg), function(v) {
     Sp <- tapply(w, df[[v]], sum)[names(tg[[v]])] / W; T <- tg[[v]]
-    sum(ifelse(T > 0, T * log((T + 1e-10) / (Sp + 1e-10)), 0))
+    gh1_kl(T, Sp)
   }, numeric(1)))
   expect_equal(r$kl, kl_ref, tolerance = 1e-7)
   expect_true(is.finite(r$mean_error) && is.finite(r$grake_norm) &&

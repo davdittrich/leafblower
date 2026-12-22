@@ -50,7 +50,7 @@ test_that("greenkhorn assigns real kl/chi2/mean_error/grake_norm diagnostics (CR
   W <- sum(w)
   kl_ref <- max(vapply(names(f$tg), function(v) {
     Sp <- tapply(w, f$df[[v]], sum)[names(f$tg[[v]])] / W; T <- f$tg[[v]]
-    sum(ifelse(T > 0, T * log((T + 1e-10) / (Sp + 1e-10)), 0))
+    gh1_kl(T, Sp)
   }, numeric(1)))
   expect_equal(r$kl, kl_ref, tolerance = 1e-7, label = "greenkhorn kl matches returned weights")
   expect_true(is.finite(r$chi2) && is.finite(r$grake_norm) && is.finite(r$mean_error))

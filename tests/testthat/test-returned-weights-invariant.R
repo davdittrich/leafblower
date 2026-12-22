@@ -14,12 +14,12 @@
 # ALL solvers — each suite trusts its own self-reported numbers. This gate closes
 # that gap permanently: for every method it recomputes max_error / kl / chi2 from
 # the returned weights using a FRESH base-R implementation (never the package's own
-# metric code) and asserts they match the reported fields.
+# metric code; kl from gh1_kl in helper-gh1-fixtures.R) and asserts they match the reported fields.
 #
 # Formulas mirror compute_cell_metrics (src/calib_dispatch.hpp:239), kMetricEps=1e-10:
 #   S_p    = Σ_{i∈cat(k,j)} w_i / W        (achieved proportion, W = Σw)
 #   maxerr = max_{k,j} |S_p − T_kj|                              (errRp, MAX)
-#   kl     = max_k Σ_j [T>0] T·log((T+ε)/(S_p+ε))               (reverse-KL, MAX)
+#   kl     = max_k Σ_j [T>0] t·h((S_p−T)/t) + [T=0] S_p,  t=T+ε, h(x)=x−log(1+x)  (MAX)
 #   chi2   = Σ_{k,j: pop>ε} (obs − pop)² / pop,  obs=Σw, pop=T·W (Pearson)
 #
 # Per-method tolerances are empirically derived (sweep 2026-07-03, n=600 fixture)
@@ -49,15 +49,14 @@ test_that("returned weights realize the reported max_error/kl/chi2 for every sol
   # Fresh, package-independent re-derivation of the three cell metrics from
   # returned weights. Uses only base-R tapply/log — no leafblower internals.
   rederive <- function(w) {
-    W <- sum(w); eps <- 1e-10
+    W <- sum(w); eps <- 1e-10  # eps: the chi2 skip
     maxerr <- 0; kl <- 0; chi2 <- 0
     for (v in names(target)) {
       obs <- tapply(w, df[[v]], sum)[names(target[[v]])]
       T   <- target[[v]]
       Sp  <- obs / W
       maxerr <- max(maxerr, max(abs(Sp - T)))
-      kl_k   <- sum(ifelse(T > 0, T * log((T + eps) / (Sp + eps)), 0))
-      kl     <- max(kl, kl_k)
+      kl     <- max(kl, gh1_kl(T, Sp))
       pop    <- T * W
       chi2   <- chi2 + sum(ifelse(pop > eps, (obs - pop)^2 / pop, 0))
     }

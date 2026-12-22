@@ -15,7 +15,7 @@ not an R↔Python parity test, so the fixture is generated independently here.
 Formulas mirror compute_cell_metrics (src/calib_dispatch.hpp:239), kMetricEps=1e-10:
   S_p    = Σ_{i∈cat(k,j)} w_i / W        (achieved proportion, W = Σw)
   maxerr = max_{k,j} |S_p − T_kj|                              (errRp, MAX)
-  kl     = max_k Σ_j [T>0] T·log((T+ε)/(S_p+ε))               (reverse-KL, MAX)
+  kl     = max_k Σ_j [T>0] t·h((S_p−T)/t) + [T=0] S_p,  t=T+ε, h(x)=x−log(1+x)  (MAX)
   chi2   = Σ_{k,j: pop>ε} (obs − pop)² / pop,  obs=Σw, pop=T·W (Pearson)
 
 Per-method tolerances match the R gate (see its header for the empirical sweep).
@@ -34,6 +34,7 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
+from leafblower.test_oris_best_reached import _kl
 
 _EPS = 1e-10
 
@@ -76,8 +77,7 @@ def _rederive(w, df, target):
         T = np.array([tv[c] for c in cats], dtype=np.float64)
         Sp = obs / W
         maxerr = max(maxerr, float(np.max(np.abs(Sp - T))))
-        kl_k = float(np.sum(np.where(T > 0, T * np.log((T + _EPS) / (Sp + _EPS)), 0.0)))
-        kl = max(kl, kl_k)
+        kl = max(kl, _kl(T, Sp))
         pop = T * W
         chi2 += float(np.sum(np.where(pop > _EPS, (obs - pop) ** 2 / pop, 0.0)))
     return maxerr, kl, chi2

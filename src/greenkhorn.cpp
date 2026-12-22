@@ -283,7 +283,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
                 best.update(curr_metric, std::numeric_limits<double>::infinity(),
                             res.base.iterations, X);
             }
-            if (lbw::check_convergence(cfg, m, prev_metric, st.tol_abs)) {
+            if (lbw::check_convergence(st, m, prev_metric)) {
                 lbw::mark_converged(res, cfg, res.base.iterations, st.tol_abs);
                 break;
             }
