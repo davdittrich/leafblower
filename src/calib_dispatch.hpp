@@ -552,10 +552,15 @@ inline double resolve_hi(const CalibState& st) noexcept {
 /// their bounds (the same projection, one level deep). Without prior they stay at lo.
 /// Writes only confirmed pins first and the free values last. Returns the number
 /// of entries returned at a bound that differs from their input (clamp actions).
+/// mult (GH1-N2, optional) receives the multiplier g of the result: x_i = clamp(g v_i, lo_i, hi_i)
+/// for every v_i > 0. When all of them sit on a bound, a range of g gives the same x, and mult is
+/// the g of that range nearest to 1. NaN for a non-finite entry.
 template <class LoF, class HiF>
-inline int kl_box_project(double* x, int* idx, int m, double S,
-                          LoF lo, HiF hi, const double* prior = nullptr) noexcept {
+inline int kl_box_project(double* x, int* idx, int m, double S, LoF lo, HiF hi,
+                          const double* prior = nullptr, double* mult = nullptr) noexcept {
+    if (mult) *mult = 1.0;
     if (m <= 0) return 0;
+    double g_lo = 0.0, g_hi = std::numeric_limits<double>::infinity();  // mult: the range of g
     double sum_lo = 0.0, cap = 0.0;
     // prior only: the shortfall r + rc = S - cap by Neumaier's sum, taken while positive. Cap
     // terms are >= 0, so an S once covered stays covered, and rounding cannot hide a shortfall.
@@ -566,6 +571,7 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
         if (!std::isfinite(v)) {
             for (int u = 0; u < m; ++u)
                 x[idx[u]] = std::numeric_limits<double>::quiet_NaN();
+            if (mult) *mult = std::numeric_limits<double>::quiet_NaN();
             return 0;
         }
         // A multiplicative projection cannot lift v <= 0 off lo.
@@ -582,9 +588,15 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
     int n_clamp = 0;
     auto pin = [&](int t, double b) {
         double& xi = x[idx[t]];
+        if (mult && xi > 0.0 && lo(idx[t]) < hi(idx[t])) {
+            if (b == lo(idx[t])) g_hi = std::min(g_hi, b / xi);
+            else                 g_lo = std::max(g_lo, b / xi);
+        }
         if (xi != b) ++n_clamp;
         xi = b;
     };
+    // Rounding can leave g_lo one bit above g_hi.
+    auto pinned_mult = [&] { if (mult) *mult = std::clamp(1.0, std::min(g_lo, g_hi), g_hi); };
     if (short_of_S) {
         double Sz = r + rc;  // the shortfall plus the lo of the entries that share it
         int z = 0;
@@ -596,6 +608,7 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
             x[i] = prior[i];
             std::swap(idx[t], idx[z++]);
         }
+        pinned_mult();
         return n_clamp + kl_box_project(x, idx, z, Sz, lo, hi);
     }
     if (S <= sum_lo || S >= cap) {
@@ -605,6 +618,7 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
             const int i = idx[t];
             pin(t, (at_lo || !(x[i] > 0.0)) ? lo(i) : hi(i));
         }
+        pinned_mult();
         return n_clamp;
     }
     // sum v over the free set. A kept entry stays at its place t, so adding it here gives the
@@ -647,7 +661,8 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
                 const int i = idx[t];
                 x[i] = trial(x[i]);
             }
-            break;
+            if (mult) *mult = mp / vs;
+            return n_clamp;
         }
         const bool fix_up = (up >= dn), fix_lo = (dn >= up);
         ssum = 0.0;
@@ -659,6 +674,7 @@ inline int kl_box_project(double* x, int* idx, int m, double S,
             else { ssum += v; ++t; }
         }
     }
+    pinned_mult();
     return n_clamp;
 }
 
@@ -690,14 +706,16 @@ inline void box_pass(const double* x, double* y, int m, double g, const double* 
 /// No fixed point (S outside the range, a non-finite entry, a cycle) goes to kl_box_project,
 /// which always ends (idx: m scratch; prior: see there). g0 is the multiplier of s * x (1 without
 /// a fixed point), a start for the next, similar input: it saves passes and moves the result by
-/// rounding only.
+/// rounding only. mult (optional) receives the multiplier of s * x in every case (kl_box_project).
+/// With mult, a failed Newton run starts again from a bisection on log g: x can span hundreds of
+/// orders of magnitude there, and kl_box_project needs a pass for almost each of them.
 inline void kl_box_project_all(const double* x, double s, double* y, int* idx, int m, double S,
                                const double* lo, const double* hi, double& g0,
-                               const double* prior = nullptr) noexcept {
+                               const double* prior = nullptr, double* mult = nullptr) noexcept {
     double g = g0 * s;
     bool solved = false, near = false;
-    for (int k = 0; k < 12 && !solved; ++k) {
-        double C = 0.0, sv = 0.0;
+    double C = 0.0, sv = 0.0;
+    const auto newton = [&] { for (int k = 0; k < 12 && !solved; ++k) {
         if (near) box_pass<true>(x, y, m, g, lo, hi, C, sv);
         else      box_pass<false>(x, y, m, g, lo, hi, C, sv);
         // C >= S: the entries on a bound hold too much, so g is too large.
@@ -709,12 +727,25 @@ inline void kl_box_project_all(const double* x, double s, double* y, int* idx, i
         // The step is small: the next pass is likely the last, so it writes y too.
         near = std::fabs(next - g) <= 1e-5 * g;
         if (!solved) g = next;
+    } };
+    newton();
+    if (!solved && mult) {
+        double a = -700.0, b = 700.0;
+        while (b - a > 1.0) {
+            g = std::exp(0.5 * (a + b));
+            box_pass<false>(x, y, m, g, lo, hi, C, sv);
+            (C + g * sv < S ? a : b) = 0.5 * (a + b);
+        }
+        near = false;
+        newton();
     }
     g0 = solved ? g / s : 1.0;
+    if (mult) *mult = g0;
     if (!solved) {
         for (int i = 0; i < m; ++i) y[i] = s * x[i];
         std::iota(idx, idx + m, 0);
-        kl_box_project(y, idx, m, S, [=](int i) { return lo[i]; }, [=](int i) { return hi[i]; }, prior);
+        kl_box_project(y, idx, m, S, [=](int i) { return lo[i]; }, [=](int i) { return hi[i]; }, prior,
+                       mult);
     }
 }
 
@@ -933,6 +964,59 @@ inline int build_cat_offset(int K, const int* cat_counts,
 inline int max_cats_count(int K, const int* cat_counts) noexcept {
     if (K == 0) return 0;
     return *std::max_element(cat_counts, cat_counts + K);
+}
+
+// GH1-F34: true only when no cell masses u with L <= u <= U and total n meet every margin target
+// T = targets * n. For any finite r and nu, with g_c = sum_k r[k, g_ck] (a missing value adds no
+// term), such a u has
+//   r'T = sum_c g_c u_c <= nu n + sum_c max((g_c - nu) L_c, (g_c - nu) U_c),
+// so a larger r'T is a proof (Farkas). nu is the g of the cell where a fill from L toward U in
+// descending g reaches n: it makes the right side smallest.
+// Rounding, with u = eps / 2 and G_c = sum_k |r[k, g_ck]|: r'T has nct products and sums of terms
+// whose T carries one rounding and up to nct more from targets that sum to 1 only after rounding:
+// (2 nct + 1) u sum |r| T. The K-term sum g_c and the subtraction of nu err by K u (G_c + |nu|);
+// the maximum changes by at most U_c times that (0 <= L <= U). The product, the rounding of U_c
+// and the M-term sum add (M + 2) u (G_c + |nu|) U_c; nu n and that sum add (M + 3) u |nu| n.
+// The factor (M + nct + K + 4) eps is at least the total in every term, and the factor 2 in
+// eps = 2 u covers the second-order terms and the rounding of the bound itself. U = Inf or an
+// overflow makes the bound Inf or NaN: no proof.
+inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
+                                const std::vector<int>& cat_offset, const std::vector<double>& r,
+                                const std::vector<double>& L, const std::vector<double>& U) {
+    const int M = ct.M_cell;
+    const double n = static_cast<double>(st.n);
+    std::vector<double> g(M, 0.0), G(M, 0.0);
+    double rT = 0.0, size = 0.0;
+    for (int k = 0; k < st.K; k++) {
+        const double* rk = r.data() + cat_offset[k];
+        for (int j = 0; j < st.cat_counts[k]; j++) {
+            const double t = rk[j] * (st.targets[k][j] * n);
+            rT += t;
+            size += std::fabs(t);
+        }
+        for (int c = 0; c < M; c++) {
+            const int j = ct.g_per_cell[k][c];
+            if (j >= 0 && j < st.cat_counts[k]) { g[c] += rk[j]; G[c] += std::fabs(rk[j]); }
+        }
+    }
+    if (!std::isfinite(size)) return false;  // also keeps NaN out of the sort
+
+    std::vector<int> order(M);
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return g[a] > g[b]; });
+    double room = n, nu = g[order.back()];
+    for (int c = 0; c < M; c++) room -= L[c];
+    for (int c : order) if ((room -= U[c] - L[c]) <= 0.0) { nu = g[c]; break; }
+
+    double support = nu * n;
+    size += std::fabs(support);
+    for (int c = 0; c < M; c++) {
+        const double f = g[c] - nu;
+        support += f * (f > 0.0 ? U[c] : L[c]);
+        size += (G[c] + std::fabs(nu)) * U[c];
+    }
+    return rT - support > (static_cast<double>(M) + r.size() + st.K + 4.0) *
+                              std::numeric_limits<double>::epsilon() * size;
 }
 
 /// Populate standard convergence metadata on a result struct.

@@ -33,8 +33,8 @@ static constexpr int    kSRAAOuterStallWindow = 5;    // 5 stall iters → rever
 struct SRAAStepResult {
     bool   aa_accepted;
     int    f_evals;     // 1 (plain) or 2 (AA attempted)
-    // STRICTLY the raw errRp of the accepted iterate (max relative residual,
-    // computed by f_eval). Use ONLY for: (a) max_error reporting,
+    // The value f_eval returned for the accepted iterate: raw errRp in raking (max relative
+    // residual), the selected metric in greenkhorn, which does not read this field. Use ONLY for: (a) max_error reporting,
     // (b) SOR oscillation monitor, (c) outer-stall guard on raw residual.
     // DO NOT use for best-iterate selection — that bug was re-introduced
     // twice (leafblower-hhmk). For best-iterate tracking, callers must
@@ -94,7 +94,8 @@ struct SRAAState {
 
 // sraa_step: one AA super-step.
 // f_eval: (std::vector<double>&) -> double
-//   Modifies Xv in-place (K steps), returns max_errRp.
+//   Modifies Xv in-place (K steps), returns the value the safeguard compares: max_errRp in
+//   raking, the selected metric in greenkhorn (its Xv holds log factors, not cell masses).
 //   INVARIANT: must receive state.F_cur or state.scratch, NEVER the outer X.
 // X is updated in-place via std::swap (O(1)).
 // evals_left: f_evals the caller may still spend (>= 1); the step never takes more.
@@ -221,7 +222,7 @@ SRAAStepResult sraa_step(
     // --- Step 9: F(X_AA); scratch -> F(X_AA) ---
     double err_AA = f_eval(state.scratch);
 
-    // NaN/inf guard (includes Wv=0 case from degenerate AA input — see greenkhorn.cpp)
+    // NaN/inf guard
     if (!std::isfinite(err_AA)) {
         state.clear();
         std::swap(X, state.F_cur);
@@ -235,10 +236,9 @@ SRAAStepResult sraa_step(
 
     // --- Step 10: Safeguard ---
     // Accept AA if it matches or beats the plain F-step quality.
-    // Note: both err_AA and err_plain are from f_eval (fixed K-step sort).
+    // Note: both err_AA and err_plain are from f_eval.
     // On K>=3 overlapping-margin problems, SRAA may still converge to a
     // KL-optimal (vs max_err-optimal) fixed point — this is a known limitation.
-    // Full fix requires outer quality tracking from the adaptive-sort greenkhorn loop.
     //
     // CR-B4b (y2ks.11): require a FINITE plain baseline. When the plain F-step
     // overflows (err_plain=+inf, linear-space) but the AA trial happens to land

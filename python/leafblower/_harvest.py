@@ -323,7 +323,7 @@ def harvest(
                   counts at min_weight, not max_weight. A positive min_weight on such a
                   cell is infeasible.
     accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
-        method "raking" or "greenkhorn". True with any other method (including
+        method "raking" or "greenkhorn" (there on the log factors). True with any other method (including
         "oris" and "oris_soft", which have no accelerated path) raises ValueError
         naming the supported methods.
     Returns
