@@ -234,3 +234,9 @@ def test_f103_status_0_needs_the_selected_rule():
     assert _run("oris", DF, GX_T, d, 1.5)[1]["status"] == 0
     both = {"metric": kl, "rule": "improvement", "tol": 1e-3, "absolute": 1e-6, "stop_when": "all"}
     assert _run("oris", DF, GX_T, d, 1.5, convergence=both)[1]["status"] == 4
+
+
+def test_f10_sinkhorn_keeps_the_smallest_mass():
+    df = pd.DataFrame({"a": ["a", "a", "b", "b"], "r": ["r1", "s", "s", "s"]})
+    tg = {"a": {"a": .25, "b": .75}, "r": {"r1": .2, "s": .8}}
+    _solves(_run("sinkhorn", df, tg, [2**-1074, 3, .5, .5], 5), [.8, .2, 1.5, 1.5])

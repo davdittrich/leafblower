@@ -157,3 +157,10 @@ test_that("F103: refined weights give status 0 only when the selected rule accep
   expect_lt(r$margin_kl, tol)
   expect_identical(r$status, 4L)
 })
+
+test_that("F10: sinkhorn keeps the smallest positive mass (SL)", {
+  # The first margin step takes the first row from 2^-1074 to a third of it.
+  df <- data.frame(a = c("a", "a", "b", "b"), r = c("r1", "s", "s", "s"))
+  o  <- .f38("sinkhorn", df, list(a = c(a = .25, b = .75), r = c(r1 = .2, s = .8)), c(2^-1074, 3, .5, .5), 5)
+  .f38_solves(o, c(.8, .2, 1.5, 1.5), "SL")
+})

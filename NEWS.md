@@ -10,7 +10,8 @@
   before, apart from a few runs.
 
   With `accelerate = TRUE`, `"raking"` goes on with plain steps when the accelerated ones repeat.
-  `"sinkhorn"` no longer skips a category whose weight is below 1e-300.
+  `"sinkhorn"` no longer skips a category whose weight is below 1e-300, and it keeps a design weight
+  as small as 5e-324.
 
 * `"oris"` now meets the targets in more problems with tiny design weights.
     * It uses weights below 1e-285 in every step. Before, it took them for 0 within a sweep.
