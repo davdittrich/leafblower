@@ -86,6 +86,13 @@ def _tiny_target():  # GH1-F6: the factor of category 0 is subnormal, so 1 / f o
     return 2, gid, [2], [np.array([1e-310, 1.0])], np.ones(2), 1.5
 
 
+def _wide():  # GH1-F72: a category has 4 or more cells, so -Inf log masses sit in the vector exp
+    i = np.arange(300)
+    gid = [(i % 5).astype(np.int32), (i % 2).astype(np.int32)]
+    tgt = [np.array([0.0, .3, .3, .2, .2]), np.array([.5, .5])]
+    return 300, gid, [5, 2], tgt, 0.2 + (37 * i) % 11, 1.5
+
+
 FIXTURES = {"d2p": _d2p, "control": _control, "z0": _z0, "underflow": _underflow}
 ALGS = [1]  # oris
 
@@ -96,6 +103,13 @@ ALGS = [1]  # oris
 def test_oris_forms_no_invalid_or_divbyzero(fx, path, alg, monkeypatch):
     raised, status, w = _flags(FIXTURES[fx](), alg, path, monkeypatch)
     assert raised == 0, (fx, path, alg, raised)
+    assert np.all(np.isfinite(w))
+
+
+@pytest.mark.parametrize("max_weight", [1.5, 50.0])
+def test_log_sweep_keeps_minus_inf_from_the_vector_exp(max_weight, monkeypatch):
+    raised, _s, w = _flags((*_wide()[:5], max_weight), 1, "log", monkeypatch)
+    assert raised == 0
     assert np.all(np.isfinite(w))
 
 

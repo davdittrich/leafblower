@@ -128,7 +128,7 @@ void oris_finalize(
     res.base.convergence_minimized_metric   = static_cast<int>(st.convergence_cfg.metric);
 
     // GH #1 T4b: the ONE status classification of oris; the first match wins.
-    // INFEAS (the loop) > 1 overflow > 0 met > 4 budget spent > 6 stopped early. "Met" needs
+    // 1 overflow > 0 met > 4 budget spent > 6 stopped early. "Met" needs
     // the selected metric of the returned weights under its tolerance AND the user's own
     // criterion: a history rule decides when it is the only criterion or "all" needs it.
     // RK_OK on entry means that the loop's rule fired.
@@ -140,11 +140,10 @@ void oris_finalize(
                          selected_ret < convergence_abs_tol(cfg, st.tol_abs) &&
                          (!history_gate || res.base.status == RK_OK);
         const bool budget_spent = res.base.iterations >= st.inner_max_iter;
-        if (res.base.status != RK_ERR_INFEAS)
-            res.base.status = log_overflow ? RK_ERR_NOCONV
-                            : met          ? RK_OK
-                            : budget_spent ? RK_ERR_BUDGET
-                                           : RK_ERR_BEST_REACHED;
+        res.base.status = log_overflow ? RK_ERR_NOCONV
+                        : met          ? RK_OK
+                        : budget_spent ? RK_ERR_BUDGET
+                                       : RK_ERR_BEST_REACHED;
         // convergence_iter is the sweep where the rule fired; without one, the winner's sweep.
         if (res.base.status != RK_OK)            res.base.convergence_iter = -1;
         else if (res.base.convergence_iter < 0)  res.base.convergence_iter = res.base.best_iter;
@@ -175,7 +174,6 @@ void oris_finalize(
         const char* status_label =
             (res.base.status == RK_OK)         ? "converged" :
             (res.base.status == RK_ERR_NOCONV) ? "log-factor overflow" :
-            (res.base.status == RK_ERR_INFEAS) ? "infeasible" :
             (res.base.status == RK_ERR_BUDGET) ? "budget spent" : "best reached";
         char msg[256];
         std::snprintf(msg, sizeof(msg),

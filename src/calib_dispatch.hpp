@@ -1386,8 +1386,8 @@ struct BestExit {
     std::vector<double> L, U;    // the exit box
     std::vector<double> X_prev;  // l1_weight only: X one sweep before the next kept candidate
     std::vector<double> bucket;  // scratch of compute_cell_metrics
-    CellMetrics cm;              // of the last score; zeros when its total W is not above 0
-    double W = 0.0;              // total of the last score
+    CellMetrics cm;              // of the last score; NaN when it could not be scaled to n
+    double W = 0.0;              // total of the last score; 0 when it could not be scaled to n
     BestIterTracker best;
     double v_min = std::numeric_limits<double>::infinity(), v_win = v_min, kl_win = v_min;
 
@@ -1406,7 +1406,8 @@ struct BestExit {
         if (l1) X_prev = D;
     }
 
-    /// Scores X into cm and W. False: the total of X is degenerate, so it stays unscaled.
+    /// Scores X into cm and W. False: the exit cannot scale X to total n (bound_cell_mass), so X
+    /// has no score (cm NaN, W 0) and never wins.
     bool score(const std::vector<double>& X) {
         const int M = ct.M_cell;
         const bool scaled = bound_cell_mass(X.data(), D.data(), M, st_.n, L.data(), U.data(),
@@ -1415,8 +1416,8 @@ struct BestExit {
         double s = 0.0;
 #pragma omp simd reduction(+:s)
         for (int c = 0; c < M; c++) s += y[c];
-        W = s;
-        cm = (W <= 0.0) ? CellMetrics{} : compute_cell_metrics(st_, ct, Y_, W, bucket, extra);
+        W = scaled ? s : 0.0;
+        cm = compute_cell_metrics(st_, ct, Y_, W, bucket, extra);
         return scaled;
     }
 

@@ -64,8 +64,9 @@ inline void bulk_log(const double* in,
 #endif
 }
 
-// bulk_exp_clipped: out[i] = exp(clamp(in[i], -clip, clip)) for i in [0, n).
-// clip must be <= 700.0 (exp(700) < DBL_MAX).
+// bulk_exp_clipped: out[i] = exp(min(in[i], clip)) for i in [0, n), clip <= 700 (exp(700) < DBL_MAX).
+// Low values: a clip below 700 is also a floor, exp(-clip). Clip 700 has no floor: every value
+// down to the smallest double is exact, and -Inf gives 0. Then in and out must not overlap.
 inline void bulk_exp_clipped(const double* __restrict__ in,
                               double*       __restrict__ out,
                               int n, double clip) {
@@ -82,6 +83,16 @@ inline void bulk_exp_clipped(const double* __restrict__ in,
 #else
     for (int i = 0; i < n; ++i) out[i] = std::exp(std::clamp(in[i], -clip, clip));
 #endif
+    if (clip < 700.0) return;
+    // The clamp above keeps -Inf (FE_INVALID) and the slow range from the vector exp, so it gives
+    // exp(-700) for lower values. The scalar exp corrects these: it is accurate for subnormal
+    // results and takes -Inf without a flag. Do not vectorize the second loop.
+    bool low = false;
+#pragma omp simd reduction(||:low)
+    for (int i = 0; i < n; ++i) low = low || in[i] < -700.0;
+    if (!low) return;
+    for (int i = 0; i < n; ++i)
+        if (in[i] < -700.0) out[i] = std::exp(in[i]);
 }
 
 // Compensated sum; the error of each addition is exact for terms of any sign or size.
