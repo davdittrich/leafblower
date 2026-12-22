@@ -11,7 +11,7 @@ test_that("best_error is honest (metric-family, not a spurious ~0)", {
     y = factor(sample(c("P", "Q"), n, replace = TRUE, prob = c(0.3, 0.7)))
   )
   tgt <- list(x = c(H = 0.4, L = 0.6), y = c(P = 0.7, Q = 0.3))
-  # Conflicting margins + tight bounds → constrained optimum with residual error.
+  # Conflicting margins + tight bounds → the best fit within the caps keeps a residual error.
   r <- suppressWarnings(
     harvest(df, tgt, method = "oris", accelerate = FALSE,
             max_weight = 1.5, min_weight = 0.5, max_iterations = 80L)
@@ -21,7 +21,7 @@ test_that("best_error is honest (metric-family, not a spurious ~0)", {
   expect_true(is.finite(res$best_error), label = "best_error is finite")
   expect_gte(res$best_error, 0, label = "best_error non-negative")
   # Fixture genuinely misses margins → the returned solution has real error.
-  expect_gt(res$max_error, 1e-3, label = "fixture reaches a constrained optimum")
+  expect_gt(res$max_error, 1e-3, label = "fixture misses its margins")
   # Honest: the constrained solution has a real error, not ~0.
   expect_gt(res$best_error, 1e-2,
             label = "best_error reflects the constrained solution, not ~0")
@@ -79,9 +79,9 @@ test_that("oris BUDGET exit emits the generic budget message, never a geometric-
   # oris is box-constrained water-fill: under active clamps it converges
   # piecewise-linearly / slow-rate (O(t^-1/2)), so the geometric-rate projection
   # ("Asymptotic rate ... total iterations needed") is model-invalid and must
-  # NEVER be emitted for oris. The generic "Increase max_iterations" is honest.
+  # NEVER be emitted for oris. The generic message states facts only (GH #1 T4b).
   expect_false(grepl("Asymptotic rate", budget_msg),
                label = "oris BUDGET must not emit a geometric-rate projection")
-  expect_true(grepl("Increase max_iterations", budget_msg),
+  expect_true(grepl("the convergence criterion is not met", budget_msg),
               label = "oris BUDGET emits the generic budget message")
 })

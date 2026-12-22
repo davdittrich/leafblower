@@ -389,9 +389,9 @@ test_that("T2: oris_soft method exists and respects max_weight", {
   # kxna.20: this fixture is bounds-INFEASIBLE in unit mode — X is ~30% of obs (~614)
   # but target 0.8 needs 1600 mass, while capacity at max_weight=2.0 is only ~1228. The
   # returned weights (correctly) miss the X margin (max_error ~0.043). Pre-kxna.20 the
-  # status was a false RK_OK on the pre-finalize cell iterate; the unit re-gate now demotes
-  # it to STALL(5). Bounds are still respected (asserted above) — even in STALL.
-  expect_equal(attr(r, "result")$status, 5L)
+  # status was a false RK_OK on the pre-finalize cell iterate. ORIS judges the returned
+  # weights: BEST_REACHED(6, GH #1 T4b). Bounds are still respected (asserted above).
+  expect_equal(attr(r, "result")$status, 6L)
 })
 
 # ── T3: oris_soft vs oris on a tight-bounds problem ──
@@ -940,7 +940,7 @@ test_that("T7: adaptive growth fires on tight-bounds problem with small capacity
             bounds_mode="unit")
   )
   res <- attr(r, "result")
-  expect_true(res$status %in% c(0L, 4L, 5L))
+  expect_true(res$status %in% c(0L, 4L, 6L))
   # With tiny initial mu on a tight-bounds problem, adaptive growth should fire
   # OR capacity_mu_final should have grown (either from growth events or auto-init).
   # Accept either: growth events > 0, OR final mu > initial 1e-6.
@@ -973,8 +973,8 @@ test_that("T9: method='oris' matches the pre-ALM fixture after the cell cap", {
   res_post <- attr(r, "result")
   # Owner decision 2026-12-21 (GH #1): status 0 needs the returned weights to meet the
   # tolerance. The fixture's returned max_error (cell-mode cap 1.8 binds) misses
-  # tol_abs, so it is STALL (5).
-  expect_equal(res_post$status, 5L)
+  # tol_abs, so it is BEST_REACHED (6).
+  expect_equal(res_post$status, 6L)
   expect_equal(res_post$max_error,
                max(abs(tapply(w_ref_capped, ref$df$v1, sum) / sum(w_ref_capped) - ref$tgt$v1)),
                tolerance=1e-10)

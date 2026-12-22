@@ -34,7 +34,7 @@
   list(df = df, tgt = tgt)
 }
 
-test_that("oris unit-mode false RK_OK on a fully-pinned cell is demoted to STALL (kxna.20)", {
+test_that("oris unit-mode false RK_OK on a fully-pinned cell is BEST_REACHED (kxna.20)", {
   f <- .drift_fixture()
   w <- suppressWarnings(harvest(f$df, f$tgt, method = "oris", bounds_mode = "unit",
                                 design_weights = f$d, max_weight = 1.5, min_weight = 0,
@@ -45,7 +45,7 @@ test_that("oris unit-mode false RK_OK on a fully-pinned cell is demoted to STALL
   expect_false(r$status == 0L,
                label = sprintf("oris unit fully-pinned: status=%d must not be RK_OK when max_error=%.3e",
                                r$status, r$max_error))
-  expect_equal(r$status, 5L, label = "demoted to STALL (best-effort valid weights)")
+  expect_equal(r$status, 6L, label = "best reached, tolerance missed")
 })
 
 test_that("no unit-mode solver returns RK_OK while the returned solution misses tol (kxna.20)", {

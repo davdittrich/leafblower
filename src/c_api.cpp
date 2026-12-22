@@ -147,7 +147,7 @@ void rk_params_init(rk_params_t* p) {
     memset(p, 0, sizeof(*p));
     p->min_weight    = 0.0;
     p->max_weight    = 5.0;
-    p->inner_max_iter = 500;
+    p->inner_max_iter = lbw::kDefaultMaxIter;
     p->outer_max_iter = 50;
     p->tol_abs       = 1e-6;
     p->algorithm     = RK_ALG_AUTO;
@@ -432,8 +432,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         // byte-identical to what pack_newton_result_c hardcoded, and the
         // new RK_ALG_NEWTON_KL dispatch arm deliberately leaves those fields
         // untouched — so this reproduces the pre-migration reset exactly.
-        // The AUTO-fallback branch below still calls pack_newton_result_c
-        // directly on a NewtonCalibResult; unchanged (plan 07 owns AUTO).
         lbw::DispatchResult dres_nk;
         lbw::dispatch_solver(alg, st, dres_nk);
         pack_dispatch_result_c(result, dres_nk);
@@ -517,33 +515,21 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         }
     }
 
-    // Auto-fallback: if primary solver NOCONV or BUDGET, retry with newton_kl.
-    // Parity with r_bridge.cpp — both NOCONV and BUDGET indicate "still
-    // improving, ran out of iterations" and should fall back. STALL stays put
-    // (at constrained optimum, fallback won't help).
-    if ((status == RK_ERR_NOCONV || status == RK_ERR_BUDGET)
-        && p->algorithm == RK_ALG_AUTO) {
-        if (p->verbose >= 1)
-            st.log("auto: primary NOCONV; retrying with newton_kl");
-        std::copy(weights_backup.begin(), weights_backup.end(), weights);
-        // SC1 (plan 07): dispatch through the shared table like every other
-        // branch, into a FRESH DispatchResult (not the primary's dres_*) —
-        // its default-constructed ORIS-only fields ARE the documented
-        // non-ORIS reset (1.0/0/1.0/...), so pack_dispatch_oris_extras_c
-        // reproduces pack_newton_result_c's old hardcoded reset with zero
-        // special-case code (same finding plan 02-06 made for the explicit
-        // newton_kl branch). pack_newton_result_c is retired.
+    // GH #1 T4b: the newton_kl retry of AUTO; auto_retry_newton_kl owns the decision. The
+    // default-constructed ORIS-only fields of a fresh DispatchResult are the documented
+    // non-ORIS values, so packing the retry resets them.
+    if (p->algorithm == RK_ALG_AUTO) {
         lbw::DispatchResult dres_fb;
-        lbw::dispatch_solver(RK_ALG_NEWTON_KL, st, dres_fb);
-        status     = dres_fb.status;
-        iterations = dres_fb.iterations;
-        max_error  = dres_fb.max_error;
-        used       = RK_ALG_NEWTON_KL;
-        if (result) {
-            pack_dispatch_result_c(result, dres_fb);
-            pack_dispatch_oris_extras_c(result, dres_fb);
+        if (lbw::auto_retry_newton_kl(st, alg, status, weights_backup, dres_fb)) {
+            status     = dres_fb.status;
+            iterations = dres_fb.iterations;
+            max_error  = dres_fb.max_error;
+            used       = RK_ALG_NEWTON_KL;
+            if (result) {
+                pack_dispatch_result_c(result, dres_fb);
+                pack_dispatch_oris_extras_c(result, dres_fb);
+            }
         }
-        for (int i = 0; i < n; i++) weights[i] = st.weights[i];
     }
 
     if (result) {

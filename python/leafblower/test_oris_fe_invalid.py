@@ -124,7 +124,7 @@ def test_subnormal_linear_factor_no_flags(path, alg, monkeypatch):
 
 @pytest.mark.parametrize("alg", ALGS)
 def test_t1b_rebuild_keeps_zeroed_factor_at_zero(alg, monkeypatch):
-    # mutation target: kLfZeroed -> -Inf makes libmvec exp(-Inf) raise FE_INVALID here
+    # the T1.B correction scales the factors; a zeroed one must stay 0 without a log or a 1/0
     raised, _s, _w = _flags(_c2(), alg, "linear", monkeypatch, homotopy_levels=3,
                             homotopy_start_factor=0.5)
     assert raised == 0, (alg, raised)

@@ -193,7 +193,10 @@ test_that("a subnormal linear factor moves oris to the log path (T, R28)", {
     for (s in c("round_robin", "greedy")) {
       r <- f6_run(f6_fx$R28, m, scheduler = s); log_run <- f6_run(f6_fx$R28, m, scheduler = s, path = "log")
       expect_identical(r$min_alpha_seen, 1, label = paste("R28", m, s))
-      expect_lte(max(abs(r$w / log_run$w - 1)), 1e-12, label = paste("R28", m, s))
+      # The first linear sweep and the log sweeps fit equally well, and the first one stays the
+      # best. Its c00 weight is exact; the log path clips log masses at -700 (3.7e-304, 1.6e-300).
+      expect_lte(max(abs(r$w - log_run$w)), 1e-12, label = paste("R28", m, s))
+      expect_lte(r$best_error, log_run$best_error, label = paste("R28", m, s))
     }
   }
 })
@@ -204,7 +207,8 @@ test_that("a zero-target category with min_weight 0 stays on the linear path (D2
                list(a = c("0" = .6, "1" = .4, "2" = 0), b = c("0" = .5, "1" = .5)),
                min_weight = 0, max_weight = 50)
   for (m in c("oris", "oris_soft")) for (s in c("round_robin", "greedy")) {
-    r <- f6_run(fx, m, path = "linear", scheduler = s)
+    # max_err: a max_error of 1e-11 changes marginal_kl by about 1e-22, which cannot rank sweeps.
+    r <- f6_run(fx, m, path = "linear", scheduler = s, convergence = list(metric = "max_err"))
     expect_identical(r$status, 0L, label = paste(m, s))
     expect_lte(r$max_error, 1e-15, label = paste(m, s))
   }

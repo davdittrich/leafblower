@@ -34,8 +34,9 @@ typedef struct {
                               sinkhorn.cpp, logit_calib.cpp, greg.cpp, oris.cpp */
 #define RK_ERR_INFEAS   2  /* Infeasible: empty cell with positive target */
 #define RK_ERR_BADARG   3  /* Invalid argument */
-#define RK_ERR_BUDGET   4  /* Budget exhausted while loss still decreasing; increase max_iterations */
-#define RK_ERR_STALL    5  /* Loss function plateau — at constrained optimum; weights are valid */
+#define RK_ERR_BUDGET   4  /* max_iterations spent before the convergence criterion was met */
+#define RK_ERR_STALL    5  /* stopped early without progress; the selected metric misses its tolerance */
+#define RK_ERR_BEST_REACHED 6  /* oris/oris_soft: stopped before the budget; best candidate reached, misses the tolerance */
 
 /* ── Algorithm selector ── */
 typedef enum {
@@ -136,7 +137,7 @@ typedef struct {
     int    convergence_metric; /* CalibMetric at exit (0=MAX_ERR...) */
     int    convergence_rule;   /* CalibRule at exit (0=THRESHOLD...) */
     double convergence_tol;    /* threshold that fired */
-    int    convergence_iter;   /* iteration at convergence (-1 if max_iter) */
+    int    convergence_iter;   /* iteration at convergence; -1 unless status 0 */
     double best_error;         /* selected-metric score of the best iterate (ORIS: scored on its exit output) */
     int    best_iter;
     double sor_min_omega;    /* ORIS only; non-ORIS = 1.0 */
@@ -216,8 +217,10 @@ void rk_result_init(rk_result_t* r);
  *   params     : calibration parameters (NULL = use defaults)
  *   result     : output result struct (NULL = ignore)
  * Returns one of: RK_OK, RK_ERR_NOCONV, RK_ERR_INFEAS, RK_ERR_BADARG,
- * RK_ERR_BUDGET (budget exhausted; loss still decreasing) or RK_ERR_STALL
- * (loss plateau at a constrained optimum). The solver's status is propagated
+ * RK_ERR_BUDGET (max_iterations spent before the criterion was met), RK_ERR_STALL
+ * (stopped early without progress) or RK_ERR_BEST_REACHED (oris and oris_soft:
+ * stopped before the budget; the best candidate is returned and misses the
+ * tolerance). The solver's status is propagated
  * verbatim (c_api.cpp returns it unchanged).
  *
  * C++17 note: [[nodiscard]] (LBW_NODISCARD) is applied to the rk_calibrate

@@ -29,7 +29,7 @@ WKL  = {"metric": "kl",         "rule": "improvement", "tol": TOL}
 CHI  = {"metric": "chi2",       "rule": "improvement", "tol": TOL}
 
 _STATUS = {0: "converged", 1: "no_conv", 2: "infeasible", 3: "bad_arg",
-           4: "budget",    5: "stall"}
+           4: "budget",    5: "stall", 6: "best_reached"}
 
 print("Loading data...")
 df  = pd.read_parquet(DATA)

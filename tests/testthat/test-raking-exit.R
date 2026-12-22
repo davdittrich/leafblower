@@ -34,7 +34,7 @@ test_that("raking bounds-blocked infeasible plateau must not report RK_OK (CR-C5
   r <- attr(w, "result")
   expect_gt(r$max_error, 0.1)     # genuinely bounds-blocked: margins grossly unmet
   expect_false(r$status == 0L)    # must NOT be RK_OK
-  expect_equal(r$status, 5L)      # STALL: at constrained optimum, weights valid
+  expect_equal(r$status, 5L)      # STALL: stopped without progress, weights valid
 })
 
 test_that("raking feasible convergence still reports RK_OK (jy0m gate not over-strict)", {
@@ -56,7 +56,7 @@ test_that("raking SRAA (accelerate=TRUE) bounds-blocked plateau exits STALL(5) (
   # The SRAA path shares the scale-blind improvement-rule plateau bug. The same
   # feasibility gate applies there; a bounds-blocked accelerated run must NOT report
   # RK_OK. jy0m.2 added the SRAA STALL emitter, so a bounds-blocked plateau now exits
-  # STALL(5) (constrained optimum) instead of running to f_evals exhaustion → BUDGET(4).
+  # STALL(5) (stopped without progress) instead of running to f_evals exhaustion → BUDGET(4).
   set.seed(88); n <- 1000L
   df <- data.frame(a = factor(sample(c("p", "q", "r"), n, TRUE, prob = c(.7, .2, .1))),
                    b = factor(sample(c("s", "t"), n, TRUE, prob = c(.6, .4))))
@@ -66,7 +66,7 @@ test_that("raking SRAA (accelerate=TRUE) bounds-blocked plateau exits STALL(5) (
                                 max_iterations = 500L, attach_weights = FALSE))
   r <- attr(w, "result")
   expect_gt(r$max_error, 0.1)
-  expect_equal(r$status, 5L)      # STALL(5): constrained optimum, not false RK_OK, not BUDGET
+  expect_equal(r$status, 5L)      # STALL(5): stopped without progress, not false RK_OK, not BUDGET
 })
 
 test_that("box-infeasibility overrides even an explicit user tolerance → STALL(5) (jy0m.1)", {

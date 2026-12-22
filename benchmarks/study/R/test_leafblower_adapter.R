@@ -56,6 +56,8 @@ for (m in .LBW_METHODS) {
         is.logical(res$converged) && length(res$converged) == 1L && !is.na(res$converged))
 }
 
+check("status 6 (best reached) maps to stall", identical(.LBW_STATUS_MAP[["6"]], "stall"))
+
 ## ---------------------------------------------------------------------------
 ## LEAFBLOWER_R_ADAPTERS registry: 9 entries, leafblower_<method>_r keys
 ## ---------------------------------------------------------------------------

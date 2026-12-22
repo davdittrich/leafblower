@@ -5,7 +5,7 @@
 # (k,j) is PROVABLY infeasible iff its target mass T_kj·n lies outside the
 # achievable band [Σ L_cell, Σ U_cell] over its cells. A box-infeasible margin
 # denies RK_OK even when errRp ≤ 1pp — the run falls through to the STALL detector
-# (constrained optimum, status=5) instead of a false RK_OK. Rigorous NECESSARY
+# (stopped without progress, status=5) instead of a false RK_OK. Rigorous NECESSARY
 # condition with zero fitted threshold; silent (byte-identical) on feasible inputs.
 # ──────────────────────────────────────────────────────────────────────────────
 

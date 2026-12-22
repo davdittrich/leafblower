@@ -212,7 +212,7 @@ def test_xxyy_logit_margin_certificate_and_oris_reports_best():
     for m in ["oris", "oris_soft"]:
         out = _run(df, tg, m, "unit", d, 1.5)
         w = np.asarray(out["weights"], dtype=np.float64)
-        assert out["result"]["status"] in (5, 1), m
+        assert out["result"]["status"] == 6, m
         assert w.max() <= 1.5 + 1e-9, m
         assert w[1] == 0.0, m
         assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, tg, m),
@@ -261,8 +261,9 @@ def _f13(method, conv, cap=5.0, it=500, **kw):
 
 @pytest.mark.parametrize("method", ["oris", "oris_soft"])
 def test_f13_gate_oris_family(method):
-    r = _f13(method, {"pct": 1e-3}, 2.0)
-    assert r["status"] == 5
+    # GH #1 T4b: after 10 sweeps the smallest change of one sweep is above the tolerance
+    r = _f13(method, {"pct": 1e-3}, 2.0, 10)
+    assert r["status"] == 4
     assert r["l1_weight_change"] > 1e-6
 
 
@@ -323,16 +324,19 @@ RK_METRIC_MAX_ERR, RK_METRIC_L1_WEIGHT = 0, 5
 
 
 def test_f13_raw_auto_pct_gate_demotes_oris():
-    r = _raw(RK_ALG_AUTO, 2.0, metric=RK_METRIC_L1_WEIGHT, rule=2, pct_tol=1e-3)
+    r = _raw(RK_ALG_AUTO, 2.0, metric=RK_METRIC_L1_WEIGHT, rule=2, pct_tol=1e-3,
+             inner_max_iter=10)
     assert r["algorithm_used"] == RK_ALG_ORIS
-    assert r["status"] == 5
+    assert r["status"] == 4
 
 
 def test_f13_raw_auto_retry_reports_max_err():
-    r = _raw(RK_ALG_AUTO, 5.0, metric=RK_METRIC_L1_WEIGHT, rule=0, absolute_tol=1e-6,
-             inner_max_iter=5)
+    # a fixture where AUTO keeps the retry: marginal_kl ranks the two runs (GH #1 T4b)
+    from leafblower.test_oris_best_reached import _KEEP, _keep
+    from leafblower.test_oris_best_reached import _raw as _raw_calibrate
+    _, r, _ = _raw_calibrate(_keep(), algorithm=RK_ALG_AUTO, inner_max_iter=50,
+                             **{**_KEEP, "metric": RK_METRIC_L1_WEIGHT})
     assert r["algorithm_used"] == RK_ALG_NEWTON_KL
-    assert r["status"] == 0
     assert r["convergence_metric"] == RK_METRIC_MAX_ERR
 
 

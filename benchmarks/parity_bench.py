@@ -29,7 +29,7 @@ DEF     = {"tol": TOL}   # defaults: per-method natural metric (harvest.py switc
 WDIR.mkdir(parents=True, exist_ok=True)
 
 _STATUS = {0: "converged", 1: "no_conv", 2: "infeasible", 3: "bad_arg",
-           4: "budget",    5: "stall"}
+           4: "budget",    5: "stall", 6: "best_reached"}
 
 print("Loading data...")
 df  = pd.read_parquet(DATA)

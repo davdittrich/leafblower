@@ -27,7 +27,7 @@ def test_unit_no_room_bounds_win():
     # cell a is the exact KL fill (.95, .3) of its mass 1.25; sum w = 3.45.
     np.testing.assert_allclose(r["weights"], [.95, .3, 1.1, 1.1], rtol=1e-10)
     np.testing.assert_allclose(r["weights"].sum(), 3.45, rtol=1e-10)
-    assert r["result"]["status"] == 5
+    assert r["result"]["status"] == 4
 
 
 def test_unit_with_room_sum_n_and_bounds():

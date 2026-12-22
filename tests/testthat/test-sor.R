@@ -76,7 +76,7 @@ test_that("E18T.5: mode_id=1 default converges T2 slow-unconstrained in <= 500 i
   r_fix <- attr(w_fix, "result")
   # pre-registered baseline: 350 iters
   expect_lte(r_fix$iterations, 500L)
-  expect_true(r_fix$status %in% c(0L, 5L))
+  expect_true(r_fix$status %in% c(0L, 6L))
 
   # mode_id=2 (spectral) is faster on THIS fixture but NO-SHIP on stepstone
   w_spec <- suppressWarnings(

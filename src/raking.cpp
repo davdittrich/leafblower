@@ -79,7 +79,7 @@ RakingResult raking_solve(CalibState& st) {
     // its cells — a rigorous NECESSARY condition with ZERO fitted threshold, reusing
     // L_cell/U_cell/cells_per_cat already built above. A box-infeasible margin denies
     // RK_OK even at errRp≤1pp ⇒ the run falls through to the STALL detector
-    // (constrained optimum, weights valid), never a false convergence. Uses the
+    // (stopped without progress, weights valid), never a false convergence. Uses the
     // ACTUAL L_cell/U_cell arrays (not a min_w·n_kj approximation). Necessary-not-
     // sufficient (misses JOINT infeasibility) but a strict superset over the errRp-
     // only gate. Analogous to oris preentry sum_U (oris.cpp) which raking lacked.
@@ -402,7 +402,7 @@ RakingResult raking_solve(CalibState& st) {
                             < st.convergence_cfg.absolute_tol;
                     // jy0m.1: a box-infeasible margin (target mass outside [ΣL,ΣU])
                     // denies RK_OK even at errRp≤1pp — falls through to the SRAA STALL
-                    // detector (jy0m.2) as a constrained optimum.
+                    // detector (jy0m.2): stopped without progress.
                     if ((last_F_metrics.errRp <= kRakingFeasTol || user_abs_met) && !any_box_infeasible) {
                         lbw::mark_converged(res, st.convergence_cfg, f_evals_used, st.tol_abs);
                         break;
@@ -412,14 +412,14 @@ RakingResult raking_solve(CalibState& st) {
 
             // jy0m.2 (CR-C5b.2): STALL detector for the SRAA path, mirroring the flat
             // loop (:597-620). A bounds-blocked / box-infeasible plateau (metric frozen,
-            // margins unmet) exits STALL(5) — constrained optimum, weights valid —
+            // margins unmet) exits STALL(5) — stopped without progress, weights valid —
             // instead of running to f_evals exhaustion → BUDGET(4). mark_converged
             // above fires first on genuine convergence (and breaks), so this only trips
             // on real plateaus (no feasible-run regression). Reuses the function-scope
             // min_loss_window/n_no_improve (init :121-122); the flat path is the sibling
             // branch and never co-runs. Like the flat STALL, this suppresses the
-            // method="auto" newton_kl fallback (gated on NOCONV||BUDGET, not STALL):
-            // a box-infeasible / constrained-optimum plateau shares the same bounds, so
+            // method="auto" newton_kl fallback (gated on 1, 4 and 6, not STALL):
+            // a box-infeasible plateau shares the same bounds, so
             // newton_kl cannot recover — STALL best-effort weights are returned instead.
             if (!std::isfinite(min_loss_window)) {
                 min_loss_window = sraa_metric_val; n_no_improve = 0;
@@ -516,7 +516,7 @@ RakingResult raking_solve(CalibState& st) {
                         lbw::select_metric(st.convergence_cfg.metric, m)
                             < st.convergence_cfg.absolute_tol;
                     // jy0m.1: box-infeasible margin denies RK_OK even at errRp≤1pp —
-                    // falls through to the STALL detector below (constrained optimum).
+                    // falls through to the STALL detector below (stopped without progress).
                     if ((errRp <= kRakingFeasTol || user_abs_met) && !any_box_infeasible) {
                         // Converged — do NOT override with INFEAS here. project_cat may
                         // transiently set is_infeasible when cells temporarily hit U_cell during

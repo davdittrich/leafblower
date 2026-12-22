@@ -189,7 +189,7 @@ test_that("xxyy unit cap 1.5: logit stops with its margin certificate, ORIS repo
     w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "unit", design_weights = d,
            max_weight = 1.5, min_weight = 0, attach_weights = FALSE))
     r <- attr(w, "result")
-    expect_true(r$status %in% c(5L, 1L), label = paste(m, "status"))
+    expect_true(r$status == 6L, label = paste(m, "status"))
     expect_lte(max(w), 1.5 + 1e-9, label = m)
     expect_equal(as.numeric(w)[2], 0, label = m)
     .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg, m), m)
@@ -233,16 +233,19 @@ test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentin
 
 test_that("F13 gate: status 0 needs the last weight change under the tolerance", {
   for (m in c("oris", "oris_soft")) {
-    r <- .f13(m, .f13_pct, 2)
-    expect_identical(r$status, 5L, label = m)
+    # GH #1 T4b: after 10 sweeps the smallest change of one sweep is above the tolerance,
+    # after 500 it is below, on the final level too.
+    r <- .f13(m, .f13_pct, 2, 10L)
+    expect_identical(r$status, 4L, label = m)
     expect_gt(r$l1_weight_change, 1e-6, label = m)
     r3 <- .f13(m, .f13_pct, 2, homotopy_levels = 3L)
     expect_identical(as.integer(r3$homotopy_levels_used), 3L, label = m)
-    expect_identical(r3$status, 5L, label = paste(m, "3 levels"))
+    expect_identical(r3$status, 0L, label = paste(m, "3 levels"))
+    expect_lt(r3$l1_weight_change, 1e-6, label = paste(m, "3 levels"))
   }
   expect_identical(.f13("greg", .f13_l1)$status, 5L)
-  r <- .f13("auto", .f13_pct, 2)
-  expect_identical(r$status, 5L)
+  r <- .f13("auto", .f13_pct, 2, 10L)
+  expect_identical(r$status, 4L)
   expect_identical(r$algorithm_used, "oris")
 })
 

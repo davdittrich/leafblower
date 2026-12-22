@@ -32,15 +32,16 @@ def _patch_status(monkeypatch, code):
 def test_stall_base_warning(monkeypatch):
     df, tgts = _simple()
     _patch_status(monkeypatch, 5)
-    with pytest.warns(UserWarning, match="loss function plateau"):
+    with pytest.warns(UserWarning, match="stopped without progress at"):
         harvest(df, tgts, method="oris")
 
 
 def test_stall_accelerate_warning(monkeypatch):
     df, tgts = _simple()
     _patch_status(monkeypatch, 5)
-    with pytest.warns(UserWarning, match="SRAA-m weight-change plateau"):
-        harvest(df, tgts, method="raking", accelerate=True)
+    with pytest.warns(UserWarning, match="stopped without progress at"):
+        out = harvest(df, tgts, method="raking", accelerate=True, attach_weights=False)
+    assert out["result"]["convergence_used"]["convergence_reason"] == "stall_wchange"
 
 
 # ── 5ye4.4: unknown kwargs rejected (typos no longer swallowed) ─────────────

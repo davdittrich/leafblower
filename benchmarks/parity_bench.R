@@ -29,7 +29,7 @@ cat(sprintf("n=%s | margins=%d | max_iter=%d | tol=%.0e\n\n",
             format(n, big.mark = ","), length(tgt), MAX_ITER, TOL))
 
 STATUS <- c("0" = "converged", "1" = "no_conv", "2" = "infeasible",
-            "3" = "bad_arg",   "4" = "budget",  "5" = "stall")
+            "3" = "bad_arg",   "4" = "budget",  "5" = "stall", "6" = "best_reached")
 
 compute_metrics <- function(w, df, tgt) {
   W <- sum(w)

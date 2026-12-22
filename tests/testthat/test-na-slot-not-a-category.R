@@ -76,7 +76,15 @@ test_that("oris with NA rows keeps its iterate when the T1.B renorm fires", {
   d$v1[sample(n, 2000)] <- NA
   d$v11[sample(n, 2000)] <- NA
   tg <- setNames(rep(list(c(`1` = .3, `2` = .175, `3` = .175, `4` = .175, `5` = .175)), K), v)
-  r <- suppressWarnings(harvest(d, tg, method = "oris", min_weight = .2, max_weight = 3,
-                                max_iterations = 50, attach_weights = FALSE))
-  expect_equal(attr(r, "result")$max_error, 0.064780726518881421, tolerance = 1e-6)
+  ## GH #1 T4b: two properties instead of a stored float. The reported best is the metric of
+  ## the returned weights, and a larger budget is never worse.
+  prev <- Inf
+  for (b in c(10L, 20L, 50L)) {
+    r <- suppressWarnings(harvest(d, tg, method = "oris", min_weight = .2, max_weight = 3,
+                                  max_iterations = b, attach_weights = FALSE))
+    kl <- gh1_mkl_solver(as.numeric(r), as.data.frame(lapply(d, factor)), tg)
+    expect_lte(abs(kl - attr(r, "result")$best_error), gh1_slack(n, K), label = paste("best_error at", b))
+    expect_lte(kl, prev + gh1_slack(n, K), label = paste("marginal_kl at", b))
+    prev <- kl
+  }
 })

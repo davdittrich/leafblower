@@ -48,7 +48,7 @@ run_case <- function(df, tgt, extra = list()) {
   )
 }
 
-converged <- function(status) status %in% c(0L, 5L)
+converged <- function(status) status %in% c(0L, 5L, 6L)
 
 # --------------------------------------------------------------------------
 # Fixture 1: simple 2-margin balanced (should converge fast)

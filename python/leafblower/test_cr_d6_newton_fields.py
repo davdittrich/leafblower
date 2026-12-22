@@ -85,44 +85,12 @@ def test_explicit_newton_kl_populates_complete_fields():
 
 
 def test_auto_fallback_newton_kl_via_c_api_zeroes_oris_extras():
-    # Skewed compressed problem + tiny budget: AUTO routes to a plain ORIS
-    # primary (which populates ORIS-only diagnostics), NOCONV/BUDGETs,
-    # then falls back to newton_kl. Driven through the raw c_api binding because
-    # "auto" is disabled in the harvest() wrapper.
-    rng = np.random.RandomState(11)
-    n = 500
-    cols = {
-        "a": rng.choice(["x", "y", "z"], n, p=[.85, .10, .05]),
-        "b": rng.choice(["p", "q"], n, p=[.75, .25]),
-        "c": rng.choice(["m", "o"], n, p=[.6, .4]),
-    }
-    targets = {
-        "a": [0.34, 0.33, 0.33],
-        "b": [0.5, 0.5],
-        "c": [0.5, 0.5],
-    }
-    levels = {"a": ["x", "y", "z"], "b": ["p", "q"], "c": ["m", "o"]}
-    group_ids = []
-    cat_counts = []
-    targets_list = []
-    for col, lv in levels.items():
-        code = pd.Categorical(cols[col], categories=lv).codes.astype(np.int32)
-        group_ids.append(np.ascontiguousarray(code))
-        cat_counts.append(len(lv))
-        targets_list.append(np.asarray(targets[col], dtype=np.float64))
-    w = np.ones(n, dtype=np.float64)
-    params = {
-        "algorithm": RK_ALG_AUTO,
-        "min_weight": 0.0,
-        "max_weight": 5.0,
-        "inner_max_iter": 8,
-        "outer_max_iter": 8,
-        "tol_abs": 1e-6,
-    }
-    status, _w_out, r = calibrate(
-        n, len(levels), w, group_ids, cat_counts, targets_list, params, None
-    )
-    assert r["algorithm_used"] == RK_ALG_NEWTON_KL, "AUTO must fall back to newton_kl"
+    # ORIS misses its criterion in 50 sweeps, and the newton_kl retry fits better, so AUTO keeps
+    # the retry (GH #1 T4b). Driven through the raw c_api binding because "auto" is disabled in
+    # the harvest() wrapper.
+    from leafblower.test_oris_best_reached import _KEEP, _keep, _raw
+    _, r, _ = _raw(_keep(), algorithm=RK_ALG_AUTO, inner_max_iter=50, **_KEEP)
+    assert r["algorithm_used"] == RK_ALG_NEWTON_KL, "AUTO must keep the better newton_kl retry"
     # Same completeness contract as the explicit branch, and no stale ORIS state
     # (homotopy_levels_used would be >=1 if the ORIS primary's value leaked through).
     _assert_complete_newton_fields(r, "auto-fallback")

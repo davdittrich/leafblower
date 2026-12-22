@@ -51,7 +51,7 @@ cat(sprintf("## OMP_NUM_THREADS=%s OPENBLAS_NUM_THREADS=%s\n",
             Sys.getenv("OPENBLAS_NUM_THREADS", "(unset)")))
 
 status_map <- c("0" = "converged", "1" = "no_conv", "2" = "infeasible",
-                "3" = "bad_arg",   "4" = "budget",   "5" = "stall")
+                "3" = "bad_arg",   "4" = "budget",   "5" = "stall", "6" = "best_reached")
 
 res <- tryCatch(
   withCallingHandlers(

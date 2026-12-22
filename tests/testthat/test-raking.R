@@ -90,7 +90,7 @@ test_that("raking with binding capacity constraints returns best achievable resu
   # Target: 90% in "a" → requires average weight 9 per obs in "a".
   # max_weight=1.5 caps this: cell mass for "a" is at most 1.5*2=3 << 18.
   # This is a binding capacity constraint, NOT structural infeasibility.
-  # Correct behavior: return the best achievable constrained optimum (STALL or BUDGET),
+  # Correct behavior: return the best weights within the caps (STALL or BUDGET),
   # not INFEAS. INFEAS is reserved for lower-bound violations (min_weight sum > target).
   result <- suppressWarnings(
     leafblower::harvest(data.frame(x = factor(c(rep("a", 2L), rep("b", 18L)))),
