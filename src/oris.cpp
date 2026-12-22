@@ -260,8 +260,8 @@ ORISResult oris_solve(CalibState& st) {
                 }
                 break;
             }
-            s.lf_in = s.lf;
         }
+        s.lf_in = s.lf;
         res.base.iterations = iter;
         alpha = compute_alpha();
         if (alpha < res.min_alpha_seen) res.min_alpha_seen = alpha;
@@ -304,6 +304,7 @@ ORISResult oris_solve(CalibState& st) {
             for (int c = 0; c < ct.M_cell; c++)
                 l1_weight += std::fabs(X[c] - X_prev[c]);
             if (ct.W_input > 0.0) l1_weight /= ct.W_input;
+            be.cm.l1 = l1_weight;
 
             // oris_finalize reports the other metrics from the returned weights.
             res.base.l1_weight_change = l1_weight;    // real Σ|ΔX|/W_input
@@ -364,7 +365,7 @@ ORISResult oris_solve(CalibState& st) {
                 const auto& cfg = st.convergence_cfg;
 
                 // Step 1: active metric value of this check.
-                const double curr_metric = l1_metric ? l1_weight : lbw::select_metric(metric, cm);
+                const double curr_metric = lbw::select_metric(metric, cm);
                 if (res.base.metric_first_check == std::numeric_limits<double>::infinity())
                     res.base.metric_first_check = curr_metric;
                 if (std::isfinite(nat_metric_prev_nonavec)) {
@@ -374,26 +375,15 @@ ORISResult oris_solve(CalibState& st) {
                 nat_metric_prev_nonavec = curr_metric;
                 nat_iter_prev_nonavec   = iter;
 
-                // Step 2: apply stopping rule. apply_rule(prev&) updates prev_metric_for_rule
-                // in-place (sets prev=curr). This is the ONLY update inside the loop body.
-                const double kl_level = lbw::kl_rounding_level(metric, st.n, st.K);
-                const bool converged_primary = lbw::apply_rule(
-                    cfg.rule, curr_metric, prev_metric_for_rule, cfg.pct_tol, kl_level);
-
-                // Step 3: secondary (or sole) absolute threshold on the active metric.
-                // absolute_tol applies to curr_metric (the selected metric), not always errRp.
-                bool converged_abs = (cfg.absolute_tol > 0.0) &&
-                                     (curr_metric < std::max(cfg.absolute_tol, kl_level));
-
-                bool converged = false;
-                if (cfg.absolute_tol > 0.0) {
-                    converged = (cfg.stop_when == lbw::CalibStopWhen::ALL)
-                                ? (converged_primary && converged_abs)
-                                : (converged_primary || converged_abs);
-                } else {
-                    converged = converged_primary;
-                }
-                if (converged && converged_abs) absolute_tol_fired = true;
+                // Step 2: the stop predicate, shared with the other solvers.
+                bool converged = check_convergence(st, cm, prev_metric_for_rule, [&] {
+                    if (mark > 0 && ref.kl < tol_met) return false;  // the refined weights meet the tolerance
+                    std::vector<double> r(s.lf);
+                    for (std::size_t i = 0; i < r.size(); i++) r[i] -= s.lf_in[i];
+                    return still_moving(st, ct, s.off, r, 1.0, s.L, s.U); });
+                if (converged && cfg.absolute_tol > 0.0 &&
+                    curr_metric < std::max(cfg.absolute_tol, kl_rounding_level(metric, st.n, st.K)))
+                    absolute_tol_fired = true;
 
                 const double b = be.best.best_metric;
                 if (metric == CalibMetric::MARGINAL_KL && lvl == N_levels - 1 && mark == 0 &&
