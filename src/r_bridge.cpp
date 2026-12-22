@@ -129,7 +129,6 @@ static void init_calib_state(lbw::CalibState& st,
     st.max_weight    = p.max_weight;
     st.tol_abs       = p.tol_abs;
     st.inner_max_iter = p.inner_max_iter;
-    st.outer_max_iter = p.outer_max_iter;
     st.verbose       = p.verbose;
     st.bounds_mode   = p.bounds_mode;
     st.log_fn        = p.log_fn;
@@ -355,14 +354,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     p.verbose        = scalar_int(verbose_sexp, "verbose", pre_error);
     p.accelerate     = (scalar_int(accelerate_sexp, "accelerate", pre_error) != 0);
     p.inner_max_iter = scalar_int(inner_max_iter_sexp, "max_iter", pre_error);
-    // newton_kl: 2nd-order outer loop defaults to 50 (see newton_calib.cpp:90).
-    // Other solvers: outer = inner (outer_max_iter is ignored for non-newton_kl paths).
-    if (LENGTH(method_sexp) == 1 && TYPEOF(method_sexp) == STRSXP &&
-        strcmp(CHAR(STRING_ELT(method_sexp, 0)), "newton_kl") == 0) {
-        p.outer_max_iter = 0;  // triggers C-side 50-default in newton_calib.cpp:90
-    } else {
-        p.outer_max_iter = scalar_int(inner_max_iter_sexp, "max_iter", pre_error);
-    }
     p.tol_abs        = scalar_real(tol_abs_sexp, "tol_abs", pre_error);
     p.bounds_mode    = (rk_bounds_mode_t) scalar_int(bounds_mode_sexp, "bounds_mode", pre_error);
     p.log_fn         = (p.verbose > 0) ? r_log_trampoline : nullptr;
@@ -1046,7 +1037,6 @@ struct HookState {
         st.max_weight = std::numeric_limits<double>::max();
         st.tol_abs    = 1e-6;
         st.inner_max_iter = 500;
-        st.outer_max_iter = 500;
     }
 };
 } // namespace

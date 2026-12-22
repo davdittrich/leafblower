@@ -99,8 +99,6 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.max_weight = params_dict["max_weight"].cast<double>();
             if (params_dict.contains("inner_max_iter"))
                 p.inner_max_iter = params_dict["inner_max_iter"].cast<int>();
-            if (params_dict.contains("outer_max_iter"))
-                p.outer_max_iter = params_dict["outer_max_iter"].cast<int>();
             if (params_dict.contains("tol_abs"))
                 p.tol_abs = params_dict["tol_abs"].cast<double>();
             if (params_dict.contains("verbose"))

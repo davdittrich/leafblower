@@ -105,7 +105,6 @@ params = {
     "min_weight":     min_weight,
     "max_weight":     max_weight,
     "inner_max_iter": max_iterations,
-    "outer_max_iter": max_iterations,   # mirrors R bridge: outer = inner = max_iterations
     "tol_abs":        tol_abs_legacy,
     "verbose":        verbose,
     "algorithm":      alg_int,
@@ -154,7 +153,6 @@ CPP_DEFAULTS = {
     "min_weight":            ("IN_DICT",  min_weight),
     "max_weight":            ("IN_DICT",  max_weight),
     "inner_max_iter":        ("IN_DICT",  max_iterations),
-    "outer_max_iter":        ("IN_DICT",  max_iterations),
     "tol_abs":               ("IN_DICT",  tol_abs_legacy),
     "verbose":               ("IN_DICT",  verbose),
     "algorithm":             ("IN_DICT",  alg_int),

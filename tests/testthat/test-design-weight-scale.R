@@ -29,10 +29,10 @@ test_that("GH1-F16: d and 2d give one result for every method", {
 })
 
 test_that("GH1-F16: a solver's own BADARG return is on the n scale", {
-  d <- c(1, 3, 2, 2)
+  n <- 2100L; d <- rep(c(1, 3), n / 2)  # over the solvers' limit of 2048 categories
   for (m in c("chebyshev", "logit")) {
-    a <- .call_solve(m, d, 5, list(c(0L, 1L, 0L, 1L)), 2L, list(c(.5, .5)), 0L)
-    b <- .call_solve(m, 2 * d, 5, list(c(0L, 1L, 0L, 1L)), 2L, list(c(.5, .5)), 0L)
+    a <- .call_solve(m, d, 5, list(seq_len(n) - 1L), n, list(rep(1 / n, n)))
+    b <- .call_solve(m, 2 * d, 5, list(seq_len(n) - 1L), n, list(rep(1 / n, n)))
     expect_identical(a$result$status, 3L, label = m)
     expect_identical(b$result$status, 3L, label = m)
     expect_identical(b$weights, a$weights, label = m)

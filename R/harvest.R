@@ -34,7 +34,9 @@
 #'   enforced analytically -- no clamping; typically converges in 10-20 Newton steps;
 #'   equivalent to \code{autumn::calibrate()}).
 #' @param verbose Integer verbosity: 0=silent, 1=progress, 2=debug.
-#' @param max_iterations Maximum inner BCD iterations per outer step. Default 500.
+#' @param max_iterations Largest number of steps of every method: sweeps, Newton steps or
+#'   interior-point steps. The \code{"oris"} warm start of \code{"chebyshev"} counts toward
+#'   it. A run that spends it without meeting its tolerance returns status 4. Default 500.
 #'   Under \code{accelerate = TRUE} (SRAA) the budget is denominated consistently in
 #'   FUNCTION EVALUATIONS across \code{raking} and \code{greenkhorn} (CR-C19): each
 #'   accelerated step spends ~1-2 f_evals, one f_eval is a full margin sweep, and the
@@ -184,7 +186,7 @@
 #'         \item \code{status}: integer status code. 0=converged (RK_OK): the run's
 #'           selected convergence metric, computed on the returned weights, meets its
 #'           tolerance, and the \code{convergence} rule is met;
-#'           1=numerical failure or no convergence (RK_ERR_NOCONV). When a log-space
+#'           1=numerical failure or rejected result (RK_ERR_NOCONV). When a log-space
 #'           overflow stops \code{"oris"} or \code{"oris_soft"}, the best weights
 #'           reached before it are returned;
 #'           2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
@@ -831,10 +833,10 @@ harvest <- function(
       "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
       calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
   if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(grepl("^(non-finite weights|log-factor overflow):", calib_result$message)))
+    if (isTRUE(grepl("^(non-finite weights:|log-factor overflow:|chebyshev: non-finite iterate)", calib_result$message)))
       warning("leafblower: ", calib_result$message)
     else
-      warning("leafblower: did not converge (legacy status code from solver not yet updated)")
+      warning("leafblower: did not converge (status 1: numerical failure or rejected result)")
   }
 
   # Stall detection: PCT converged (status=0) but max_error >> pct_tol

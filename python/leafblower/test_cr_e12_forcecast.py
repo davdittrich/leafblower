@@ -28,7 +28,7 @@ def _inputs(n=100, weights=None):
 
 def _params():
     return {"algorithm": RK_ALG_RAKING, "min_weight": 0.1, "max_weight": 5.0,
-            "inner_max_iter": 200, "outer_max_iter": 200, "tol_abs": 1e-6}
+            "inner_max_iter": 200, "tol_abs": 1e-6}
 
 
 def test_int_weights_coerced_via_forcecast():

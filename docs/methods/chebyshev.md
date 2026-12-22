@@ -54,7 +54,7 @@ flowchart TD
 - **Warm start**: strictly interior; optional mass-preserving clamp of ORIS cell masses.
 - **Linear algebra**: reduced normal equations via Schur complement + Sherman–Morrison rank-1 + Jacobi-preconditioned LDLᵀ.
 - **Best-iterate** tracked by actual calibration error `errRp`, not LP `δ` (δ can hit its floor while the primal is still off — source comment).
-- **Hard cap** `kMaxIpm = 500`; objective via `select_solver_objective → m.errRp`.
+- **Step cap**: `max_iterations` covers the ORIS warm-start sweeps plus the IPM steps; a spent budget returns status 4, a non-finite iterate status 1. Objective via `select_solver_objective → m.errRp`.
 
 ## Advantages
 
@@ -66,7 +66,7 @@ flowchart TD
 ## Drawbacks
 
 - **Heaviest per-iteration cost**: forms and factorises a (reduced) normal-equation system each step.
-- **Numerically delicate** on `K ≥ 9` overlapping margins — "Mehrotra needs LP stability"; hard-capped at 500 iters because some systems never converge (source comment).
+- **Numerically delicate** on `K ≥ 9` overlapping margins — Mehrotra needs LP stability improvements; some systems spend any `max_iterations`.
 - Minimax (L∞) ignores the design weights → can produce a less smooth weight distribution than KL methods (no closeness-to-design term in the objective).
 - Most complex code path; degeneracy handling (reference elimination, dual-explosion guard) is intricate.
 
@@ -76,7 +76,7 @@ flowchart TD
 |-------|--------|-------|
 | LP has the stated minimax optimum | **Strong** | Standard LP duality; the formulation is an exact minimax LP. |
 | Mehrotra IPM converges (super-linearly/quadratically) for well-posed LP | **Strong** | Mehrotra (1992); Wright, *Primal-Dual Interior-Point Methods*. |
-| Convergence on this calibration LP for all inputs | **Weak** | Explicitly **not** guaranteed: hard-capped at 500 iters; K≥9 overlapping margins "don't converge regardless of budget" (source comment). |
+| Convergence on this calibration LP for all inputs | **Weak** | Explicitly **not** guaranteed: some K≥9 problems with overlapping margins spend any `max_iterations`. |
 | 2nd-order correction term correctness | **Strong** | Verified correct in-repo (the −Δs_aff·Δy_aff cross-term); guarded against erroneous "fixes". |
 | Bracket/guard against dual explosion | **Moderate** | Heuristic revert (`μ_new > 100·μ`) — engineering safeguard, not a proof. |
 
@@ -152,7 +152,7 @@ leafblower implements a **bespoke** Mehrotra predictor–corrector rather than c
 
 **Engineering departures (compared to production solvers):**
 - **No Ruiz/MC64 pre-scaling.** leafblower relies on the structural regularity of the cell-mass problem (all Tgt entries are O(n), w_kj = n) to maintain conditioning. Generic solvers apply 5–10 rounds of equilibration unconditionally.
-- **Hard iteration cap at 500.** Production solvers do not hard-cap; they vary the strategy (increase regularisation, switch to simplex) when IPM stalls. leafblower logs NOCONV and returns best-iterate.
+- **No change of strategy on a stall.** Production solvers increase the regularisation or switch to simplex when the IPM stalls. leafblower runs to `max_iterations`, returns the best iterate and status 4.
 - **Best-iterate tracking by calibration error errRp, not by LP objective δ.** This is correct for the calibration use case (δ can stagnate while primal quality is still improving) but departs from LP-optimality bookkeeping.
 - **No homogeneous self-dual embedding.** leafblower uses a strictly feasible warm-start (shifted off bounds by kWarmStartRelEps) rather than a self-dual embedding, so infeasible inputs diverge instead of being certified infeasible. For a calibration solver this is acceptable — infeasibility is caught upstream by `solver_setup_ct`.
 - **μ explosion guard** (`μ_new > 100·μ` → revert): engineering heuristic not present in the Mehrotra (1992) paper or Wright (1997); prevents dual blow-up on ill-conditioned systems.

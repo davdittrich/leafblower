@@ -53,7 +53,7 @@ flowchart TD
 - **Sweep**: `F_eval` lambda — one complete cyclic IPF pass; `water_fill_cat` does the bounded projection.
 - **Statelessness**: no Dykstra vectors → `F_eval` is a pure fixed-point map → SRAA-m can accelerate it.
 - **Scheduler**: greedy per-margin priority (disabled under SRAA-m, falls back to round-robin — logged).
-- **Budget**: `inner_max_iter` is the iteration budget; `outer_max_iter` is unused.
+- **Budget**: `inner_max_iter` is the iteration budget.
 - **Finalize**: shared `finalize_weights` (Σw=n then `bounds_mode`).
 
 ## Advantages

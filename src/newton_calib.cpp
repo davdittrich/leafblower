@@ -86,7 +86,6 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         for (int j = 1; j < st.cat_counts[k]; ++j)
             T[lam_off[k] + j - 1] = st.targets[k][j];
 
-    const int max_iter = (st.outer_max_iter > 0) ? st.outer_max_iter : 50;
     const double tol_abs = (st.tol_abs > 0.0) ? st.tol_abs : 1e-6;
 
     // LM damping state. Init 1e-3 (mildly damped); adaptive μ via Marquardt
@@ -258,6 +257,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         return x;
     };
 
+    int steps_taken = 0;  // steps the loop ran; res.base.iterations can name the restored one
     auto run_newton_inner = [&](const std::vector<double>& T_eps,
                                 int max_iter_inner) -> bool {
         int consecutive_failed = 0;  // consecutive line-search failures; cap at 3
@@ -808,6 +808,9 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         // (iter<max_iter_inner) iter+1 is the true count. Cap at max_iter_inner to fix the
         // no-break case without disturbing the break paths.
         res.base.iterations = std::min(iter + 1, max_iter_inner);
+        // GH1-F14: read before the restoration below rewrites iterations.
+        steps_taken = res.base.iterations;
+        if (iter == max_iter_inner) res.base.status = RK_ERR_BUDGET;
 
         // ── 5l. Best-iterate restoration ──────────────────────────────────────
         // If the loop's final λ has a worse gap than the best one seen, restore.
@@ -830,7 +833,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         return res.base.status == RK_OK;
     };
 
-    bool ok = run_newton_inner(T, max_iter);
+    bool ok = run_newton_inner(T, st.inner_max_iter);
     if (!ok && res.base.status == RK_ERR_BADARG) {
         return res;  // do not proceed to weight recovery on bad state
     }
@@ -913,7 +916,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         CalibResult scratch;
         selected_ret = report_returned_metrics(st, ct, w_ret, scratch);
     }
-    regate_on_selected_metric(res.base, st, selected_ret);
+    regate_on_selected_metric(res.base, st, selected_ret, steps_taken);
     if (!violation_threshold_crossed) {
         res.base.best_weights = w;
     }

@@ -264,6 +264,9 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
         }
     }
 
+    if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter)
+        res.base.status = RK_ERR_BUDGET;
+
     // G8c: write best-iterate fields from tracker.
     res.base.convergence_solver_objective = best.best_objective;
     res.base.convergence_minimized_metric = static_cast<int>(st.convergence_cfg.metric);
@@ -287,7 +290,7 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
     // Status 0 only when the selected metric on those weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, st.weights, res.base));
+        lbw::report_returned_metrics(st, ct, st.weights, res.base), res.base.iterations);
     return res;
 }
 

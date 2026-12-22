@@ -86,7 +86,7 @@ def test_xxyy_probe_reports_the_returned_error(method):
     # infeasible in the box. Each solver reports its own best (no common value).
     assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, target, method),
                                                        rel=1e-10)
-    assert out["result"]["status"] in (5, 1)
+    assert out["result"]["status"] in (5, 4)
     assert w.max() <= 1.5 + 1e-9
     assert w[1] == 0.0
 

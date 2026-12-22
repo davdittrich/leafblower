@@ -21,7 +21,8 @@ struct ChebyshevResult {
 
 ChebyshevResult chebyshev_ipm(
     CalibState& st,
-    const std::vector<double>& w_warm_obs = {}   // obs-level warm weights; empty=cold start
+    const std::vector<double>& w_warm_obs = {},  // obs-level warm weights; empty=cold start
+    int warm_sweeps = 0                           // steps of max_iterations the warm start spent
 );
 
 inline ChebyshevResult chebyshev_solve(CalibState& st) {

@@ -94,7 +94,7 @@ The over-relaxation that accelerates ORIS (`scale = ratio^ω`, `ω > 1`) has no 
 | Component | File | Key symbols |
 |-----------|------|-------------|
 | Greedy pick + step | `src/greenkhorn.cpp` | `errRp`, `compute_errRp_k`, `k_step`, `S_flat`, `delta`, `W +=` |
-| Best-iterate trackers | `src/greenkhorn.cpp` | `sraa_best`, `best`, `first_errRp` |
+| Best-iterate trackers | `src/greenkhorn.cpp` | `sraa_best`, `best` |
 | No direct KL note | `src/greenkhorn.cpp` | "greenkhorn does not minimise KL directly" |
 | Acceleration | `src/sraa.hpp` | SRAA-m via `f_eval_sraa` |
 | Finalize | `src/calib_dispatch.hpp` | `finalize_weights` |

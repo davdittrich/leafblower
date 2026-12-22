@@ -134,7 +134,7 @@ def test_auto_keeps_a_better_retry_and_resets_the_oris_fields():
 def test_auto_retry_stays_inside_the_allowance():
     f = _keep()
     w, r, _ = _raw(f, algorithm=0, inner_max_iter=8, **_KEEP)
-    w8, _, _ = _raw(f, algorithm=0, inner_max_iter=8, outer_max_iter=8, **_KEEP)
+    w8, _, _ = _raw(f, algorithm=0, inner_max_iter=8, **_KEEP)
     assert r["iterations"] <= 8
     np.testing.assert_array_equal(w, w8)
 

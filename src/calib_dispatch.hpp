@@ -844,12 +844,18 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
     return max_t;
 }
 
+/// GH1-F14: status of a run that ends after `steps` steps with its tolerance missed: 4 when
+/// it took every step max_iterations allows, else 5.
+inline int unmet_status(int steps, const CalibState& st) noexcept {
+    return steps >= st.inner_max_iter ? RK_ERR_BUDGET : RK_ERR_STALL;
+}
+
 /// kxna.20 (CR-C7c), GH #1 S2c: demote a converged result whose RETURNED weights miss
 /// the tolerance (owner decision 2026-12-21: status 0 only when the run's selected
 /// metric, computed on the returned weights, meets its tolerance). RK_OK ->
-/// RK_ERR_STALL (best-effort valid weights; NOT hard INFEAS — matches jy0m.1/.2 +
-/// harvest.R STALL vocabulary; ORIS classifies its own status in oris_finalize). Works in either
-/// bounds_mode: the unit water-fill can leave a fully-pinned cell off-target, the
+/// `demoted`, unmet_status() for a solver exit (best-effort valid weights; NOT hard INFEAS
+/// — matches jy0m.1/.2 + harvest.R STALL vocabulary; ORIS classifies its own status in
+/// oris_finalize). Works in either bounds_mode: the unit water-fill can leave a fully-pinned cell off-target, the
 /// cell-mode pre-bounds scale can push a cell mean past the cap, and a relative
 /// stopping rule can fire while the margins still miss the tolerance.
 ///
@@ -857,21 +863,23 @@ inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
 /// A NaN or Inf metric does not meet any tolerance, so it demotes like every other miss;
 /// check_returned_weights then sets status 1 when the weights themselves are not finite.
 /// Never clobbers an already-non-OK status (e.g. an INFEAS promotion wins).
-inline void regate_status(CalibResult& base, double returned_metric, double tol) noexcept {
+inline void regate_status(CalibResult& base, double returned_metric, double tol,
+                          int demoted = RK_ERR_STALL) noexcept {
     if (base.status == RK_OK && !(returned_metric < tol)) {
-        base.status           = RK_ERR_STALL;
-        base.stall_kind       = 2;   // stopped without progress (harvest: "stall_kl")
+        base.status           = demoted;
+        if (demoted == RK_ERR_STALL)
+            base.stall_kind   = 2;   // stopped without progress (harvest: "stall_kl")
         base.convergence_iter = -1;  // no valid convergence — matches other non-OK exits
     }
 }
 
 /// regate_status on the run's own stop predicate: tolerance =
 /// convergence_abs_tol(st.convergence_cfg, st.tol_abs), `selected_returned_metric` =
-/// the return value of report_returned_metrics.
+/// the return value of report_returned_metrics, `steps` = the steps the run took.
 inline void regate_on_selected_metric(CalibResult& base, const CalibState& st,
-                                      double selected_returned_metric) noexcept {
+                                      double selected_returned_metric, int steps) noexcept {
     regate_status(base, selected_returned_metric,
-                  convergence_abs_tol(st.convergence_cfg, st.tol_abs));
+                  convergence_abs_tol(st.convergence_cfg, st.tol_abs), unmet_status(steps, st));
 }
 
 /// Builds prefix-sum cat_offset[k] and returns n_cats_total.
@@ -1106,14 +1114,16 @@ struct DispatchResult {
     std::vector<double> best_weights;
 };
 
-/// Prefixes of the status-1 messages that name their cause: the validator's, and ORIS's log
-/// overflow. The R bridge surfaces a status-1 message that starts with one of them, and
-/// harvest() (R and Python) turns it into the warning.
+/// Prefixes of the status-1 messages that name their cause: the validator's, ORIS's log
+/// overflow, and chebyshev's non-finite iterate. The R bridge surfaces a status-1 message that
+/// starts with one of them, and harvest() (R and Python) turns it into the warning.
 inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
 inline constexpr char kLogOverflowTag[]      = "log-factor overflow:";
+inline constexpr char kNonFiniteIterateTag[] = "chebyshev: non-finite iterate";
 inline bool names_noconv_cause(const char* msg) noexcept {
     return std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0 ||
-           std::strncmp(msg, kLogOverflowTag, sizeof(kLogOverflowTag) - 1) == 0;
+           std::strncmp(msg, kLogOverflowTag, sizeof(kLogOverflowTag) - 1) == 0 ||
+           std::strncmp(msg, kNonFiniteIterateTag, sizeof(kNonFiniteIterateTag) - 1) == 0;
 }
 
 struct BufScan { int nonfinite = 0; bool all_zero = true; };
@@ -1300,8 +1310,12 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             // hand-duplicated in r_bridge.cpp and c_api.cpp — xc1s.15/kxna.23)
             // so it runs exactly once per solve. Cold code (once-per-solve,
             // not per-iteration), so living in this header costs nothing.
+            // GH1-F14: the sweeps count toward max_iterations, and one step is left for the IPM.
             std::vector<double> w_warm_obs;
-            {
+            int warm_sweeps = 0;
+            const int warm_budget = std::min(std::clamp(st.inner_max_iter / 10, 5, 100),
+                                             st.inner_max_iter - 1);
+            if (warm_budget >= 1) {
                 // SAFETY: weights_copy protects st.weights from oris_solve
                 // mutation. st_warm must NOT escape this block (dangling
                 // pointer into weights_copy once it is destroyed).
@@ -1309,15 +1323,16 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
                 lbw::CalibState st_warm = st;
                 st_warm.weights = weights_copy.data();
                 st_warm.convergence_cfg.metric = requested;  // ORIS tracks l1_weight itself
-                st_warm.inner_max_iter = std::max(5, std::min(100, st.inner_max_iter / 10));
+                st_warm.inner_max_iter = warm_budget;
                 auto oris_res = lbw::oris_solve(st_warm);
+                warm_sweeps = oris_res.base.iterations;
                 if (!oris_res.base.best_weights.empty() &&
                     static_cast<int>(oris_res.base.best_weights.size()) == st.n &&
                     std::isfinite(oris_res.base.max_error)) {
                     w_warm_obs = std::move(oris_res.base.best_weights);
                 }
             }
-            auto res = lbw::chebyshev_ipm(st, w_warm_obs);
+            auto res = lbw::chebyshev_ipm(st, w_warm_obs, warm_sweeps);
             out.status                       = res.base.status;
             out.iterations                   = res.base.iterations;
             out.max_error                    = res.base.max_error;
@@ -1342,8 +1357,7 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.n_bounds_clamped             = res.n_bounds_clamped;
             std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
             out.alg_used                     = RK_ALG_CHEBYSHEV;
-            // kxna.15/xl44: the violation guard (inner_max_iter<1, or a
-            // solver_setup_ct failure) leaves best_weights empty; fall back to
+            // kxna.15/xl44: a solver_setup_ct failure leaves best_weights empty; fall back to
             // a zero-filled sentinel of length st.n — same fallback the R
             // bridge applied per-callsite before SC1.
             if (!res.base.best_weights.empty())
@@ -1682,7 +1696,6 @@ inline bool auto_retry_newton_kl(CalibState& st, rk_algorithm_t primary, int sta
     const std::vector<double> w_primary(st.weights, st.weights + st.n);
     std::copy(design.begin(), design.end(), st.weights);
     st.oris_auto_selected = false;
-    st.outer_max_iter     = st.inner_max_iter;
     dispatch_solver(RK_ALG_NEWTON_KL, st, out);
 
     CellTable ct;

@@ -31,7 +31,7 @@ def _inputs(n=300):
 def test_neither_tol_reports_tol_abs_not_zero():
     n, gid, cc, tg, w = _inputs()
     p = {"algorithm": RK_ALG_RAKING, "min_weight": 0.1, "max_weight": 5.0,
-         "inner_max_iter": 500, "outer_max_iter": 500,
+         "inner_max_iter": 500,
          "pct_tol": 0.0, "absolute_tol": 0.0, "tol_abs": 1e-6, "metric": 0, "rule": 0}
     _s, _w, r = calibrate(n, 2, w.copy(), gid, cc, tg, p, None)
     assert r["status"] == RK_OK
@@ -44,7 +44,7 @@ def test_absolute_only_still_reports_absolute_tol():
     # fallback), matching test-convergence-criteria.R.
     n, gid, cc, tg, w = _inputs()
     p = {"algorithm": RK_ALG_RAKING, "min_weight": 0.1, "max_weight": 5.0,
-         "inner_max_iter": 500, "outer_max_iter": 500,
+         "inner_max_iter": 500,
          "pct_tol": 0.0, "absolute_tol": 1e-5, "tol_abs": 1e-6, "metric": 0, "rule": 0}
     _s, _w, r = calibrate(n, 2, w.copy(), gid, cc, tg, p, None)
     assert r["status"] == RK_OK

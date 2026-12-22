@@ -145,18 +145,18 @@ _R_TEMPLATE = (
     '); '
     'tgt <- list(a=c(x=1/3,y=1/3,z=1/3), b=c(p=0.5,q=0.5)); '
     'res <- suppressWarnings(leafblower::harvest(df, tgt, method="{method}",'
-    '  max_iterations=500L, convergence={conv_r})); '
+    '  max_iterations={max_iterations}L, convergence={conv_r})); '
     'ri <- attr(res,"result"); '
     'cat(jsonlite::toJSON(list('
-    '  max_error=ri$max_error,'
+    '  max_error=ri$max_error, status=ri$status, iterations=ri$iterations,'
     '  rule=ri$convergence_used$rule,'
     '  weights=as.numeric(res$weights)'
     '), auto_unbox=TRUE, digits=15))'
 )
 
 
-def _run_r(method: str, conv_r: str = _CONV_R) -> dict:
-    """Run harvest in R via subprocess; return {max_error, weights}.
+def _run_r(method: str, conv_r: str = _CONV_R, max_iterations: int = 500) -> dict:
+    """Run harvest in R via subprocess; return {max_error, status, iterations, rule, weights}.
 
     conv_r is the literal R `convergence=` expression (e.g. 'list()' to
     exercise the per-method default rule).
@@ -165,6 +165,7 @@ def _run_r(method: str, conv_r: str = _CONV_R) -> dict:
         fixture_json=_FIXTURE_JSON,
         method=method,
         conv_r=conv_r,
+        max_iterations=max_iterations,
     )
     proc = subprocess.run(
         ["Rscript", "-e", r_script],
@@ -174,7 +175,7 @@ def _run_r(method: str, conv_r: str = _CONV_R) -> dict:
     return json.loads(proc.stdout.strip())
 
 
-def _run_py(method: str, conv_py: dict = _CONV_PY):
+def _run_py(method: str, conv_py: dict = _CONV_PY, max_iterations: int = 500):
     """Run harvest in Python; return (weights_array, result_dict).
 
     conv_py is the Python `convergence=` dict (e.g. {} to exercise the
@@ -183,7 +184,7 @@ def _run_py(method: str, conv_py: dict = _CONV_PY):
     df = _make_py_df()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        res = harvest(df, _TARGETS, method=method, max_iterations=500,
+        res = harvest(df, _TARGETS, method=method, max_iterations=max_iterations,
                       convergence=conv_py, attach_weights=True)
     return res["weights"].to_numpy(), res.attrs.get("result", {})
 
@@ -222,6 +223,15 @@ def test_greg_parity():
 def test_newton_kl_parity():
     """newton_kl: R↔Python weights match to rtol=1e-6."""
     _assert_parity("newton_kl")
+
+
+def test_newton_kl_spent_budget_parity():
+    """GH1-F14: R and Python stop newton_kl at the same max_iterations with status 4."""
+    w_py, ri_py = _run_py("newton_kl", max_iterations=2)
+    r_out = _run_r("newton_kl", max_iterations=2)
+    assert (r_out["status"], r_out["iterations"]) == (4, 2)
+    assert (ri_py["status"], ri_py["iterations"]) == (4, 2)
+    np.testing.assert_allclose(np.array(r_out["weights"]), w_py, rtol=1e-6, atol=0.0)
 
 
 def test_logit_parity():

@@ -138,6 +138,8 @@ int validate_calibrate_inputs(int n, int K,
 
     if (!std::isfinite(p->tol_abs) || p->tol_abs <= 0.0)
         return err("tol_abs must be finite and positive");
+    if (p->inner_max_iter < 1)
+        return err("inner_max_iter (max_iterations) must be >= 1");
 
     /* Enum range guards: prevent silent UB from out-of-range static_cast */
     if (p->metric < 0 || p->metric > 6)
