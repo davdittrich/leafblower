@@ -271,7 +271,7 @@ def test_oris_soft_default_tol_parity(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# T5 (2apm): chebyshev parity regression — locks c_api.cpp:359 floor=5 (b60a3fd)
+# T5 (2apm): chebyshev parity of the oris warm start
 # ---------------------------------------------------------------------------
 
 _CHEBYSHEV_R_HELPER = REPO_ROOT / "tests" / "parity" / "run_chebyshev_r.R"
@@ -293,24 +293,10 @@ def test_chebyshev_default_tol_parity(tmp_path):
     """R and Python must agree on weights, iter count, and status for chebyshev at tol=1e-4.
 
     Fixture: K=9 margins with 50 unique interaction cells from n=5000 rows
-    (reuses _make_correlated_fixture from yh0l T5).  The K=9 warm-start oris
-    uses inner_max_iter = max(5, min(100, max_iterations/10)).
+    (reuses _make_correlated_fixture from yh0l T5).
 
-    WHY max_iterations=40:
-      inner_max_iter / 10 = 40/10 = 4.
-      min(100, 4) = 4.
-      max(5,  4) = 5   (post-T4, floor=5 — binding constraint).
-      max(50, 4) = 50  (pre-T4,  floor=50 — binding constraint).
-      At max_iterations=3000: both collapse to min(100, 300)=100 → floor irrelevant.
-      At max_iterations=40:   floor literal IS the binding constraint in both branches.
-      The test asserts R=Py mirror invariant at HEAD (both paths use floor=5 / floor=5).
-
-    NOTE: chebyshev IPM is robust to warm-start quality — different floor values (5 vs 50
-    warm-start iters) produce numerically identical final weights because the IPM quickly
-    forgets its initial point.  The red-green differentiation for the T4 typo fix is
-    therefore via the mirror invariant contract (R floor == Py floor), not via weight
-    divergence.  Weight-level regression is still caught: if either bridge changes its
-    floor independently, R ≠ Py on this fixture.
+    The oris warm start takes up to 50 sweeps of max_iterations, so the run spends its 40 steps
+    in the warm start, and the test compares that vector.
 
     Red-green gate: weight vector parity max|w_R - w_Py| < 1e-6.
     """

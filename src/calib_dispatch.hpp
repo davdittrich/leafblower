@@ -1073,11 +1073,11 @@ inline double compute_weight_kl(
 /// a vector of cell masses X. It is scored by the run's selected metric on the cell sums of the
 /// weights the exit returns for it: one bound_cell_mass on the exit box (max_weight, never a
 /// homotopy level's wider box), as in finalize_weights_buf. The winner is the candidate with the
-/// strictly lowest finite score; X is kept, not its scaled copy.
+/// lowest finite score (wins() has the tie rule); X is kept, not its scaled copy.
 /// The start is step 0, a candidate at every budget. For l1_weight the score is the change
 /// sum |X - X_prev| / n of one sweep, and the start scores +Inf (it has no sweep).
 /// The steps a solver offers must not depend on max_iterations: then a larger budget only adds
-/// candidates and never returns a worse value.
+/// candidates and never returns a worse value, up to the rounding bound of a tie.
 /// D (design cell masses) and ct must outlive the object. The loop control of a solver keeps
 /// its own values; only its best rule and exit live here.
 struct BestExit {
@@ -1091,6 +1091,7 @@ struct BestExit {
     CellMetrics cm;              // of the last score; zeros when its total W is not above 0
     double W = 0.0;              // total of the last score
     BestIterTracker best;
+    double v_min = std::numeric_limits<double>::infinity(), v_win = v_min, kl_win = v_min;
 
     BestExit(const CalibState& st, const CellTable& ct_, const std::vector<double>& D_,
              const std::vector<double>* start = nullptr)
@@ -1102,8 +1103,8 @@ struct BestExit {
         score(X);
         best.best_iter    = 0;
         best.best_weights = X;
-        if (!l1 && W > 0.0 && std::isfinite(select_metric(metric, cm)))
-            best.best_metric = select_metric(metric, cm);
+        const double v = select_metric(metric, cm);
+        if (!l1 && W > 0.0 && std::isfinite(v) && wins(v)) best.best_metric = v;
         if (l1) X_prev = D;
     }
 
@@ -1121,7 +1122,21 @@ struct BestExit {
         return scaled;
     }
 
-    /// Keeps the X that score() just scored when it is strictly better.
+    /// max_err and mean_err often repeat over many steps. Values closer than the rounding error of
+    /// a share are a tie, and the margin KL decides, never the last bit. The winner stays within one
+    /// tie of the lowest value seen, and a value that meets the tolerance beats one that does not.
+    bool wins(double v) noexcept {
+        const double tol = convergence_abs_tol(st_.convergence_cfg, st_.tol_abs);
+        const bool share = metric == CalibMetric::MAX_ERR || metric == CalibMetric::MEAN_ERR;
+        const double lim = std::min(v_min, v) + (share ? 8.0 * (st_.n + 4.0) * 0x1p-53 : 0.0);
+        const bool win = (v < tol) != (v_win < tol) ? v < tol
+                       : v <= lim && (v_win > lim || (share && cm.marginal_kl < kl_win));
+        v_min = std::min(v_min, v);
+        if (win) { v_win = v; kl_win = cm.marginal_kl; }
+        return win;
+    }
+
+    /// Keeps the X that score() just scored when it wins.
     void keep(const std::vector<double>& X, int step) {
         double v = 0.0;
         if (l1) {
@@ -1131,7 +1146,10 @@ struct BestExit {
         } else {
             v = select_metric(metric, cm);
         }
-        if (W > 0.0 && std::isfinite(v)) best.update(v, v, step, X);
+        if (!(W > 0.0 && std::isfinite(v) && wins(v))) return;
+        best.best_metric = best.best_objective = v;  // no second comparison: a tie can win with a larger v
+        best.best_iter    = step;
+        best.best_weights = X;
     }
 
     void offer(const std::vector<double>& X, int step) { score(X); keep(X, step); }

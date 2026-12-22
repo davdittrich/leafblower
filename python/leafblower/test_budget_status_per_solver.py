@@ -79,12 +79,18 @@ def test_t1_one_step_is_one_step_and_status_4(method, mode):
 
 
 @pytest.mark.parametrize("method,B,cap,mode", [
-    ("logit", 60, 4., "cell"), ("chebyshev", 501, 4., "cell"),
+    ("logit", 60, 4., "cell"),
     ("greg", 1, 2., "cell"), ("greg", 60, 2., "cell"),
     ("greg", 1, 2., "unit"), ("greg", 60, 2., "unit"),
     ("newton_kl", 2, 4., "cell"), ("newton_kl", 3, 4., "cell")])
 def test_t2_no_solver_has_a_step_cap_of_its_own(method, B, cap, mode):
     assert _si(_run(_p(), method, B, max_weight=cap, bounds_mode=mode)) == (4, B)
+
+
+def test_t2_chebyshev_stops_at_its_optimum():
+    status, iterations = _si(_run(_p(), "chebyshev", 501))
+    assert status == 5
+    assert iterations < 501
 
 
 def test_t3_a_budget_inside_the_chebyshev_warm_start_returns_its_best():
@@ -93,7 +99,7 @@ def test_t3_a_budget_inside_the_chebyshev_warm_start_returns_its_best():
 
 
 @pytest.mark.parametrize("levels", [1, 2])
-@pytest.mark.parametrize("B", [1, 2, 5, 6, 60])
+@pytest.mark.parametrize("B", [1, 5, 50, 52])
 def test_t3_the_warm_start_of_chebyshev_spends_the_same_budget(B, levels):
     assert _si(_run(_p(), "chebyshev", B, homotopy_levels=levels)) == (4, B)
 
@@ -172,15 +178,3 @@ def test_t12_the_retry_of_auto_after_a_last_sweep_stall_is_never_worse(B):
     w_au, au = _raw(_r20(), "auto", B, **kw)
     assert rk["status"] == au["status"] == 4
     assert margin_kl(w_au) <= margin_kl(w_rk)
-
-
-def test_a_non_finite_chebyshev_iterate_is_status_1_and_names_its_cause():
-    # Breaks down for 40 of 40 warm starts that differ by one ulp per weight.
-    df = pd.DataFrame({"a": list("111211"), "b": ["1"] * 6})
-    with pytest.warns(UserWarning, match="chebyshev: numerical failure, non-finite iterate at step"):
-        out = harvest(df, {"a": {"1": .5, "2": .5}, "b": {"1": 1.}}, method="chebyshev",
-                      max_iterations=100, max_weight=3., min_weight=0., bounds_mode="unit",
-                      convergence={"absolute": 1e-9}, attach_weights=False)
-    assert out["result"]["status"] == 1
-    assert out["result"]["convergence_used"]["convergence_reason"] == "failed"
-    assert np.isfinite(out["weights"]).all()

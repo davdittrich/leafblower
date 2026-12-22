@@ -49,8 +49,10 @@ test_that("T2: no solver has a step cap of its own", {
   f <- .f14_P()
   r <- .f14_run(f, "logit", 60L)
   expect_identical(c(r$status, r$iterations), c(4L, 60L), label = "logit")
+  # GH1-F21: chebyshev stops when it reaches the minimax optimum.
   r <- .f14_run(f, "chebyshev", 501L)
-  expect_identical(c(r$status, r$iterations), c(4L, 501L), label = "chebyshev")
+  expect_identical(r$status, 5L, label = "chebyshev")
+  expect_lt(r$iterations, 501L)
   for (mode in c("cell", "unit")) for (B in c(1L, 60L)) {
     r <- .f14_run(f, "greg", B, max_weight = 2, bounds_mode = mode)
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("greg", mode, B))
@@ -67,7 +69,7 @@ test_that("T3: the oris warm start of chebyshev spends the same max_iterations",
   r <- .f14_run(f, "chebyshev", 1L)
   expect_equal(r$max_error, .f14_run(f, "oris", 1L)$max_error, tolerance = 1e-9)
   expect_lt(r$max_error, .f14_resid(f, f$d))
-  for (B in c(1L, 2L, 5L, 6L, 60L)) for (L in c(1L, 2L)) {
+  for (B in c(1L, 5L, 50L, 52L)) for (L in c(1L, 2L)) {
     r <- .f14_run(f, "chebyshev", B, homotopy_levels = L)
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("chebyshev", B, L))
   }
@@ -133,33 +135,4 @@ test_that("T12: the retry of AUTO after a last-sweep raking stall is never worse
     expect_identical(au$status, 4L, label = paste("B", B))
     expect_lte(au$margin_kl, rk$margin_kl)
   }
-})
-
-test_that("a non-finite chebyshev iterate is status 1, names its cause and keeps finite weights", {
-  skip_on_cran()  # the breakdown comes from rounding at a tiny barrier parameter
-  # Breaks down for 40 of 40 warm starts that differ by one ulp per weight.
-  df <- data.frame(a = factor(c(1, 1, 1, 2, 1, 1)), b = factor(rep(1, 6)))
-  expect_warning(
-    w <- harvest(df, list(a = c("1" = .5, "2" = .5), b = c("1" = 1)), method = "chebyshev",
-                 max_iterations = 100L, max_weight = 3, min_weight = 0, bounds_mode = "unit",
-                 convergence = list(absolute = 1e-9), attach_weights = FALSE),
-    "chebyshev: numerical failure, non-finite iterate at step")
-  expect_identical(attr(w, "result")$status, 1L)
-  expect_identical(attr(w, "result")$convergence_used$convergence_reason, "failed")
-  expect_true(all(is.finite(w)))
-})
-
-test_that("negative chebyshev slacks are a numerical failure with weights, not an infeasible error", {
-  skip_on_cran()  # the breakdown comes from rounding at a tiny barrier parameter
-  f <- .f14_R20()
-  f$tg$a[] <- c(.4, rep(.15, 4))
-  expect_warning(
-    w <- harvest(f$df, f$tg, method = "chebyshev", max_weight = 1.5, min_weight = 0,
-                 bounds_mode = "unit", convergence = list(absolute = 1e-12),
-                 attach_weights = FALSE),
-    "chebyshev: numerical failure, 6 consecutive steps with negative slacks")
-  expect_identical(attr(w, "result")$status, 1L)
-  expect_identical(attr(w, "result")$convergence_used$convergence_reason, "failed")
-  .expect_total_n(w, 20)
-  expect_lte(max(w), 1.5)
 })

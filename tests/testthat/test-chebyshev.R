@@ -94,7 +94,6 @@ test_that("T_cheby_K9: chebyshev K=9 stepstone max_err <= greenkhorn", {
   skip_if_not_installed("jsonlite")
   skip_if(!file.exists(bench_path("stepstone_fulldata_bench_data.parquet")),
           "stepstone benchmark data not available")
-  skip("waits for leafblower-5gyp.23: chebyshev interior-point loop jams at its start")
   df  <- arrow::read_parquet(bench_path("stepstone_fulldata_bench_data.parquet"))
   df$uuid <- NULL
   tgt <- lapply(jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json")),
@@ -112,6 +111,7 @@ test_that("T_cheby_K9: chebyshev K=9 stepstone max_err <= greenkhorn", {
     label="no capped solution exists on K=9: early stop")
   expect_lte(me_c, me_g * 1.001 + 1e-10,
     label=sprintf("chebyshev (%.4e) must not exceed greenkhorn (%.4e)", me_c, me_g))
+  expect_lte(me_c, 1.001 * .00118671)  # LP minimum (HiGHS)
 })
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -154,4 +154,105 @@ test_that("chebyshev warm-start: returned weights realize the calibrated margins
   expect_lt(achieved_err, 1e-3)
   # And the returned-weight error must agree with the reported X_out error.
   expect_lt(abs(achieved_err - r$max_error), 1e-3)
+})
+
+# GH1-F21 (leafblower-5gyp.23): the minimax optimum. LP minima from HiGHS (scipy linprog).
+.f21_run <- function(f, ...) suppressWarnings(harvest(f$df, f$tg, method = "chebyshev", ...,
+  design_weights = f[["d"]], convergence = list(metric = "max_err", absolute = 1e-9),
+  max_iterations = 500L, attach_weights = FALSE))
+.f21_err <- function(w, f) gh1_mxe(as.numeric(w), f$df, f$tg)
+.f21_P <- function() {
+  i <- 0:59
+  list(df = data.frame(a = factor(ifelse(i %% 10 < 6, "p", ifelse(i %% 10 < 9, "q", "r"))),
+                       b = factor(ifelse(i %% 5 == 0, "t", "s"))),
+       tg = list(a = c(p = .3, q = .4, r = .3), b = c(s = .5, t = .5)),
+       d = 0.5 + ((7 * i) %% 11) / 4)
+}
+.f21_C4 <- function(t) list(
+  df = data.frame(a = factor(rep(c("x", "y", "z"), c(150, 90, 60))), b = factor(rep(c("s", "t"), 150))),
+  tg = list(a = setNames(t, c("x", "y", "z")), b = c(s = .5, t = .5)))
+.f21_small <- function() {
+  df <- as.data.frame(arrow::read_parquet(test_path("fixtures/stepstone_small.parquet")))
+  tg <- readRDS(test_path("fixtures/stepstone_small_targets.rds"))
+  list(df = as.data.frame(lapply(df[names(tg)], factor)), tg = tg)
+}
+.f21_gh1 <- function(g) list(df = g$d, tg = g$tg)
+
+test_that("chebyshev returns the minimax optimum", {
+  chk <- function(lab, f, lp, ...) {
+    w <- .f21_run(f, ...); r <- attr(w, "result")
+    expect_lte(.f21_err(w, f), lp * (1 + 1e-5) + 1e-9, label = paste(lab, "max_error"))
+    expect_identical(r$status, if (lp == 0) 0L else 5L, label = paste(lab, "status"))
+    expect_equal(r$convergence_used$solver_objective, r$max_error, tolerance = 0, label = lab)
+  }
+  j <- 0:19
+  chk("P 1.5", .f21_P(), .2, max_weight = 1.5)
+  chk("P 4", .f21_P(), .1, max_weight = 4)
+  chk("G", list(df = data.frame(a = factor(rep(1:2, each = 50)), b = factor(rep(c("x", "y"), each = 50))),
+                tg = list(a = c("1" = .5, "2" = .5), b = c(x = .8, y = .2))), .15, max_weight = 3)
+  chk("R20", list(df = data.frame(a = factor(j %% 5), b = factor(j %/% 5)),
+                  tg = list(a = setNames(c(.6, rep(.1, 4)), 0:4), b = setNames(rep(.25, 4), 0:3))),
+      .2, max_weight = 2, bounds_mode = "unit")
+  chk("C4", .f21_C4(c(.6, .4, 0)), 0, max_weight = Inf)
+  chk("D2", .f21_C4(c(.6, .38, .02)), 0, min_weight = .1, max_weight = Inf)
+  chk("C1", list(df = data.frame(a = factor(rep(c("x", "z"), each = 50))), tg = list(a = c(x = 1, z = 0))),
+      .1, min_weight = .2, max_weight = Inf)
+  chk("six rows", list(df = data.frame(a = factor(c(1, 1, 1, 2, 1, 1)), b = factor(rep(1, 6))),
+                       tg = list(a = c("1" = .5, "2" = .5), b = c("1" = 1))), 0, max_weight = 3, bounds_mode = "unit")
+  # GH1-F39: a cell of small design mass whose optimum needs it at weight 1.1 or more.
+  for (d1 in c(.1, 1e-5))
+    chk(paste("S5", d1), list(df = data.frame(a = factor(c(1, 1, 2, 2)), b = factor(c(1, 2, 1, 2))),
+        tg = list(a = c("1" = .6, "2" = .4), b = c("1" = .5, "2" = .5)), d = c(d1, 4/3, 4/3, 4/3)), 0, max_weight = 1.3)
+  # GH1-F49: the design mass of category 2 is s times that of category 1.
+  for (s in c(1, 1e-18, 1e-20, 1e-300))
+    chk(paste("F0", s), list(df = data.frame(a = factor(rep(1:2, each = 200)), b = factor(rep(1:2, 200))),
+        tg = list(a = c("1" = .5, "2" = .5), b = c("1" = .5, "2" = .5)), d = rep(c(1, s), each = 200)), 0, max_weight = 5)
+  gen <- .f21_gh1(gh1_gen_small())
+  chk("gen 2", gen, 8.299326795e-3, max_weight = 2)
+  chk("gen 4", gen, 3.068822237e-3, max_weight = 4)
+  k5 <- .f21_gh1(gh1_k5(1))
+  chk("k5 2", k5, .36533333334, max_weight = 2)
+  chk("k5 3", k5, .3, max_weight = 3)
+  skip_if_not_installed("arrow")
+  small <- .f21_small()
+  chk("small 3", small, 2.039336473e-4, max_weight = 3)
+  chk("small 5", small, 1.393633456e-4, max_weight = 5)
+})
+
+test_that("chebyshev meets reachable targets of margins with NA rows", {
+  for (s in 1:3) {
+    f <- withr::with_seed(s, {
+      n <- 400; a <- sample(letters[1:3], n, TRUE); b <- sample(LETTERS[1:4], n, TRUE)
+      k <- sample(c("u", "v"), n, TRUE); b[sample(n, 60)] <- NA
+      if (s == 2) a[sample(n, 30)] <- NA
+      list(df = data.frame(a = factor(a), b = factor(b), k = factor(k)),
+           tg = list(a = c(a = .5, b = .3, c = .2), b = c(A = .4, B = .3, C = .2, D = .1), k = c(u = .7, v = .3)))
+    })
+    r <- attr(.f21_run(f, max_weight = 4), "result")
+    expect_identical(r$status, 0L, label = paste("seed", s)); expect_lt(r$max_error, 1e-8)
+  }
+})
+
+test_that("last-bit changes of the input do not change chebyshev's fit", {
+  moves <- function(f, ...) {
+    n <- nrow(f$df); d <- if (is.null(f[["d"]])) rep(1, n) else f[["d"]]; w0 <- .f21_run(f, ...)
+    bits <- function(x) x * (1 + sample(-1:1, length(x), TRUE) * 2^-52)
+    withr::with_seed(5, apply(vapply(1:20, function(i) {
+      g <- f; g$d <- bits(d); g$tg <- lapply(f$tg, bits); w <- .f21_run(g, ...)
+      c(abs(.f21_err(w, f) - .f21_err(w0, f)), max(abs(as.numeric(w) - as.numeric(w0))))
+    }, c(0, 0)), 1, max))
+  }
+  expect_lt(moves(.f21_gh1(gh1_gen_small()), max_weight = 4)[1], 1e-8)
+})
+
+test_that("the margin KL decides between candidates of equal max_err", {
+  # Sweeps 1 and 2 of oris both reach max_error .2; sweep 1 has margin KL .18685.
+  f <- .f21_P()
+  for (m in c("oris", "chebyshev")) {
+    w <- suppressWarnings(harvest(f$df, f$tg, method = m, max_weight = 1.5, min_weight = 0,
+      design_weights = f[["d"]], convergence = list(metric = "max_err", absolute = 1e-9),
+      max_iterations = 50L, attach_weights = FALSE))
+    expect_equal(.f21_err(w, f), .2, tolerance = 1e-12, label = m)
+    expect_lt(gh1_mkl_solver(as.numeric(w), f$df, f$tg), .1618, label = m)
+  }
 })

@@ -5,93 +5,103 @@
 
 ## Overview
 
-The only **interior-point / linear-programming** solver in the suite. Instead of minimising a divergence, it minimises the **worst-case (Chebyshev / L∞) marginal error**: make the *largest* relative margin deviation as small as possible, subject to the cell-mass box. It is solved with **Mehrotra's predictor–corrector** primal-dual interior-point algorithm with second-order centring correction.
-
-To break the normalisation degeneracy (margins within one variable are linearly dependent), it uses **reference-category elimination** — drop the first category per multi-category margin from the LP variables.
+The only **interior-point / linear-programming** solver in the suite. It minimises the **worst-case (Chebyshev / L∞) margin error**: the largest difference between a weighted share and its target, subject to the weight bounds. It uses **Mehrotra's predictor–corrector** primal-dual method in the textbook form.
 
 ## Mathematical formulation
 
 ### Objective — minimax LP
 
-```
-min_{X, δ}   δ
-s.t.   | S[m]/W − T[m] | ≤ δ / w_kj[m]      for every margin component m
-       L_c ≤ X[c] ≤ U_c                      (cell box)
-```
-
-where `S[m] = Σ_{c∈m} X[c]`, `w_kj[m]` is the per-component weight, and `δ` is the Chebyshev radius being minimised. This is a linear program; the optimum equalises the weighted margin errors at the minimax value.
-
-### Interior-point step (verified, `chebyshev.cpp`)
-
-Mehrotra primal-dual with slacks `s_lo, s_hi, s_up, s_dn, s_delta` and dual `y_*`:
+All quantities are shares of `n`: `x[c] = X[c] / n` for the cells, `t` for the targets.
 
 ```
-μ      = comp / n_comp,    comp = y_delta·s_delta + Σ y·s     (complementarity)
-σ      = clamp( (μ_aff/μ)^3 , 1e-8, 1 )                       (centring parameter)
-corr   = −Δs_aff · Δy_aff                                     (2nd-order Mehrotra term)
-solve  reduced normal equations (Schur complement, Sherman–Morrison, Jacobi-preconditioned LDLᵀ)
-X += α_p·dX ;  δ += α_p·dδ ;  y += α_d·dy                     (fraction-to-boundary steps)
+min_{x, δ}   δ
+s.t.   | (A x)[m] − t[m] | ≤ δ       for every margin category m
+       l_c ≤ x[c] ≤ u_c              (cell box)
+       Σ_c x[c] = 1
 ```
 
-The `corr = −Δs_aff·Δy_aff` term is the genuine Mehrotra cross-term — **do not "fix" it** (see `CLAUDE.md`). A dual-explosion guard reverts to a scaled unit diagonal if `μ_new > 100·μ`.
+`A` is the 0/1 matrix of cells and margin categories. A large enough `δ` meets every margin row, so the LP has a solution whenever the box can hold the total `n`.
+
+### Interior-point step (`src/chebyshev.cpp`)
+
+The pairs (slack, multiplier) are `(x − l, zl)`, `(u − x, zh)`, `(δ − r, p)` and `(δ + r, q)` with `r = A x − t`. `ν` is the multiplier of `Σ x = 1`.
+
+```
+D    = 1 / (zl/sl + zh/sh)            one value per cell
+Π    = 1 / (p/su + q/sd)              one value per margin category
+K dλ = rhs,   K = A D Aᵀ − e eᵀ / d0 + [Π],   e = A D 1,   d0 = 1ᵀ D 1
+[Π]  = diag(Π) − Π Πᵀ / Σ Π           per margin, with one reference category
+σ    = min( (μ_aff / μ)³ , 1 )
+target of each pair:   s·y = σ μ − Δs_aff · Δy_aff      (Mehrotra's second-order term)
+```
+
+A cell sits in one category of every margin, so the Newton matrix of the cells is not diagonal. The step eliminates the cells through `D` and keeps `[Π]` in the matrix of the margins. This is the exact Newton direction. The slacks are updated with the step and are never recomputed by subtraction, so they keep their relative accuracy at a bound.
+
+The rows of a margin without missing values have a known sum, so `K` needs one reference category (a unit row) in each such margin. A margin with missing values has no known sum and no reference.
+
+The term `−Δs_aff · Δy_aff` is the genuine Mehrotra cross-term — **do not "fix" it** (see `CLAUDE.md`).
+
+### Lower bound and stop
+
+Any `(a, ν)` with `‖a‖₁ ≤ 1` bounds the minimax error from below: `ν − tᵀa + min_{l ≤ x ≤ u} (Aᵀa − ν)ᵀ x`. The solver takes `a = p − q`, scales it, and rounds the bound down. The gap is the smallest max error of a candidate minus the largest bound.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[c_api] --> B[chebyshev solve]
-    B --> C[reference-category elimination]
-    C --> D[strict-interior warm start]
-    D --> E[Mehrotra predictor: affine dir]
-    E --> F[centering sigma + 2nd-order corr]
-    F --> G[Schur / Sherman-Morrison LDLT solve]
-    G --> H[fraction-to-boundary step]
-    H --> I{mu < 1e-6 ?}
-    I -- no --> E
-    I -- yes --> J[finalize_weights_buf]
+    A[design weights: candidate 0] --> B[ORIS warm start: one candidate]
+    B --> C{meets the tolerance?}
+    C -- yes --> J[return_best]
+    C -- no --> D[start on the segment from l to u, inside the box]
+    D --> E{gap at most 1e-6 of the error, or no progress, or budget spent?}
+    E -- yes --> J
+    E -- no --> F[predictor, then corrector with one Cholesky factor]
+    F --> G[step, 0.995 of the way to the boundary]
+    G --> H[score the step as a candidate]
+    H --> C2{meets the tolerance?}
+    C2 -- yes --> J
+    C2 -- no --> E
 ```
 
-- **Warm start**: strictly interior; optional mass-preserving clamp of ORIS cell masses.
-- **Linear algebra**: reduced normal equations via Schur complement + Sherman–Morrison rank-1 + Jacobi-preconditioned LDLᵀ.
-- **Stop test** reads the lowest calibration error `errRp` so far, not LP `δ` (δ can hit its floor while the primal is still off — source comment).
-- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, the best sweep of the ORIS warm start and every IPM step. Each is scored on the weights the exit would return for it.
-- **Step cap**: `max_iterations` covers the ORIS warm-start sweeps (up to 50) plus the IPM steps, so a budget of 50 or less ends inside the warm start and returns its best weights; a spent budget returns status 4, a numerical failure of the IPM status 1 with the best weights reached. `convergence_solver_objective` is the lowest δ.
+- **Warm start**: up to 50 ORIS sweeps. Its winner is a candidate, not the start of the interior-point steps. It sits on the bounds, and a start there blocks the steps and makes the result depend on its last bits.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, the best sweep of the ORIS warm start and every interior-point step. Each is scored on the weights the exit would return for it. Equal `max_err` or `mean_err` values, up to rounding, are a tie, and the smaller margin KL wins.
+- **Step cap**: `max_iterations` covers the ORIS sweeps plus the interior-point steps, so a budget of 50 or less ends inside the warm start and returns its best weights.
+- **Status**: 0 when the returned weights meet the tolerance, 4 when the budget is spent, 1 when the linear system breaks down (the best weights reached are returned). A capped problem without a solution normally ends with 5: no weights within the caps can have a max error more than about 1e-6 (relative) lower. A run also stops with 5 when rounding ends its progress, and the result does not say which. So status 5 alone is no proof of the optimum.
+- `convergence_solver_objective` is the max error of the returned weights.
 
 ## Advantages
 
 - **Minimax optimality**: directly minimises the *worst* margin error — the right objective when you care about the largest discrepancy, not average fit.
-- **Polynomial-time, quadratically-convergent** near the optimum (interior-point theory).
-- Mehrotra predictor–corrector is the production standard for LP — far fewer iterations than first-order methods.
+- Few steps: the full stepstone data (9 margins) at cap 5 needs 19 interior-point steps.
 - Handles the box constraints natively as LP inequalities.
 
 ## Drawbacks
 
-- **Heaviest per-iteration cost**: forms and factorises a (reduced) normal-equation system each step.
-- **Numerically delicate** on `K ≥ 9` overlapping margins — Mehrotra needs LP stability improvements; some systems spend any `max_iterations`.
-- Minimax (L∞) ignores the design weights → can produce a less smooth weight distribution than KL methods (no closeness-to-design term in the objective).
-- Most complex code path; degeneracy handling (reference elimination, dual-explosion guard) is intricate.
+- **Heaviest per-iteration cost**: forms and factorises a normal-equation system each step.
+- Minimax (L∞) ignores the design weights, and the fit of the other margins is not part of the objective. The margin KL is larger than with the KL methods.
+- An optimum may not be unique. The max error is reproducible; single weights can differ between builds.
+- Missing values make `K` close to singular when cells of rows with missing values sit on bounds. Reachable targets then can end near 1e-8 instead of the tolerance, or with status 1.
 
 ## Mathematical guarantees and proofs
 
 | Claim | Status | Basis |
 |-------|--------|-------|
 | LP has the stated minimax optimum | **Strong** | Standard LP duality; the formulation is an exact minimax LP. |
-| Mehrotra IPM converges (super-linearly/quadratically) for well-posed LP | **Strong** | Mehrotra (1992); Wright, *Primal-Dual Interior-Point Methods*. |
-| Convergence on this calibration LP for all inputs | **Weak** | Explicitly **not** guaranteed: some K≥9 problems with overlapping margins spend any `max_iterations`. |
-| 2nd-order correction term correctness | **Strong** | Verified correct in-repo (the −Δs_aff·Δy_aff cross-term); guarded against erroneous "fixes". |
-| Bracket/guard against dual explosion | **Moderate** | Heuristic revert (`μ_new > 100·μ`) — engineering safeguard, not a proof. |
-
-**Appraisal: Strong in theory, Moderate in practice.** The minimax LP and Mehrotra's method are rigorously proven, but the source itself documents non-convergence on dense overlapping-margin systems — a real external-validity limit, not a theoretical one.
+| Lower bound on the minimax error | **Strong** | Weak duality; the bound is rounded down. |
+| Mehrotra's method converges fast on well-posed LPs | **Strong in practice** | Mehrotra (1992); Wright, *Primal-Dual Interior-Point Methods*. Mehrotra's variant has no general polynomial bound. |
+| Optimum reached on calibration LPs | **Measured** | 19,927 of 19,928 random inputs end within 1.001 of the LP minimum (HiGHS); the other one missed a minimum of 0 by 1.6e-8. |
+| Second-order term | **Strong** | The target of each pair is `σμ − Δs_aff·Δy_aff`, as in Mehrotra (1992). |
 
 ## Code references
 
 | Component | File | Key symbols |
 |-----------|------|-------------|
-| IPM loop | `src/chebyshev.cpp` | `mu`, `sigma`, `s_delta`, `y_delta`, `delta` |
-| 2nd-order corr | `src/chebyshev.cpp` | `corr = −Δs_aff·Δy_aff` (Mehrotra block) |
-| Degeneracy fix | `src/chebyshev.cpp` | reference-category elimination |
-| Convergence test | `src/chebyshev.cpp` | `kTolMu = 1e-6`, `kPrimalMachinePrecConv` |
-| Objective | `src/chebyshev.cpp` | `best_delta` |
+| Interior-point loop | `src/chebyshev.cpp` | `chebyshev_ipm` |
+| Newton solve | `src/chebyshev.cpp` | `newton`, `D`, `Pi`, `ref` |
+| Second-order term | `src/chebyshev.cpp` | `cl`, `ch`, `cu`, `cd` |
+| Lower bound and stop | `src/chebyshev.cpp` | `lb`, `gap`, `kGap`, `kPatience` |
+| Cholesky factor | `src/calib_linalg.cpp` | `cholesky_factor_upper` |
+| Best candidate | `src/calib_dispatch.hpp` | `BestExit`, `return_best` |
 
 ---
 
@@ -129,9 +139,9 @@ The following limitations are documented across [mehrotra1992], [wright1997prima
 
 1. **Asymptotic ill-conditioning.** As μ → 0 the scaling matrix Θ = XS⁻¹ has entries diverging to 0 or ∞ (primal and dual variables separate toward the complementary partition). The condition number of the normal equations AΘAᵀ grows as O(μ⁻²). Standard 64-bit arithmetic limits practical termination tolerances to ~10⁻⁸; tighter tolerances require extended precision or regularisation. Nocedal & Wright (§14.2) note that most production codes stop at 10⁻⁸ for this reason.
 
-2. **Degeneracy / strict feasibility failure.** When strict complementarity does not hold at the solution (degenerate optimal face), the Jacobian of the KKT conditions is singular at the optimum. The algorithm loses superlinear convergence and falls back to linear convergence, yielding lower-accuracy solutions. For LP calibration with overlapping multi-category margins (K ≥ 9 in leafblower's experience) this is the dominant failure mode.
+2. **Degeneracy / strict feasibility failure.** When strict complementarity does not hold at the solution (degenerate optimal face), the Jacobian of the KKT conditions is singular at the optimum. The algorithm loses superlinear convergence and falls back to linear convergence, yielding lower-accuracy solutions. Capped calibration problems often have such optima.
 
-3. **Dense normal-equation fill-in.** A single dense column in A makes AΘAᵀ fully dense, causing O(m³) factorization cost. Production solvers handle this via Sherman–Morrison–Woodbury updates to isolate dense columns (see Wright Ch. 11, Nocedal & Wright §16.7). The leafblower implementation uses this approach: one Sherman–Morrison rank-1 update for the δ variable plus a Schur complement for the ν variable.
+3. **Dense normal-equation fill-in.** A single dense column in A makes AΘAᵀ fully dense, causing O(m³) factorization cost. Production solvers handle this via Sherman–Morrison–Woodbury updates to isolate dense columns (see Wright Ch. 11, Nocedal & Wright §16.7). leafblower eliminates the two dense rows (δ and ν) by hand: ν through `e eᵀ / d0`, δ through one more solve with the same factor.
 
 4. **Scaling sensitivity.** Without prior row/column equilibration (e.g., Ruiz scaling or MC64 matching permutations), poorly scaled constraint data produces near-singular normal equations regardless of algorithm correctness. First-order methods (PDHG, cuPDLP) are more sensitive; direct-factorization IPMs tolerate moderate ill-conditioning but not extreme magnitude differences.
 
@@ -146,19 +156,16 @@ The following limitations are documented across [mehrotra1992], [wright1997prima
 leafblower implements a **bespoke** Mehrotra predictor–corrector rather than calling an off-the-shelf LP solver (HiGHS, MOSEK, Clarabel). The specific departures from textbook Mehrotra and from black-box solver practice are:
 
 **Structural exploits (better than generic):**
-- The constraint matrix A is a 0/1 cell-margin incidence matrix (each cell belongs to exactly one category per margin). This produces an especially sparse AΘAᵀ (at most K non-zero off-diagonal blocks) and makes the Schur complement for the total-weight equality (ν variable) cheap: Schur denominator = D_ν − eᵀN⁻¹e, computed in O(K·M_cell) rather than O(m³).
-- The δ variable (LP slack for minimax objective) participates via a rank-1 Sherman–Morrison update, adding only O(m) per solve. Generic solvers would treat δ as an ordinary variable with no special treatment.
-- Reference-category elimination drops one constraint per multi-category margin, reducing the normal-equation dimension from K·(C_max) to K·(C_max − 1) and removing the exact singularity from normalization constraints.
-- No crossover required: calibration weights are continuous masses; the interior-point solution is the deliverable.
+- The constraint matrix A is a 0/1 cell-margin incidence matrix (each cell belongs to at most one category per margin). `A D Aᵀ` costs O(K²·M_cell) and has the size of the number of categories, not of cells.
+- δ and ν are eliminated by hand, so each step needs one Cholesky factorisation.
+- One reference category per margin removes the exact singularity from the known margin sums.
+- No crossover: calibration weights are continuous masses, and the interior-point solution is the deliverable.
 
 **Engineering departures (compared to production solvers):**
-- **No Ruiz/MC64 pre-scaling.** leafblower relies on the structural regularity of the cell-mass problem (all Tgt entries are O(n), w_kj = n) to maintain conditioning. Generic solvers apply 5–10 rounds of equilibration unconditionally.
-- **No change of strategy on a stall.** Production solvers increase the regularisation or switch to simplex when the IPM stalls. leafblower runs to `max_iterations`, returns the best iterate and status 4.
-- **Best candidate by the selected metric, stop test by calibration error errRp, not by LP objective δ.** This is correct for the calibration use case (δ can stagnate while primal quality is still improving) but departs from LP-optimality bookkeeping.
-- **No homogeneous self-dual embedding.** leafblower uses a strictly feasible warm-start (shifted off bounds by kWarmStartRelEps) rather than a self-dual embedding, so infeasible inputs diverge instead of being certified infeasible. For a calibration solver this is acceptable — infeasibility is caught upstream by `solver_setup_ct`.
-- **μ explosion guard** (`μ_new > 100·μ` → revert): engineering heuristic not present in the Mehrotra (1992) paper or Wright (1997); prevents dual blow-up on ill-conditioned systems.
-
-**Comparison verdict:** The bespoke approach is superior in per-iteration cost for the specific cell-margin LP structure (fewer FLOPs, no redundant generality). It is inferior to production solvers in robustness: no scaling, no infeasibility certification, no adaptive strategy change on stall. For K ≤ 8 well-separated margins this cost/robustness trade-off is favourable; for K ≥ 9 overlapping margins the stall issue is unsolved in either approach without structural improvements to the LP formulation.
+- **Scaling.** The problem is stated in shares, and `K` is scaled to a unit diagonal. There is no Ruiz or MC64 equilibration.
+- **No change of strategy on a stall.** Production solvers increase the regularisation or switch to simplex. leafblower stops after 8 steps without progress (2 when the gap is below 1e-4 of the error) and returns the best candidate.
+- **Best candidate by the selected metric.** The steps minimise the max error; `metric` selects among the candidates.
+- **No homogeneous self-dual embedding.** The LP is always feasible once the box can hold the total, and `solver_setup_ct` checks that before the solver runs.
 
 ---
 

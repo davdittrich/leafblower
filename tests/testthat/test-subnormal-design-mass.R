@@ -162,7 +162,7 @@ test_that("cells of design mass 2^-1074 reach their targets (M, E)", {
       expect_lte(max(abs(r$w - 1)), 1e-12, label = f6_env("M", m, bm))
     }
     for (m in c("raking", "chebyshev")) {
-      r <- f6_run(f6_fx$E, m, bounds_mode = bm)
+      r <- f6_run(f6_fx$E, m, bounds_mode = bm, convergence = list(metric = "max_err", absolute = 1e-9))
       expect_identical(r$status, 0L, label = f6_env("E", m, bm))
       expect_lte(max(abs(r$w - 1)), 1e-8, label = f6_env("E", m, bm))
     }
