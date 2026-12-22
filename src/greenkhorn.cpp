@@ -173,7 +173,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             const double lo = std::log(r.lo), hi = std::log(r.hi);
             NamedMass nm{};
             named_mass(st.targets[k], S.data() + cat_offset[k], st.cat_counts[k], na[k], n_mass, nm);
-            if (r.empty()) d = step(std::exp(nm.log_c0), unused);
+            if (r.hi <= 0.0) d = step(std::exp(nm.log_c0), unused);  // no c in the box
             else {
                 const double u = named_root(lo, hi, nm.log_c0, [&](double u, double& size) {
                     return step(u >= hi ? r.hi : u <= lo ? r.lo : std::exp(u), size);
