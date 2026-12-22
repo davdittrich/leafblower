@@ -108,7 +108,7 @@ def test_infeasible_random_tables_keep_total_n_and_the_cap(m):
         assert w.max() <= 1.3
 
 
-@pytest.mark.parametrize("m", [m for m in METHODS if m != "logit"])
+@pytest.mark.parametrize("m", METHODS)
 def test_one_row_per_cell_table_without_a_fit(m):
     j = np.arange(20)
     df = pd.DataFrame({"a": pd.Categorical((j % 5).astype(str)), "b": pd.Categorical((j // 5).astype(str))})

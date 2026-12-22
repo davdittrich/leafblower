@@ -88,7 +88,7 @@ test_that("a one-row-per-cell table without a fit keeps total 20 in unit mode", 
   j <- 0:19
   df <- data.frame(a = factor(j %% 5), b = factor(j %/% 5))
   tg <- list(a = setNames(c(.6, .1, .1, .1, .1), 0:4), b = setNames(rep(.25, 4), 0:3))
-  for (m in setdiff(.f20_methods, "logit")) {  # logit stops: it proves that the margin is out of reach
+  for (m in .f20_methods) {
     w <- .f20_run(df, tg, m, "unit", max_weight = 2, min_weight = 0)
     .expect_total_n(w, 20, m)
     expect_lte(max(w), 2 * (1 + 1e-9), label = m)

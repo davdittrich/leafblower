@@ -1132,7 +1132,7 @@ test_that("T5: logit available and calibrates", {
   expect_equal(attr(r,"result")$algorithm_used, "logit")
 })
 
-test_that("T6: logit reports INFEAS on structurally-infeasible tight+skewed K=2 (eb79.16->eb79.23)", {
+test_that("T6: logit returns its best capped weights with status 5 when a category is above its capacity", {
   set.seed(6); n <- 5000L
   df  <- data.frame(
     v=factor(sample(5, n, TRUE)),
@@ -1140,12 +1140,11 @@ test_that("T6: logit reports INFEAS on structurally-infeasible tight+skewed K=2 
   )
   tgt <- list(v=setNames(c(0.4,0.3,0.15,0.1,0.05),as.character(1:5)),
               g=c(M=0.55, F=0.45))
-  # v=1 target 0.4*5000=2000, but only ~1000 obs have v=1, each capped at max_weight=1.5, so
-  # max achievable mass ~1500 < 2000: margin v=1 is STRUCTURALLY INFEASIBLE. eb79.16 first made
-  # logit report this honestly (was scale-blind status=0); eb79.23 now classifies it precisely
-  # as RK_ERR_INFEAS pre-loop => harvest() STOPS (relax bounds) instead of BUDGET at the cap.
-  # Bounds-respecting weights (sigmoid link) are covered by the feasible T5/T7 logit tests.
-  expect_error(harvest(df, tgt, method="logit", max_weight=1.5, min_weight=0.1))
+  # v=1 needs 2000, but about 1000 rows have v=1 and each holds at most 1.5.
+  w <- suppressWarnings(harvest(df, tgt, method="logit", max_weight=1.5, min_weight=0.1, attach_weights=FALSE))
+  expect_identical(attr(w, "result")$status, 5L)
+  expect_lte(max(w), 1.5 + 1e-9)
+  expect_equal(sum(w), n, tolerance=1e-9)
 })
 
 test_that("T7: logit max_err < 1e-4 on 2-margin unconstrained problem", {

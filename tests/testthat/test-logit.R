@@ -298,38 +298,19 @@ test_that("eb79.22: cleanly-converging collinear-feasible problem reports OK, no
   expect_lt(amax, 1e-6 * n)
 })
 
-test_that("eb79.22/23: genuinely-infeasible tight-bounds does not report false OK", {
-  library(leafblower)
-  # margin y unreachable: sum of U_cell (max mass at max_weight 1.5) < target 0.6*400=240.
-  # eb79.22 ensured this never falsely reports OK; eb79.23 now classifies it structurally as
-  # RK_ERR_INFEAS pre-loop => harvest() STOPS (relax-bounds signal), a strictly stronger
-  # "no false OK" than the prior status!=0 return.
+test_that("eb79.22/23: a margin out of reach of the cap gives status 5 and the cap, never a false OK", {
+  # The rows of y hold at most 1.5 each, below the 0.6 * 400 = 240 that y needs.
   set.seed(41); n <- 400
   av <- factor(sample(c("x", "y"), n, TRUE, prob = c(0.8, 0.2)))
   bv <- factor(sample(c("p", "q"), n, TRUE, prob = c(0.75, 0.25)))
   d <- data.frame(a1 = av, a2 = av, a3 = av, a4 = av, b = bv)
   t <- list(a1 = c(x = 0.4, y = 0.6), a2 = c(x = 0.4, y = 0.6),
             a3 = c(x = 0.4, y = 0.6), a4 = c(x = 0.4, y = 0.6), b = c(p = 0.5, q = 0.5))
-  expect_error(
-    harvest(d, t, method = "logit", min_weight = 0.1, max_weight = 1.5,
-            max_iterations = 50L, attach_weights = FALSE))
-})
-
-test_that("eb79.23: structurally-infeasible logit reports INFEAS (harvest stops), not BUDGET", {
-  library(leafblower)
-  # margin y is UNREACHABLE: its cells' Σ U_cell (max mass at max_weight=1.5) < target y count
-  # (0.6·400=240). Pre-eb79.23 this ran to the 50-iter cap and returned status=4 BUDGET
-  # ("increase iterations", futile). Now the pre-loop interval-sum check returns RK_ERR_INFEAS
-  # (status=2) ⇒ harvest() stops (relax-bounds signal). One-shot, before the Newton loop.
-  set.seed(41); n <- 400
-  av <- factor(sample(c("x", "y"), n, TRUE, prob = c(0.8, 0.2)))
-  bv <- factor(sample(c("p", "q"), n, TRUE, prob = c(0.75, 0.25)))
-  d <- data.frame(a1 = av, a2 = av, a3 = av, a4 = av, b = bv)
-  t <- list(a1 = c(x = 0.4, y = 0.6), a2 = c(x = 0.4, y = 0.6),
-            a3 = c(x = 0.4, y = 0.6), a4 = c(x = 0.4, y = 0.6), b = c(p = 0.5, q = 0.5))
-  expect_error(
-    harvest(d, t, method = "logit", min_weight = 0.1, max_weight = 1.5,
-            max_iterations = 50L, attach_weights = FALSE))
+  w <- suppressWarnings(harvest(d, t, method = "logit", min_weight = 0.1, max_weight = 1.5,
+                                attach_weights = FALSE))
+  expect_identical(attr(w, "result")$status, 5L)
+  expect_lte(max(w), 1.5 + 1e-9)
+  expect_equal(sum(w), n, tolerance = 1e-9)
 })
 
 test_that("eb79.23: feasible / borderline-corner logit NOT flagged infeasible (no false INFEAS)", {
@@ -348,26 +329,81 @@ test_that("eb79.23: feasible / borderline-corner logit NOT flagged infeasible (n
               label = "feasible/corner NOT flagged INFEAS(2)/BADARG(3)")
 })
 
+# ---------------------------------------------------------------------------
+# GH1-F34 (leafblower-5gyp.36, .48): targets that no capped weighting can meet give the best
+# reached weights with status 5; status 0 only when the selected metric meets its tolerance.
+# ---------------------------------------------------------------------------
 
-test_that("eb79.25: R surfaces logit structural-INFEAS margin-named message (not the generic summary)", {
-  library(leafblower)
-  # eb79.23 made logit report RK_ERR_INFEAS with a margin-named message on structurally-
-  # infeasible bounds; that message reached Python but NOT R, because r_bridge reconstructed a
-  # generic 'alg: N iters, max_error' summary for every solver (discarding res.message). eb79.25
-  # captures res.message in pack_solver_result and surfaces it for error statuses. R now shows
-  # the margin name (parity with Python). (The BADARG branch shares the same code path; logit's
-  # own BADARGs are pre-validated by harvest.R before the C layer, so this asserts the INFEAS win.)
-  set.seed(41); n <- 400
-  av <- factor(sample(c("x", "y"), n, TRUE, prob = c(0.8, 0.2)))
-  bv <- factor(sample(c("p", "q"), n, TRUE, prob = c(0.75, 0.25)))
-  d <- data.frame(a1 = av, a2 = av, a3 = av, a4 = av, b = bv)
-  t <- list(a1 = c(x = 0.4, y = 0.6), a2 = c(x = 0.4, y = 0.6),
-            a3 = c(x = 0.4, y = 0.6), a4 = c(x = 0.4, y = 0.6), b = c(p = 0.5, q = 0.5))
-  msg <- tryCatch(
-    harvest(d, t, method = "logit", min_weight = 0.1, max_weight = 1.5,
-            max_iterations = 50L, attach_weights = FALSE),
-    error = function(e) conditionMessage(e))
-  expect_true(grepl("infeasible", msg), label = "R INFEAS message names the failure")
-  expect_true(grepl("margin", msg), label = "R INFEAS message names the margin (eb79.25)")
-  expect_false(grepl("iters, max_error", msg), label = "NOT the generic reconstructed summary")
+.f34_logit <- function(df, tg, ...) {
+  w <- suppressWarnings(harvest(df, tg, method = "logit", attach_weights = FALSE, ...))
+  list(w = as.numeric(w), r = attr(w, "result"))
+}
+
+test_that("F34: a category above its capacity gets the best capped weights and status 5", {
+  a <- factor(c("x", "z", "z")); b <- factor(c("s", "t", "t"))
+  cases <- list(
+    C2  = list(data.frame(a), list(a = c(x = 1, z = 0)), 1 / 3),
+    C2m = list(data.frame(a, b), list(a = c(x = 1, z = 0), b = c(s = .5, t = .5)), 1 / 3),
+    C2b = list(data.frame(a), list(a = c(x = .9, z = .1)), .9 - 2 / 3))
+  for (nm in names(cases)) {
+    x <- cases[[nm]]
+    o <- .f34_logit(x[[1]], x[[2]], max_weight = 2, min_weight = 0)
+    expect_identical(o$r$status, 5L, label = nm)
+    expect_equal(o$w, c(2, .5, .5), tolerance = 1e-3, label = nm)
+    expect_equal(o$r$max_error, x[[3]], tolerance = 1e-3, label = nm)
+    expect_lte(max(o$w), 2 + 1e-9, label = nm)
+  }
+})
+
+test_that("F34: margins that conflict only together stop with status 5, on the last step with 4", {
+  df <- data.frame(a = factor(rep(c("1", "2"), c(90, 10))),
+                   b = factor(rep(c("x", "y", "x", "y"), c(85, 5, 5, 5))))
+  tg <- list(a = c("1" = .5, "2" = .5), b = c(x = .9, y = .1))
+  o <- .f34_logit(df, tg, max_weight = 6, min_weight = .2)
+  expect_identical(o$r$status, 5L)
+  expect_lte(o$r$max_error, .05503)
+  expect_lt(o$r$iterations, 100L)
+  last <- .f34_logit(df, tg, max_weight = 6, min_weight = .2, max_iterations = o$r$iterations)
+  expect_identical(last$r$status, 4L)
+  expect_identical(last$w, o$w)
+  # The stop does not read the tolerance.
+  expect_identical(.f34_logit(df, tg, max_weight = 6, min_weight = .2,
+                              convergence = list(absolute = 1e-300))$r$iterations, o$r$iterations)
+})
+
+test_that("F34: status 0 needs the selected metric below its tolerance", {
+  i <- 0:399
+  df <- data.frame(a = factor(c("a", "b", "c")[1 + (i %% 10 >= 6) + (i %% 10 >= 9)]),
+                   b = factor(LETTERS[1:4][1 + (i %% 7 >= 4) + (i %% 7 >= 5) + (i %% 7 >= 6)]))
+  tg <- list(a = c(a = .3, b = .4, c = .3), b = c(A = .25, B = .25, C = .25, D = .25))
+  o <- .f34_logit(df, tg, max_weight = 8,
+                  convergence = list(metric = "chi2", rule = "threshold", absolute = .01))
+  expect_identical(o$r$status, 0L)
+  expect_lt(o$r$chi2, .01)
+  expect_identical(o$r$convergence_used$metric, "chi2")
+  expect_identical(o$r$convergence_used$rule, "threshold")
+  expect_identical(o$r$convergence_used$tol, .01)
+})
+
+test_that("F34: a long flat phase before the solution is not a stop", {
+  r <- function(s) factor(strsplit(s, "")[[1]])
+  d <- data.frame(v1 = r("002022202002211200020220020220"), v2 = r("001100201100110000010001000210"),
+                  v3 = r("100010001000000010010000100100"), v4 = r("111100111111110111010100111101"))
+  dw <- c(0.43542736875290183, 0.0020708162868155805, 0, 0.010045049594735688, 0.024784026767412662, 0.0065881698799337063,
+    4.8394771173468225, 0.77015783846511776, 0.35689523594777856, 0.048183267588361126, 7.0580280948987708, 0.1188036586659926, 0,
+    2.7696137841073698, 0.15344616112450057, 0.99694364728894458, 0.080077848722104827, 0.75520074600844189, 0, 0.13781618233083393,
+    0.0065892482917510294, 0.039278790729078979, 0.74437993907222122, 0.61405640614738077, 0.2690638676678675, 1.6578562100478447,
+    2.889627690618922, 0.31770733234181125, 4.7912620794454472, 0.10661942186083086)
+  tg <- list(v1 = c("0" = 0.66505603033145222, "1" = 6.0654442027389141e-07, "2" = 0.33494336312412742),
+             v2 = c("0" = 0.66523670937573276, "1" = 0.0014274422118976081, "2" = 0.33333584841236963),
+             v3 = c("0" = 4.9478652920886466e-06, "1" = 0.99999505213470785),
+             v4 = c("0" = 0.00017995201854910413, "1" = 0.99982004798145097))
+  cv <- list(metric = "chi2", rule = "threshold", absolute = 1e-6)
+  o <- .f34_logit(d, tg, design_weights = dw, max_weight = 10, min_weight = 0, convergence = cv)
+  expect_identical(o$r$status, 0L)
+  expect_lt(o$r$chi2, 1e-6)
+  # max_iterations is the only step cap.
+  b <- .f34_logit(d, tg, design_weights = dw, max_weight = 10, min_weight = 0, convergence = cv,
+                  max_iterations = 60L)
+  expect_identical(c(b$r$status, b$r$iterations), c(4L, 60L))
 })

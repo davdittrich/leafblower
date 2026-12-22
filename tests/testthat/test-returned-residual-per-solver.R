@@ -1,6 +1,5 @@
 # GH #1 S2c: every solver reports max_error from the weights it returns, by its
 # own documented residual definition, and a status-0 exit meets tol_abs on them.
-#   logit:     count residual / n  (|target * n - achieved| / n)
 #   newton_kl: proportions over the returned mass of the non-NA rows
 #   others:    proportion residual |achieved / sum(w) - target|
 # Independent base-R re-derivation, no package metric code.
@@ -8,12 +7,12 @@
 .methods <- c("raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
               "greg", "oris", "oris_soft")
 
-.returned_resid <- function(w, df, tg, method) {
-  n <- length(w); W <- sum(w)
+.returned_resid <- function(w, df, tg) {
+  W <- sum(w)
   max(vapply(names(tg), function(v) {
     obs <- tapply(w, df[[v]], sum)[names(tg[[v]])]
     obs[is.na(obs)] <- 0
-    if (method == "logit") max(abs(tg[[v]] * n - obs)) / n else max(abs(obs / W - tg[[v]]))
+    max(abs(obs / W - tg[[v]]))
   }, 0))
 }
 
@@ -28,35 +27,33 @@
 test_that("reported max_error equals the returned weights' residual, every method x mode", {
   f <- .skewed()
   n_checked <- 0L
-  # cap 4: every method runs; cap 2: the caps bind (logit stops with an INFEAS error).
+  # cap 2: the caps bind.
   for (cap in c(4, 2)) for (mode in c("cell", "unit")) for (m in .methods) {
-    w <- tryCatch(suppressWarnings(harvest(f$df, f$tg, method = m, bounds_mode = mode,
-                    design_weights = f$d, max_weight = cap, min_weight = 0,
-                    max_iterations = 500L, attach_weights = FALSE)),
-                  error = function(e) NULL)
+    w <- suppressWarnings(harvest(f$df, f$tg, method = m, bounds_mode = mode,
+           design_weights = f$d, max_weight = cap, min_weight = 0,
+           max_iterations = 500L, attach_weights = FALSE))
     lab <- sprintf("%s %s cap %g", m, mode, cap)
-    if (is.null(w)) { expect_true(m == "logit" && cap == 2, label = paste("error only for logit cap 2:", lab)); next }
     r <- attr(w, "result")
-    .expect_resid(r$max_error, .returned_resid(as.numeric(w), f$df, f$tg, m), lab)
+    .expect_resid(r$max_error, .returned_resid(as.numeric(w), f$df, f$tg), lab)
     # Owner decision 2026-12-21: no solver leaves status 0 above tol_abs on the default
     # max_error metric, in either mode.
     expect_true(r$status != 0L || r$max_error <= 1e-6, label = paste("status", lab))
     n_checked <- n_checked + 1L
   }
-  expect_identical(n_checked, 34L)  # 2 caps x 2 modes x 9 methods = 36 runs, minus logit at cap 2
+  expect_identical(n_checked, 36L)  # 2 caps x 2 modes x 9 methods
 })
 
 test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error", {
   df <- data.frame(g = factor(c("x", "x", "y", "y")))
   tg <- list(g = c(x = .5, y = .5))
-  for (m in c("raking", "greenkhorn", "sinkhorn", "chebyshev", "greg")) {
+  for (m in c("raking", "greenkhorn", "sinkhorn", "chebyshev", "greg", "logit")) {
     w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "unit",
            design_weights = c(2, 0, 1, 1), max_weight = 1.5, min_weight = 0,
            attach_weights = FALSE))
     r <- attr(w, "result")
     # GH1-F15: the zero row sits at 0, so x holds 1.5 of the 2 it needs and the problem is
     # infeasible in the box. Each solver reports its own best (no common value).
-    .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg, m), m)
+    .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg), m)
     expect_true(r$status %in% c(5L, 4L), label = paste(m, "status"))
     expect_lte(max(w), 1.5 + 1e-9, label = m)
     expect_equal(as.numeric(w)[2], 0, label = m)
@@ -92,7 +89,7 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
   d <- o$f$d
   expect_identical(o$r$status, 0L, label = paste(m, "status"))
   expect_lt(o$r$max_error, 1e-6, label = paste(m, "max_error"))
-  expect_lt(.returned_resid(o$w, o$f$df, o$f$tg, m), 1e-6, label = paste(m, "returned residual"))
+  expect_lt(.returned_resid(o$w, o$f$df, o$f$tg), 1e-6, label = paste(m, "returned residual"))
   expect_lte(max(o$w), 3 + 1e-9, label = paste(m, "cap"))
   expect_equal(o$w[d == 0], rep(zero_at, sum(d == 0)), tolerance = 1e-9, label = paste(m, "zero rows"))
   expect_equal(sum(o$w), 20, tolerance = 1e-9, label = paste(m, "sum"))
@@ -111,7 +108,7 @@ test_that("1e unit mode: greenkhorn and greg keep the exit invariants", {
     o <- .run1e(m)
     expect_lte(max(o$w), 3 + 1e-9, label = m)
     expect_equal(o$w[o$f$d == 0], rep(0, 4), label = m)
-    .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg, m), m)
+    .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg), m)
   }
   expect_equal(sum(.run1e("greg")$w), 20, tolerance = 1e-9)
 })
@@ -124,7 +121,7 @@ test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, six methods
   }
   o <- .run1e("greenkhorn", lo = 0.2)
   expect_lte(max(o$w), 3 + 1e-9)
-  .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg, "greenkhorn"), "greenkhorn")
+  .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg), "greenkhorn")
 })
 
 test_that("newton_kl is the documented exception: it returns design-weight-0 rows at 0", {
@@ -179,12 +176,10 @@ test_that("newton_kl and every other method reject d = (2, 0, 1 x 18) at cap 1.0
   }
 })
 
-test_that("xxyy unit cap 1.5: logit stops with its margin certificate, ORIS reports its best", {
+test_that("xxyy unit cap 1.5: ORIS reports its best", {
   df <- data.frame(g = factor(c("x", "x", "y", "y")))
   tg <- list(g = c(x = .5, y = .5))
   d <- c(2, 0, 1, 1)
-  expect_error(.hq(df, tg, method = "logit", bounds_mode = "unit", design_weights = d,
-                       max_weight = 1.5, min_weight = 0, attach_weights = FALSE), "infeasible")
   for (m in c("oris", "oris_soft")) {
     w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "unit", design_weights = d,
            max_weight = 1.5, min_weight = 0, attach_weights = FALSE))
@@ -192,7 +187,7 @@ test_that("xxyy unit cap 1.5: logit stops with its margin certificate, ORIS repo
     expect_true(r$status == 6L, label = paste(m, "status"))
     expect_lte(max(w), 1.5 + 1e-9, label = m)
     expect_equal(as.numeric(w)[2], 0, label = m)
-    .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg, m), m)
+    .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg), m)
   }
 })
 

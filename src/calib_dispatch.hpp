@@ -839,7 +839,7 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
 /// so a solver whose iterate differs from what finalize_weights_buf returns (unit
 /// water-fill, cell-mode pre-bounds scale, best-iterate expansion) never reports the
 /// iterate. This is the proportion-space residual of compute_cell_metrics; solvers
-/// with their own documented residual (logit: count / n, newton_kl: non-NA total)
+/// with their own documented residual (newton_kl: non-NA total)
 /// score their returned weights by that definition instead. Zero returned mass: every
 /// achieved proportion is 0, so the honest max_error is the largest target (the other
 /// fields are left unchanged). Non-finite returned mass: every field and the return
@@ -1266,16 +1266,18 @@ struct DispatchResult {
 };
 
 /// Prefixes of the messages that name their cause: newton_kl's LAPACK failure, chebyshev's
-/// numerical failure, the validator's, and ORIS's log overflow. The R bridge surfaces a status-0
+/// and logit's numerical failure, the validator's, and ORIS's log overflow. The R bridge surfaces a status-0
 /// or status-1 message that starts with one of them, and harvest() (R and Python) turns a
 /// status-1 one into the warning.
 inline constexpr char kEigFailTag[]          = "newton_kl: eigenvalue solver failed";
 inline constexpr char kIpmFailTag[]          = "chebyshev: numerical failure";
+inline constexpr char kLogitFailTag[]        = "logit: numerical failure";
 inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
 inline constexpr char kLogOverflowTag[]      = "log-factor overflow:";
 inline bool names_noconv_cause(const char* msg) noexcept {
     return std::strncmp(msg, kEigFailTag, sizeof(kEigFailTag) - 1) == 0 ||
            std::strncmp(msg, kIpmFailTag, sizeof(kIpmFailTag) - 1) == 0 ||
+           std::strncmp(msg, kLogitFailTag, sizeof(kLogitFailTag) - 1) == 0 ||
            std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0 ||
            std::strncmp(msg, kLogOverflowTag, sizeof(kLogOverflowTag) - 1) == 0;
 }

@@ -1,8 +1,7 @@
 """GH #1 S2c: every solver reports max_error from the weights it returns, by its own
 documented residual (mirror of tests/testthat/test-returned-residual-per-solver.R).
 
-  logit:     count residual / n  (|target * n - achieved| / n)
-  others:    proportion residual |achieved / sum(w) - target|
+  proportion residual |achieved / sum(w) - target|
 (newton_kl's non-NA denominator equals the plain one here: no NA rows.)
 """
 
@@ -24,14 +23,14 @@ METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl"
            "greg", "oris", "oris_soft"]
 
 
-def _returned_resid(w, df, target, method):
-    n, W = len(w), float(np.sum(w))
+def _returned_resid(w, df, target):
+    W = float(np.sum(w))
     worst = 0.0
     for v, tv in target.items():
         col = df[v].astype(str).to_numpy()
         for c, t in tv.items():
             obs = float(w[col == c].sum())
-            r = abs(t * n - obs) / n if method == "logit" else abs(obs / W - t)
+            r = abs(obs / W - t)
             worst = max(worst, r)
     return worst
 
@@ -60,15 +59,10 @@ def _run(df, target, method, mode, d, cap):
 @pytest.mark.parametrize("method", METHODS)
 def test_reported_max_error_is_the_returned_residual(method, mode, cap):
     df, d, target = _fixture()
-    try:
-        out = _run(df, target, method, mode, d, cap)
-    except Exception:
-        # Only logit stops with an INFEAS error on this fixture.
-        assert method == "logit"
-        return
+    out = _run(df, target, method, mode, d, cap)
     w = np.asarray(out["weights"], dtype=np.float64)
     r = out["result"]
-    assert r["max_error"] == pytest.approx(_returned_resid(w, df, target, method),
+    assert r["max_error"] == pytest.approx(_returned_resid(w, df, target),
                                            rel=1e-10, abs=1e-14)
     # The re-gate (greenkhorn, logit) never leaves an OK status above tol_abs, in either
     # mode (ORIS: GH1-T4b; the other solvers' status rules are unchanged).
@@ -76,7 +70,7 @@ def test_reported_max_error_is_the_returned_residual(method, mode, cap):
         assert r["status"] != 0 or r["max_error"] <= 1e-6
 
 
-@pytest.mark.parametrize("method", ["raking", "greenkhorn", "sinkhorn", "chebyshev", "greg"])
+@pytest.mark.parametrize("method", ["raking", "greenkhorn", "sinkhorn", "chebyshev", "greg", "logit"])
 def test_xxyy_probe_reports_the_returned_error(method):
     df = pd.DataFrame({"g": pd.Categorical(["x", "x", "y", "y"])})
     target = {"g": {"x": .5, "y": .5}}
@@ -84,7 +78,7 @@ def test_xxyy_probe_reports_the_returned_error(method):
     w = np.asarray(out["weights"], dtype=np.float64)
     # GH1-F15: the zero row sits at 0, so x holds 1.5 of the 2 it needs and the problem is
     # infeasible in the box. Each solver reports its own best (no common value).
-    assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, target, method),
+    assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, target),
                                                        rel=1e-10)
     assert out["result"]["status"] in (5, 4)
     assert w.max() <= 1.5 + 1e-9
@@ -122,7 +116,7 @@ def _expect_1e_met(o, m, zero_at):
     w, r, df, d, tg = o
     assert r["status"] == 0, m
     assert r["max_error"] < 1e-6, m
-    assert _returned_resid(w, df, tg, m) < 1e-6, m
+    assert _returned_resid(w, df, tg) < 1e-6, m
     assert w.max() <= 3 + 1e-9, m
     np.testing.assert_allclose(w[d == 0], zero_at, atol=1e-9, rtol=0)
     assert abs(w.sum() - 20) < 20 * 1e-9, m
@@ -141,7 +135,7 @@ def test_1e_unit_exit_invariants(method):
     w, r, df, d, tg = _run1e(method)
     assert w.max() <= 3 + 1e-9
     np.testing.assert_allclose(w[d == 0], 0.0, atol=1e-12)
-    assert r["max_error"] == pytest.approx(_returned_resid(w, df, tg, method), rel=1e-10, abs=1e-14)
+    assert r["max_error"] == pytest.approx(_returned_resid(w, df, tg), rel=1e-10, abs=1e-14)
     if method == "greg":
         assert abs(w.sum() - 20) < 1e-9
 
@@ -156,7 +150,7 @@ def test_1e_unit_min_weight_floor(method):
 def test_1e_greenkhorn_min_weight_invariants():
     w, r, df, d, tg = _run1e("greenkhorn", lo=0.2)
     assert w.max() <= 3 + 1e-9
-    assert r["max_error"] == pytest.approx(_returned_resid(w, df, tg, "greenkhorn"), rel=1e-10, abs=1e-14)
+    assert r["max_error"] == pytest.approx(_returned_resid(w, df, tg), rel=1e-10, abs=1e-14)
 
 
 def test_newton_kl_returns_zero_rows_at_zero():
@@ -204,18 +198,16 @@ def test_newton_kl_class_entry_rejection(method):
     assert _run(df, tg, method, "cell", d, 1.02)["result"]["status"] == 0
 
 
-def test_xxyy_logit_margin_certificate_and_oris_reports_best():
+def test_xxyy_oris_reports_best():
     df, tg = _xxyy()
     d = np.array([2., 0., 1., 1.])
-    with pytest.raises(RuntimeError, match="infeasible"):
-        _run(df, tg, "logit", "unit", d, 1.5)
     for m in ["oris", "oris_soft"]:
         out = _run(df, tg, m, "unit", d, 1.5)
         w = np.asarray(out["weights"], dtype=np.float64)
         assert out["result"]["status"] == 6, m
         assert w.max() <= 1.5 + 1e-9, m
         assert w[1] == 0.0, m
-        assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, tg, m),
+        assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, tg),
                                                            rel=1e-10, abs=1e-14), m
 
 

@@ -204,9 +204,8 @@
 #'         \item \code{max_error}: maximum marginal error at the returned weights,
 #'           recomputed from them at exit in both \code{bounds_mode}s, by each
 #'           method's own definition. \code{raking}, \code{greenkhorn},
-#'           \code{sinkhorn}, \code{chebyshev}, \code{greg}, \code{oris},
+#'           \code{sinkhorn}, \code{chebyshev}, \code{greg}, \code{logit}, \code{oris},
 #'           \code{oris_soft}: \code{max |achieved / sum(w) - target|}.
-#'           \code{logit}: \code{max |target * n - achieved| / n}.
 #'           \code{newton_kl}: the same proportion, with \code{achieved} and the
 #'           total taken over the rows with a non-missing group in that margin.
 #'         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
@@ -231,8 +230,6 @@
 #'           \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
 #'           other methods every iteration. For \code{"l1_weight"} it is the smallest weight
 #'           change of one sweep, not a property of \code{best_weights}.
-#'           For \code{"logit"}, status 0 needs the count residual
-#'           under both \code{tol_abs} and the configured tolerance (the stricter wins).
 #'           Surfaced verbatim in the warning for status 4, 5 and 6.
 #'         \item \code{best_weights}: numeric vector (length \code{n}), equal to the
 #'           returned weights for every method but \code{"newton_kl"}. For
@@ -820,7 +817,7 @@ harvest <- function(
       "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
       calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
   if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(grepl("^(newton_kl: eigenvalue solver failed|chebyshev: numerical failure|non-finite weights:|log-factor overflow:)", calib_result$message)))
+    if (isTRUE(grepl("^(newton_kl: eigenvalue solver failed|chebyshev: numerical failure|logit: numerical failure|non-finite weights:|log-factor overflow:)", calib_result$message)))
       warning("leafblower: ", calib_result$message)
     else
       warning("leafblower: did not converge (status 1: numerical failure or rejected result)")

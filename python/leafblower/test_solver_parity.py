@@ -149,14 +149,14 @@ _R_TEMPLATE = (
     'ri <- attr(res,"result"); '
     'cat(jsonlite::toJSON(list('
     '  max_error=ri$max_error, status=ri$status, iterations=ri$iterations,'
-    '  rule=ri$convergence_used$rule,'
+    '  rule=ri$convergence_used$rule, tol=ri$convergence_used$tol,'
     '  weights=as.numeric(res$weights)'
     '), auto_unbox=TRUE, digits=15))'
 )
 
 
 def _run_r(method: str, conv_r: str = _CONV_R, max_iterations: int = 500) -> dict:
-    """Run harvest in R via subprocess; return {max_error, status, iterations, rule, weights}.
+    """Run harvest in R via subprocess; return {max_error, status, iterations, rule, tol, weights}.
 
     conv_r is the literal R `convergence=` expression (e.g. 'list()' to
     exercise the per-method default rule).
@@ -254,20 +254,15 @@ def test_logit_default_rule_parity():
     fixture (the apparent divergence was RNG in non-shared test data); this test
     pins the default-rule alignment so any future drift fails loudly.
 
-    Weight parity alone cannot catch a rule divergence on a fixture that
-    converges to machine precision (threshold and improvement stop at the same
-    iterate), so we ALSO assert the resolved rule string on BOTH bindings.
+    GH1-F34: logit reports the test it stops on, an absolute threshold. The
+    tolerance shows which rule was resolved: improvement gives the fallback 1e-6,
+    a drift to threshold gives pct_tol 0.001. Weight parity alone can miss that.
     """
-    # Resolved-rule lock: both bindings must default logit to "improvement".
     _, ri_py = _run_py("logit", conv_py={})
-    assert ri_py.get("convergence_used", {}).get("rule") == "improvement", (
-        f"Python logit default rule = "
-        f"{ri_py.get('convergence_used', {}).get('rule')!r}, expected 'improvement'"
-    )
     r_out = _run_r("logit", conv_r="list()")
-    assert r_out.get("rule") == "improvement", (
-        f"R logit default rule = {r_out.get('rule')!r}, expected 'improvement'"
-    )
+    used = ri_py["convergence_used"]
+    assert (used["rule"], used["tol"]) == ("threshold", 1e-6)
+    assert (r_out["rule"], r_out["tol"]) == ("threshold", 1e-6)
     # Weight parity over the shared fixture.
     _assert_parity("logit", conv_py={}, conv_r="list()")
 
