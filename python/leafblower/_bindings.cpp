@@ -306,7 +306,6 @@ PYBIND11_MODULE(_leafblower, m) {
             py::dict result;
             result["deff_K"]   = out.deff_K;
             result["deff_H"]   = out.deff_H;
-            result["rank_def"] = out.rank_def;
             result["message"]  = std::string(out.message);
             return result;
         },
@@ -316,7 +315,7 @@ PYBIND11_MODULE(_leafblower, m) {
         py::arg("cat_counts") = py::none(),
         py::arg("K") = 0,
         "Compute Kish (1965) deff_K and H&V (2015) Eq 3.5 deff_H.\n"
-        "Returns dict with keys: deff_K, deff_H, rank_def, message.\n"
+        "Returns dict with keys: deff_K, deff_H, message.\n"
         "Henry, K.A. & Valliant, R. (2015) Survey Methodology 41(2), 315-331."
     );
 }

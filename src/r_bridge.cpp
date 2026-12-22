@@ -1220,16 +1220,14 @@ SEXP C_rk_design_effect(SEXP weights_sexp, SEXP outcome_sexp,
     if (status != RK_OK)
         Rf_error("design_effect: %s", out.message);
 
-    SEXP res       = PROTECT(Rf_allocVector(VECSXP, 4));
-    SEXP res_names = PROTECT(Rf_allocVector(STRSXP, 4));
+    SEXP res       = PROTECT(Rf_allocVector(VECSXP, 3));
+    SEXP res_names = PROTECT(Rf_allocVector(STRSXP, 3));
     SET_VECTOR_ELT(res, 0, Rf_ScalarReal(out.deff_K));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("deff_K"));
     SET_VECTOR_ELT(res, 1, Rf_ScalarReal(out.deff_H));
     SET_STRING_ELT(res_names, 1, Rf_mkChar("deff_H"));
-    SET_VECTOR_ELT(res, 2, Rf_ScalarInteger(out.rank_def));
-    SET_STRING_ELT(res_names, 2, Rf_mkChar("rank_def"));
-    SET_VECTOR_ELT(res, 3, Rf_mkString(out.message));
-    SET_STRING_ELT(res_names, 3, Rf_mkChar("message"));
+    SET_VECTOR_ELT(res, 2, Rf_mkString(out.message));
+    SET_STRING_ELT(res_names, 2, Rf_mkChar("message"));
     Rf_setAttrib(res, R_NamesSymbol, res_names);
     UNPROTECT(2);  // res_names adopted by res; res returned (protected by caller)
     return res;

@@ -49,4 +49,10 @@ int cholesky_factor_inplace(double* A, size_t n, double eps_perturb);
  */
 void cholesky_solve(const double* A, size_t n, double* b);
 
+/**
+ * In-place Householder QR of a column-major rows x cols matrix, rows >= cols.
+ * form_q: A becomes the rows x cols factor Q; otherwise R, with zeros below its diagonal.
+ */
+void qr_inplace(double* A, int rows, int cols, bool form_q);
+
 } // namespace lbw

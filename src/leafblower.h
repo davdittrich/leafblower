@@ -170,10 +170,7 @@ typedef struct {
     double deff_K;        /* Kish (1965) Eq 2.4: n * Σw² / [Σw]². Always finite. */
     double deff_H;        /* H&V (2015) Eq 3.5: deff_K · σ̂²_u / σ̂²_y. NaN only if
                              outcome=NULL; when K==0 it equals deff_K (not NaN). */
-    int    rank_def;      /* 1 if X^T W X singular (deff_H falls back to deff_K); else 0. */
-    char   message[128];  /* Diagnostic string. Set on RK_ERR_BADARG, and also on the
-                             rank-deficient RK_OK path ("...rank-deficient; deff_H=deff_K"),
-                             so a non-empty message does NOT imply an error. */
+    char   message[128];  /* Diagnostic string, set on RK_ERR_BADARG only. */
 } rk_design_effect_result_t;
 
 /*

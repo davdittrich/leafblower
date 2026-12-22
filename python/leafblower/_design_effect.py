@@ -10,7 +10,6 @@ Statistics Canada Catalogue No. 12-001-X. Equation 3.5.
 
 from __future__ import annotations
 
-import warnings
 from typing import Mapping, Optional, TYPE_CHECKING
 
 import numpy as np
@@ -34,6 +33,12 @@ def design_effect(
     - Henry, K.A. & Valliant, R. (2015). A design effect measure for
       calibration weighting in single-stage samples. Survey Methodology,
       41(2), 315-331. Statistics Canada Catalogue No. 12-001-X. Eq 3.5.
+
+    The fit is weighted least squares on the span of all margin indicators, with the
+    same weights as both variances. That span contains the constant, so deff_H <=
+    deff_K(w). This bound comes from the fit, not from Eq 3.5. Returns deff_K(w) when
+    ``target`` is empty or the outcome is constant on the rows with positive weight.
+    Collinear and nested margins need no special treatment.
 
     ``weights`` must be finite, without NA, each >= 0, with a positive sum; a
     negative weight raises ValueError (checked by the C++ core).
@@ -95,10 +100,6 @@ def design_effect(
             data_codes[i * K + k] = codes[i]
         cat_counts[k] = len(levs)
     res = _c_design_effect(weights, outcome, data_codes, cat_counts, K)
-    if res["rank_def"] == 1:
-        warnings.warn(
-            "design_effect: calibration margins rank-deficient; deff_H = deff_K"
-        )
     return float(res["deff_H"])
 
 

@@ -84,6 +84,17 @@ inline void bulk_exp_clipped(const double* __restrict__ in,
 #endif
 }
 
+// Compensated sum; the error of each addition is exact for terms of any sign or size.
+struct NeumaierSum {
+    double s = 0.0, c = 0.0;
+    void add(double x) noexcept {
+        const double t = s + x, z = t - s;
+        c += (s - (t - z)) + (x - z);
+        s = t;
+    }
+    double value() const noexcept { return s + c; }
+};
+
 // Scale w (finite, >= 0, at least one > 0; validation owns that) in place to
 // sum n. Scale-free: the result for c*w equals the result for w bit for bit
 // when c*w is exact (c a power of two). Exact power-of-two prescale, Neumaier
@@ -95,14 +106,9 @@ inline void normalize_to_sum_n(double* w, int n) noexcept {
     if (!(m > 0.0)) return;
     int e;
     (void)std::frexp(m, &e);                    // m = f * 2^e, f in [0.5, 1)
-    double s = 0.0, c = 0.0;                    // Neumaier sum of w_i * 2^-e
-    for (int i = 0; i < n; ++i) {
-        const double x = std::ldexp(w[i], -e);
-        const double t = s + x;
-        c += (s >= x) ? (s - t) + x : (x - t) + s;
-        s = t;
-    }
-    s += c;                                     // s in [0.5, n]: n / s cannot overflow
+    NeumaierSum sum;                            // of w_i * 2^-e
+    for (int i = 0; i < n; ++i) sum.add(std::ldexp(w[i], -e));
+    const double s = sum.value();               // s in [0.5, n]: n / s cannot overflow
     int k;
     double r = std::frexp(static_cast<double>(n) / s, &k);   // n / s = r * 2^k
     // Snap a factor within 4 eps of a power of two to it, so input already on

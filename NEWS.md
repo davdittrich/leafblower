@@ -30,6 +30,15 @@
   "constrained optimum" or "fixed point". In Python, `convergence_used` has the new key
   `convergence_reason`, as in R.
 
+* The 4-argument `design_effect()` is now accurate to rounding. `deff_H` no longer depends
+  on the unit or the location of the outcome: before, `1e-8 * y` returned `deff_K`, and on
+  a test set of 300 rows `1e8 + y` returned 45.94 where 1.0808 is correct. Light categories and light rows in
+  nested margins are fitted without shrinkage, outcomes and weights near the limits of a
+  double no longer give `NaN` or `Inf`, and `deff_H <= deff_K` holds without a tolerance.
+  Dependent margins need no fallback, so the warning "rank-deficient" and the field
+  `rank_def` of the C result are gone. More than 2,048 categories work. One million rows
+  take less time than before.
+
 * Tiny design weights, down to the smallest double (2^-1074), now give finite weights that
   carry the solved cell totals. All methods share one expansion from cell totals to rows,
   and it has no absolute cutoff. Before, a cell with a design total below 1e-10 kept its
