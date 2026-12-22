@@ -62,9 +62,8 @@ test_that("expand_obs resolves quotients next to a tie", {
 # ── metric and status chain ─────────────────────────────────────────────────────────
 a <- rep(0:1, each = 200); b <- rep(0:1, 200)
 tg <- list(c(.5, .5), c(.5, .5))
-RAKING <- 0L; GREENKHORN <- 9L
-probe <- function(w, W = sum(w), status_in = 0L, abs_tol = .6, best_w = numeric(0), alg = RAKING, ga = a)
-  hook("C_lbw_metric_probe", alg, list(as.integer(ga), as.integer(b)), tg, w, W, status_in, abs_tol, best_w)
+probe <- function(w, W = sum(w), status_in = 0L, abs_tol = .6, best_w = numeric(0), ga = a)
+  hook("C_lbw_metric_probe", list(as.integer(ga), as.integer(b)), tg, w, W, status_in, abs_tol, best_w)
 CELL_METRICS <- c("errRp", "mean_err", "kl", "chi2", "grake_norm", "marginal_kl")
 msg_ret <- function(k) paste("non-finite weights:", k,
   "of 400 returned weights are NaN or Inf; they are not valid calibration weights")
@@ -88,27 +87,17 @@ test_that("compute_cell_metrics sees a NaN in an NA cell and a non-finite total"
   expect_true(all(is.nan(probe(rep(1, 400), W = Inf)$metrics[CELL_METRICS])))
 })
 
-test_that("the validator reads the buffer the method returns and its snapshot", {
-  ok <- rep(1, 400); bad <- ok; bad[1:3] <- NaN; one <- ok; one[7] <- NaN
+test_that("the validator reads the returned weights and the best_weights snapshot", {
+  ok <- rep(1, 400); bad <- ok; bad[1:3] <- NaN
   r <- probe(ok, best_w = bad)
   expect_identical(r$status, 1L)
   expect_identical(r$message, paste("non-finite weights: 0 of 400 returned weights and 3 of 400",
     "best_weights are NaN or Inf; they are not valid calibration weights"))
-  r <- probe(ok, best_w = one, alg = GREENKHORN)
-  expect_identical(r$status, 1L)
-  expect_identical(r$message, msg_ret(1))
   expect_identical(probe(ok, best_w = numeric(400))$status, 0L)  # all zero: "no best" sentinel
   r <- probe(numeric(400), abs_tol = .4)
   expect_identical(r$max_error, .5)
   expect_identical(r$status_regated, 5L)
   expect_identical(r$status, 2L)  # a returned total of 0 is not n
-})
-
-test_that("greenkhorn's unreturned weight buffer does not change the status", {
-  w <- rep(1, 400); w[1] <- NaN
-  r <- probe(w, best_w = rep(1, 400), alg = GREENKHORN, status_in = 5L)
-  expect_identical(r$status, 5L)
-  expect_identical(r$message, "")
 })
 
 test_that("compute_weight_kl keeps the mass of tiny cells and never hides a non-finite one", {

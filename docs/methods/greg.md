@@ -52,11 +52,12 @@ flowchart TD
     H --> I[KKT release pass]
     I --> J{active set changed?}
     J -- yes --> D
-    J -- no --> K[finalize_weights]
+    J -- no --> K[finalize_weights_buf]
 ```
 
 - **Refactor cache (R1)**: `compute_normal_equations` written directly into the factored buffer; refactor only when the active set changes.
-- **Objective**: `select_solver_objective → m.chi2`; `best_error = chi2`.
+- **Objective**: chi² of the returned weights (`convergence_solver_objective`).
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights and every Newton step. Each is scored on the weights the exit would return for it.
 - **Convergence**: no active-set change in an iteration ⇒ KKT optimum.
 
 ## Advantages
@@ -92,7 +93,7 @@ flowchart TD
 | Normal equations | `src/greg.cpp` / `src/calib_linalg.cpp` | `compute_normal_equations`, `N_factored` |
 | Linear update | `src/greg.cpp` | `X = X_init*(1 + Σ lambda)` |
 | Ridge | `src/greg.cpp` | `st.ridge_lambda` |
-| Objective | `src/calib_dispatch.hpp` | `select_solver_objective` → `m.chi2` |
+| Objective | `src/greg.cpp` | `convergence_solver_objective` = chi² of the returned weights |
 
 ---
 

@@ -90,9 +90,11 @@ test_that("T_sraa_outer_revert: greenkhorn+AA K=6 cross-margin quality <= plain"
     ga={t<-setNames(as.numeric(ga_t),names(ga_t));t/sum(t)},
     ta={t<-setNames(as.numeric(ta_t),names(ta_t));t/sum(t)})
   tgt <- lapply(tgt, function(t) t/sum(t))
-  r_aa    <- suppressWarnings(harvest(df,tgt,method="greenkhorn",accelerate=TRUE,
+  # GH1-F23: each run returns its best candidate on the selected metric, here max_err.
+  cv <- list(metric="max_err")
+  r_aa    <- suppressWarnings(harvest(df,tgt,method="greenkhorn",accelerate=TRUE,convergence=cv,
                                        max_iterations=200L,attach_weights=FALSE))
-  r_plain <- suppressWarnings(harvest(df,tgt,method="greenkhorn",accelerate=FALSE,
+  r_plain <- suppressWarnings(harvest(df,tgt,method="greenkhorn",accelerate=FALSE,convergence=cv,
                                        max_iterations=200L,attach_weights=FALSE))
   me_aa    <- attr(r_aa,   "result")$max_error
   me_plain <- attr(r_plain,"result")$max_error

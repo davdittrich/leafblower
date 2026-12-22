@@ -92,7 +92,6 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
         return res;
     res.M_cell = ct.M_cell;
     std::vector<double> X(X_init);  // working copy; X_init kept for obs-expansion
-    const double hi = hi_eff;
 
     // log-domain Dykstra correction for capacity box
     std::vector<double> a(ct.M_cell, 0.0);
@@ -101,12 +100,9 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
 
     int max_cats = lbw::max_cats_count(st.K, st.cat_counts);
 
-    // G8c: best-iterate tracking via BestIterTracker (replaces ad-hoc sentinel vars).
-    BestIterTracker best;
-
-    // Scratch buffers for compute_weight_kl.
-    std::vector<double> kl_ratio_buf(ct.M_cell);
-    std::vector<double> kl_weight_buf(ct.M_cell);
+    // GH1-F23: the candidates are sweeps 1 to 10 and every 10th sweep. shortcut: a better sweep
+    // between two multiples of 10 is not seen; scoring each sweep costs up to 11% more run time.
+    BestExit be(st, ct, X_init);
 
     std::vector<double> bucket(max_cats);
     std::vector<double> scale(max_cats);
@@ -126,6 +122,8 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
 
     for (int iter = 1; iter <= st.inner_max_iter; iter++) {
         res.base.iterations = iter;
+        const bool candidate = iter <= kErrCheckInterval || iter % kErrCheckInterval == 0;
+        if (candidate && be.l1) be.X_prev = X;  // the change of this one sweep
 
         double W_total = 0.0;
         for (int c = 0; c < ct.M_cell; c++) W_total += X[c];
@@ -169,23 +167,6 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
         if (needs_projection) {
             if (!bisect_capacity_fast(X, exp_a.data(), L_cell, U_cell, ct.M_cell, target_mass, mu, X_proj)) {
                 res.base.status = RK_ERR_INFEAS;
-                // CR-C11 (kxna.11): the check-interval block below runs only every
-                // kErrCheckInterval iters, so res.base metrics are up to 9 iters stale
-                // vs X at this mid-iteration break. Recompute from the actual exit iterate
-                // X (bisect failed before the X<-X_proj copy, so X is the last good iterate,
-                // the same masses obs-expanded into the returned weights). Mirror the check
-                // block exactly, including the l1 obs-level denominator.
-                double W_exit = 0.0;
-                for (int c = 0; c < ct.M_cell; ++c) W_exit += X[c];
-                auto m = lbw::compute_cell_metrics(st, ct, X, W_exit, bucket);
-                double l1_sum = 0.0;
-                for (int c = 0; c < ct.M_cell; c++) l1_sum += std::fabs(X[c] - X_prev[c]);
-                res.base.max_error        = m.errRp;
-                res.base.kl               = m.kl;
-                res.base.mean_error       = m.mean_err;
-                res.base.chi2             = m.chi2;
-                res.base.grake_norm       = m.grake_norm;
-                res.base.l1_weight_change = l1_sum / static_cast<double>(st.n);
                 // CR-C11: populate the (previously empty) message with the capacity reason.
                 // The feasible cell-mass interval is [Σ L_cell, Σ U_cell]; infeasible iff it
                 // excludes target_mass. (r_bridge.cpp:876 documented the empty-message case.)
@@ -228,6 +209,8 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
         // B10: On non-projection path, X unchanged — do NOT zero a[]. Accumulated correction from prior
         // projected iterations is valid history; zeroing would corrupt subsequent bisect_capacity calls.
 
+        if (candidate) be.offer(X, iter);
+
         if (iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter) {
             // B10: recompute W after sweeps+bisection — X mass may have shifted
             double W_current = 0.0;
@@ -240,22 +223,8 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
                 l1_sum += std::fabs(X[c] - X_prev[c]);
             m.l1 = l1_sum / static_cast<double>(st.n);
 
-            res.base.max_error        = m.errRp;
-            res.base.kl               = m.kl;
-            res.base.mean_error       = m.mean_err;
-            res.base.chi2             = m.chi2;
-            res.base.grake_norm       = m.grake_norm;
             res.base.l1_weight_change = m.l1;
             for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-
-            const double curr_best = lbw::select_metric(
-                st.convergence_cfg.metric, m);
-            if (std::isfinite(curr_best) && curr_best < best.best_metric) {
-                best.update(curr_best,
-                            lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n,
-                                                   kl_ratio_buf.data(), kl_weight_buf.data()),
-                            iter, X);
-            }
 
             if (lbw::check_convergence(st, m, prev_metric_for_rule)) {
                 lbw::mark_converged(res, st.convergence_cfg, iter, st.tol_abs);
@@ -267,30 +236,11 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter)
         res.base.status = RK_ERR_BUDGET;
 
-    // G8c: write best-iterate fields from tracker.
-    res.base.convergence_solver_objective = best.best_objective;
     res.base.convergence_minimized_metric = static_cast<int>(st.convergence_cfg.metric);
-    res.base.best_error = best.best_metric;
-    res.base.best_iter  = best.best_iter;
-
-    if (best.has_best()) {
-        int b_nbv = 0, b_nbc = 0;
-        res.base.best_weights.resize(st.n);
-        lbw::finalize_weights_buf(best.best_weights.data(), X_init.data(), st.weights,
-                                  res.base.best_weights.data(), st, ct, b_nbv, b_nbc);
-    } else {
-        res.base.best_weights.assign(st.n, 0.0);
-    }
-
-    // CR-D11 (j7x8.11): NO per-obs clamp here (it distorts marginals, measured 13pp
-    // drift); finalize_weights applies the bounds_mode contract. It runs after the best
-    // snapshot, which reads the design weights it overwrites.
-    lbw::finalize_weights(st, ct, X, X_init, res.n_bounds_violated, res.n_bounds_clamped);
-    // GH #1 S2c: report the residual of the weights this exit RETURNS (finalized,
-    // after the pre-bounds scale and the bounds_mode fill), not the solver iterate.
-    // Status 0 only when the selected metric on those weights meets its tolerance.
+    // Status 0 only when the selected metric on the returned weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,
-        lbw::report_returned_metrics(st, ct, st.weights, res.base), res.base.iterations);
+        lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped),
+        res.base.iterations);
     return res;
 }
 

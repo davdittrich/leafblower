@@ -87,15 +87,13 @@ def test_t2_no_solver_has_a_step_cap_of_its_own(method, B, cap, mode):
     assert _si(_run(_p(), method, B, max_weight=cap, bounds_mode=mode)) == (4, B)
 
 
-def test_t3_one_chebyshev_step_leaves_no_room_for_a_warm_start():
-    df, target, d = _p()
-    resid = max(abs(d[(df[m] == k).to_numpy()].sum() / d.sum() - t)
-                for m in target for k, t in target[m].items())
-    assert _run(_p(), "chebyshev", 1)["max_error"] == pytest.approx(resid, abs=1e-6)
+def test_t3_a_budget_inside_the_chebyshev_warm_start_returns_its_best():
+    assert _run(_p(), "chebyshev", 1)["max_error"] == pytest.approx(
+        _run(_p(), "oris", 1)["max_error"], rel=1e-9)
 
 
 @pytest.mark.parametrize("levels", [1, 2])
-@pytest.mark.parametrize("B", [2, 5, 6, 60])
+@pytest.mark.parametrize("B", [1, 2, 5, 6, 60])
 def test_t3_the_warm_start_of_chebyshev_spends_the_same_budget(B, levels):
     assert _si(_run(_p(), "chebyshev", B, homotopy_levels=levels)) == (4, B)
 

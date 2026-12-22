@@ -71,7 +71,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     const int K = st.K;
 
     // cells_per_cat[k][j] = list of cell indices in bucket (k,j)
-    int max_cats = lbw::max_cats_count(K, st.cat_counts);
     auto cells_per_cat = lbw::build_cells_per_cat(ct, K, st.cat_counts);
 
     // eb79.23: structural feasibility pre-check. Each margin bucket (k,j) can hold at most
@@ -112,10 +111,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     std::vector<double> D_eff(M, 0.0);      // Newton weights = (U-L)*sigma*(1-sigma)
     std::vector<double> N(nct * nct, 0.0);  // normal equations matrix
     std::vector<double> b(nct, 0.0);        // residuals / Newton RHS
-    std::vector<double> bucket_scratch(max_cats, 0.0);
-    std::vector<double> w_best;
+    BestExit be(st, ct, X_init);  // the start point and every Newton iterate are candidates
 
-    double best_resid = std::numeric_limits<double>::infinity();
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
     // GH1-F13: the stricter of the legacy tol_abs and the configured tolerance.
     const double tol_eff = std::min(st.tol_abs, lbw::convergence_abs_tol(cfg, st.tol_abs));
@@ -282,6 +279,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
                 D_eff_cached[c] = D_eff[c];
             }
             wDeff_cache_valid = true;
+            be.offer(w, 0);  // no Newton step yet
         }
 
         // (2) Residuals b[cat_offset[k]+j] = tau*n - sum_{c in bucket} w[c]
@@ -293,14 +291,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
                 for (int c : cells_per_cat[k][j]) S_kj += w[c];
                 b[cat_offset[k] + j] = target - S_kj;
             }
-        }
-
-        double max_b = 0.0;
-        for (double bj : b) max_nan(max_b, std::abs(bj));
-        if (max_b < best_resid) {
-            best_resid = max_b;
-            w_best = w;
-            res.base.best_iter = iter + 1;
         }
 
         // Capture ||b_current||² before cholesky_solve overwrites b with delta_lambda
@@ -431,10 +421,11 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             }
         }
         wDeff_cache_valid = true;
+        be.offer(w, iter + 1);
 
         // (5) Convergence check: gate on the ABSOLUTE-count residual (the quantity Newton
         // minimizes), recomputed FRESH from the post-step w[] (b was overwritten by
-        // cholesky_solve into delta_lambda; the max_b tracker at iter-top is one iter lagged).
+        // cholesky_solve into delta_lambda).
         double max_abs_resid = 0.0;
         for (int k = 0; k < K; k++) {
             for (int j = 0; j < st.cat_counts[k]; j++) {
@@ -443,16 +434,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
                 for (int c : cells_per_cat[k][j]) S_kj += w[c];
                 max_nan(max_abs_resid, std::fabs(target - S_kj));
             }
-        }
-        // CR-C7 (kxna.7): incorporate the POST-step residual into best-iterate
-        // tracking. The iter-top update (pre-step max_b) lags by one iteration and
-        // never sees the FINAL accepted step's improvement, so on BUDGET/STALL exits
-        // that step was silently discarded (logit returns w_best). max_abs_resid is the
-        // fresh post-step absolute-count residual.
-        if (max_abs_resid < best_resid) {
-            best_resid = max_abs_resid;
-            w_best = w;
-            res.base.best_iter = iter + 1;
         }
         // eb79.22: absolute feasibility is SUFFICIENT for OK-convergence — margins met in
         // absolute-count space ⇒ solved. The prior gate ALSO AND-required the improvement/
@@ -468,7 +449,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         bool converged = (max_abs_resid <= tol_eff * static_cast<double>(st.n));
         if (converged) {
             lbw::mark_converged(res, cfg, iter + 1, tol_eff * static_cast<double>(st.n));  // CR-C10b: governing threshold is tol_eff*n
-            w_best = w;
             break;
         }
     }
@@ -479,36 +459,25 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             "logit: budget exhausted after %d Newton steps", res.base.iterations);
     }
 
-    if (w_best.empty()) w_best = w;
+    // return_best overwrites the design weights; l1_weight_change below needs them.
+    const std::vector<double> d(st.weights, st.weights + st.n);
+    lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
 
-    // CR-C7b (dtk8): reconstruct the obs-level weights from the best cell iterate, then
-    // route them through finalize_weights_buf so the Σw=n + bounds_mode contract holds on
-    // ALL exit paths (mirror greenkhorn kxna.1 / oris_finalize). Without this, logit's cell
-    // iterate was returned unscaled → Σw≠n on BUDGET/STALL exit (measured 802/800), and the
-    // reported cell best_error diverged from the residual the RETURNED weights realize.
-    res.base.best_weights.resize(st.n);
-    lbw::finalize_weights_buf(w_best.data(), X_init.data(), st.weights,
-                              res.base.best_weights.data(), st, ct,
-                              res.n_bounds_violated, res.n_bounds_clamped);
-
-    // Final metrics — computed from the RETURNED weights (finalized obs weights remassed to
-    // cells), NOT the pre-finalize cell iterate, so returned≡reported (mxcl.5) on BUDGET too.
+    // The fields below are computed from the RETURNED weights (remassed to cells), so
+    // returned≡reported (mxcl.5) on every exit.
     std::vector<double> w_ret(M, 0.0);
-    for (int i = 0; i < st.n; i++) w_ret[ct.cell_of[i]] += res.base.best_weights[i];
-    double W_best = 0.0;
-    for (int c = 0; c < M; c++) W_best += w_ret[c];
-    lbw::CellMetrics m_best = lbw::compute_cell_metrics(st, ct, w_ret, W_best, bucket_scratch);
+    for (int i = 0; i < st.n; i++) w_ret[ct.cell_of[i]] += st.weights[i];
     // eb79.16: recompute the RESIDUAL-class reported fields in ABSOLUTE-count space
     // (pop = targets[k][j]*n, NOT *W). compute_cell_metrics normalizes by the current
     // total W, so on a rank-deficient stall it reports max_error=0 despite a large true
     // margin violation. Mirror EXACTLY the per-metric aggregation compute_cell_metrics
     // uses, only against the true target total n:
-    //   errRp     -> MAX over all (k,j) of r_kj                       (max_error/best_error)
+    //   errRp     -> MAX over all (k,j) of r_kj                       (max_error)
     //   mean_err  -> MEAN over K margins of (MAX over j within margin) of r_kj
     //   grake     -> MAX over all (k,j) of r_kj / (1 + targets*n)
     // where r_kj = |targets[k][j]*n - Σ_{c in bucket} w_ret[c]| (RETURNED cell masses).
     // kl and chi2 are proportion-space divergence metrics (compare probability mass) —
-    // legitimately scale-relative — so they are LEFT UNCHANGED from compute_cell_metrics.
+    // legitimately scale-relative — so they are LEFT UNCHANGED from return_best.
     const double n_d = static_cast<double>(st.n);
     double abs_max      = 0.0;   // errRp analogue: global MAX of r_kj
     double abs_mean_sum = 0.0;   // mean_err analogue: sum over margins of per-margin MAX
@@ -528,10 +497,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         abs_mean_sum += max_k;
     }
     res.base.max_error  = abs_max / n_d;
-    res.base.best_error = abs_max / n_d;
     res.base.mean_error = (K > 0) ? (abs_mean_sum / static_cast<double>(K)) / n_d : 0.0;
-    res.base.kl         = m_best.kl;
-    res.base.chi2       = m_best.chi2;
     res.base.grake_norm = abs_grake;
 
     // eb79.20: convergence_solver_objective = Σ_c D_L(w_ret[c]), the midpoint-referenced
@@ -541,8 +507,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     // the sigmoid carries no z_target offset (lambda_0=z_target is a warm start only). Closed
     // form: D_L(w) = range·[p·log p + (1−p)·log(1−p) + log2],  p = (w−L)/range ∈ [0,1]
     // = range·(log2 − H(p)) ∈ [0, range·log2]; convex, 0 at the midpoint. Derivation
-    // independently verified (agy). select_solver_objective (calib_dispatch.hpp) does NOT
-    // cover logit (default branch returns NaN) — computed inline.
+    // independently verified (agy).
     double solver_obj = 0.0;
     for (int c = 0; c < M; c++) {
         double range = U_cell[c] - L_cell[c];
@@ -560,7 +525,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     // bounds_mode, so the n denominator is st.n unambiguously.
     double l1_wc = 0.0;
     for (int i = 0; i < st.n; i++)
-        l1_wc += std::fabs(res.base.best_weights[i] - st.weights[i]);
+        l1_wc += std::fabs(st.weights[i] - d[i]);
     res.base.l1_weight_change = l1_wc / static_cast<double>(st.n);
 
     // kxna.20 (CR-C7c), GH #1 S2c: re-gate RK_OK on the RETURNED margin error

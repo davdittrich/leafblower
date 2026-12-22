@@ -63,10 +63,11 @@ test_that("T2: no solver has a step cap of its own", {
 
 test_that("T3: the oris warm start of chebyshev spends the same max_iterations", {
   f <- .f14_P()
-  # One step has no room for a warm start, so the only scored iterate is the design start.
+  # GH1-F23: a budget that ends inside the warm start gives that run's own best weights.
   r <- .f14_run(f, "chebyshev", 1L)
-  expect_equal(r$max_error, .f14_resid(f, f$d), tolerance = 1e-6)
-  for (B in c(2L, 5L, 6L, 60L)) for (L in c(1L, 2L)) {
+  expect_equal(r$max_error, .f14_run(f, "oris", 1L)$max_error, tolerance = 1e-9)
+  expect_lt(r$max_error, .f14_resid(f, f$d))
+  for (B in c(1L, 2L, 5L, 6L, 60L)) for (L in c(1L, 2L)) {
     r <- .f14_run(f, "chebyshev", B, homotopy_levels = L)
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("chebyshev", B, L))
   }

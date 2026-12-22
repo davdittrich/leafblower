@@ -16,7 +16,7 @@ test_that("T_greg_warn: greg warns when max_err > 5% on K=5 tight-bounds problem
     c = c(x=0.6,y=0.4), d = c(M=0.45,F=0.55), e = c(Y=0.55,O=0.45)
   )
   expect_warning(
-    harvest(df, tgt, method="greg", max_weight=1.8, min_weight=0,
+    harvest(df, tgt, method="greg", max_weight=1.4, min_weight=0,
             max_iterations=50L, attach_weights=FALSE),
     regexp="greg.*unreliable|greg.*max_err",
     label="greg must warn on K=5 tight-bounds (max_err expected >5%)")

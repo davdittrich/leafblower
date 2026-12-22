@@ -316,11 +316,6 @@ ORISResult oris_solve(CalibState& st) {
     // Initialized to +∞ so first check never triggers convergence.
     double prev_metric_for_rule = std::numeric_limits<double>::infinity();
 
-    // WU-E / G8b: best-iterate tracking via BestIterTracker (replaces ad-hoc vars).
-    // GH #1 S2b: best.best_weights stores the exit INPUT (cell masses X) of the best
-    // sweep and best.best_metric its score; oris_finalize runs oris_exit on it once.
-    BestIterTracker best;
-
     // SOR adaptive under-relaxation state (ORIS-only).
     // Per-margin omega[k] starts at start_omega() (1.0 = no damping = fast path); a fixed
     // omega stays there.
@@ -378,43 +373,17 @@ ORISResult oris_solve(CalibState& st) {
     int    sor_n_resid_grew = 0;   // gate-6 fallback count
     int    sor_n_monotone_cd = 0;  // gate-10 cooldown count
 
-    // GH #1 S2b, T4b: every sweep scores the weights the exit would return for the live
-    // X (oris_exit_cells into X_score). Both modes bound the cell masses with the cell box
-    // of finalize_weights_buf (GH1-F20). L_exit/U_exit is the ONE exit
-    // box (max_weight, never a homotopy level's wider box), fixed for the whole solve.
-    std::vector<double> X_score(ct.M_cell);
-    std::vector<int> score_idx(ct.M_cell);
-    double g_box = 1.0;  // oris_exit_cells: multiplier of the last score
-    std::vector<double> L_exit, U_exit;
-    compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L_exit, U_exit);
-
     const CalibMetric metric = st.convergence_cfg.metric;
     const bool l1_metric = (metric == CalibMetric::L1_WEIGHT);
-    const bool score_extra = (metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM);
-    // Total and metrics of the weights the exit returns for cell masses Z (X_score holds the
-    // cell sums). A total <= 0 has no shares: the metrics stay 0 and the caller tests W.
-    auto score_exit = [&](const std::vector<double>& Z, CellMetrics& cm) -> double {
-        const double W = oris_exit_cells(st, ct, Z, X_init, L_exit, U_exit, alm_active,
-                                         X_score, score_idx, g_box);
-        if (!(W <= 0.0)) cm = compute_cell_metrics(st, ct, X_score, W, S_lin, score_extra);
-        return W;
-    };
-    // GH #1 T4b: the start is a candidate at every budget, and a restart never drops it, so a
-    // larger budget only adds candidates. For l1_weight it scores +Inf: the start has no sweep
-    // change to measure, so any scored sweep beats it. Zero-target cells sit at their lower
-    // bound here too, as in every sweep.
-    {
-        std::vector<double> X_start = X_init;
-        for (int c = 0; c < ct.M_cell; c++) if (zc[c]) X_start[c] = L_exit[c];
-        CellMetrics cm;
-        const double W = score_exit(X_start, cm);
-        const double v = l1_metric ? std::numeric_limits<double>::infinity() : select_metric(metric, cm);
-        best.best_iter    = 0;
-        best.best_weights = std::move(X_start);
-        if (W > 0.0 && std::isfinite(v)) best.best_metric = v;
+    // GH #1 S2b, T4b: every sweep is a candidate, scored on the weights the exit would return
+    // for the live X, and a restart never drops the best one. In the start, zero-target cells
+    // sit at their lower bound, as in every sweep.
+    std::vector<double> X_start = X_init;
+    for (int c = 0; c < ct.M_cell; c++) {
+        double U;
+        if (zc[c]) cell_box(ct, c, st.min_weight, resolve_hi(st), st.bounds_mode, X_start[c], U);
     }
-    std::vector<double> X_prev_sweep;  // l1_weight only: X one sweep ago
-    if (l1_metric) X_prev_sweep = X_init;
+    BestExit be(st, ct, X_init, &X_start);
 
     // ── Homotopy outer driver ──
     // N=1 (default) degenerates to single level at max_weight — bit-identical to
@@ -713,7 +682,7 @@ ORISResult oris_solve(CalibState& st) {
             std::fill(infeas_streak.begin(), infeas_streak.end(), 0);
             // reset X_prev after fallback — X semantics changed (log-path).
             for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-            if (l1_metric) X_prev_sweep = X;
+            if (l1_metric) be.X_prev = X;
             if (st.verbose >= 1)
                 st.log("ORIS: linear-space overflow trip; fallback to log-space.");
         };
@@ -988,7 +957,7 @@ ORISResult oris_solve(CalibState& st) {
                 linear_fallback_used = true;
                 // reset X_prev after fallback — X semantics changed (log-path).
                 for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-                if (l1_metric) X_prev_sweep = X;
+                if (l1_metric) be.X_prev = X;
                 if (st.verbose >= 1) st.log("ORIS: linear-space overflow trip; fallback to log-space.");
                 continue;
             }
@@ -1110,24 +1079,21 @@ ORISResult oris_solve(CalibState& st) {
         // GH #1 T4b: score every sweep, on the weights the exit returns for this X (S2b: the
         // oris_soft ALM iterate is unprojected). A cadence that depends on the budget would
         // make the candidate set depend on it too. The check below reads the same score.
-        CellMetrics cm;
-        const double W_score = score_exit(X, cm);
-        {
-            double v = 0.0;
-            if (l1_metric) {
-                for (int c = 0; c < ct.M_cell; c++) v += std::fabs(X[c] - X_prev_sweep[c]);
-                if (ct.W_input > 0.0) v /= ct.W_input;
-                X_prev_sweep = X;
-            } else {
-                v = select_metric(metric, cm);
-            }
-            if (W_score > 0.0 && std::isfinite(v)) best.update(v, v, iter, X);  // oris_finalize sets the objective
+        // Only a degenerate total needs the oris_soft projection first: bound_cell_mass does the
+        // same projection for every other one.
+        if (!be.score(X) && alm_active) {
+            std::vector<double> P = X;
+            std::vector<int> idx(ct.M_cell);
+            oris_alm_project(P, idx, be.L, be.U, st.n);
+            be.score(P);
         }
+        be.keep(X, iter);
+        const CellMetrics& cm = be.cm;
 
         // Convergence check.
         if (iter == 1 || iter % kErrCheckInterval == 0 || iter_in_lvl == budget_lvl) {
             // A non-positive total mass has no shares to score: infeasible.
-            if (W_score <= 0.0) {
+            if (be.W <= 0.0) {
                 res.base.status = RK_ERR_INFEAS;
                 res.base.max_error = std::numeric_limits<double>::infinity();
                 if (st.verbose >= 1) st.log("ORIS: non-positive total mass");
@@ -1150,7 +1116,7 @@ ORISResult oris_solve(CalibState& st) {
                     for (int k = 0; k < st.K; k++) {
                         const int nj_k = st.cat_counts[k];
                         // Per-margin residual of the live iterate (the check above
-                        // aggregates X_score, so there is no shared pass to reuse).
+                        // aggregates the exit masses, so there is no shared pass to reuse).
                         std::fill(S_lin.begin(), S_lin.begin() + nj_k, 0.0);
                         const int* gk_s = ct.g_per_cell[k].data();
                         for (int c = 0; c < ct.M_cell; c++) {
@@ -1453,9 +1419,9 @@ ORISResult oris_solve(CalibState& st) {
     }  // end homotopy level loop
 
     // ════════════════════ Post-loop: ALM projection + obs expansion + bounds ════════════════════
-    oris_finalize(st, res, ct, X_init, L_exit, U_exit,
+    oris_finalize(st, res, ct,
                    alm_active, capacity_mu_adaptive, lambda_cell,
-                   best, absolute_tol_fired, log_overflow,
+                   be, absolute_tol_fired, log_overflow,
                    sor_min_omega, sor_n_damped,
                    (sor_omega_n > 0) ? sor_omega_sum / sor_omega_n : 1.0,
                    sor_any_latched ? 1 : 0,

@@ -104,11 +104,11 @@ the core scales them to sum n.}
     \item \code{metric}: quality metric to monitor. One of \code{"max_err"}
       (default), \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
       \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}.
-      \code{"l1_weight"} is the last weight change of the solver. \code{greg},
-      \code{chebyshev}, \code{greenkhorn}, \code{newton_kl} and \code{logit} do not
-      track it: they evaluate \code{"l1_weight"} as \code{"max_err"}, and
-      \code{convergence_used$metric} reports \code{"max_err"}. For the other methods
-      status 0 needs that last change below the tolerance.
+      \code{"l1_weight"} is the weight change of the solver from one step to the next.
+      Status 0 needs that change below the tolerance. \code{greg}, \code{chebyshev},
+      \code{greenkhorn} and \code{logit} do not measure it, so \code{"l1_weight"} and
+      \code{pct} are an error for them. \code{newton_kl} evaluates it as
+      \code{"max_err"}, and \code{convergence_used$metric} reports \code{"max_err"}.
     \item \code{rule}: stopping rule. One of \code{"improvement"} (default) --
       stop when metric improves by less than \code{tol} relative; \code{"threshold"} --
       stop when metric falls below \code{tol} absolutely; \code{"plateau"} --
@@ -144,11 +144,12 @@ the core scales them to sum n.}
   raking uses \code{n}. Use chi2 as a convergence criterion
   within one method; do not compare values across methods.
 
-  \strong{chebyshev note:} \code{method="chebyshev"} ignores \code{rule}
-  (and \code{metric}/\code{stop_when}). The interior-point solver stops on its
-  own complementarity-gap criterion, falling back to the \code{pct}/\code{absolute}
-  tolerance on the max marginal error. Other \code{convergence} keys are no-ops
-  for this method.}
+  \strong{chebyshev note:} \code{method="chebyshev"} ignores \code{rule} and
+  \code{stop_when}. The interior-point solver stops on its own complementarity-gap
+  criterion, or when the max marginal error meets the tolerance. \code{metric} selects
+  which of its candidates is returned. It starts with up to 50 \code{"oris"} iterations
+  (warm start): with \code{max_iterations} of 50 or less the run ends inside it and
+  returns the best weights of the warm start.}
 
 \item{sor}{Named list for SOR adaptive under-relaxation (ORIS and raking).
 Default \code{NULL} disables SOR, as do \code{list()} and \code{FALSE}.
@@ -282,9 +283,11 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           \code{newton_kl}: the same proportion, with \code{achieved} and the
           total taken over the rows with a non-missing group in that margin.
         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
-          Measured over the last convergence-check interval: sum|dX|/W_input
-          (total input weight) for \code{oris}, and sum|dw|/n for \code{raking}
-          and \code{sinkhorn}. Computed start-to-final (calibrated minus input,
+          With \code{metric = "l1_weight"} it is the change of the returned sweep and
+          equals \code{best_error}. With another metric it is measured over the last
+          convergence-check interval: sum|dX|/W_input (total input weight) for
+          \code{oris}, and sum|dw|/n for \code{raking} and \code{sinkhorn}.
+          Computed start-to-final (calibrated minus input,
           sum|dw|/n) for \code{logit}. Reported as \code{0} for \code{greg},
           \code{chebyshev}, \code{newton_kl}, and \code{greenkhorn} (not tracked
           by those solvers).
@@ -292,27 +295,24 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           max_k|misfit|/(1+|pop|).
         \item \code{convergence_used}: Named list with \code{metric}, \code{rule},
           \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
-        \item \code{best_error}: the convergence-metric value (the
-          \code{convergence_used$metric} family) at the best convergence check.
-          \code{"oris"} and \code{"oris_soft"} score the start weights and every sweep
-          on the weights they would return at that point (the \code{"oris_soft"}
-          projection, then \code{sum(w)=n} and the bounds step) and return the best
-          one, so for them \code{best_error} is the metric of the returned weights,
-          \code{best_iter} is its sweep (0 = the start weights), and a larger
-          \code{max_iterations} never returns a worse value. For \code{"l1_weight"}
-          it is the smallest weight change of one sweep, not a property of
-          \code{best_weights}. For \code{"greg"} it is the
-          chi-square objective. For \code{"logit"}, status 0 needs the count residual
+        \item \code{best_error}: the value of the selected metric
+          (\code{convergence_used$metric}) for the returned weights. Every method but
+          \code{"newton_kl"} scores the start weights and its iterates on the weights it
+          would return at that point (\code{sum(w)=n}, then the bounds step) and returns
+          the best one. \code{best_iter} is its iteration (0 = the start weights), and a
+          larger \code{max_iterations} never returns a worse value. \code{"sinkhorn"} and
+          \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
+          other methods every iteration. For \code{"l1_weight"} it is the smallest weight
+          change of one sweep, not a property of \code{best_weights}.
+          For \code{"logit"}, status 0 needs the count residual
           under both \code{tol_abs} and the configured tolerance (the stricter wins).
           Surfaced verbatim in the warning for status 4, 5 and 6.
-        \item \code{best_weights}: numeric vector (length \code{n}) at the best iterate
-          the solver tracked, finalized through the same \code{sum(w)=n} + bounds
-          contract as the returned weights. For \code{"oris"} and \code{"oris_soft"} it
-          equals the returned weights. For the other methods it can be a DIFFERENT
-          solution from the returned weights (the final iterate). It is all-zero when
-          the solver recorded no best iterate (exited before the first convergence
-          check); guard with \code{if (sum(attr(r, "result")$best_weights) > 0)}
-          before use.
+        \item \code{best_weights}: numeric vector (length \code{n}), equal to the
+          returned weights for every method but \code{"newton_kl"}. For
+          \code{"newton_kl"} it is the best iterate of its dual objective, which can be a
+          DIFFERENT solution from the returned weights, and it is all-zero when the solver
+          recorded none; guard with
+          \code{if (sum(attr(r, "result")$best_weights) > 0)} before use.
         \item \code{convergence_used$convergence_reason}: Character.
           Why the solver exited: \code{"criterion"} (convergence criterion met),
           \code{"failed"} (numerical failure or rejected result, status 1),

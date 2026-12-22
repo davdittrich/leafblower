@@ -1,4 +1,5 @@
 #include "validation.hpp"
+#include "calib_dispatch.hpp"  // kAlgNames
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -10,6 +11,12 @@ namespace lbw {
 bool accelerate_supported(rk_algorithm_t alg)
 {
     return alg == RK_ALG_RAKING || alg == RK_ALG_GREENKHORN;
+}
+
+bool l1_weight_supported(rk_algorithm_t alg)
+{
+    return alg != RK_ALG_GREG && alg != RK_ALG_CHEBYSHEV && alg != RK_ALG_LOGIT &&
+           alg != RK_ALG_GREENKHORN;
 }
 
 int validate_calibrate_inputs(int n, int K,
@@ -144,6 +151,14 @@ int validate_calibrate_inputs(int n, int K,
     /* Enum range guards: prevent silent UB from out-of-range static_cast */
     if (p->metric < 0 || p->metric > 6)
         return err("metric out of range [0,6]: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL");
+    // GH1-F23 (owner ruling 2026-12-22): reject, never replace, a metric the method does not measure.
+    if (p->metric == static_cast<int>(CalibMetric::L1_WEIGHT) && !l1_weight_supported(p->algorithm)) {
+        char msg[256];
+        std::snprintf(msg, sizeof msg,
+            "method '%s' does not measure the weight change of metric 'l1_weight' (shorthand 'pct'); supported metrics: "
+            "max_err, mean_err, kl, chi2, grake_norm, marginal_kl", kAlgNames[p->algorithm]);
+        return err(msg);
+    }
     if (p->rule < 0 || p->rule > 2)
         return err("rule out of range [0,2]: 0=THRESHOLD 1=IMPROVEMENT 2=PLATEAU");
     if (p->stop_when < 0 || p->stop_when > 1)

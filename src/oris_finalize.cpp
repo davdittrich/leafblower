@@ -14,36 +14,14 @@
 
 namespace lbw {
 
-// GH #1 S2b: the ONE ORIS exit. Writes to w the weights for cell masses X: the
-// oris_soft ALM projection (oris_alm_project, X in place), then finalize_weights_buf
-// (scale to n, bounds_mode, one expansion) with d = st.weights (w may alias
-// st.weights). Check scores are its cell sums (oris_exit_cells).
-static void oris_exit(const CalibState& st, const CellTable& ct, std::vector<double>& X,
-                      const std::vector<double>& X_init, const std::vector<double>& L_cell,
-                      const std::vector<double>& U_cell, bool alm_active, double* w,
-                      int& n_bounds_violated, int& n_bounds_clamped) {
-    if (alm_active) {
-        std::vector<int> idx(ct.M_cell);
-        oris_alm_project(X, idx, L_cell, U_cell, st.n);
-    }
-    // Sanctioned order: scale to n → bounds dispatch; no rescale after it.
-    // bound_cell_mass keeps every cell mass within the cell box of the mode at total n
-    // (GH #1 T4a, GH1-F20), which also catches the rounding of the oris_soft projection above.
-    finalize_weights_buf(X.data(), X_init.data(), st.weights, w, st, ct,
-                         n_bounds_violated, n_bounds_clamped);
-}
-
 void oris_finalize(
     CalibState&                               st,
     ORISResult&                               res,
     const CellTable&                          ct,
-    const std::vector<double>&                X_init,
-    const std::vector<double>&                L_exit,
-    const std::vector<double>&                U_exit,
     bool                                      alm_active,
     double                                    capacity_mu_adaptive,
     const std::vector<double>&                lambda_cell,
-    BestIterTracker&                          best,
+    BestExit&                                 be,
     bool                                      absolute_tol_fired,
     bool                                      log_overflow,
     double                                    sor_min_omega,
@@ -61,19 +39,16 @@ void oris_finalize(
 
     // ════════════════════ Post-loop: exit (ALM projection + obs expansion + bounds) ════════════════════
     // GH #1 T4b: the best candidate of the selected metric is the result, not the final
-    // iterate. best holds its exit INPUT (cell masses X); oris_exit runs on it once. The start
-    // is always a candidate, so there is always one.
-    std::vector<double> X = std::move(best.best_weights);
-    res.base.best_error = best.best_metric;
-    res.base.best_iter  = best.best_iter;
-    {
-        std::vector<double> ratio(ct.M_cell), weight(ct.M_cell);
-        res.base.convergence_solver_objective =
-            compute_weight_kl(X, X_init, ct.M_cell, st.n, ratio.data(), weight.data());
+    // iterate. be holds its exit INPUT (cell masses X). The oris_soft projection runs on it
+    // first; return_best then scales, bounds and expands it.
+    std::vector<double>& X = be.best.best_weights;
+    if (alm_active) {
+        std::vector<int> idx(ct.M_cell);
+        oris_alm_project(X, idx, be.L, be.U, st.n);
     }
-    oris_exit(st, ct, X, X_init, L_exit, U_exit, alm_active, st.weights,
-              res.n_bounds_violated, res.n_bounds_clamped);
-    res.base.best_weights.assign(st.weights, st.weights + st.n);
+    // The metric is that of the RETURNED weights; the classification below reads it.
+    const double selected_ret =
+        lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
 
     // ALM: on a mass-saturated (infeasible) problem the exit projection leaves X
     // at its bounds and sum X != n; alm_sum_drift = |sum X - n| keeps that signal.
@@ -97,19 +72,10 @@ void oris_finalize(
     }
 
     // populate convergence diagnostics at solver exit.
-    res.base.convergence_metric             = static_cast<int>(st.convergence_cfg.metric);
     res.base.convergence_rule               = static_cast<int>(st.convergence_cfg.rule);
     res.base.convergence_tol = (absolute_tol_fired || !(st.convergence_cfg.pct_tol > 0.0))
         ? st.convergence_cfg.absolute_tol : st.convergence_cfg.pct_tol;
     res.base.convergence_minimized_metric   = static_cast<int>(st.convergence_cfg.metric);
-
-    // GH #1 T1/S2c: report max_error, mean_error, kl, chi2 and grake_norm from the
-    // RETURNED weights, once (bounds_mode-agnostic), and keep the selected metric on
-    // them for the classification below. l1_weight is no function of the weights: report the
-    // winner's own one-sweep change.
-    if (st.convergence_cfg.metric == CalibMetric::L1_WEIGHT)
-        res.base.l1_weight_change = best.best_metric;
-    const double selected_ret = lbw::report_returned_metrics(st, ct, st.weights, res.base);
 
     // GH #1 T4b: the ONE status classification of oris and oris_soft; the first match wins.
     // INFEAS (the loop) > 1 overflow > 0 met > 4 budget spent > 6 stopped early. "Met" needs
@@ -131,7 +97,7 @@ void oris_finalize(
                                            : RK_ERR_BEST_REACHED;
         // convergence_iter is the sweep where the rule fired; without one, the winner's sweep.
         if (res.base.status != RK_OK)            res.base.convergence_iter = -1;
-        else if (res.base.convergence_iter < 0)  res.base.convergence_iter = best.best_iter;
+        else if (res.base.convergence_iter < 0)  res.base.convergence_iter = res.base.best_iter;
     }
 
     // PCT stall detection: pct_change < pct_tol (PCT converged) but max_error >> pct_tol

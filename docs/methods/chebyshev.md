@@ -48,13 +48,14 @@ flowchart TD
     G --> H[fraction-to-boundary step]
     H --> I{mu < 1e-6 ?}
     I -- no --> E
-    I -- yes --> J[finalize_weights]
+    I -- yes --> J[finalize_weights_buf]
 ```
 
 - **Warm start**: strictly interior; optional mass-preserving clamp of ORIS cell masses.
 - **Linear algebra**: reduced normal equations via Schur complement + Sherman–Morrison rank-1 + Jacobi-preconditioned LDLᵀ.
-- **Best-iterate** tracked by actual calibration error `errRp`, not LP `δ` (δ can hit its floor while the primal is still off — source comment).
-- **Step cap**: `max_iterations` covers the ORIS warm-start sweeps plus the IPM steps; a spent budget returns status 4, a numerical failure of the IPM status 1 with the best weights reached. Objective via `select_solver_objective → m.errRp`.
+- **Stop test** reads the lowest calibration error `errRp` so far, not LP `δ` (δ can hit its floor while the primal is still off — source comment).
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, the best sweep of the ORIS warm start and every IPM step. Each is scored on the weights the exit would return for it.
+- **Step cap**: `max_iterations` covers the ORIS warm-start sweeps (up to 50) plus the IPM steps, so a budget of 50 or less ends inside the warm start and returns its best weights; a spent budget returns status 4, a numerical failure of the IPM status 1 with the best weights reached. `convergence_solver_objective` is the lowest δ.
 
 ## Advantages
 
@@ -90,7 +91,7 @@ flowchart TD
 | 2nd-order corr | `src/chebyshev.cpp` | `corr = −Δs_aff·Δy_aff` (Mehrotra block) |
 | Degeneracy fix | `src/chebyshev.cpp` | reference-category elimination |
 | Convergence test | `src/chebyshev.cpp` | `kTolMu = 1e-6`, `kPrimalMachinePrecConv` |
-| Objective select | `src/calib_dispatch.hpp` | `select_solver_objective` → `m.errRp` |
+| Objective | `src/chebyshev.cpp` | `best_delta` |
 
 ---
 
@@ -153,7 +154,7 @@ leafblower implements a **bespoke** Mehrotra predictor–corrector rather than c
 **Engineering departures (compared to production solvers):**
 - **No Ruiz/MC64 pre-scaling.** leafblower relies on the structural regularity of the cell-mass problem (all Tgt entries are O(n), w_kj = n) to maintain conditioning. Generic solvers apply 5–10 rounds of equilibration unconditionally.
 - **No change of strategy on a stall.** Production solvers increase the regularisation or switch to simplex when the IPM stalls. leafblower runs to `max_iterations`, returns the best iterate and status 4.
-- **Best-iterate tracking by calibration error errRp, not by LP objective δ.** This is correct for the calibration use case (δ can stagnate while primal quality is still improving) but departs from LP-optimality bookkeeping.
+- **Best candidate by the selected metric, stop test by calibration error errRp, not by LP objective δ.** This is correct for the calibration use case (δ can stagnate while primal quality is still improving) but departs from LP-optimality bookkeeping.
 - **No homogeneous self-dual embedding.** leafblower uses a strictly feasible warm-start (shifted off bounds by kWarmStartRelEps) rather than a self-dual embedding, so infeasible inputs diverge instead of being certified infeasible. For a calibration solver this is acceptable — infeasibility is caught upstream by `solver_setup_ct`.
 - **μ explosion guard** (`μ_new > 100·μ` → revert): engineering heuristic not present in the Mehrotra (1992) paper or Wright (1997); prevents dual blow-up on ill-conditioned systems.
 

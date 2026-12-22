@@ -46,7 +46,7 @@ flowchart TD
     C --> D[water_fill_cat per category]
     D --> E{all margins satisfied?}
     E -- no --> C
-    E -- yes --> F[finalize_weights]
+    E -- yes --> F[finalize_weights_buf]
     B -. optional .-> G[SRAA-m Anderson wraps F_eval]
 ```
 
@@ -54,7 +54,8 @@ flowchart TD
 - **Statelessness**: no Dykstra vectors → `F_eval` is a pure fixed-point map → SRAA-m can accelerate it.
 - **Scheduler**: greedy per-margin priority (disabled under SRAA-m, falls back to round-robin — logged).
 - **Budget**: `inner_max_iter` is the iteration budget.
-- **Finalize**: shared `finalize_weights` (Σw=n then `bounds_mode`).
+- **Finalize**: shared `finalize_weights_buf` (Σw=n then `bounds_mode`), called by `return_best`.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights and every sweep; under SRAA-m the plain and the trial sweep both count. Each is scored on the weights the exit would return for it.
 
 ## Advantages
 
@@ -89,7 +90,7 @@ flowchart TD
 | Bounded projection | `src/raking.cpp` | `water_fill_cat`, `bucket`, `clamped_sum` |
 | Theory citation | `src/raking.cpp` | header comment (Csiszár 1975; Csiszár–Tusnády 1984) |
 | Acceleration | `src/sraa.hpp` | SRAA-m |
-| Finalize | `src/calib_dispatch.hpp` | `finalize_weights` |
+| Finalize | `src/calib_dispatch.hpp` | `finalize_weights_buf` |
 
 ---
 
