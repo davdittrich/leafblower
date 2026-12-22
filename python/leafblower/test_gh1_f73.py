@@ -11,4 +11,3 @@ def test_result_keys_do_not_depend_on_attach_weights():
     attached = harvest(df, target, method="raking").attrs["result"]
     detached = harvest(df, target, method="raking", attach_weights=False)["result"]
     assert detached.keys() == attached.keys()
-    assert detached["sor"].keys() == attached["sor"].keys()

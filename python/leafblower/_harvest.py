@@ -19,11 +19,7 @@ _STOP_WHEN_MAP = {"any": 0, "all": 1}
 _KNOWN_CONVERGENCE_KEYS = frozenset({
     "metric", "rule", "tol", "pct", "absolute", "improvement", "stop_when",
 })
-_KNOWN_SOR_KEYS = frozenset({
-    "auto", "omega_min", "omega_max", "omega", "omega_init", "burnin",
-    "omega_mode_id",
-})
-_OMEGA_MODE_MAP = {"heuristic": 0, "fixed": 1, "spectral": 2}
+_KNOWN_SOR_KEYS = ("auto", "omega_min", "omega", "omega_init")
 # Reverse-lookup arrays mirror CalibMetric/CalibRule enum order in leafblower.h
 _METRIC_NAMES = ["max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl"]
 _RULE_NAMES   = ["threshold", "improvement", "plateau"]
@@ -157,43 +153,16 @@ def _parse_convergence(conv):
     return pct_tol, absolute_tol, _METRIC_MAP[metric_str], _RULE_MAP[rule_str], _STOP_WHEN_MAP[stop_when_str]
 
 
-def _resolve_sor(sor):
-    """sor=None disables SOR (matches R default sor=NULL). sor=False/sor={} = explicit disable."""
-    if sor is None:
-        return {}  # R default: sor=NULL (disabled)
-    if sor is False:
-        return {}  # explicit disable
-    return sor  # passthrough dict
-
-
 def _parse_sor(sor):
-    """Mirror R parse_sor(): returns (enabled, auto, omega_init, omega_min, omega_max, omega_fixed, burnin, omega_mode_id)."""
-    if not sor:  # empty dict = disabled (from _resolve_sor(None) or _resolve_sor(False))
-        return 0, 0, 1.0, 0.3, 1.5, -1.0, 20, None   # None = let C init default govern
-    # bad keys in user-input order; valid keys in R's declared order (harvest.R:943-949)
+    """Mirror R parse_sor(): returns (enabled, auto, omega_init, omega_min, omega_fixed). None, {} and
+    False switch sor off."""
+    if not sor:
+        return 0, 0, 1.0, 0.3, -1.0
     unknown = [k for k in sor if k not in _KNOWN_SOR_KEYS]
     if unknown:
-        raise ValueError(
-            f"Unknown sor key(s): {', '.join(unknown)}. "
-            f"Valid keys: auto, omega_min, omega_max, omega, omega_init, burnin, omega_mode_id")
-    enabled = 1
-    auto = 1 if sor.get("auto", True) else 0
-    omega_init = float(sor.get("omega_init", 1.0))
-    omega_min = float(sor.get("omega_min", 0.3))
-    omega_max = float(sor.get("omega_max", 1.5))
-    omega_fixed = float(sor.get("omega", -1.0))
-    burnin = int(sor.get("burnin", 20))
-    omega_mode_id = sor.get("omega_mode_id", None)  # None = C rk_params_init default governs
-    if omega_mode_id is not None:
-        if isinstance(omega_mode_id, str):
-            if omega_mode_id not in _OMEGA_MODE_MAP:
-                raise ValueError(
-                    f"Unknown omega_mode_id string '{omega_mode_id}'. "
-                    f"Use 'heuristic', 'fixed', or 'spectral'.")
-            omega_mode_id = _OMEGA_MODE_MAP[omega_mode_id]
-        else:
-            omega_mode_id = int(omega_mode_id)
-    return enabled, auto, omega_init, omega_min, omega_max, omega_fixed, burnin, omega_mode_id
+        raise ValueError(f"Unknown sor key(s): {', '.join(unknown)}. Valid keys: {', '.join(_KNOWN_SOR_KEYS)}")
+    return (1, int(bool(sor.get("auto", True))), float(sor.get("omega_init", 1.0)),
+            float(sor.get("omega_min", 0.3)), float(sor.get("omega", -1.0)))
 
 
 def _parse_target(target, target_map=None):
@@ -308,10 +277,12 @@ def harvest(
         selects which of its candidates it returns; the default is "max_err". With another
         metric this is often the "oris" warm start. The warm start takes up to 50 iterations,
         so a run with max_iterations of 50 or less returns the best weights of the warm start.
-    sor : dict for SOR adaptive under-relaxation (ORIS and raking; raking applies it only when
-        a weight bound is active). None, {} and False disable SOR. Keys:
-        "auto" (bool, default True), "omega_min" (float, default 0.3),
-        "omega" (float) for fixed omega, "burnin" (int, default 20).
+    sor : dict for the relaxation factor of "raking", which applies it when a weight bound is active.
+        None, {} and False switch it off. "oris" and "auto" raise ValueError when it is given: "oris"
+        chooses its own longer steps. Keys:
+        "auto" (bool, default True) adapts the factor of each margin,
+        "omega_init" (float, default 1.0), "omega_min" (float, default 0.3),
+        "omega" (float) for a fixed factor.
     bounds_mode : str, "cell" (default) or "unit". "cell": per-cell aggregate bounds —
                   the mean weight of every cell stays within [min_weight, max_weight]
                   and sum(weights) = n (a cell outside its bounds moves to the bound and
@@ -383,9 +354,7 @@ def harvest(
 
     # Parse convergence and SOR
     pct_tol, absolute_tol, metric, rule, stop_when = _parse_convergence(convergence)
-    sor_enabled, sor_auto, sor_omega_init, sor_omega_min, sor_omega_max, sor_omega_fixed, sor_burnin, sor_omega_mode_id = _parse_sor(
-        _resolve_sor(sor)
-    )
+    sor_enabled, sor_auto, sor_omega_init, sor_omega_min, sor_omega_fixed = _parse_sor(sor)
 
     # Convert dict data to DataFrame; validate input type.
     if isinstance(data, dict):
@@ -423,6 +392,8 @@ def harvest(
     if method_lc not in alg_map:
         raise ValueError(f"method must be one of {sorted(alg_map)}; 'auto' is R-only and not supported in Python")
     alg_int = alg_map[method_lc]
+    if sor_enabled and method_lc == "oris":
+        raise ValueError('sor is not an option of method "oris"; only "raking" uses it')
 
     if bounds_mode not in ("cell", "unit"):
         raise ValueError(f"bounds_mode must be 'cell' or 'unit', got {bounds_mode!r}")
@@ -527,10 +498,7 @@ def harvest(
         "sor_auto":       sor_auto,
         "sor_omega_init": sor_omega_init,
         "sor_omega_min":  sor_omega_min,
-        "sor_omega_max":  sor_omega_max,
         "sor_omega_fixed": sor_omega_fixed,
-        "sor_burnin":     sor_burnin,
-        "sor_omega_mode_id": sor_omega_mode_id,  # None = omit (C default governs)
         # Homotopy config (PY-1)
         "homotopy_levels":       homotopy_levels,
         "homotopy_start_factor": homotopy_start_factor,
@@ -576,8 +544,7 @@ def harvest(
         native = result_dict.get("message", "")
         warnings.warn(
             f"leafblower: {native}" if native.startswith(("chebyshev: numerical failure", "logit: numerical failure",
-                                                   "non-finite weights:",
-                                                   "log-factor overflow:")) else
+                                                   "non-finite weights:")) else
             f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",
             UserWarning, stacklevel=2
         )
@@ -682,21 +649,6 @@ def harvest(
         }
     }
 
-    # Nest SOR fields to match R's result$sor namespace.
-    # Non-SOR solvers (newton_kl, chebyshev, greg, etc.) don't populate
-    # SOR fields; .pop with default avoids KeyError. R side returns NULL
-    # for these; Python returns None inside the nested dict.
-    result_dict["sor"] = {
-        "min_omega":    result_dict.pop("sor_min_omega", None),
-        "n_damped":     result_dict.pop("sor_n_damped", None),
-        "omega_mean":   result_dict.pop("sor_omega_mean", None),
-        "any_latched":  result_dict.pop("sor_any_latched", None),
-        "n_pinned_fb":  result_dict.pop("sor_n_pinned_fb", None),
-        "n_warmup_fb":  result_dict.pop("sor_n_warmup_fb", None),
-        "n_conv_fb":    result_dict.pop("sor_n_conv_fb", None),
-        "n_resid_grew": result_dict.pop("sor_n_resid_grew", None),
-        "n_monotone_cd": result_dict.pop("sor_n_monotone_cd", None),
-    }
     # weights_out is already a copy (contract from _bindings.cpp)
     if not attach_weights:
         weights_out_arr = np.asarray(weights_out, dtype=np.float64)

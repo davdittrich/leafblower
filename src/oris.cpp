@@ -173,7 +173,6 @@ ORISResult oris_solve(CalibState& st) {
     int total_iters = 0;
     bool homotopy_break = false;
     bool absolute_tol_fired = false;  // set when absolute_tol triggers convergence
-    bool log_overflow = false;        // a log-space overflow ended the run
     // GH1-F64: at `mark`, kl_refine starts from the best masses. That is the regular check where the best
     // margin KL b misses the tolerance and either fell by less than 0.1% since the last check or the stop
     // rule fired, or the sweep after which over_relax proved the targets out of reach. The choice of `mark`
@@ -283,22 +282,7 @@ ORISResult oris_solve(CalibState& st) {
         } else {
             for (int k = 0; k < st.K; k++) margin_step(s, k, alpha);
         }
-        if (!end_sweep(s, X, res.n_cap_active)) {
-            log_overflow = true;
-            res.base.max_error = std::numeric_limits<double>::infinity();  // stops the level loop
-            // harvest() turns this message into the status-1 warning (kLogOverflowTag).
-            std::snprintf(res.message, sizeof(res.message),
-                          "%s an unbounded cell mass left the log-space range "
-                          "(max log mass %.1f > 700); the best weights reached before that are returned",
-                          kLogOverflowTag, s.log_max);
-            if (st.verbose >= 2) {
-                char msg[128];
-                std::snprintf(msg, sizeof(msg),
-                              "ORIS: log-factor overflow (max log mass = %.1f > 700)", s.log_max);
-                st.log(msg);
-            }
-            break;
-        }
+        end_sweep(s, X, res.n_cap_active);
 
         // GH #1 T4b: score every sweep, on the weights the exit returns for this X. A cadence that
         // depends on the budget would make the candidate set depend on it too. The check below reads
@@ -447,11 +431,6 @@ ORISResult oris_solve(CalibState& st) {
         }
         res.final_alpha = alpha;
     }  // end for (iter_in_lvl)
-        // Log-space overflow: the inner loop sets log_overflow and res.base.max_error = +inf
-        // via `break`. Must not proceed to next level.
-        if (!std::isfinite(res.base.max_error)) {
-            homotopy_break = true;
-        }
         total_iters = res.base.iterations;  // global iter counter; picks up partial level
         if (level_converged && lvl == N_levels - 1) {
             homotopy_break = true;
@@ -466,7 +445,7 @@ ORISResult oris_solve(CalibState& st) {
 
     // ════════════════════ Post-loop: obs expansion + bounds ════════════════════
     oris_finalize(st, res, ct,
-                   be, absolute_tol_fired, log_overflow,
+                   be, absolute_tol_fired,
                    probe_samples);
     return res;
 }

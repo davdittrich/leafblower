@@ -99,7 +99,6 @@ void oris_finalize(
     const CellTable&                          ct,
     BestExit&                                 be,
     bool                                      absolute_tol_fired,
-    bool                                      log_overflow,
     const std::vector<std::pair<int,double>>& probe_samples
 ) {
     constexpr double kInfeasStallRatio = 10.0;
@@ -118,7 +117,7 @@ void oris_finalize(
         ? st.convergence_cfg.absolute_tol : st.convergence_cfg.pct_tol;
 
     // GH #1 T4b: the ONE status classification of oris; the first match wins.
-    // 1 overflow > 0 met > 4 budget spent > 6 stopped early. "Met" needs
+    // 0 met > 4 budget spent > 6 stopped early. "Met" needs
     // the selected metric of the returned weights under its tolerance AND the user's own
     // criterion: a history rule decides when it is the only criterion or "all" needs it.
     // RK_OK on entry means that the loop's rule fired.
@@ -130,8 +129,7 @@ void oris_finalize(
                          selected_ret < convergence_abs_tol(cfg, st.tol_abs) &&
                          (!history_gate || res.base.status == RK_OK);
         const bool budget_spent = res.base.iterations >= st.inner_max_iter;
-        res.base.status = log_overflow ? RK_ERR_NOCONV
-                        : met          ? RK_OK
+        res.base.status = met          ? RK_OK
                         : budget_spent ? RK_ERR_BUDGET
                                        : RK_ERR_BEST_REACHED;
         // convergence_iter is the sweep where the rule fired; without one, the winner's sweep.
@@ -163,7 +161,6 @@ void oris_finalize(
     if (st.verbose >= 1) {
         const char* status_label =
             (res.base.status == RK_OK)         ? "converged" :
-            (res.base.status == RK_ERR_NOCONV) ? "log-factor overflow" :
             (res.base.status == RK_ERR_BUDGET) ? "budget spent" : "best reached";
         char msg[256];
         std::snprintf(msg, sizeof(msg),

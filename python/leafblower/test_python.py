@@ -39,21 +39,6 @@ def test_sor_unknown_key_raises():
         _parse_sor({"omga_min": 0.3})
 
 
-def test_sor_omega_mode_id_string_alias():
-    """eb79.11: omega_mode_id accepts R-style string aliases (heuristic/fixed/spectral)."""
-    from leafblower._harvest import _parse_sor
-    result = _parse_sor({"omega_mode_id": "fixed"})
-    omega_mode_id = result[-1]
-    assert omega_mode_id == 1
-
-
-def test_sor_omega_mode_id_bad_string_raises():
-    """eb79.11: unknown omega_mode_id string must raise, mirroring R's parse_sor."""
-    from leafblower._harvest import _parse_sor
-    with pytest.raises(ValueError, match="Unknown omega_mode_id string"):
-        _parse_sor({"omega_mode_id": "bogus"})
-
-
 def test_empty_data_raises():
     """eb79.12: empty data must fail fast, matching R harvest.R:420-421."""
     import pandas as pd
@@ -430,7 +415,6 @@ def test_per_method_default_metric():
             "convergence_tol": params["pct_tol"], "convergence_iter": 1,
             "convergence_solver_objective": 0.0,
             "best_error": 0.0, "best_iter": 1,
-            "sor_min_omega": 1.0, "sor_n_damped": 0,
             "metric_first_check": 0.0, "metric_prev_check": 0.0, "prev_check_iter": 0,
         }
         return 0, weights, result

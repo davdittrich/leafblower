@@ -25,3 +25,13 @@ test_that("F71: raking adapts for an sor without omega; list() and FALSE are off
   expect_identical(sa_fit("raking", list()), none)
   expect_identical(sa_fit("raking", FALSE), none)
 })
+
+test_that("GH1-F78: sor stops for oris and auto, and the removed keys are unknown", {
+  for (m in c("oris", "auto")) {
+    expect_error(sa_fit(m, list(auto = TRUE)), "sor is not an option of method .*only \"raking\" uses it", label = m)
+    expect_error(sa_fit(m, list(omega = 1.5)), "only \"raking\" uses it", label = m)
+    expect_identical(sa_fit(m, FALSE), sa_fit(m, NULL), label = m)
+  }
+  for (key in c("omega_max", "burnin", "omega_mode_id"))
+    expect_error(sa_fit("raking", setNames(list(1), key)), "Unknown sor key", label = key)
+})

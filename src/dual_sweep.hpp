@@ -41,7 +41,6 @@ struct DualSweep {
     std::vector<int> streak;                   // sweeps in a row in which a category with a target had no mass
     bool in_range = true;                      // every live X of the last sweep lies in [kMinLive, kMaxLive]
     bool unreachable = false;                  // proven: no masses within the box meet the targets
-    double log_max = 0.0;                      // the largest log mass of the last rebuild
     int kp = -1;                               // margin whose factors f still wait for X
     std::vector<double> f, sums, log_D, y, d;  // scratch
     std::vector<double> ends, steps;           // rings of the last kHist + 1 sweep ends and sweep steps
@@ -178,32 +177,26 @@ inline void margin_step(DualSweep& s, int k, double alpha) {
     s.kp = k;
 }
 
-/// X from lf. False: a cell without a cap left the range of exp.
-inline bool rebuild(DualSweep& s) {
+/// X from lf. A mass without a cap cannot overflow: a margin step leaves it at or below the
+/// target of its category. A capped one stops at exp(700), far above its cap.
+inline void rebuild(DualSweep& s) {
     if (s.log_D.empty()) {
         s.log_D.resize(s.M);
         for (int c = 0; c < s.M; c++) s.log_D[c] = s.hold[c] ? -HUGE_VAL : std::log(s.D[c]);
     }
-    s.log_max = -HUGE_VAL;
-    bool ok = true;
     double e[DualSweep::kBlock];
     for (int b = 0; b < s.M; b += DualSweep::kBlock) {
         const int m = std::min(DualSweep::kBlock, s.M - b);
         slot_sums(s, s.lf.data(), b, m, e);
-        for (int c = 0; c < m; c++) {
-            e[c] += s.log_D[b + c];
-            s.log_max = std::max(s.log_max, e[c]);
-            ok = ok && !(e[c] > 700.0 && s.U[b + c] >= 1e299);
-        }
+        for (int c = 0; c < m; c++) e[c] += s.log_D[b + c];
         bulk_exp_clipped(e, s.X.data() + b, m, 700.0);
     }
-    return ok;
 }
 
 /// Ends a sweep: applies the waiting factors and writes the bounded masses to Y. When a live mass left
 /// the safe range, X comes from lf again, so a flushed cell returns with its exact mass before the score.
-/// n_cap: the cells that a bound moved. False: overflow (rebuild).
-inline bool end_sweep(DualSweep& s, std::vector<double>& Y, int& n_cap) {
+/// n_cap: the cells that a bound moved.
+inline void end_sweep(DualSweep& s, std::vector<double>& Y, int& n_cap) {
     for (bool rebuilt = false;; rebuilt = true) {
         int pos = 0, cap = 0;
         double lo = DBL_MAX, hi = 0.0;
@@ -225,8 +218,8 @@ inline bool end_sweep(DualSweep& s, std::vector<double>& Y, int& n_cap) {
         s.kp = -1;
         n_cap = cap;
         s.in_range = pos == s.n_live && lo >= DualSweep::kMinLive && hi <= DualSweep::kMaxLive;
-        if (s.in_range || rebuilt) return true;
-        if (!rebuild(s)) return false;
+        if (s.in_range || rebuilt) return;
+        rebuild(s);
     }
 }
 

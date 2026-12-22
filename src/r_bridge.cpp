@@ -96,7 +96,7 @@ SEXP C_logit_Hprime_check(SEXP, SEXP, SEXP);
 SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
-                    SEXP, SEXP, SEXP, SEXP, SEXP);
+                    SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 SEXP C_kl_box_project_probe(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
@@ -154,10 +154,7 @@ static void init_calib_state(lbw::CalibState& st,
     st.sor_cfg.auto_adapt           = (p.sor_auto != 0);
     st.sor_cfg.omega_init           = p.sor_omega_init;
     st.sor_cfg.omega_min            = p.sor_omega_min;
-    st.sor_cfg.omega_max            = p.sor_omega_max;
     st.sor_cfg.omega_fixed          = p.sor_omega_fixed;
-    st.sor_cfg.burnin               = p.sor_burnin;
-    st.sor_cfg.omega_mode_id        = p.sor_omega_mode_id;
 }
 
 extern "C" {
@@ -169,7 +166,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_logit_F_at_zero",    (DL_FUNC)&C_logit_F_at_zero,    2},
         {"C_logit_range_check",  (DL_FUNC)&C_logit_range_check,  3},
         {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
-        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       35},
+        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       32},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
@@ -240,9 +237,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
                     /* SOR config (WU-A) */
                     SEXP sor_enabled_sexp, SEXP sor_auto_sexp,
                     SEXP sor_omega_init_sexp, SEXP sor_omega_min_sexp,
-                    SEXP sor_omega_max_sexp,
-                    SEXP sor_omega_fixed_sexp, SEXP sor_burnin_sexp,
-                    SEXP sor_omega_mode_id_sexp,
+                    SEXP sor_omega_fixed_sexp,
                     /* SQUAREM */
                     SEXP accelerate_sexp,
                     /* Tikhonov ridge on dual λ; 0.0 = off. */
@@ -393,10 +388,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     p.sor_auto            = scalar_int(sor_auto_sexp, "sor_auto", pre_error);
     p.sor_omega_init      = scalar_real(sor_omega_init_sexp, "sor_omega_init", pre_error);
     p.sor_omega_min       = scalar_real(sor_omega_min_sexp, "sor_omega_min", pre_error);
-    p.sor_omega_max       = scalar_real(sor_omega_max_sexp, "sor_omega_max", pre_error);
     p.sor_omega_fixed     = scalar_real(sor_omega_fixed_sexp, "sor_omega_fixed", pre_error);
-    p.sor_burnin          = scalar_int(sor_burnin_sexp, "sor_burnin", pre_error);
-    p.sor_omega_mode_id   = scalar_int(sor_omega_mode_id_sexp, "sor_omega_mode_id", pre_error);
 
     if (pre_error.empty() && (TYPEOF(method_sexp) != STRSXP || LENGTH(method_sexp) != 1))
         pre_error = "method must be a length-1 character string";
@@ -455,7 +447,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     int    res_alg_used   = (int)RK_ALG_ORIS;
     char   res_message[256] = "";
     char   res_solver_message[256] = "";  // eb79.25: captured solver res.message (error statuses)
-    int    res_n_xcur_writes = 0;
     double res_min_alpha  = 1.0;
     double res_final_alpha = 1.0;
     int    res_n_bounds_violated = 0;
@@ -476,15 +467,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     int    res_conv_iter         = -1;
     double res_best_error        = std::numeric_limits<double>::infinity();
     int    res_best_iter   = 0;
-    double res_sor_min_omega  = 1.0;
-    int    res_sor_n_damped   = 0;
-    double res_sor_omega_mean = 1.0;
-    int    res_sor_any_latched  = 0;
-    int    res_sor_n_pinned_fb  = 0;
-    int    res_sor_n_warmup_fb  = 0;
-    int    res_sor_n_conv_fb    = 0;
-    int    res_sor_n_resid_grew = 0;
-    int    res_sor_n_monotone_cd = 0;
     double res_conv_objective          = 0.0;
     /* SRAA scheduler-demotion flag (raking only; FALSE elsewhere).
        TRUE iff accelerate=TRUE AND greedy scheduler was demoted to round_robin. */
@@ -594,27 +576,17 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         // dispatch_solver's RAKING arm clears it there) per
         // algorithm by dispatch_solver itself; one snprintf covers every arm.
         std::snprintf(res_solver_message, sizeof(res_solver_message), "%s", dres.solver_message);
-        // ORIS-only diagnostics (n_xcur_writes .. sor_n_monotone_cd):
+        // ORIS-only diagnostics (min_alpha_seen .. eta_final):
         // dispatch_solver leaves them at DispatchResult's default-constructed
         // values for every OTHER algorithm — identical to the res_* locals'
         // own top-of-function defaults (documented on the struct itself) —
         // so copying them unconditionally is a no-op there and correct here.
-        res_n_xcur_writes         = dres.n_xcur_writes_per_iter_last;
         res_min_alpha              = dres.min_alpha_seen;
         res_final_alpha            = dres.final_alpha;
         res_homotopy_levels_used   = dres.homotopy_levels_used;
         res_homotopy_final_factor  = dres.homotopy_final_factor;
         res_greedy_sweeps_taken    = dres.greedy_sweeps_taken;
         res_eta_final              = dres.eta_final;
-        res_sor_min_omega      = dres.sor_min_omega;
-        res_sor_n_damped       = dres.sor_n_damped;
-        res_sor_omega_mean     = dres.sor_omega_mean;
-        res_sor_any_latched    = dres.sor_any_latched;
-        res_sor_n_pinned_fb    = dres.sor_n_pinned_fb;
-        res_sor_n_warmup_fb    = dres.sor_n_warmup_fb;
-        res_sor_n_conv_fb      = dres.sor_n_conv_fb;
-        res_sor_n_resid_grew   = dres.sor_n_resid_grew;
-        res_sor_n_monotone_cd  = dres.sor_n_monotone_cd;
         res_sraa_demoted       = dres.sraa_demoted ? 1 : 0;
         // newton_kl-only diagnostic: same no-op-elsewhere argument.
         res_lm_mu_final        = dres.lm_mu_final;
@@ -696,7 +668,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     std::vector<const double*>().swap(targets);
     std::vector<double>().swap(dres.best_weights);  // SC1: DispatchResult is dead past this point
 
-    // Build return list: list(weights=numeric[n], result=list(42 fields))
+    // Build return list: list(weights=numeric[n], result=list(32 fields))
     // PROTECT out first so wts/res_list/res_names sit above it on the stack;
     // each is UNPROTECTed immediately after adoption, in LIFO order.
     SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));  // owns wts + res_list below
@@ -704,7 +676,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 42;
+    constexpr int N_RESULT_FIELDS = 32;
     SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));  // 14 prior + 8 scalars + best_weights + 6 convergence fields + 1 Newton-KL LM diagnostic + 1 metric_first_check + 1 metric_prev_check + 1 prev_check_iter + 1 sraa_demoted
     SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
     SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
@@ -712,63 +684,42 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_STRING_ELT(res_names, 2, Rf_mkChar("max_error"));
     SET_STRING_ELT(res_names, 3, Rf_mkChar("algorithm_used"));
     SET_STRING_ELT(res_names, 4, Rf_mkChar("message"));
-    SET_STRING_ELT(res_names, 5, Rf_mkChar("n_xcur_writes_per_iter_last"));
-    SET_STRING_ELT(res_names, 6, Rf_mkChar("min_alpha_seen"));
-    SET_STRING_ELT(res_names, 7, Rf_mkChar("final_alpha"));
-    SET_STRING_ELT(res_names, 8, Rf_mkChar("n_bounds_violated"));
-    SET_STRING_ELT(res_names, 9, Rf_mkChar("n_bounds_clamped"));
+    SET_STRING_ELT(res_names, 5, Rf_mkChar("min_alpha_seen"));
+    SET_STRING_ELT(res_names, 6, Rf_mkChar("final_alpha"));
+    SET_STRING_ELT(res_names, 7, Rf_mkChar("n_bounds_violated"));
+    SET_STRING_ELT(res_names, 8, Rf_mkChar("n_bounds_clamped"));
     SET_VECTOR_ELT(res_list, 0, Rf_ScalarInteger(res_status));
     SET_VECTOR_ELT(res_list, 1, Rf_ScalarInteger(res_iterations));
     SET_VECTOR_ELT(res_list, 2, Rf_ScalarReal(res_max_error));
     SET_VECTOR_ELT(res_list, 3, Rf_mkString(alg_name_cstr));
     SET_VECTOR_ELT(res_list, 4, Rf_mkString(res_message));
-    SET_VECTOR_ELT(res_list, 5, Rf_ScalarInteger(res_n_xcur_writes));
-    SET_VECTOR_ELT(res_list, 6, Rf_ScalarReal(res_min_alpha));
-    SET_VECTOR_ELT(res_list, 7, Rf_ScalarReal(res_final_alpha));
-    SET_VECTOR_ELT(res_list, 8, Rf_ScalarInteger(res_n_bounds_violated));
-    SET_VECTOR_ELT(res_list, 9, Rf_ScalarInteger(res_n_bounds_clamped));
-    SET_STRING_ELT(res_names, 10, Rf_mkChar("homotopy_levels_used"));
-    SET_STRING_ELT(res_names, 11, Rf_mkChar("homotopy_final_factor"));
-    SET_STRING_ELT(res_names, 12, Rf_mkChar("greedy_sweeps_taken"));
-    SET_STRING_ELT(res_names, 13, Rf_mkChar("eta_final"));
-    SET_VECTOR_ELT(res_list, 10, Rf_ScalarInteger(res_homotopy_levels_used));
-    SET_VECTOR_ELT(res_list, 11, Rf_ScalarReal(res_homotopy_final_factor));
-    SET_VECTOR_ELT(res_list, 12, Rf_ScalarInteger(res_greedy_sweeps_taken));
-    SET_VECTOR_ELT(res_list, 13, Rf_ScalarReal(res_eta_final));
-    /* Quality metric scalars (indices 14-21) */
-    SET_STRING_ELT(res_names, 14, Rf_mkChar("mean_error"));
-    SET_STRING_ELT(res_names, 15, Rf_mkChar("kl"));
-    SET_STRING_ELT(res_names, 16, Rf_mkChar("chi2"));
-    SET_STRING_ELT(res_names, 17, Rf_mkChar("l1_weight_change"));
-    SET_STRING_ELT(res_names, 18, Rf_mkChar("best_error"));
-    SET_STRING_ELT(res_names, 19, Rf_mkChar("best_iter"));
-    SET_STRING_ELT(res_names, 20, Rf_mkChar("sor_min_omega"));
-    SET_STRING_ELT(res_names, 21, Rf_mkChar("sor_n_damped"));
-    SET_VECTOR_ELT(res_list, 14, Rf_ScalarReal(res_mean_error));
-    SET_VECTOR_ELT(res_list, 15, Rf_ScalarReal(res_kl));
-    SET_VECTOR_ELT(res_list, 16, Rf_ScalarReal(res_chi2));
-    SET_VECTOR_ELT(res_list, 17, Rf_ScalarReal(res_l1_weight_change));
-    SET_VECTOR_ELT(res_list, 18, Rf_ScalarReal(res_best_error));
-    SET_VECTOR_ELT(res_list, 19, Rf_ScalarInteger(res_best_iter));
-    SET_VECTOR_ELT(res_list, 20, Rf_ScalarReal(res_sor_min_omega));
-    SET_VECTOR_ELT(res_list, 21, Rf_ScalarInteger(res_sor_n_damped));
-    /* Elements 22-28: ORIS SOR observability fields (e18t.4) */
-    SET_STRING_ELT(res_names, 22, Rf_mkChar("sor_omega_mean"));
-    SET_STRING_ELT(res_names, 23, Rf_mkChar("sor_any_latched"));
-    SET_STRING_ELT(res_names, 24, Rf_mkChar("sor_n_pinned_fb"));
-    SET_STRING_ELT(res_names, 25, Rf_mkChar("sor_n_warmup_fb"));
-    SET_STRING_ELT(res_names, 26, Rf_mkChar("sor_n_conv_fb"));
-    SET_STRING_ELT(res_names, 27, Rf_mkChar("sor_n_resid_grew"));
-    SET_STRING_ELT(res_names, 28, Rf_mkChar("sor_n_monotone_cd"));
-    SET_VECTOR_ELT(res_list,  22, Rf_ScalarReal(res_sor_omega_mean));
-    SET_VECTOR_ELT(res_list,  23, Rf_ScalarInteger(res_sor_any_latched));
-    SET_VECTOR_ELT(res_list,  24, Rf_ScalarInteger(res_sor_n_pinned_fb));
-    SET_VECTOR_ELT(res_list,  25, Rf_ScalarInteger(res_sor_n_warmup_fb));
-    SET_VECTOR_ELT(res_list,  26, Rf_ScalarInteger(res_sor_n_conv_fb));
-    SET_VECTOR_ELT(res_list,  27, Rf_ScalarInteger(res_sor_n_resid_grew));
-    SET_VECTOR_ELT(res_list,  28, Rf_ScalarInteger(res_sor_n_monotone_cd));
-    /* Element 29: best_weights REALSXP (WU-E) */
-    SET_STRING_ELT(res_names, 29, Rf_mkChar("best_weights"));
+    SET_VECTOR_ELT(res_list, 5, Rf_ScalarReal(res_min_alpha));
+    SET_VECTOR_ELT(res_list, 6, Rf_ScalarReal(res_final_alpha));
+    SET_VECTOR_ELT(res_list, 7, Rf_ScalarInteger(res_n_bounds_violated));
+    SET_VECTOR_ELT(res_list, 8, Rf_ScalarInteger(res_n_bounds_clamped));
+    SET_STRING_ELT(res_names, 9, Rf_mkChar("homotopy_levels_used"));
+    SET_STRING_ELT(res_names, 10, Rf_mkChar("homotopy_final_factor"));
+    SET_STRING_ELT(res_names, 11, Rf_mkChar("greedy_sweeps_taken"));
+    SET_STRING_ELT(res_names, 12, Rf_mkChar("eta_final"));
+    SET_VECTOR_ELT(res_list, 9, Rf_ScalarInteger(res_homotopy_levels_used));
+    SET_VECTOR_ELT(res_list, 10, Rf_ScalarReal(res_homotopy_final_factor));
+    SET_VECTOR_ELT(res_list, 11, Rf_ScalarInteger(res_greedy_sweeps_taken));
+    SET_VECTOR_ELT(res_list, 12, Rf_ScalarReal(res_eta_final));
+    /* Quality metric scalars (indices 13-18) */
+    SET_STRING_ELT(res_names, 13, Rf_mkChar("mean_error"));
+    SET_STRING_ELT(res_names, 14, Rf_mkChar("kl"));
+    SET_STRING_ELT(res_names, 15, Rf_mkChar("chi2"));
+    SET_STRING_ELT(res_names, 16, Rf_mkChar("l1_weight_change"));
+    SET_STRING_ELT(res_names, 17, Rf_mkChar("best_error"));
+    SET_STRING_ELT(res_names, 18, Rf_mkChar("best_iter"));
+    SET_VECTOR_ELT(res_list, 13, Rf_ScalarReal(res_mean_error));
+    SET_VECTOR_ELT(res_list, 14, Rf_ScalarReal(res_kl));
+    SET_VECTOR_ELT(res_list, 15, Rf_ScalarReal(res_chi2));
+    SET_VECTOR_ELT(res_list, 16, Rf_ScalarReal(res_l1_weight_change));
+    SET_VECTOR_ELT(res_list, 17, Rf_ScalarReal(res_best_error));
+    SET_VECTOR_ELT(res_list, 18, Rf_ScalarInteger(res_best_iter));
+    /* Element 19: best_weights REALSXP (WU-E) */
+    SET_STRING_ELT(res_names, 19, Rf_mkChar("best_weights"));
     {
         int bw_n = (int)res_best_weights.size();
         SEXP bw_sxp = PROTECT(Rf_allocVector(REALSXP, bw_n));
@@ -776,38 +727,38 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         // eb79.14: memcpy the contiguous REALSXP from the contiguous std::vector<double>
         // (matches the nearby weights memcpy); 0-length is a no-op.
         if (bw_n > 0) std::memcpy(bw, res_best_weights.data(), (size_t)bw_n * sizeof(double));
-        SET_VECTOR_ELT(res_list, 29, bw_sxp);
+        SET_VECTOR_ELT(res_list, 19, bw_sxp);
         UNPROTECT(1);  // bw_sxp adopted by res_list
     }
-    /* Elements 30-34: convergence diagnostics (WU-A) */
-    SET_STRING_ELT(res_names, 30, Rf_mkChar("grake_norm"));
-    SET_STRING_ELT(res_names, 31, Rf_mkChar("convergence_metric"));
-    SET_STRING_ELT(res_names, 32, Rf_mkChar("convergence_rule"));
-    SET_STRING_ELT(res_names, 33, Rf_mkChar("convergence_tol"));
-    SET_STRING_ELT(res_names, 34, Rf_mkChar("convergence_iter"));
-    SET_VECTOR_ELT(res_list, 30, Rf_ScalarReal(res_grake_norm));
-    SET_VECTOR_ELT(res_list, 31, Rf_ScalarInteger(res_conv_metric));
-    SET_VECTOR_ELT(res_list, 32, Rf_ScalarInteger(res_conv_rule));
-    SET_VECTOR_ELT(res_list, 33, Rf_ScalarReal(res_conv_tol));
-    SET_VECTOR_ELT(res_list, 34, Rf_ScalarInteger(res_conv_iter));
-    /* Element 35: convergence_objective (Task 1) */
-    SET_STRING_ELT(res_names, 35, Rf_mkChar("solver_objective"));
-    SET_VECTOR_ELT(res_list,  35, Rf_ScalarReal(res_conv_objective));
-    /* Element 36: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
-    SET_STRING_ELT(res_names, 36, Rf_mkChar("sraa_demoted"));
-    SET_VECTOR_ELT(res_list,  36, Rf_ScalarLogical(res_sraa_demoted));
-    /* Element 37: Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
-    SET_STRING_ELT(res_names, 37, Rf_mkChar("lm_mu_final"));
-    SET_VECTOR_ELT(res_list,  37, Rf_ScalarReal(res_lm_mu_final));
-    /* Element 38: first-check metric value (oris only; Inf elsewhere) */
-    SET_STRING_ELT(res_names, 38, Rf_mkChar("metric_first_check"));
-    SET_VECTOR_ELT(res_list,  38, Rf_ScalarReal(res_metric_first_check));
-    SET_STRING_ELT(res_names, 39, Rf_mkChar("metric_prev_check"));
-    SET_VECTOR_ELT(res_list,  39, Rf_ScalarReal(res_metric_prev_check));
-    SET_STRING_ELT(res_names, 40, Rf_mkChar("prev_check_iter"));
-    SET_VECTOR_ELT(res_list,  40, Rf_ScalarInteger(res_prev_check_iter));
-    SET_STRING_ELT(res_names, 41, Rf_mkChar("margin_kl"));
-    SET_VECTOR_ELT(res_list,  41, Rf_ScalarReal(res_margin_kl));
+    /* Elements 20-24: convergence diagnostics (WU-A) */
+    SET_STRING_ELT(res_names, 20, Rf_mkChar("grake_norm"));
+    SET_STRING_ELT(res_names, 21, Rf_mkChar("convergence_metric"));
+    SET_STRING_ELT(res_names, 22, Rf_mkChar("convergence_rule"));
+    SET_STRING_ELT(res_names, 23, Rf_mkChar("convergence_tol"));
+    SET_STRING_ELT(res_names, 24, Rf_mkChar("convergence_iter"));
+    SET_VECTOR_ELT(res_list, 20, Rf_ScalarReal(res_grake_norm));
+    SET_VECTOR_ELT(res_list, 21, Rf_ScalarInteger(res_conv_metric));
+    SET_VECTOR_ELT(res_list, 22, Rf_ScalarInteger(res_conv_rule));
+    SET_VECTOR_ELT(res_list, 23, Rf_ScalarReal(res_conv_tol));
+    SET_VECTOR_ELT(res_list, 24, Rf_ScalarInteger(res_conv_iter));
+    /* Element 25: convergence_objective (Task 1) */
+    SET_STRING_ELT(res_names, 25, Rf_mkChar("solver_objective"));
+    SET_VECTOR_ELT(res_list,  25, Rf_ScalarReal(res_conv_objective));
+    /* Element 26: SRAA scheduler-demotion flag (raking only; FALSE elsewhere) */
+    SET_STRING_ELT(res_names, 26, Rf_mkChar("sraa_demoted"));
+    SET_VECTOR_ELT(res_list,  26, Rf_ScalarLogical(res_sraa_demoted));
+    /* Element 27: Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
+    SET_STRING_ELT(res_names, 27, Rf_mkChar("lm_mu_final"));
+    SET_VECTOR_ELT(res_list,  27, Rf_ScalarReal(res_lm_mu_final));
+    /* Element 28: first-check metric value (oris only; Inf elsewhere) */
+    SET_STRING_ELT(res_names, 28, Rf_mkChar("metric_first_check"));
+    SET_VECTOR_ELT(res_list,  28, Rf_ScalarReal(res_metric_first_check));
+    SET_STRING_ELT(res_names, 29, Rf_mkChar("metric_prev_check"));
+    SET_VECTOR_ELT(res_list,  29, Rf_ScalarReal(res_metric_prev_check));
+    SET_STRING_ELT(res_names, 30, Rf_mkChar("prev_check_iter"));
+    SET_VECTOR_ELT(res_list,  30, Rf_ScalarInteger(res_prev_check_iter));
+    SET_STRING_ELT(res_names, 31, Rf_mkChar("margin_kl"));
+    SET_VECTOR_ELT(res_list,  31, Rf_ScalarReal(res_margin_kl));
     Rf_setAttrib(res_list, R_NamesSymbol, res_names);
     UNPROTECT(1);  // res_names adopted by res_list
 
