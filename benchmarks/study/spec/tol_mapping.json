@@ -47,11 +47,11 @@
     },
     "leafblower_logit": {
       "registry_ids": ["leafblower_logit_r", "leafblower_logit_py"],
-      "native_param": "rk_params_t.tol_abs DIRECTLY (bypasses convergence_cfg/check_convergence entirely) -- Newton loop halt test is max_abs_resid <= st.tol_abs * st.n, src/logit_calib.cpp",
-      "bounded_quantity": "absolute (count-scale) margin residual max_abs_resid, converted to a proportion for reporting as max_error = max_abs_resid / n. THRESHOLD-equivalent: max_error < tol_abs when tol_abs is passed as the shared tol.",
-      "default_if_tol_not_overridden": "logit does not consult convergence_cfg.metric/rule at all; R/harvest.R's metric='max_err' default for method='logit' only affects the REPORTED res.base.convergence_metric label, not the actual halt test, which is always the count-scale absolute residual above",
-      "caveat": "res.base.convergence_metric is set to CHI2 as a REPORTING label (src/logit_calib.cpp) but this is NOT the literal halt condition -- the halt condition is the absolute residual test above. res.base.convergence_solver_objective is a SEPARATE quantity: the midpoint-referenced Fermi-Dirac logit dual distance D_L(w), reported but not used to gate halting.",
-      "citation": "src/logit_calib.cpp (Newton loop halt: max_abs_resid <= st.tol_abs * st.n; convergence_solver_objective = Fermi-Dirac D_L(w))"
+      "native_param": "the stricter of rk_params_t.tol_abs and the configured tolerance (lbw::convergence_abs_tol on convergence_cfg), tol_eff; it does not call check_convergence() -- Newton loop halt test is max_abs_resid <= tol_eff * st.n, src/logit_calib.cpp",
+      "bounded_quantity": "absolute (count-scale) margin residual max_abs_resid, converted to a proportion for reporting as max_error = max_abs_resid / n. THRESHOLD-equivalent: max_error <= tol_eff, which is the shared tol under convergence=list(absolute=tol).",
+      "default_if_tol_not_overridden": "the halt test is always the count-scale absolute residual above; convergence_cfg.metric never changes it. convergence_cfg can only tighten the tolerance below tol_abs (absolute, or pct under rule='threshold')",
+      "caveat": "res.base.convergence_metric is a REPORTING label (CHI2, or the configured metric after mark_converged()) and is NOT the literal halt condition -- the halt condition is the absolute residual test above. res.base.convergence_solver_objective is a SEPARATE quantity: the midpoint-referenced Fermi-Dirac logit dual distance D_L(w), reported but not used to gate halting. (Amendment 2026-12-22, leafblower-5gyp.57: this entry now states the stricter-of-two rule. Under convergence=list(absolute=tol) both tolerances equal tol, so stored logit runs keep the same halt test.)",
+      "citation": "src/logit_calib.cpp (Newton loop halt: max_abs_resid <= tol_eff * st.n; convergence_solver_objective = Fermi-Dirac D_L(w))"
     },
     "leafblower_newton_kl": {
       "registry_ids": ["leafblower_newton_kl_r", "leafblower_newton_kl_py"],
