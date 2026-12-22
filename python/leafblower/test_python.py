@@ -391,8 +391,8 @@ def test_per_method_default_metric():
     cases = [
         ("oris",       _METRIC_MAP["marginal_kl"]),
         ("raking",      _METRIC_MAP["kl"]),
-        ("greenkhorn",  _METRIC_MAP["kl"]),
-        ("sinkhorn",    _METRIC_MAP["kl"]),
+        ("greenkhorn",  _METRIC_MAP["marginal_kl"]),
+        ("sinkhorn",    _METRIC_MAP["marginal_kl"]),
         ("newton_kl",   _METRIC_MAP["marginal_kl"]),
         ("greg",        _METRIC_MAP["chi2"]),
         ("chebyshev",   _METRIC_MAP["max_err"]),

@@ -66,8 +66,8 @@ _conv = convergence or {}
 if not any(k in _conv for k in ("metric", "improvement", "pct", "absolute")):
     _method_metric_map = {
         "ieppa": "marginal_kl", "ieppa_soft": "marginal_kl",
-        "raking": "kl", "greenkhorn": "kl",
-        "sinkhorn": "kl", "newton_kl": "kl",
+        "raking": "kl", "greenkhorn": "marginal_kl",
+        "sinkhorn": "marginal_kl", "newton_kl": "kl",
         "greg": "chi2",
     }
     _m = _method_metric_map.get(method.lower())

@@ -84,12 +84,14 @@ test_that("Test 4: the chebyshev warm start does not depend on the budget", {
 test_that("Test 5: scoring a candidate does not change when a loop stops", {
   g <- gh1_gen_small()
   # status and iterations at cfa7e81, before BestExit (sinkhorn max_err: 40 since GH1-F17, which
-  # empties the zero-target categories, so the plateau comes sooner)
+  # empties the zero-target categories, so the plateau comes sooner). The "max_err" rows name no metric
+  # there: they pin the run of metric "kl", named here since GH1-F83 changed sinkhorn's and
+  # greenkhorn's default.
   for (x in list(list("raking", "marginal_kl", 5L, 140L), list("raking", "max_err", 5L, 70L),
                  list("sinkhorn", "marginal_kl", 4L, 150L), list("sinkhorn", "max_err", 5L, 40L),
                  list("greenkhorn", "marginal_kl", 4L, 150L), list("greenkhorn", "max_err", 5L, 20L))) {
     r <- .br_run(g$d, g$tg, x[[1]], 150L, max_weight = 4, min_weight = 0,
-                 convergence = if (x[[2]] == "max_err") NULL else .br_thr(x[[2]]))
+                 convergence = if (x[[2]] == "max_err") list(metric = "kl") else .br_thr(x[[2]]))
     expect_identical(c(r$status, r$iter), c(x[[3]], x[[4]]), label = paste(x[[1]], x[[2]]))
   }
 })
