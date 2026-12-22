@@ -639,7 +639,7 @@ inline void kl_box_project_all(double* x, int* idx, int m, double S,
         for (int i = 0; i < m; ++i) {
             const double v = x[i], l = lo[i], h = hi[i], t = g * v;
             const bool pos = v > 0.0, over = pos && t > h, under = pos && t < l;
-            C  += over ? h : (under ? l : (pos ? 0.0 : (keep_zero ? v : l)));
+            C  += (over ? h : (under ? l : (pos ? 0.0 : (keep_zero ? v : l)))) + 0.0 * v;  // NaN if v is not finite
             sv += (pos && !over && !under) ? v : 0.0;
         }
         // C >= S: the entries on a bound hold too much, so g is too large.
