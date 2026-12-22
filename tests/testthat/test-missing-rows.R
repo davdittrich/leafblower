@@ -234,3 +234,15 @@ test_that("margin_kl is the score of the returned weights, for a pinned margin t
     expect_lte(abs(attr(r, "result")$margin_kl - attr(r, "result")$best_error), 1e-13, label = m)
   }
 })
+
+# GH1-F95: the light rows need 1e12 to 1e310 times their design weight.
+test_that("logit meets the targets of light rows next to a heavy missing row", {
+  d <- data.frame(a = c("a", "b", NA)); tg <- list(a = c(a = .5, b = .5))
+  for (e in c(1e-12, 1e-310)) {
+    x <- .na_fit(d, tg, "logit", max_weight = if (e < 1e-300) 3 else 10, design_weights = c(e, 2 * e, 3))
+    expect_identical(x$status, 0L, label = paste(e))
+    expect_true(all(x$w[1:2] > 0), label = paste(e))
+    expect_equal(x$w[1], x$w[2], tolerance = 1e-7, label = paste(e))
+    expect_equal(sum(x$w), 3, tolerance = 1e-12, label = paste(e))
+  }
+})

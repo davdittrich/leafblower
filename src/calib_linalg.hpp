@@ -34,8 +34,16 @@ int cholesky_factor_inplace(double* A, size_t n, double eps_perturb);
 int cholesky_factor_upper(double* A, size_t n);
 
 /**
+ * cholesky_factor_upper with a retry: when rounding made A indefinite, factor A + shift diag(A) with
+ * the first shift of n eps, 10 n eps, ... that works. The factor then solves this perturbed system,
+ * not A x = b. The lower triangle is overwritten.
+ * RK_ERR_BADARG: no shift below 1 works, so rounding is not the reason.
+ */
+int cholesky_factor_shifted(double* A, size_t n);
+
+/**
  * Solve A×x = b using a previously Cholesky (LL^T)-factored matrix (in-place combined storage).
- * A is the factored matrix from cholesky_factor_inplace or cholesky_factor_upper: lower triangle holds L.
+ * A is the factored matrix from one of the cholesky_factor functions above: lower triangle holds L.
  * Overwrites b with the solution.
  */
 void cholesky_solve(const double* A, size_t n, double* b);
