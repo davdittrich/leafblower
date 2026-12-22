@@ -47,11 +47,11 @@
     },
     "leafblower_logit": {
       "registry_ids": ["leafblower_logit_r", "leafblower_logit_py"],
-      "native_param": "the stricter of rk_params_t.tol_abs and the configured tolerance (lbw::convergence_abs_tol on convergence_cfg), tol_eff; it does not call check_convergence() -- Newton loop halt test is max_abs_resid <= tol_eff * st.n, src/logit_calib.cpp",
-      "bounded_quantity": "absolute (count-scale) margin residual max_abs_resid, converted to a proportion for reporting as max_error = max_abs_resid / n. THRESHOLD-equivalent: max_error <= tol_eff, which is the shared tol under convergence=list(absolute=tol).",
-      "default_if_tol_not_overridden": "the halt test is always the count-scale absolute residual above; convergence_cfg.metric never changes it. convergence_cfg can only tighten the tolerance below tol_abs (absolute, or pct under rule='threshold')",
-      "caveat": "res.base.convergence_metric is a REPORTING label (CHI2, or the configured metric after mark_converged()) and is NOT the literal halt condition -- the halt condition is the absolute residual test above. res.base.convergence_solver_objective is a SEPARATE quantity: the midpoint-referenced Fermi-Dirac logit dual distance D_L(w), reported but not used to gate halting. (Amendment 2026-12-22, leafblower-5gyp.57: this entry now states the stricter-of-two rule. Under convergence=list(absolute=tol) both tolerances equal tol, so stored logit runs keep the same halt test.)",
-      "citation": "src/logit_calib.cpp (Newton loop halt: max_abs_resid <= tol_eff * st.n; convergence_solver_objective = Fermi-Dirac D_L(w))"
+      "native_param": "the configured tolerance (lbw::convergence_abs_tol on convergence_cfg, the shared tol under convergence=list(absolute=tol)) on the selected metric -- src/logit_calib.cpp, the Newton loop stops when be.best.best_metric < tol",
+      "bounded_quantity": "the selected metric (convergence_cfg.metric) of the best weights so far, inside the weight bounds.",
+      "default_if_tol_not_overridden": "R/harvest.R metric default for method='logit' is 'max_err'; without a set tolerance the loop uses rk_params_t.tol_abs. The solver ignores the relative (history) part of the rule",
+      "caveat": "A run that does not meet tol also stops on a flat step (the squared margin residual falls by less than 1e-6 of itself) when proven_out_of_reach shows that the targets cannot be met. status 0 only when the selected metric of the returned weights meets its tolerance; 4 when max_iterations is spent; 5 for the other unmet stops. res.base.convergence_solver_objective is a separate quantity: the logit distance of the returned cell masses, sum a log(a/a0) + b log(b/b0) with a = w - L, b = U - w and a0, b0 their values at the start point; reported, never used to stop. (Amendment 2026-12-22, leafblower-5gyp.91: this entry replaces the one for the loop that stopped on the count-scale margin residual. Stored logit runs come from that loop.)",
+      "citation": "src/logit_calib.cpp (variables tol, be, flat, solver_obj; exit through return_best and regate_on_selected_metric)"
     },
     "leafblower_newton_kl": {
       "registry_ids": ["leafblower_newton_kl_r", "leafblower_newton_kl_py"],
