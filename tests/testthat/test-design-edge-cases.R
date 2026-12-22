@@ -82,8 +82,7 @@ test_that("design_effect 4-arg errors on level not in target", {
 })
 
 test_that("design_effect 4-arg collinear margins returns finite deff_H", {
-  # Two perfectly-collinear margins. The C++ core uses Gill-Murray-Wright pre-perturbation
-  # so dpotrf never fails; result is finite (no crash, no warning from rank_def path).
+  # Two perfectly collinear margins span the same space as one of them.
   set.seed(42)
   n <- 20L; w <- rep(1.0, n); y <- rnorm(n)
   data <- data.frame(

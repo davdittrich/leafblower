@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 #ifndef LBW_NO_R
 #  include <R_ext/Error.h>
@@ -19,6 +20,10 @@ extern "C" {
     void dpotrf_(char* uplo, int* n, double* A, int* lda, int* info);
     void dpotrs_(char* uplo, int* n, int* nrhs, double* A, int* lda,
                  double* B, int* ldb, int* info);
+    void dgeqrf_(const int* m, const int* n, double* A, const int* lda, double* tau,
+                 double* work, const int* lwork, int* info);
+    void dorgqr_(const int* m, const int* n, const int* k, double* A, const int* lda,
+                 const double* tau, double* work, const int* lwork, int* info);
 }
 #  define F77_CALL(x) x ## _
 #  ifndef FCONE
@@ -174,6 +179,19 @@ void cholesky_solve(const double* A, size_t n, double* b)
         throw std::runtime_error("leafblower: dpotrs failed");
 #endif
     }
+}
+
+void qr_inplace(double* A, int rows, int cols, bool form_q)
+{
+    std::vector<double> tau(cols), work(64 * static_cast<size_t>(cols));
+    const int lwork = static_cast<int>(work.size());
+    int info = 0;   // nonzero only for an invalid argument
+    F77_CALL(dgeqrf)(&rows, &cols, A, &rows, tau.data(), work.data(), &lwork, &info);
+    if (form_q)
+        F77_CALL(dorgqr)(&rows, &cols, &cols, A, &rows, tau.data(), work.data(), &lwork, &info);
+    else
+        for (int j = 0; j < cols; ++j)
+            std::fill(A + static_cast<size_t>(j) * rows + j + 1, A + static_cast<size_t>(j + 1) * rows, 0.0);
 }
 
 } // namespace lbw

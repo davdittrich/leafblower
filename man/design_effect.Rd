@@ -33,13 +33,12 @@ design effect (Eq 3.5, zero-correlation approximation):
 where \eqn{\hat{u}_i = y_i - x_i^T \hat{\beta}} are the GREG residuals from a survey-
 weighted least-squares fit of \code{outcome} on the calibration covariate matrix
 \eqn{X} (built from \code{data} + \code{target}), and \eqn{\hat{\sigma}^2_u, \hat{\sigma}^2_y}
-are survey-weighted population unit variances per Eq 2.7. \eqn{X} is a constant column
-followed by reference-coded dummies (first level dropped per calibration margin): the
-constant is what makes \eqn{\hat{u}_i} a true GREG residual and bounds
-\eqn{deff_H \le deff_K(w)}, since the constant-only model is then nested in the
-calibration model. Falls back to \code{deff_K(w)}
-when \code{target} is empty, when \eqn{\hat{\sigma}^2_y} is zero, or when calibration
-margins are rank-deficient (with warning).
+are survey-weighted population unit variances per Eq 2.7. The fit is weighted least
+squares on the span of all margin indicators, with the same weights as both variances.
+That span contains the constant, so \eqn{deff_H \le deff_K(w)}. This bound comes from
+the fit, not from Eq 3.5. Returns \code{deff_K(w)} when \code{target} is empty or the
+outcome is constant on the rows with positive weight. Collinear and nested margins need
+no special treatment.
 
 All numerical computation is performed in C++17 via \code{.Call(C_rk_design_effect, ...)};
 R + Python wrappers produce byte-identical output by construction.
