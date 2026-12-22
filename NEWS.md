@@ -8,6 +8,7 @@
   When no solution exists, `margin_kl` is lower in most runs (.0387 to .0169 on the same rows
   with population targets), but it can be higher. The clearest case is a category with a
   positive target whose rows all belong to zero-target categories: it is now empty.
+  With a positive `min_weight` it can be higher too: no step looks for the best fit there.
 
   Each step now projects onto the cell bounds exactly, not by bisection. Bounds that pass the
   entry check no longer stop with "infeasible", and the advice to loosen the bounds is gone.
