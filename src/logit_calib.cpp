@@ -115,12 +115,19 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         return std::inner_product(x.begin(), x.end(), y.begin(), 0.0);
     };
 
+    auto norm = [](const std::vector<double>& x) {  // the squares of a residual below 1e-162 are 0
+        double top = 0.0, s = 0.0;
+        for (double v : x) top = std::max(top, std::fabs(v));
+        if (top > 0.0) for (double v : x) s += (v / top) * (v / top);
+        return top * std::sqrt(s);
+    };
+
     // Newton on the concave dual F(lambda) = T'lambda - sum_c [L z + (U - L) log(1 + exp(z))]. Its
     // gradient is b and its Hessian is -N, N = A diag(dw/dz) A'.
     evaluate(at);
     be.offer(at.w, 0);  // no Newton step yet
     Point trial = at;
-    std::vector<double> d(nr);
+    std::vector<double> d(nr), J(nr);
     const double damp = any_na ? std::max(0.25, std::sqrt(2.0 * K + 1.0) / 33.0) : 0.25;
     double resid_sq = dot(at.b, at.b);
     for (int iter = 0; iter < st.inner_max_iter; iter++) {
@@ -142,12 +149,26 @@ LogitCalibResult logit_calibrate(CalibState& st) {
                 N[static_cast<size_t>(nr) * nr - 1] = std::accumulate(at.dw.begin(), at.dw.end(), 0.0);
             }
         }
-        if (cholesky_factor_inplace(N.data(), static_cast<size_t>(nr), damp * std::sqrt(resid_sq)) != RK_OK) {
+        // Unit diagonal: a light category keeps its digits next to a heavy one. A diagonal of 0 is an
+        // empty row without a residual.
+        const double eps = damp * norm(at.b);
+        for (int a = 0; a < nr; a++) {
+            const double diag = N[static_cast<size_t>(a) * nr + a] + eps;
+            J[a] = diag > 0.0 ? 1.0 / std::sqrt(diag) : 0.0;
+        }
+        for (int a = 0; a < nr; a++) {
+            double* Na = N.data() + static_cast<size_t>(a) * nr;
+            Na[a] = 1.0;
+            for (int b = a + 1; b < nr; b++)  // the larger factor first: a subnormal entry keeps its digits
+                Na[b] = Na[b] * std::max(J[a], J[b]) * std::min(J[a], J[b]);
+            d[a] = at.b[a] * J[a];
+        }
+        if (cholesky_factor_shifted(N.data(), static_cast<size_t>(nr)) != RK_OK) {
             failed = "Cholesky factorization";
             break;
         }
-        d = at.b;
         cholesky_solve(N.data(), static_cast<size_t>(nr), d.data());
+        for (int a = 0; a < nr; a++) d[a] *= J[a];
 
         // (2) Halve the step while the slope of F at its end, b_trial'd, is below -0.1 times the slope
         // at its start. dw/dz changes by at most the factor exp(|dz|) along the step, and a step that

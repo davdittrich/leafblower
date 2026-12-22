@@ -112,6 +112,10 @@
   weights can change. `convergence_used` reports the rule `"threshold"` and the tolerance used.
   A numerical failure inside a step now gives status 1 and the best weights reached, not an error.
 
+  A variable with missing values whose other rows have very small design weights no longer slows the
+  steps to almost 0: design weights of 1e-12, 2e-12 and 3, with the third value missing, used all
+  of 5,000 steps; now 4 steps meet the targets.
+
 * `"sinkhorn"` now empties a category with target 0. Before, such a category kept its rows' mass.
   On 300 rows with targets .6 / .4 / 0, the third category kept a share of .002 at status 4;
   now 0 at status 0. On 200,000 rows with 8 margins and `max_weight = 4`, a solvable problem
