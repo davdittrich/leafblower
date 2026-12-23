@@ -36,3 +36,24 @@ def test_greenkhorn_does_not_repeat_one_margin_at_a_jump():
                   max_iterations=5000, attach_weights=False,
                   convergence={"metric": "marginal_kl", "rule": "threshold", "tol": 1e-10})
     assert out["result"]["status"] == 0
+
+
+def test_accelerated_greenkhorn_leaves_a_flat_metric():
+    """GH1-F113: mirror of the R test of the same name."""
+    k = [1, 7, 3, 7, 3, 4, 1, 1, 5, 3, 2, 1, 1, 1]
+    rows = {"m1": (2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 2, 1),
+            "m2": (1,) * 12 + (2, 1),
+            "m3": (2, 1, 1, 3, 4, 3, 1, 2, 2, 4, 2, 3, 3, 3),
+            "m4": (2, 1, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 2, 2)}
+    df = pd.DataFrame({m: np.repeat([str(j) for j in v], k) for m, v in rows.items()})
+    dw = np.repeat([6.99e-21, 1, 1, 5.75e-31, 1.77e-57, 1.18e-34] + [1.] * 8, k)
+    target = {"m1": {"1": .0402003120482, "2": .959799687952},
+              "m2": {"1": .982105043593, "2": .017894956407},
+              "m3": {"1": .204138409302, "2": .222818229958, "3": .123996407882, "4": .449046952858},
+              "m4": {"1": .69778988897, "2": .30221011103}}
+    target = {m: {j: v / sum(t.values()) for j, v in t.items()} for m, t in target.items()}
+    out = harvest(df, target, method="greenkhorn", max_weight=4., min_weight=0., design_weights=dw,
+                  accelerate=True, max_iterations=5000, attach_weights=False,
+                  convergence={"metric": "marginal_kl", "rule": "threshold", "tol": 1e-10})
+    assert out["result"]["status"] == 0
+    assert np.asarray(out["weights"]).max() <= 4 * (1 + 1e-9)

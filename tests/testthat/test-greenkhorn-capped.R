@@ -92,6 +92,26 @@ test_that("greenkhorn passes a jump on 200 rows with a third of them missing", {
   tg <- list(m1 = c("1" = .14052256624531, "2" = .30299619077715, "3" = .15290908889574, "4" = .4035721540818),
              m2 = c("1" = .19581388271287, "2" = .10876520097015, "3" = .69542091631698))
   i <- rep(seq_along(k), k)
-  r <- .f105(d[i, ], lapply(tg, function(t) t / sum(t)), dw[i], 2 * (1 + 1e-9))
+  for (accelerate in c(FALSE, TRUE)) {
+    r <- .f105(d[i, ], lapply(tg, function(t) t / sum(t)), dw[i], 2 * (1 + 1e-9), accelerate = accelerate)
+    expect_identical(r$status, 0L)
+  }
+})
+
+# GH1-F113: while a cell with a tiny design weight grows, the metric is flat and cannot judge a trial.
+test_that("accelerated greenkhorn leaves a flat metric", {
+  k <- c(1, 7, 3, 7, 3, 4, 1, 1, 5, 3, 2, 1, 1, 1)
+  d <- data.frame(m1 = factor(c(2, 2, 2, 2, 2, 2, 1, 1, 2, 2, 1, 1, 2, 1)),
+                  m2 = factor(c(rep(1, 12), 2, 1)),
+                  m3 = factor(c(2, 1, 1, 3, 4, 3, 1, 2, 2, 4, 2, 3, 3, 3)),
+                  m4 = factor(c(2, 1, 2, 2, 1, 1, 1, 1, 1, 2, 2, 1, 2, 2)))
+  dw <- c(6.99e-21, 1, 1, 5.75e-31, 1.77e-57, 1.18e-34, rep(1, 8))
+  tg <- list(m1 = c("1" = .0402003120482, "2" = .959799687952),
+             m2 = c("1" = .982105043593, "2" = .017894956407),
+             m3 = c("1" = .204138409302, "2" = .222818229958, "3" = .123996407882, "4" = .449046952858),
+             m4 = c("1" = .69778988897, "2" = .30221011103))
+  i <- rep(seq_along(k), k)
+  r <- .f105(d[i, ], lapply(tg, function(t) t / sum(t)), dw[i], 4, accelerate = TRUE)
   expect_identical(r$status, 0L)
+  expect_lte(max(r$w), 4 * (1 + 1e-9))
 })

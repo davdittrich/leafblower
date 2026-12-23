@@ -34,7 +34,7 @@ struct SRAAStepResult {
     bool   aa_accepted;
     int    f_evals;     // 1 (plain) or 2 (AA attempted)
     // The value f_eval returned for the accepted iterate: raw errRp in raking (max relative
-    // residual), the selected metric in greenkhorn, which does not read this field. Use ONLY for: (a) max_error reporting,
+    // residual), 0 in greenkhorn, which does not read this field. Use ONLY for: (a) max_error reporting,
     // (b) SOR oscillation monitor, (c) outer-stall guard on raw residual.
     // DO NOT use for best-iterate selection — that bug was re-introduced
     // twice (leafblower-hhmk). For best-iterate tracking, callers must
@@ -94,7 +94,8 @@ struct SRAAState {
 // sraa_step: one AA super-step.
 // f_eval: (std::vector<double>&) -> double
 //   Modifies Xv in-place (K steps), returns the value the safeguard compares: max_errRp in
-//   raking, the selected metric in greenkhorn (its Xv holds log factors, not cell masses).
+//   raking. In greenkhorn (its Xv holds log factors, not cell masses) 0, or 1 for a trial that its
+//   dual rejects.
 //   INVARIANT: must receive state.F_cur or state.scratch, NEVER the outer X.
 // X is updated in-place via std::swap (O(1)).
 // evals_left: f_evals the caller may still spend (>= 1); the step never takes more.
