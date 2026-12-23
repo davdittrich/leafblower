@@ -124,3 +124,15 @@ def test_mass_that_rounds_to_zero_in_a_step_grows_again(method, bounds_mode):
                 bounds_mode=bounds_mode)
     assert r["status"] == 0
     assert w[0] > .1
+
+
+@pytest.mark.parametrize("method", ["oris", "raking", "sinkhorn", "greenkhorn", "chebyshev", "greg", "logit", "newton_kl"])
+def test_marginal_kl_of_a_margin_of_a_few_smallest_doubles(method):
+    data = pd.DataFrame({"a": ["0", "1", None], "b": ["0", "0", "1"]})
+    targets = {"a": {"0": .4, "1": .6}, "b": {"0": 0., "1": 1.}}
+    r = harvest(data, targets, method=method, max_weight=3, design_weights=np.array([5e-324, 5e-324, 3.]),
+                convergence={"metric": "marginal_kl", "absolute": 1e-8}, attach_weights=False)
+    w = np.asarray(r["weights"])
+    share = w[:2] / w[:2].sum()
+    t = np.array([.4, .6])
+    assert r["result"]["margin_kl"] == pytest.approx(np.sum(t * np.log(t / share)), abs=1e-6)

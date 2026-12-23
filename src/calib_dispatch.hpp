@@ -516,6 +516,7 @@ inline double weight_kl_term(double X, double D, double d) noexcept {
 /// for T * W in the normal range (fma: S - T * W has one rounding).
 /// The sum of T * log(t / s) has terms of both signs that cancel near a fit.
 inline double kl_bin(double S, double W, double T) noexcept {
+    if (W < 0x1p-900) { S *= 0x1p200; W *= 0x1p200; }  // exact; S - T W rounds near the smallest double
     if (!(T > 0.0)) return S / W;
     const double t = T + kMetricEps, d = std::fma(-T, W, S) / W, x = d / t;
     if (x > -0.2929 && x < 0.4142) return t * x_minus_log1p(x);
