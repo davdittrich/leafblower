@@ -97,7 +97,7 @@ GregResult greg_solve(CalibState& st) {
     auto set_targets = [&] {
         for (int k = 0; k < K; k++) {
             if (!ct.has_na[k]) continue;
-            const double tot = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], n);
+            const double tot = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], 0.0);
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 t[off[k] + j] = m[off[k] + j] * (tot - D0[k]) + st.targets[k][j] * D0[k];
             }
@@ -115,11 +115,9 @@ GregResult greg_solve(CalibState& st) {
         }
     };
     auto miss = [&](size_t i) { return p[i] > 0.0 ? f[i] * (t[i] - S[i]) : 0.0; };  // the residual of row i
-    auto all_weighted = [&] {
-        for (int k = 0; k < K; k++) {
-            const auto Sk = S.begin() + off[k];
-            if (std::none_of(Sk, Sk + st.cat_counts[k], [](double x) { return x > 0.0; })) return false;
-        }
+    auto all_weighted = [&] {  // no margin is empty at the rounding level
+        for (int k = 0; k < K; k++)
+            if (ct.has_na[k] && !(margin_total(ct, k, S.data() + off[k], st.cat_counts[k], 0.0) > kRound * n)) return false;
         return true;
     };
     // With row bounds a cell has the pieces of its rows: X = R(v), and only the part free1 of w moves.
@@ -202,9 +200,18 @@ GregResult greg_solve(CalibState& st) {
         row_multipliers(model, ct, off.data(), mult.data());
         sum_A.spread(c0, mult.data(), out.data());
     };
-    v = w;
-    evaluate(0.0);
-    accept(0.0);
+    double nu_round = 0.0;
+    bool keep = false;
+    auto start = [&] {  // at the design masses, without multipliers
+        nu = 0.0;
+        nu_round = 0.0;
+        keep = false;
+        std::fill(a.begin(), a.end(), 0.0);
+        v = w;
+        evaluate(0.0);
+        accept(0.0);
+    };
+    start();
     BestExit be(st, ct, d, &X, &sum_A);  // every Newton iterate is a candidate
     be.design_left &= design_fits;
 
@@ -214,8 +221,8 @@ GregResult greg_solve(CalibState& st) {
     // steps, with the factor of Polak and Ribiere.
     std::vector<double> prev(nn, 0.0), g_prev(nn, 0.0);  // the last direction and its residual
     double dn_prev = 0.0, plain = 0.0;  // its nu, and its slope before the conjugate part; 0: start again
-    double nu_round = 0.0, dn = 0.0, schur = 0.0, last_gap = kInf, last_bound = kInf;
-    bool factor = true, keep = false;
+    double dn = 0.0, schur = 0.0, last_gap = kInf, last_bound = kInf;
+    bool factor = true;
     int step = 0;
     while (step < st.inner_max_iter) {
         bool ray = false;  // this step follows the multiplier change of the last round
@@ -265,17 +272,27 @@ GregResult greg_solve(CalibState& st) {
             const bool met   = be.best.best_metric < tol;
             // bound is the most that e'(z - X) reaches, and a z that meets t needs e'(z - X) = gap: bound < gap
             // proves that none exists (.7: room for rounding; .9 was no faster). A late switch costs
-            // time: the rounds before it aim at another point, and a small eps makes them slow. A margin
-            // without weight in its categories has no D, so the bound says nothing about it.
-            if (any_na && !curved && !met && gap > kRound * n && bound < 0.7 * gap && all_weighted()) {
+            // time: the rounds before it aim at another point, and a small eps makes them slow.
+            // D = 0 solves the rows S_j = t_j D as well, so the closest x can leave a margin empty. The chi2 does not
+            // depend on D: the curved rounds start again at the design masses, and the margin keeps its weight.
+            const bool done = (exact && (met || flat)) || (curved ? flat || 2.0 * bound <= kProof * (gap - 2.0 * bound)
+                                                                  : bound <= (flat ? kProof : kCert) * gap);
+            const bool emptied = any_na && !curved && !all_weighted();
+            if (any_na && !curved && !met && (emptied ? exact || done : gap > kRound * n && bound < 0.7 * gap)) {
                 curved = true;
                 last_gap = last_bound = kInf;
+                if (emptied) {
+                    eps = kPenalty;
+                    start();
+                    sum_A.sums(X.data(), S.data(), na.data());
+                    set_model();
+                    factor = true;
+                }
                 continue;
             }
             // Curved: to first order no weights lower the chi2 by more than kProof of it, or a round at the last eps
             // gained nothing (flat), a stall that rounding causes. Neither proves the smallest chi2.
-            if (curved ? flat || 2.0 * bound <= kProof * (gap - 2.0 * bound) : bound <= (flat ? kProof : kCert) * gap) break;
-            if (exact && (met || flat)) break;
+            if (done) break;
             if ((eps > kTry && !curved) || bound > 0.1 * last_bound) {
                 // At the last eps a round moves the multiplier of a light cell by too little, always in the
                 // same direction: go on in that direction without a penalty.
@@ -389,13 +406,7 @@ GregResult greg_solve(CalibState& st) {
         be.offer(X, step);
         if (step == 1 && factor) {  // bounds are active: start again with a large penalty, which finds them in few steps
             eps = kPenalty;
-            nu = 0.0;
-            nu_round = 0.0;
-            keep = false;
-            std::fill(a.begin(), a.end(), 0.0);
-            v = w;
-            evaluate(0.0);
-            accept(0.0);
+            start();
         }
     }
 

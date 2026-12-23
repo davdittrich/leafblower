@@ -22,6 +22,9 @@
   `"greg"` could return them in data with missing values when no weights meet the targets. If the rows of a category
   with target 0 are the only ones with a value in some margin, `"greg"` can return the design weights.
 
+* `"greg"` goes on to weights with a low `chi2` when its first rounds move all weight to the rows without a value. Before,
+  it stopped there and returned one of its earlier steps.
+
 * `"greg"` with `bounds_mode = "unit"` could run without end when design weights differ by many powers of ten. It now ends.
 
 * `"raking"` and `"sinkhorn"` no longer lose a row with an extremely small design weight (near 1e-320) that the targets

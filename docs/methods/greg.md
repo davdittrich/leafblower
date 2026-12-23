@@ -46,6 +46,8 @@ After each round the solver computes an upper bound for the distance to the smal
 
 **Missing rows**: `S_j` is then compared with `t_j D`, where `D` is the weight of the rows with a value. The chi² of the margin is `n Σ (S_j / D − t_j)² / t_j`. It is not convex, because `D` changes with the weights. The bound still proves that no weights meet the targets. After this proof, each round minimizes the quadratic that has the value and the slope of the chi² at the last point. The run then ends when no weights lower the chi² by more than .1% to first order, or when a round at the last `ε` gains nothing. This is a local result: neither exit proves the smallest chi².
 
+`S_j = t_j D` also holds at `D = 0`, so the closest weights can leave a margin without weight. When a round ends there and no step met the tolerance, the solver starts these rounds again at the design weights. The chi² does not depend on `D`, so they keep weight in the margin.
+
 A bound below the present chi² proves that no weights meet the targets. A problem with a solution therefore never ends with status 5 because of a slow phase. It ends with status 0, or with status 4 when `max_iterations` is spent.
 
 A run does not stop at the first step that meets the tolerance. It continues to the exact weights.

@@ -107,3 +107,12 @@ assert abs(np.sum(w["weights"]) - n) < 1e-6 * n
 @pytest.mark.parametrize("seed", [261, 17530])  # the search for the total, the search for the step
 def test_line_search_ends_on_very_uneven_design_weights(seed):
     subprocess.run([sys.executable, "-W", "ignore", "-c", _UNEVEN, str(seed)], check=True, timeout=10)
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("mode", ["cell", "unit"])
+def test_a_margin_with_missing_rows_is_not_emptied(mode):
+    w = _run({"a": ["0", "1", "1", None], "b": ["0", "1", "0", None]},
+             {"a": {"0": .9, "1": .1}, "b": {"0": .1, "1": .9}}, d=np.array([.1, 2, 2, 1]), cap=4, mode=mode)
+    assert w[:3].sum() > 1
+    np.testing.assert_allclose(w[:3] / w[:3].sum(), [.5, .5, 0], atol=1e-2)

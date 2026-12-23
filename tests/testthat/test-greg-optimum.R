@@ -167,3 +167,18 @@ test_that("greg aims at the reported chi2 as soon as the targets are proved out 
   expect_identical(attr(w, "result")$status, 5L)
   expect_lt(attr(w, "result")$iterations, 45L)
 })
+
+test_that("greg does not empty a margin with missing rows when no weights meet the targets", {
+  # The rows with a value share both margins: the chi2 is smallest, 4 * (.4^2 / .9 + .4^2 / .1) * 2 = 128 / 9, at half each
+  # in the first two rows.
+  df <- data.frame(a = c("0", "1", "1", NA), b = c("0", "1", "0", NA))
+  tg <- list(a = c("0" = .9, "1" = .1), b = c("0" = .1, "1" = .9))
+  for (mode in c("cell", "unit")) for (metric in c("chi2", "kl")) {
+    r <- attr(w <- suppressWarnings(harvest(df, tg, method = "greg", design_weights = c(.1, 2, 2, 1), max_weight = 4,
+      bounds_mode = mode, max_iterations = 300L, attach_weights = FALSE,
+      convergence = list(metric = metric, absolute = 1e-8))), "result")
+    expect_identical(r$status, 5L, label = paste(mode, metric))
+    expect_lte(r$chi2, 128 / 9 * 1.001, label = paste(mode, metric))
+    expect_gt(sum(w[1:3]), 1, label = paste(mode, metric))
+  }
+})
