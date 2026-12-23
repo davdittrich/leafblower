@@ -6,7 +6,7 @@ test_that("logit reports a stall on tight bounds that cannot hold a target", {
   )
   target <- list(a = c("1" = 0.5, "2" = 0.5), b = c(x = 0.8, y = 0.2))
   w <- suppressWarnings(harvest(data, target, method = "logit", min_weight = 0.999, max_weight = 1.001,
-                                convergence = list(improvement = 1e-15), attach_weights = FALSE))
+                                convergence = list(metric = "max_err", improvement = 1e-15), attach_weights = FALSE))
   r <- attr(w, "result")
   expect_identical(r$status, 5L)
   expect_identical(r$convergence_used$convergence_reason, "stall")

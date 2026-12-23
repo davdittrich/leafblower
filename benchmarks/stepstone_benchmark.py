@@ -55,21 +55,21 @@ def bench_harvest(df: pd.DataFrame, targets: dict, n_runs: int = 5) -> dict:
 
     # Warmup (excludes JIT, paging, module import overhead)
     harvest(df, targets, method=METHOD, max_weight=MAX_WEIGHT,
-            max_iterations=MAX_ITER, convergence={"absolute": TOL},
+            max_iterations=MAX_ITER, convergence={"metric": "max_err", "absolute": TOL},
             attach_weights=False)
 
     times = []
     for _ in range(n_runs):
         t0 = time.perf_counter()
         weights = harvest(df, targets, method=METHOD, max_weight=MAX_WEIGHT,
-                          max_iterations=MAX_ITER, convergence={"absolute": TOL},
+                          max_iterations=MAX_ITER, convergence={"metric": "max_err", "absolute": TOL},
                           attach_weights=False)
         times.append(time.perf_counter() - t0)
 
     # Memory: peak allocation during one calibration call
     tracemalloc.start()
     harvest(df, targets, method=METHOD, max_weight=MAX_WEIGHT,
-            max_iterations=MAX_ITER, convergence={"absolute": TOL},
+            max_iterations=MAX_ITER, convergence={"metric": "max_err", "absolute": TOL},
             attach_weights=False)
     _, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
@@ -117,7 +117,7 @@ def main():
     print("\n--- Calibration quality (max |weighted - target|) ---")
     from leafblower import harvest
     df_out = harvest(df, targets, method=METHOD, max_weight=MAX_WEIGHT,
-                     max_iterations=MAX_ITER, convergence={"absolute": TOL},
+                     max_iterations=MAX_ITER, convergence={"metric": "max_err", "absolute": TOL},
                      attach_weights=True)
     w_col = df_out["weights"].values
     W = w_col.sum()

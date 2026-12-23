@@ -48,7 +48,7 @@ f6_fx <- list(
   # F10's S5 at design mass 1e-310
   S5 = f6_two(c("a1", "a1", "a2", "a2"), c("b1", "b2", "b1", "b2"), c(1e-310, 4/3, 4/3, 4/3),
               list(a = c(a1 = .6, a2 = .4), b = c(b1 = .5, b2 = .5)), min_weight = 0, max_weight = 1.3,
-              max_iterations = 5000, convergence = list(rule = "threshold", absolute = 1e-9))
+              max_iterations = 5000, convergence = list(metric = "max_err", rule = "threshold", absolute = 1e-9))
 )
 f6_fx$Z0 <- f6_fx$Z; f6_fx$Z0$args$min_weight <- 0
 f6_big <- function(n_y, tx) { # one or two margins on 60000 x rows and n_y y rows (no design)
@@ -88,7 +88,7 @@ test_that("oris keeps mass on a subnormal cell with a positive floor (F)", {
   }
   m <- "oris"
   for (bm in F6_BM) {
-    r <- f6_run(f6_fx$F, m, bounds_mode = bm, convergence = list(rule = "threshold", absolute = .6))
+    r <- f6_run(f6_fx$F, m, bounds_mode = bm, convergence = list(metric = "max_err", rule = "threshold", absolute = .6))
     expect_true(r$status != 0L || all(is.finite(r$w)), label = f6_env(m, bm, "status 0 with finite weights"))
   }
 })

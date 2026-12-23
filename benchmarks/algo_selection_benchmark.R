@@ -102,7 +102,7 @@ time_cell <- function(log_complexity, log_tol, K = 9L, seed_extra = 0L) {
     n_try <- as.integer(ceiling(n_try * 1.5))
   }
   if (is.null(bd)) stop("time_cell: could not generate feasible data after 5 attempts")
-  conv <- list(absolute = 10^log_tol)
+  conv <- list(metric = "max_err", absolute = 10^log_tol)
 
   time_algo <- function(method) {
     # 2 warmup runs (discarded)

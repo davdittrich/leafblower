@@ -11,7 +11,7 @@ test_that("RVAL.1: add_na_proportion errors when target does not sum to 1", {
   tgt <- list(x = c(a = 0.4, b = 0.3))
   expect_error(
     harvest(df, tgt, add_na_proportion = TRUE,
-            convergence = list(absolute = 1e-4)),
+            convergence = list(metric = "max_err", absolute = 1e-4)),
     regexp = "target.*x.*sum|sum.*1.*x",
     ignore.case = TRUE
   )
@@ -25,7 +25,7 @@ test_that("RVAL.1: add_na_proportion accepts valid target summing to 1", {
   tgt <- list(x = c(a = 0.55, b = 0.45))
   expect_no_error(
     harvest(df, tgt, add_na_proportion = TRUE,
-            convergence = list(absolute = 1e-4))
+            convergence = list(metric = "max_err", absolute = 1e-4))
   )
 })
 
@@ -37,7 +37,7 @@ test_that("RVAL.2: unknown ... arg emits warning listing the arg name", {
   df  <- data.frame(x = factor(sample(c("a", "b"), 100, replace = TRUE)))
   tgt <- list(x = c(a = 0.5, b = 0.5))
   expect_warning(
-    harvest(df, tgt, convergence = list(absolute = 1e-4),
+    harvest(df, tgt, convergence = list(metric = "max_err", absolute = 1e-4),
             typo_arg = 99),
     regexp = "typo_arg",
     ignore.case = TRUE
@@ -51,7 +51,7 @@ test_that("RVAL.2: normal call with no ... does not emit unknown-arg warning", {
   # Suppress unrelated warnings (budget, sparse, etc.)
   warns <- character(0)
   withCallingHandlers(
-    harvest(df, tgt, convergence = list(absolute = 1e-4)),
+    harvest(df, tgt, convergence = list(metric = "max_err", absolute = 1e-4)),
     warning = function(w) {
       warns <<- c(warns, conditionMessage(w))
       invokeRestart("muffleWarning")
@@ -64,15 +64,12 @@ test_that("RVAL.2: normal call with no ... does not emit unknown-arg warning", {
 # ---------------------------------------------------------------------------
 # META.2: pct alias in metric_int — resolve earlier, remove duplicate
 # ---------------------------------------------------------------------------
-test_that("META.2: convergence metric='pct' selects l1_weight (integer 5L)", {
+test_that("a metric has one name, as in Python", {
   set.seed(1)
   df  <- data.frame(x = factor(sample(c("a", "b"), 200, replace = TRUE)))
   tgt <- list(x = c(a = 0.5, b = 0.5))
-  # Should complete without error; pct maps to l1_weight=5L
-  expect_no_error(
-    harvest(df, tgt,
-            convergence = list(metric = "pct", absolute = 1e-4))
-  )
+  expect_error(harvest(df, tgt, convergence = list(metric = "pct")), "metric")
+  expect_error(harvest(df, tgt, convergence = list(criterion = "kl")), "Unknown convergence key")
 })
 
 test_that("META.2: convergence list(pct=0.005) still works (pct shorthand)", {
@@ -98,7 +95,7 @@ test_that("RVAL.4: bare weights= arg errors naming design_weights", {
   df  <- data.frame(x = factor(sample(c("a", "b"), 100, replace = TRUE)))
   tgt <- list(x = c(a = 0.5, b = 0.5))
   expect_error(
-    harvest(df, tgt, convergence = list(absolute = 1e-4),
+    harvest(df, tgt, convergence = list(metric = "max_err", absolute = 1e-4),
             weights = runif(100)),
     regexp = "design_weights"
   )

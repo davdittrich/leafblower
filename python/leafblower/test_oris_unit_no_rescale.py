@@ -43,7 +43,7 @@ def test_unit_with_room_sum_n_and_bounds():
                          "b": {"a": .33, "b": .33, "c": .34}},
                     method="oris", design_weights=d, min_weight=.3, max_weight=3,
                     bounds_mode="unit", max_iterations=500,
-                    convergence={"absolute": 1e-5}, attach_weights=False)
+                    convergence={"metric": "max_err", "absolute": 1e-5}, attach_weights=False)
     w = r["weights"]
     assert abs(w.sum() - n) < 1e-10 * n
     assert w.min() >= .3 - 1e-12 and w.max() <= 3 + 1e-12

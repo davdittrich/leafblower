@@ -77,9 +77,10 @@ the core scales them to sum n.}
 
 \item{convergence}{Named list controlling the stopping criterion. Accepted keys:
   \itemize{
-    \item \code{metric}: quality metric to monitor. One of \code{"max_err"}
-      (default), \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
-      \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}.
+    \item \code{metric}: quality metric to monitor. One of \code{"max_err"},
+      \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
+      \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}. The default depends on
+      the method, see below.
       \code{"l1_weight"} is the weight change of the solver from one step to the next.
       Status 0 needs that change below the tolerance. \code{greg}, \code{chebyshev},
       \code{greenkhorn} and \code{logit} do not measure it, so \code{"l1_weight"} and
@@ -93,20 +94,19 @@ the core scales them to sum n.}
     \item \code{tol}: tolerance value (default \code{0.001}).
     \item \code{stop_when}: \code{"any"} (default) or \code{"all"}.
   }
-  Shorthand keys (each sets metric+rule+tol simultaneously):
+  Shorthand keys (each sets rule and tol; \code{pct} also sets the metric):
   \itemize{
     \item \code{pct}: sets \code{metric="l1_weight"}, \code{rule="plateau"},
       \code{tol=pct}. Example: \code{list(pct = 0.001)}.
-    \item \code{absolute}: sets \code{metric="max_err"}, \code{rule="threshold"},
+    \item \code{absolute}: sets \code{rule="threshold"},
       \code{tol=absolute}. Example: \code{list(absolute = 1e-4)}.
-    \item \code{improvement}: sets \code{metric="max_err"}, \code{rule="improvement"},
+    \item \code{improvement}: sets \code{rule="improvement"},
       \code{tol=improvement}. Example: \code{list(improvement = 0.001)}.
   }
   Shorthands and explicit keys may be combined; explicit keys override shorthand
-  defaults. \code{convergence = list()} selects a per-method default metric equal
-  to that solver's natural objective (applied only when none of \code{metric},
-  \code{criterion}, \code{improvement}, \code{pct}, or \code{absolute} is set;
-  \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
+  defaults. Without any key, \code{rule="improvement"} and \code{tol = 0.001} apply. When no
+  \code{metric} (or \code{pct}) is named, also with \code{absolute} or \code{improvement}, the
+  metric is that of the method:
   \itemize{
     \item \code{oris}, \code{auto}, \code{raking}, \code{newton_kl}, \code{greenkhorn},
       \code{sinkhorn}: \code{marginal_kl}
@@ -115,6 +115,10 @@ the core scales them to sum n.}
     \item \code{greg}: \code{chi2}.
     \item \code{chebyshev}, \code{logit}: \code{max_err}.
   }
+  \code{marginal_kl} grows with the square of the share errors: below the tolerance
+  \code{tol}, a share can still miss its target by up to \code{sqrt(tol / 2)}, for example
+  .0007 with \code{absolute = 1e-6}. For a limit on the share errors, name the metric:
+  \code{list(metric = "max_err", absolute = 1e-6)}.
 
   \strong{chi2 cross-solver note:} chi2 is not directly comparable
   across methods. ORIS uses unnormalized cell mass as \code{W_total};

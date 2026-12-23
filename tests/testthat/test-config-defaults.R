@@ -11,13 +11,13 @@ test_that("the default scheduler is round_robin", {
   )
   baseline <- leafblower::harvest(
     data, target, max_weight = 3, method = "raking",
-    convergence = list(absolute = 1e-6),
+    convergence = list(metric = "max_err", absolute = 1e-6),
     attach_weights = FALSE
   )
   defaulted <- leafblower::harvest(
     data, target, max_weight = 3, method = "raking",
     scheduler = "round_robin",
-    convergence = list(absolute = 1e-6),
+    convergence = list(metric = "max_err", absolute = 1e-6),
     attach_weights = FALSE
   )
   expect_equal(as.numeric(baseline), as.numeric(defaulted), tolerance = 1e-12)

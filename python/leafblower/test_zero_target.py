@@ -71,5 +71,5 @@ def test_capacity_that_ends_within_rounding_of_n(mode):
 def test_total_stays_n_when_every_sweep_loses_mass(mode):
     w, _ = _run({"a": ["x", "z"], "b": ["t", "s"]},
                 {"a": {"x": 1., "z": 0.}, "b": {"s": .5, "t": .5}}, mode,
-                convergence={"absolute": 1e-9})
+                convergence={"metric": "max_err", "absolute": 1e-9})
     np.testing.assert_allclose(w.sum(), 2., rtol=1e-12)

@@ -14,13 +14,13 @@ test_that("greedy scheduler preserves feasibility and Pearson agreement", {
   rr <- leafblower::harvest(data, target, max_weight = 4,
                             method = "raking",
                             max_iterations = 200,
-                            convergence = list(absolute = 1e-5),
+                            convergence = list(metric = "max_err", absolute = 1e-5),
                             scheduler = "round_robin",
                             attach_weights = FALSE)
   grd <- leafblower::harvest(data, target, max_weight = 4,
                              method = "raking",
                              max_iterations = 200,
-                             convergence = list(absolute = 1e-5),
+                             convergence = list(metric = "max_err", absolute = 1e-5),
                              scheduler = "greedy",
                              attach_weights = FALSE)
   expect_gt(cor(as.numeric(rr), as.numeric(grd)), 0.995)

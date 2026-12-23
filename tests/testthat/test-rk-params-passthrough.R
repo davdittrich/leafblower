@@ -12,7 +12,7 @@ test_that("rk_calibrate honours caller-supplied max_weight (not overwritten by d
   # Pass max_weight=2.0. If rk_params_init were called on the supplied struct,
   # it would reset to the default (5.0) and weights could exceed 2.0.
   result <- harvest(df, tgt, method = "raking", max_weight = 2.0,
-                    convergence = list(absolute = 1e-6))
+                    convergence = list(metric = "max_err", absolute = 1e-6))
   weights <- result$weights
 
   # Check that max_weight=2.0 was honoured: all weights <= 2.0 (with tolerance)
@@ -29,7 +29,7 @@ test_that("rk_calibrate honours caller-supplied min_weight", {
   # Pass min_weight=0.5. If rk_params_init were called on the supplied struct,
   # it would reset to the default (0.0) and weights could drop below 0.5.
   result <- harvest(df, tgt, method = "raking", min_weight = 0.5,
-                    convergence = list(absolute = 1e-6))
+                    convergence = list(metric = "max_err", absolute = 1e-6))
   weights <- result$weights
 
   # Check that min_weight=0.5 was honoured: all weights >= 0.5 (with tolerance)

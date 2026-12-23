@@ -70,7 +70,7 @@ test_that("raking SRAA (accelerate=TRUE) bounds-blocked plateau exits STALL(5) (
 })
 
 test_that("box-infeasibility overrides even an explicit user tolerance → STALL(5) (jy0m.1)", {
-  # An EXPLICIT loose user tolerance (convergence=list(absolute=0.6)) accepts errRp up
+  # An EXPLICIT loose user tolerance (convergence=list(metric = "max_err", absolute=0.6)) accepts errRp up
   # to 0.6, and the seed-88 fixture plateaus at errRp≈0.5. But this fixture is PROVABLY
   # box-infeasible (a=p: target .2 vs empirical .7 needs ratio 0.29 < min_weight 0.7),
   # so RK_OK would be a false success claim on an unreachable margin. The box

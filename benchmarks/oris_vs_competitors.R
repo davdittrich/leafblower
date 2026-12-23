@@ -110,7 +110,7 @@ run_input_class <- function(input_class, df, tgt, max_weight, n_categories) {
   # `convergence` param): metric="marginal_kl", rule="improvement", tol=0.001.
   # Passed explicitly (not convergence=list()) so the intent is visible at
   # the call site. Originally this arm passed the `absolute` shorthand,
-  # which forces metric="max_err"/rule="threshold" — survey::calibrate's
+  # which then forced metric="max_err"/rule="threshold" — survey::calibrate's
   # own native stopping rule, not oris's. That silently made the solver
   # stop the instant it first crossed the tolerance instead of continuing
   # to refine on its own plateau-detection rule, exactly the "stopped

@@ -15,7 +15,7 @@ test_that("T1: newton_kl K=3 status=0 max_error < 1e-6", {
     c = c(Y=0.45, O=0.40, S=0.15)
   )
   r <- harvest(df, tgt, method="newton_kl",
-               convergence=list(absolute=1e-7), max_iterations=50L,
+               convergence=list(metric = "max_err", absolute=1e-7), max_iterations=50L,
                attach_weights=FALSE)
   res <- attr(r, "result")
   expect_equal(res$status, 0L,
@@ -110,7 +110,7 @@ test_that("CXX.3: newton_kl converges on stiff skewed targets", {
     c = c(M=0.6, F=0.4)
   )
   r <- harvest(df, tgt, method="newton_kl",
-               convergence=list(absolute=1e-7), max_iterations=80L,
+               convergence=list(metric = "max_err", absolute=1e-7), max_iterations=80L,
                attach_weights=FALSE, verbose=0L)
   res <- attr(r, "result")
   expect_equal(res$status, 0L,

@@ -1,5 +1,21 @@
 # leafblower 0.1.2
 
+* Python reads `convergence` as R does. `absolute` sets only the absolute tolerance, `improvement` and `pct` only the
+  relative one, and `tol` the one that the rule uses. Before, Python put the value of a shorthand into the tolerance
+  of the named rule: `{"absolute": x, "rule": "improvement"}` set the relative tolerance to `x`.
+  R no longer accepts the key `criterion` or the value `metric = "pct"`; use `metric` and `"l1_weight"`.
+
+* BREAKING: a run that names no metric now always uses the default metric of its method: `"marginal_kl"` for `"oris"`,
+  `"raking"`, `"sinkhorn"`, `"greenkhorn"`, `"newton_kl"` and `"auto"`, `"chi2"` for `"greg"`, `"max_err"` for
+  `"chebyshev"` and `"logit"`. Before, the shorthands `convergence = list(absolute = )` and
+  `list(improvement = )`, the raw Python binding and `rk_calibrate()` in C used `"max_err"`.
+
+  - `marginal_kl` grows with the square of the share errors. With `absolute = 1e-6`, a share can now miss its target
+    by up to .0007 (`sqrt(1e-6 / 2)`). For a limit on the share errors, use
+    `list(metric = "max_err", absolute = 1e-6)`; it gives the weights of before.
+  - In C, `rk_params_init()` sets `metric` to -1, the default of the method. The value 0 still selects `max_err`.
+  - `harvest()` in R no longer ignores `metric`, `rule`, `tol`, `absolute` and `stop_when` next to `improvement`.
+
 * BREAKING: `"raking"` runs accelerated by default, and the argument `sor` is gone from `harvest()` in R and Python.
   `accelerate` is now `NULL` (Python: `None`): on for `"raking"`, also when `"auto"` picks it, and off for
   `"greenkhorn"`. The acceleration of `"raking"` is now SQUAREM (Varadhan & Roland 2008) and no longer Anderson

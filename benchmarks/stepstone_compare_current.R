@@ -65,7 +65,7 @@ t0 <- Sys.time()
 r_cell <- suppressWarnings(
   leafblower::harvest(df, tgt, method="oris",
     max_weight=5, min_weight=0,
-    max_iterations=3000L, convergence=list(absolute=1e-10),
+    max_iterations=3000L, convergence=list(metric = "max_err", absolute=1e-10),
     bounds_mode="cell", attach_weights=FALSE)
 )
 wall_cell <- as.numeric(Sys.time()-t0, units="secs")
@@ -81,7 +81,7 @@ t0 <- Sys.time()
 r_unit <- suppressWarnings(
   leafblower::harvest(df, tgt, method="oris",
     max_weight=5, min_weight=0,
-    max_iterations=3000L, convergence=list(absolute=1e-10),
+    max_iterations=3000L, convergence=list(metric = "max_err", absolute=1e-10),
     bounds_mode="unit", attach_weights=FALSE)
 )
 wall_unit <- as.numeric(Sys.time()-t0, units="secs")

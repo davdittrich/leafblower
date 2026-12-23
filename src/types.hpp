@@ -16,6 +16,7 @@ enum class SchedulerMode : int { ROUND_ROBIN = 0, GREEDY = 1 };
 // ── End overlay config ─────────────────────────────────────────────
 
 enum class CalibMetric : int {
+    METHOD_DEFAULT = -1,  // not named by the caller; dispatch_solver sets default_metric(alg)
     MAX_ERR    = 0,
     MEAN_ERR   = 1,
     KL         = 2,

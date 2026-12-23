@@ -26,7 +26,7 @@ test_that("unit mode, with room: sum w = n and every weight in bounds", {
     harvest(df, list(a = c(a = .4, b = .35, c = .25), b = c(a = .33, b = .33, c = .34)),
             method = "oris", design_weights = d, min_weight = .3, max_weight = 3,
             bounds_mode = "unit", max_iterations = 500L,
-            convergence = list(absolute = 1e-5)))
+            convergence = list(metric = "max_err", absolute = 1e-5)))
   expect_lt(abs(sum(res$weights) - n), 1e-10 * n)
   expect_true(all(res$weights >= .3 - 1e-12 & res$weights <= 3 + 1e-12))
 })

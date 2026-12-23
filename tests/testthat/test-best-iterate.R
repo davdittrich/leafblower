@@ -8,7 +8,7 @@ test_that("A5: best_error <= max_error for oris", {
   target <- list(a = c("1" = 0.5, "2" = 0.5), b = c("1" = 0.5, "2" = 0.5))
   w <- leafblower::harvest(data, target, max_weight = 5, method = "oris",
                            max_iterations = 200,
-                           convergence = list(absolute = 1e-6),
+                           convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   expect_lte(result$best_error, result$max_error)
@@ -26,7 +26,7 @@ test_that("A5: best_error <= max_error for raking", {
   target <- list(a = c("1" = 0.5, "2" = 0.5), b = c("1" = 0.5, "2" = 0.5))
   w <- leafblower::harvest(data, target, max_weight = 5, method = "raking",
                            max_iterations = 200,
-                           convergence = list(absolute = 1e-6),
+                           convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   expect_lte(result$best_error, result$max_error)
@@ -38,7 +38,7 @@ test_that("A5: best_weights is obs-level, length n, sum normalized to n", {
   data <- data.frame(a = factor(sample(c("1", "2"), n, replace = TRUE)))
   target <- list(a = c("1" = 0.5, "2" = 0.5))
   w <- leafblower::harvest(data, target, max_weight = 5, method = "oris",
-                           convergence = list(absolute = 1e-6),
+                           convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   expect_length(result$best_weights, n)
@@ -62,7 +62,7 @@ test_that("A6: stepstone best-iterate within 5% of reference", {
   })
   w <- leafblower::harvest(data, target, max_weight = 5, method = "oris",
                            max_iterations = 3000,
-                           convergence = list(absolute = 1e-6),
+                           convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   ref <- readRDS(ref_path)
@@ -82,7 +82,7 @@ test_that("z8wx: best_weights sum=n and best_error<=max_error", {
   )
   w <- leafblower::harvest(data, target, max_weight = 2, method = "oris",
                            max_iterations = 300,
-                           convergence = list(absolute = 1e-6),
+                           convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   expect_equal(sum(result$best_weights), n, tolerance = 1e-6)
@@ -97,7 +97,7 @@ test_that("qbsf: best_iter is positive (cumulative counter confirmed)", {
   target <- list(a = c("1"=0.4, "2"=0.4, "3"=0.2))
   w <- leafblower::harvest(data, target, max_weight = 2, method = "oris",
                            max_iterations = 100,
-                           convergence = list(absolute = 1e-10),
+                           convergence = list(metric = "max_err", absolute = 1e-10),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   expect_gte(result$best_iter, 1L)

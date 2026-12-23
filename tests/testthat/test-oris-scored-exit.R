@@ -12,7 +12,7 @@ test_that("oris status-0 exit meets the absolute tolerance on the returned weigh
   df <- data.frame(v = factor(c("x", "y", "y", "y")))
   tg <- list(v = c(x = .63, y = .37))
   r <- suppressWarnings(harvest(df, tg, method = "oris", max_weight = 2.5,
-                                convergence = list(absolute = .002)))
+                                convergence = list(metric = "max_err", absolute = .002)))
   a <- attr(r, "result")
   ret <- max_err(r$weights, df, tg)
   # x <= 2.5 of n = 4 caps its share at .625: no capped weights reach .002, so
@@ -56,7 +56,7 @@ test_that("solvable capped oris still exits on the criterion within tolerance", 
   df <- data.frame(a = factor(substr(key, 1, 1)), b = factor(substr(key, 2, 2)))
   tg <- list(a = c(p = .45, q = .30, r = .25), b = c(s = .35, t = .65))
   r <- suppressWarnings(harvest(df, tg, method = "oris", max_weight = 1.48,
-                                convergence = list(absolute = 1e-8), max_iterations = 2000L))
+                                convergence = list(metric = "max_err", absolute = 1e-8), max_iterations = 2000L))
   a <- attr(r, "result")
   expect_identical(a$status, 0L)
   expect_identical(a$convergence_used$convergence_reason, "criterion")

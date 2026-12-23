@@ -155,8 +155,8 @@ int validate_calibrate_inputs(int n, int K,
         return err("inner_max_iter (max_iterations) must be >= 1");
 
     /* Enum range guards: prevent silent UB from out-of-range static_cast */
-    if (p->metric < 0 || p->metric > 6)
-        return err("metric out of range [0,6]: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL");
+    if (p->metric < -1 || p->metric > 6)
+        return err("metric out of range [-1,6]: -1=default of the method 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL");
     // GH1-F23 (owner ruling 2026-12-22): reject, never replace, a metric the method does not measure.
     if (p->metric == static_cast<int>(CalibMetric::L1_WEIGHT) && !l1_weight_supported(p->algorithm)) {
         char msg[256];

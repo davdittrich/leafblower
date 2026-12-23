@@ -86,15 +86,14 @@ int compute_normal_equations(const CellTable& ct,
 // GMW dependency:
 //   dpotrf requires positive-definite input. C1 introduced the Gill-Murray-
 //   Wright column-norm bound; G1 preserves PD by perturbing the diagonal up-
-//   front using a single bump derived from the same gamma/xi scale, plus the
-//   caller-supplied eps_perturb floor. We do not retry dpotrf on info>0:
-//   dpotrf overwrites the lower triangle in place, so a retry would need a
-//   full copy. Instead we pre-bump aggressively (max(eps_perturb,
-//   sqrt(eps_machine) * (gamma+beta2))) which is safe relative to numerical
+//   front using a single bump derived from the same gamma/xi scale. We do not
+//   retry dpotrf on info>0: dpotrf overwrites the lower triangle in place, so a
+//   retry would need a full copy. Instead we pre-bump aggressively
+//   (sqrt(eps_machine) * (gamma+beta2)) which is safe relative to numerical
 //   noise yet small enough to preserve solution accuracy. Truly indefinite
 //   inputs return RK_ERR_BADARG and the caller falls back to its error path.
 // ─────────────────────────────────────────────────────────────────────────────
-int cholesky_factor_inplace(double* A, size_t n, double eps_perturb)
+int cholesky_factor_inplace(double* A, size_t n)
 {
     if (n > static_cast<size_t>(kNCatsTotalMax) + 1) return RK_ERR_BADARG;
     if (n == 0) return RK_OK;
@@ -119,10 +118,9 @@ int cholesky_factor_inplace(double* A, size_t n, double eps_perturb)
     // floor, scaled by (gamma + beta2) which captures the matrix's dominant
     // magnitude. This is large enough to absorb roundoff on PSD inputs that
     // sit at the edge of indefiniteness, but small enough not to perturb the
-    // solution beyond solver tolerances (kEpsCholesky = 1e-10 is a typical caller
-    // floor; we honor that as a lower bound).
+    // solution beyond solver tolerances.
     const double sqrt_eps = std::sqrt(std::numeric_limits<double>::epsilon());
-    const double bump = std::max(eps_perturb, sqrt_eps * (gamma + beta2));
+    const double bump = sqrt_eps * (gamma + beta2);
     for (size_t i = 0; i < n; ++i) A[i * n + i] += bump;
 
     char uplo = 'L';

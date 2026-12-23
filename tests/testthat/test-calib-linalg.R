@@ -13,7 +13,7 @@ test_that("calib_linalg: LDLT correctness via greg on balanced 1-margin problem"
   target <- list(a = c("1" = 0.33, "2" = 0.34, "3" = 0.33))
 
   w_greg <- harvest(data, target, method = "greg",
-                    convergence = list(absolute = 1e-6),
+                    convergence = list(metric = "max_err", absolute = 1e-6),
                     attach_weights = FALSE)
   r_greg <- attr(w_greg, "result")
 
@@ -37,7 +37,7 @@ test_that("calib_linalg: LDLT handles near-singular (zero category) via regulari
   target <- list(a = c("1" = 0.45, "2" = 0.45, "3" = 0.1))
 
   w_greg <- harvest(data, target, method = "greg",
-                    convergence = list(absolute = 1e-6),
+                    convergence = list(metric = "max_err", absolute = 1e-6),
                     attach_weights = FALSE)
   r_greg <- attr(w_greg, "result")
 
@@ -65,7 +65,7 @@ test_that("calib_linalg: LDLT on 2-margin balanced problem", {
   )
 
   w_greg <- harvest(data, target, method = "greg",
-                    convergence = list(absolute = 1e-6),
+                    convergence = list(metric = "max_err", absolute = 1e-6),
                     attach_weights = FALSE)
   r_greg <- attr(w_greg, "result")
 
@@ -104,7 +104,7 @@ test_that("calib_linalg: GMW bound prevents L blow-up on nearly-singular margins
 
   w <- tryCatch(
     harvest(data, target, method = "greg",
-            convergence = list(absolute = 1e-6),
+            convergence = list(metric = "max_err", absolute = 1e-6),
             attach_weights = FALSE),
     error = function(e) e
   )

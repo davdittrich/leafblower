@@ -227,7 +227,7 @@ test_that("default method (no method arg) routes to oris", {
   )
   res <- leafblower::harvest(df, tgt,
                               max_weight = Inf, min_weight = 0,
-                              convergence = list(absolute = 1e-3))
+                              convergence = list(metric = "max_err", absolute = 1e-3))
   expect_equal(attr(res, "algorithm"), "oris")
 })
 

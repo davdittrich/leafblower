@@ -22,7 +22,7 @@
        tg = list(a = setNames(c(.6, .1, .1, .1, .1), 0:4), b = setNames(rep(.25, 4), 0:3)))
 }
 .f14_run <- function(f, method, B, ..., max_weight = 4,
-                     convergence = list(absolute = 1e-12)) {
+                     convergence = list(metric = "max_err", absolute = 1e-12)) {
   w <- suppressWarnings(harvest(f$df, f$tg, method = method, max_iterations = B,
     max_weight = max_weight, min_weight = 0, design_weights = f[["d"]],
     convergence = convergence, attach_weights = FALSE, ...))
@@ -82,7 +82,7 @@ test_that("T4: accelerated runs never exceed max_iterations evaluations", {
   f <- .f14_P()
   for (B in 1:12) {
     r <- .f14_run(f, "greenkhorn", B, accelerate = TRUE, max_weight = 20,
-                  convergence = list(absolute = 1e-4))
+                  convergence = list(metric = "max_err", absolute = 1e-4))
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("greenkhorn", B))
   }
 })
@@ -90,7 +90,7 @@ test_that("T4: accelerated runs never exceed max_iterations evaluations", {
 test_that("T5: accelerated greenkhorn scores the step that spends the budget", {
   g <- gh1_gen_capped(2)
   run <- function(B) .f14_run(list(df = g$d, tg = g$tg), "greenkhorn", B, accelerate = TRUE, max_weight = g$cap,
-                              convergence = list(absolute = 2e-6))
+                              convergence = list(metric = "max_err", absolute = 2e-6))
   r <- run(40L)
   expect_identical(c(r$status, r$iterations), c(0L, 40L))
   expect_lt(r$max_error, 2e-6)
@@ -99,7 +99,7 @@ test_that("T5: accelerated greenkhorn scores the step that spends the budget", {
 
 test_that("T6: greenkhorn returns 5 only when it stops before the budget", {
   run <- function(B) .f14_run(.f14_G(), "greenkhorn", B, max_weight = 5,
-                              convergence = list(improvement = 1e-15))
+                              convergence = list(metric = "max_err", improvement = 1e-15))
   for (B in c(5L, 20L)) {
     r <- run(B)
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("B", B))
@@ -122,7 +122,7 @@ test_that("T8: logit without progress on its one step returns 4", {
   f <- list(df = df, tg = tg, d = c(3.91436618072739, 5.7399871128625, 0.422937395256525,
                                     0.555009022185958))
   expect_identical(.f14_run(f, "logit", 1L, max_weight = 2.15577411064878,
-                            convergence = list(absolute = 1e-10))$status, 4L)
+                            convergence = list(metric = "max_err", absolute = 1e-10))$status, 4L)
 })
 
 test_that("T12: the retry of AUTO after a last-sweep raking stall is never worse", {

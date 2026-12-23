@@ -188,7 +188,7 @@ test_that("eb79.16: non-default convergence cfg on a feasible fixture still conv
   # scales with the user tol and must NOT spuriously flip a feasible case.
   w_thr <- harvest(data, target, method = "logit", min_weight = 0.2, max_weight = 5,
                    max_iterations = 500L, attach_weights = FALSE,
-                   convergence = list(absolute = 1e-3))
+                   convergence = list(metric = "max_err", absolute = 1e-3))
   r_thr <- attr(w_thr, "result")
   expect_equal(r_thr$status, 0L, label = "absolute-rule feasible fixture: status RK_OK=0")
   # Loose user tol (absolute=1e-3): the absolute gate stops at max_abs_resid<=1e-3*n,
@@ -333,7 +333,7 @@ test_that("F34: margins that conflict only together stop with status 5, on the l
   expect_identical(last$w, o$w)
   # The stop does not read the tolerance.
   expect_identical(.f34_logit(df, tg, max_weight = 6, min_weight = .2,
-                              convergence = list(absolute = 1e-300))$r$iterations, o$r$iterations)
+                              convergence = list(metric = "max_err", absolute = 1e-300))$r$iterations, o$r$iterations)
 })
 
 test_that("F34: status 0 needs the selected metric below its tolerance", {

@@ -10,7 +10,7 @@ test_that("all solvers produce same output after select_metric struct migration"
   for (m in c("oris", "chebyshev", "raking", "sinkhorn")) {
     w <- suppressWarnings(
       leafblower::harvest(df, pop, method = m, max_iterations = 500L,
-                          convergence = list(absolute = 1e-3))
+                          convergence = list(metric = "max_err", absolute = 1e-3))
     )
     r <- attr(w, "result")
     expect_lte(r$max_error, 1e-3, label = paste("max_error for", m))

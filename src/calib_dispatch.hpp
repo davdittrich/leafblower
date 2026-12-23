@@ -80,6 +80,17 @@ static_assert(RK_ALG_NEWTON_KL == 11,
 static_assert(sizeof(kAlgNames) / sizeof(kAlgNames[0]) == 12,
     "lbw::kAlgNames must cover all 12 enum slots 0..11");
 
+/// The one owner of the default metric of a method; harvest() in R and Python and the C API send
+/// CalibMetric::METHOD_DEFAULT when the user names none. AUTO resolves with the method it picked.
+inline CalibMetric default_metric(rk_algorithm_t alg) noexcept {
+    switch (alg) {
+        case RK_ALG_GREG:      return CalibMetric::CHI2;     // its own objective
+        case RK_ALG_CHEBYSHEV:                               // its own objective
+        case RK_ALG_LOGIT:     return CalibMetric::MAX_ERR;
+        default:               return CalibMetric::MARGINAL_KL;
+    }
+}
+
 // Select the active metric value from the pre-computed metric set.
 // The caller provides all seven metric values in canonical order; only the
 // one matching `metric` is used. marginal_kl defaults to 0.0 for callers
@@ -102,8 +113,9 @@ inline double select_metric(
         case CalibMetric::GRAKE_NORM:  return grake_norm;
         case CalibMetric::L1_WEIGHT:   return l1_weight;
         case CalibMetric::MARGINAL_KL: return marginal_kl;
+        case CalibMetric::METHOD_DEFAULT: break;  // dispatch_solver resolves it before every solve
     }
-    return max_err;  // unreachable; exhaustive enum silences -Wreturn-type
+    return std::numeric_limits<double>::quiet_NaN();  // unreachable; NaN meets no tolerance
 }
 
 /// The value of a KL metric that rounding alone can give an exact fit of n rows; 0 for the
@@ -1692,6 +1704,10 @@ inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
 // Solver-by-solver migration (D-01, 02-CONTEXT.md) adds one case arm per plan.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
     normalize_to_sum_n(st.weights, st.n);   // GH1-F16: the solve is scale-free in d
+    if (st.convergence_cfg.metric == CalibMetric::METHOD_DEFAULT)
+        st.convergence_cfg.metric = default_metric(alg);
+    // every exit of a solver, the early ones too, reports the metric of this run
+    out.convergence_metric = static_cast<int>(st.convergence_cfg.metric);
     switch (alg) {
         case RK_ALG_SINKHORN: {
             auto res = lbw::sinkhorn_solve(st);
@@ -1704,7 +1720,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
             out.convergence_rule             = res.base.convergence_rule;
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
@@ -1729,7 +1744,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
             out.convergence_rule             = res.base.convergence_rule;
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
@@ -1754,7 +1768,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
             out.convergence_rule             = res.base.convergence_rule;
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
@@ -1779,7 +1792,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
             out.convergence_rule             = res.base.convergence_rule;
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
@@ -1830,7 +1842,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
             out.convergence_rule             = res.base.convergence_rule;
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
@@ -1861,7 +1872,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
             out.convergence_rule             = res.base.convergence_rule;
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
@@ -1889,7 +1899,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
             out.convergence_rule             = res.base.convergence_rule;
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;
@@ -1914,7 +1923,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             out.chi2                         = res.base.chi2;
             out.l1_weight_change             = res.base.l1_weight_change;
             out.grake_norm                   = res.base.grake_norm;
-            out.convergence_metric           = res.base.convergence_metric;
             out.convergence_rule             = res.base.convergence_rule;
             out.convergence_tol              = res.base.convergence_tol;
             out.convergence_iter             = res.base.convergence_iter;

@@ -23,7 +23,7 @@ test_that("every method drives a zero-target category to zero", {
     expect_lte(sum(r$w[z]) / 300, 1e-6, label = paste(lab, "z share"))
   }
   for (mode in .f17_modes) for (m in c("sinkhorn", "raking", "greenkhorn")) {
-    r <- .f17(f$d, f$tg, m, mode, convergence = list(absolute = 1e-9))
+    r <- .f17(f$d, f$tg, m, mode, convergence = list(metric = "max_err", absolute = 1e-9))
     expect_identical(r$status, 0L, label = paste(m, mode))
     expect_true(all(r$w[z] == 0), label = paste(m, mode, "z weights exactly 0"))
   }
@@ -61,7 +61,7 @@ test_that("a zero-target level without rows is valid for every method", {
 test_that("sinkhorn meets solvable capped targets with zero-target cells", {
   g <- gh1_gen(2)
   r <- .f17(g$d, gh1_targets_capped(g, 4), max_weight = 4, max_iterations = 2000,
-            convergence = list(absolute = 1e-9))
+            convergence = list(metric = "max_err", absolute = 1e-9))
   expect_identical(r$status, 0L)
 })
 
@@ -90,7 +90,7 @@ test_that("sinkhorn keeps total n when zero targets take mass from other margins
     # Zeroing z empties s, so every sweep loses mass.
     r <- .f17(data.frame(a = factor(c("x", "z")), b = factor(c("t", "s"))),
               list(a = c(x = 1, z = 0), b = c(s = .5, t = .5)), mode = mode,
-              convergence = list(absolute = 1e-9))
+              convergence = list(metric = "max_err", absolute = 1e-9))
     expect_equal(sum(r$w), 2, tolerance = 1e-12)
     expect_true(r$status %in% 4:5)
   }

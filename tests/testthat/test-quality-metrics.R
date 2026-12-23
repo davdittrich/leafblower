@@ -8,7 +8,7 @@ test_that("A7: all 5 quality metrics present in calib_result for oris", {
   target <- list(a = c("1"=0.5,"2"=0.5), b = c("1"=1/3,"2"=1/3,"3"=1/3))
   w <- leafblower::harvest(data, target, max_weight = 5, method = "oris",
                            max_iterations = 500,
-                           convergence = list(absolute = 1e-6),
+                           convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   for (nm in c("max_error", "mean_error", "kl", "chi2", "l1_weight_change"))
@@ -31,7 +31,7 @@ test_that("A7: all 5 quality metrics present in calib_result for raking", {
   target <- list(a = c("1"=0.5,"2"=0.5), b = c("1"=1/3,"2"=1/3,"3"=1/3))
   w <- leafblower::harvest(data, target, max_weight = 5, method = "raking",
                            max_iterations = 500,
-                           convergence = list(absolute = 1e-6),
+                           convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   for (nm in c("max_error", "mean_error", "kl", "chi2", "l1_weight_change"))
@@ -50,7 +50,7 @@ test_that("A7: metrics non-zero after max_iter exit (solver exits before kErrChe
   target <- list(a = c("1"=1/3,"2"=1/3,"3"=1/3))
   w <- leafblower::harvest(data, target, max_weight = 5, method = "oris",
                            max_iterations = 1,
-                           convergence = list(absolute = 1e-20),  # impossible threshold
+                           convergence = list(metric = "max_err", absolute = 1e-20),  # impossible threshold
                            attach_weights = FALSE)
   result <- attr(w, "result")
   # Metrics must be populated (finite) even after 1 iteration:
@@ -73,7 +73,7 @@ test_that("a0gk: metrics finite at exit with MAX_ERR criterion (gated path)", {
   target <- list(a = c("1"=1/3,"2"=1/3,"3"=1/3), b = c("X"=0.5,"Y"=0.5))
   w <- leafblower::harvest(data, target, max_weight = 10, method = "oris",
                            max_iterations = 100,
-                           convergence = list(absolute = 1e-3),
+                           convergence = list(metric = "max_err", absolute = 1e-3),
                            attach_weights = FALSE)
   result <- attr(w, "result")
   expect_true(is.finite(result$mean_error))

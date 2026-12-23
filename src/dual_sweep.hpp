@@ -314,7 +314,7 @@ inline bool over_relax(DualSweep& s) {
         for (int i = 0; i < C; i++) b[a] += s.t[i] * (fp[a][i] - fp[a + 1][i]) * fp[0][i];
     }
     // The factorization adds 2 sqrt(eps) = 3e-8 times the largest diagonal entry: the ridge of this problem.
-    if (cholesky_factor_inplace(A, q, 0.0) != RK_OK) return false;
+    if (cholesky_factor_inplace(A, q) != RK_OK) return false;
     cholesky_solve(A, q, b);
     std::fill(s.d.begin(), s.d.end(), 0.0);
     for (int a = 0; a < q; a++)

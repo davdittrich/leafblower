@@ -12,7 +12,7 @@ for (m in methods_to_test) {
       tgt <- list(x = c(a = 0.5, b = 0.5))
       expect_no_error(
         harvest(df, tgt, method = method, max_iterations = 10L,
-                convergence = list(absolute = 0.1))
+                convergence = list(metric = "max_err", absolute = 0.1))
       )
     })
   })
@@ -50,7 +50,7 @@ test_that("unknown method rejected by R layer (C++ kAlgMap fallback not reachabl
   tgt <- list(x = c(a = 0.5, b = 0.5))
   expect_error(
     harvest(df, tgt, method = "nonexistent_method", max_iterations = 10L,
-            convergence = list(absolute = 0.1)),
+            convergence = list(metric = "max_err", absolute = 0.1)),
     regexp = "must be exactly one of"
   )
 })

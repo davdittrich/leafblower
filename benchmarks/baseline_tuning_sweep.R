@@ -32,7 +32,7 @@ results <- do.call(rbind, lapply(seq_len(nrow(grid)), function(i) {
     method         = "oris",
     bounds_mode    = g$bounds_mode,
     max_iterations = g$max_iterations,
-    convergence    = list(absolute = 1e-10),
+    convergence    = list(metric = "max_err", absolute = 1e-10),
     attach_weights = FALSE
   )
   wall <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
