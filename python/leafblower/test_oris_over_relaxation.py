@@ -66,3 +66,11 @@ def test_oris_lifts_a_tiny_capped_cell_to_its_solution_value(fx, metric):
                 max_weight=cap, convergence={"metric": metric, "rule": "threshold", "tol": 1e-9})
     assert r["status"] == 0
     assert np.abs(x - want).max() <= (1e-6 if metric == "max_err" else 1e-3)
+
+
+def test_oris_reports_the_weight_change_of_its_last_sweep_when_its_proof_ends_the_sweeps():
+    d = pd.DataFrame({"a": list("00100"), "b": list("01011"), "c": list("10010")})
+    tg = {v: {"0": p, "1": 1 - p} for v, p in zip("abc", (.6, .2, .6))}
+    late, last = (_run(d, tg, b, design_weights=np.array([.1, 2, 2, .1, 2]), max_weight=2,
+                       convergence={"metric": "marginal_kl", "absolute": 1e-8})[1]["l1_weight_change"] for b in (30, 2))
+    np.testing.assert_allclose(late, last, rtol=1e-12)

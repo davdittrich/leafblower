@@ -113,6 +113,7 @@ ORISResult oris_solve(CalibState& st) {
     double best_prev = std::numeric_limits<double>::infinity();
     FlatFit fit_flat;
     const double tol_met = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
+    int measured = 0;  // the last sweep whose weight change is in the result
 
     for (int iter = 1; used < st.inner_max_iter; iter++) {
         const bool check = iter == 1 || iter % kErrCheckInterval == 0 || used + 1 == st.inner_max_iter;
@@ -121,6 +122,13 @@ ORISResult oris_solve(CalibState& st) {
             s.bound(s.X.data(), be.X_prev.data(), 0, ct.M_cell);  // or from the masses after the longer step
         if (s.unreachable && metric == CalibMetric::MARGINAL_KL && !(be.best.best_metric < tol_met)) {
             if (ref_end == 0) refine();
+            if (measured < iter - 1) {  // the masses at the end of the last sweep are in X_prev, its start is lf_in
+                X.swap(be.X_prev);
+                s.lf = s.lf_in;
+                rebuild(s);
+                s.bound(s.X.data(), be.X_prev.data(), 0, ct.M_cell);
+                res.base.l1_weight_change = be.change(X);
+            }
             break;
         }
         s.lf_in = s.lf;
@@ -142,6 +150,7 @@ ORISResult oris_solve(CalibState& st) {
             const double errRp   = cm.errRp;
             if (be.W > 0.0) res.base.max_error = errRp;
 
+            measured = iter;
             res.base.l1_weight_change = cm.l1;  // oris_finalize reports the other metrics from the returned weights
 
             // Trajectory probe: capture at requested iterations (captured on the

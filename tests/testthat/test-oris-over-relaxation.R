@@ -64,3 +64,12 @@ test_that("a larger budget never gives oris a worse fit", {
     if (s %% 2) expect_lte(kl[9], 1e-12, label = paste("final KL, problem", s))
   }
 })
+
+test_that("oris reports the weight change of its last sweep when its proof ends the sweeps", {
+  d  <- data.frame(a = strsplit("00100", "")[[1]], b = strsplit("01011", "")[[1]], c = strsplit("10010", "")[[1]])
+  tg <- lapply(c(a = .6, b = .2, c = .6), function(p) c("0" = p, "1" = 1 - p))
+  run <- function(b) .br_run(d, tg, "oris", b, design_weights = c(.1, 2, 2, .1, 2), max_weight = 2, min_weight = 0,
+                             convergence = list(metric = "marginal_kl", absolute = 1e-8))$r$l1_weight_change
+  expect_gt(abs(run(1L) - run(2L)), .1)
+  expect_equal(run(30L), run(2L), tolerance = 1e-12)
+})
