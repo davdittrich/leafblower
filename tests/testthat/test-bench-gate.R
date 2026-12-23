@@ -1,11 +1,29 @@
-# GH1-F52: the owner's rule for the full stepstone data. benchmarks/stepstone_fulldata_gate.R writes the report.
+# GH1-F52: the owner's rule for the full stepstone data. LBW_FULLDATA names the private file when it is
+# not in this checkout. The test prints two summary numbers and nothing of a respondent.
 test_that("stepstone fulldata: default oris fits no worse than autumn and agrees with it", {
   skip_on_cran()
   # Only run when explicitly triggered (not in normal devtools::test() runs).
   skip_if(Sys.getenv("LBW_BENCH_GATE") == "")
-  r <- readRDS(bench_path("stepstone_fulldata_gate_report.rds"))
-  expect_lte(r$margin_kl[r$config == "oris"], r$margin_kl[r$config == "autumn"])
-  expect_gte(r$cor_autumn[r$config == "oris"], .99)
+  path <- Sys.getenv("LBW_FULLDATA", bench_path("stepstone_fulldata_bench_data.parquet"))
+  if (!file.exists(path))
+    stop("NOT JUDGED on the full data: the private file ", path, " is absent (set LBW_FULLDATA)", call. = FALSE)
+  target <- lapply(jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json")),
+                   function(x) { v <- unlist(x); v / sum(v) })
+  data   <- as.data.frame(arrow::read_parquet(path))[names(target)]
+  autumn <- readRDS(test_path("fixtures", "stepstone_reference_autumn_only.rds"))$autumn_weights
+  oris   <- suppressWarnings(as.numeric(
+    leafblower::harvest(data, target, method = "oris", max_weight = 5, attach_weights = FALSE)))
+  margin_kl <- function(w) sum(vapply(names(target), function(v) {
+    s <- tapply(w, data[[v]], sum)
+    t <- target[[v]]
+    p <- t > 0
+    sum(t[p] * log(t[p] / (s / sum(s))[names(t)[p]]))
+  }, 0))
+  kl <- c(oris = margin_kl(oris), autumn = margin_kl(autumn))
+  cat(sprintf("full data: margin KL oris=%.6f autumn=%.6f, correlation=%.5f\n", kl[["oris"]], kl[["autumn"]],
+              cor(oris, autumn)))
+  expect_lte(kl[["oris"]], kl[["autumn"]])
+  expect_gte(cor(oris, autumn), .99)
 })
 
 test_that("honest gate: leafblower_oris medium_100k_5margins bound/accuracy", {
