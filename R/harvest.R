@@ -535,6 +535,8 @@ harvest <- function(
   lapply(stats::setNames(nm = names(target)), function(v) {
     col  <- data[[v]]
     levs <- names(unlist(target[[v]]))
+    if (anyDuplicated(levs))
+      stop(sprintf("leafblower: the target of variable '%s' names a level twice", v), call. = FALSE)
     # A factor needs one match per level, not one per row.
     ids <- if (is.factor(col)) match(levels(col), levs)[as.integer(col)]
            else match(as.character(col), levs)
@@ -625,11 +627,6 @@ parse_target <- function(target, target_map) {
   vars <- unique(target[[vcol]])
   lapply(stats::setNames(vars, vars), function(v) {
     sub <- target[target[[vcol]] == v, , drop = FALSE]
-    # CR-E13 (5ye4.13): a duplicated (variable, level) row is ambiguous; setNames would
-    # keep both under duplicate names. Reject in both R + Python.
-    if (anyDuplicated(sub[[lcol]]))
-      stop(sprintf("target for '%s' has duplicate level(s): %s", v,
-                   paste(unique(sub[[lcol]][duplicated(sub[[lcol]])]), collapse = ", ")))
     stats::setNames(sub[[pcol]], sub[[lcol]])
   })
 }
