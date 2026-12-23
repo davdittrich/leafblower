@@ -34,9 +34,7 @@ void write_trajectory_csv(const std::vector<std::pair<int, double>>& samples);
 void oris_finalize(
     CalibState&                               st,
     ORISResult&                               res,
-    const CellTable&                          ct,
-    BestExit&                                 be,
-    const std::vector<std::pair<int,double>>& probe_samples);
+    BestExit&                                 be);
 
 }  // namespace lbw
 

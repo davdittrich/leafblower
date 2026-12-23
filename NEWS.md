@@ -1,5 +1,31 @@
 # leafblower 0.1.2
 
+* `max_iterations` now caps the sweeps and the refinement steps of `"oris"` together, and `iterations` counts both.
+  Before, each had its own count, so a run could take almost twice as many steps. A run with a small budget can now
+  return status 4 where it met the tolerance before.
+
+* The metric `l1_weight` is the weight change of one sweep in every method. Before, `"oris"` and `"sinkhorn"` stopped on
+  the change over 10 sweeps but reported that of one sweep. Such runs now stop earlier, at a less exact fit; use a
+  smaller tolerance for a closer one. `l1_weight_change` of these two methods under another metric is now that of the
+  last sweep, too.
+
+* The metrics `chi2` and `grake_norm` count a margin with missing values by its shares, as all other metrics do. Before,
+  they were multiplied by the weight of its rows with a value. With little such weight, a run could report status 0 at
+  a share error of .2. Their values rise in data with missing values, and other data give the same values as before.
+  `"greg"` minimizes the new `chi2` when no weights meet the targets.
+
+* No method returns weights that fit worse than the design weights by the selected metric. Before, `"oris"` could do so
+  when no weights meet the targets and a category has target 0. One exception stays: `"greg"` keeps the rows of such a
+  category at `min_weight`, also when the design weights fit better.
+
+* `"greg"` with `bounds_mode = "unit"` could run without end when design weights differ by many powers of ten. It now ends.
+
+* `"raking"` and `"sinkhorn"` no longer lose a row with an extremely small design weight (near 1e-320) that the targets
+  need.
+
+* `"greg"` reports status 1 after a numerical failure, as the other methods do, and `"newton_kl"` and `"chebyshev"` name
+  the part that failed. `"greenkhorn"` with `accelerate` no longer reports `fired_at_iter` when the status is not 0.
+
 * `harvest()` returns the columns of your data unchanged, also with `auto_collapse`. Before, it wrote `__other__` into
   the column, and `diagnose_weights()` then stopped on that data. The weights do not change.
 

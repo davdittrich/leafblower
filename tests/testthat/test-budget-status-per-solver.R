@@ -115,3 +115,15 @@ test_that("T12: AUTO is never worse than raking on a small budget", {
     expect_lte(au$margin_kl, rk$margin_kl * (1 + 1e-9))  # both reach the same optimum
   }
 })
+
+test_that("fired_at_iter is -1 when the status is not 0", {
+  set.seed(34)
+  d  <- data.frame(a = sample(c("x", "y", "z"), 200, TRUE, c(.6, .3, .1)), b = sample(c("s", "t", "u"), 200, TRUE, c(.5, .3, .2)),
+                   c = sample(c("p", "q"), 200, TRUE, c(.7, .3)))
+  tg <- lapply(d, function(v) { q <- rexp(length(unique(v))) + .05; setNames(q / sum(q), sort(unique(v))) })
+  # The accelerated part ends by its rule without a fit, and the plain steps after it spend the budget.
+  r <- attr(suppressWarnings(harvest(d, tg, method = "greenkhorn", accelerate = TRUE, max_weight = 2, max_iterations = 200,
+    convergence = list(metric = "max_err", rule = "improvement", tol = 1e-3), attach_weights = FALSE)), "result")
+  expect_gt(r$status, 0L)
+  expect_identical(r$convergence_used$fired_at_iter, -1L)
+})

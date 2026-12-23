@@ -1,4 +1,7 @@
 """GH1-F7: greg ends at the optimum. Mirror of tests/testthat/test-greg-optimum.R."""
+import subprocess
+import sys
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -80,6 +83,27 @@ def test_smallest_reported_chi2_when_a_margin_has_missing_rows(mode):
                 convergence={"metric": "chi2", "absolute": 1e-18})
     w = np.asarray(r["weights"])
     assert r["result"]["status"] == 5
-    assert r["result"]["chi2"] <= 21.18510875 * 1.001  # reference: Clarabel, cone program
+    assert r["result"]["chi2"] <= 31.36109588 * 1.001  # reference: Nelder-Mead from 200 starts
     assert w.max() <= 2 * (1 + 1e-12) and w.min() >= .5 * (1 - 1e-12)
     assert w.sum() == pytest.approx(17, rel=1e-12)
+
+
+_UNEVEN = """
+import sys, numpy as np, pandas as pd, leafblower
+r = np.random.default_rng(int(sys.argv[1]))
+n = int(r.integers(4, 30))
+df = pd.DataFrame({v: r.integers(0, int(r.integers(2, 5)), n).astype(str) for v in "abc"[: int(r.integers(1, 4))]})
+target = {}
+for v in df:
+    q = r.exponential(size=df[v].nunique()) ** r.integers(1, 12)
+    target[v] = dict(zip(sorted(df[v].unique()), q / q.sum()))
+d = 10.0 ** r.uniform(-int(r.integers(1, 320)), 0, n)
+w = leafblower.harvest(df, target, method="greg", max_weight=2, max_iterations=500, bounds_mode="unit",
+                       design_weights=d, attach_weights=False)
+assert abs(np.sum(w["weights"]) - n) < 1e-6 * n
+"""
+
+
+@pytest.mark.parametrize("seed", [261, 17530])  # the search for the total, the search for the step
+def test_line_search_ends_on_very_uneven_design_weights(seed):
+    subprocess.run([sys.executable, "-W", "ignore", "-c", _UNEVEN, str(seed)], check=True, timeout=10)

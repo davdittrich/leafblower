@@ -279,8 +279,7 @@ def harvest(
         interior-point steps; the "oris" warm start of "chebyshev" counts toward it. A run
         that spends it without meeting its tolerance returns status 4 (default 500).
         "oris" with the metric "marginal_kl" lowers the margin KL further when its sweeps
-        stall. The sweeps and this refinement each count from the sweep where the refinement
-        starts. If no proof ends the sweeps, both can use the rest of max_iterations.
+        stall. Sweeps and refinement steps count together.
     start_weights : optional 1D float64 array of initial weights (any positive
         scale; the core scales them to sum n)
     attach_weights : if True, return DataFrame with weights column appended
@@ -296,7 +295,8 @@ def harvest(
             Every method returns the best candidate of this metric, so a
             larger max_iterations never returns a worse value. Exception: "oris" stops when
             it proves that no weights within the caps meet the targets, and can then return a
-            margin KL up to about .1% higher.
+            margin KL up to about .1% higher. Its sweeps also win over weights with a lower
+            margin KL once they meet the tolerance.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
             "improvement" and "plateau" do not end a run that misses its tolerance while its
             factors still move the weights toward the targets. They also end a run whose fit

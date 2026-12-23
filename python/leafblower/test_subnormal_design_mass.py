@@ -105,3 +105,22 @@ def test_newton_kl_prints_nothing_at_verbose_0(capfd):
     harvest(pd.DataFrame({"a": ["a", "b", "b", "b"]}), {"a": {"a": .5, "b": .5}}, method="newton_kl",
             design_weights=np.array([1e-20, 1.0, 1.0, 1.0]), min_weight=0, max_weight=5)
     assert capfd.readouterr() == ("", "")
+
+
+NA_CASES = {
+    "sinkhorn": ("1000100", ".222110", "1010001", np.array([1, 2, 2, .01, 2, 1]) * 7 / 8.01,
+                 [{"0": 0, "1": 1}, {"0": 0, "1": 1, "2": 0}, {"0": .8199, "1": .1801}], 7),
+    "raking": (".210012", "1010010", "2002011", [1.1667, 2.3333, .5833, 1.1667, 1.1667, .5833],
+               [{"0": .2593, "1": .3059, "2": .4348}, {"0": .6724, "1": .3276}, {"0": .6732, "1": .2591, "2": .0677}], 5),
+}
+
+
+@pytest.mark.parametrize("bounds_mode", ["cell", "unit"])
+@pytest.mark.parametrize("method", NA_CASES)
+def test_mass_that_rounds_to_zero_in_a_step_grows_again(method, bounds_mode):
+    a, b, c, d, tgt, cap = NA_CASES[method]
+    df = pd.DataFrame({k: [None if x == "." else x for x in v] for k, v in zip("abc", (a, b, c))})
+    w, r = _run(df, dict(zip("abc", tgt)), [TRUE_MIN, *d], method, max_weight=cap, max_iterations=300,
+                bounds_mode=bounds_mode)
+    assert r["status"] == 0
+    assert w[0] > .1

@@ -126,7 +126,7 @@ int MarginGroups::normal_equations(const double* D, double* N, size_t nn, double
                 for (int z = 0; z < used; z++) {
                     const int c = use[z];
                     const double d = D[c];
-                    const size_t u = static_cast<size_t>(code[c]) * width;
+                    const ptrdiff_t u = static_cast<ptrdiff_t>(code[c]) * width;  // signed: a missing category is -1
                     for (int i = 0; i < n; i++) t[i][u + cat[i][c]] += d;
                 }
             });
@@ -143,8 +143,8 @@ int MarginGroups::normal_equations(const double* D, double* N, size_t nn, double
                 double* Ni = N + row[i] * nn;
                 for (int j = i; j < size; j++) if (row[j] < n_cats_) Ni[row[j]] += all;
                 for (int k = g.last; k < K_; k++) {
-                    const double* tk = t + place(k) - off_[k];
-                    for (int b = off_[k]; b < off_[k + 1]; b++) Ni[b] += tk[b];
+                    const int to = place(k) - off_[k];
+                    for (int b = off_[k]; b < off_[k + 1]; b++) Ni[b] += t[to + b];
                 }
             }
         }

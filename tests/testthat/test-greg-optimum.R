@@ -148,7 +148,7 @@ test_that("greg returns the smallest reported chi2 when a margin has missing row
       convergence = list(metric = "chi2", absolute = 1e-18)))
     r <- attr(w, "result")
     expect_identical(r$status, 5L, label = mode)
-    expect_lte(r$chi2, 21.18510875 * 1.001, label = mode)  # reference: Clarabel, cone program
+    expect_lte(r$chi2, 31.36109588 * 1.001, label = mode)  # reference: Nelder-Mead from 200 starts
     expect_lte(max(w), 2 * (1 + 1e-12), label = mode)
     expect_gte(min(w), .5 * (1 - 1e-12), label = mode)
     expect_equal(sum(w), 17, tolerance = 1e-12, label = mode)

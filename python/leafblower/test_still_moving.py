@@ -147,7 +147,7 @@ double dual(const DualSweep& s) {  // no caps
     double h = 0.0;
     for (std::size_t i = 0; i < s.t.size(); i++) h += s.B * s.t[i] * s.lf[i];
     std::vector<double> e(s.M);
-    slot_sums(s, s.lf.data(), 0, s.M, e.data());
+    slot_sums(s.st, s.ct, s.off.data(), s.lf.data(), 0, s.M, e.data());
     for (int c = 0; c < s.M; c++) h -= std::exp(std::log(s.D[c]) + e[c]);
     return h;
 }
@@ -241,3 +241,118 @@ def test_f10_sinkhorn_keeps_the_smallest_mass():
     df = pd.DataFrame({"a": ["a", "a", "b", "b"], "r": ["r1", "s", "s", "s"]})
     tg = {"a": {"a": .25, "b": .75}, "r": {"r1": .2, "s": .8}}
     _solves(_run("sinkhorn", df, tg, [2**-1074, 3, .5, .5], 5), [.8, .2, 1.5, 1.5])
+
+
+_NORMAL_ROWS = """
+#include "calib_dispatch.hpp"
+#include <random>
+#ifndef __SIZEOF_FLOAT128__
+int main() { return 77; }
+#else
+using namespace lbw;
+using Q = __float128;
+// N of the rows S_j - t_j D against 128-bit sums over the cells, with one large target in each margin with missing
+// rows. |error| / sqrt(N_ii N_jj) stays within the rounding of the sums: M cells, nn categories.
+int main() {
+    constexpr int M = 60, K = 4;
+    const int counts[K] = {4, 20, 3, 2}, off[K] = {0, 4, 24, 27}, nn = 29;
+    std::mt19937_64 rng(7);
+    std::uniform_real_distribution<double> unif(0.0, 1.0);
+    for (double rest : {1e-2, 1e-6, 1e-10, 1e-13}) for (int run = 0; run < 50; run++) {
+        std::vector<std::vector<double>> t(K);
+        const double* targets[K];
+        CellTable ct{};
+        ct.M_cell = M; ct.has_na = {1, 1, 0, 1};
+        std::vector<double> D(M);
+        for (double& d : D) d = std::pow(10.0, -15.0 * unif(rng));
+        for (int k = 0; k < K; k++) {
+            t[k].assign(counts[k], rest / (counts[k] - 1));
+            t[k][0] = 1.0 - rest;
+            targets[k] = t[k].data();
+            std::vector<int> g(M);
+            for (int& j : g) j = unif(rng) < .5 ? 0 : static_cast<int>(unif(rng) * (counts[k] + ct.has_na[k])) - ct.has_na[k];
+            ct.g_per_cell.push_back(g);
+        }
+        CalibState st{};
+        st.K = K; st.cat_counts = counts; st.targets = targets;
+        std::vector<double> N(nn * nn, 0.0), e(nn + K, 0.0);
+        for (int c = 0; c < M; c++) for (int k = 0; k < K; k++) {
+            const int a = ct.g_per_cell[k][c];
+            e[a < 0 ? nn + k : off[k] + a] += D[c];
+            for (int l = 0; l < K; l++)
+                if (const int b = ct.g_per_cell[l][c]; a >= 0 && b >= 0) N[(off[k] + a) * nn + off[l] + b] += D[c];
+        }
+        std::vector<Q> R(nn * nn, 0), E(nn, 0);
+        for (int c = 0; c < M; c++) {
+            std::vector<Q> r(nn, 0);
+            for (int k = 0; k < K; k++) for (int j = 0; j < counts[k]; j++) {
+                const int g = ct.g_per_cell[k][c];
+                r[off[k] + j] = Q(j == g) - (ct.has_na[k] && g >= 0 ? Q(t[k][j]) : Q(0));
+            }
+            for (int a = 0; a < nn; a++) {
+                E[a] += Q(D[c]) * r[a];
+                for (int b = 0; b < nn; b++) R[a * nn + b] += Q(D[c]) * r[a] * r[b];
+            }
+        }
+        normal_rows(st, ct, off, N.data(), nn, e.data(), nullptr, 0.0);
+        const double total = std::accumulate(D.begin(), D.end(), 0.0), eps = (M + nn) * DBL_EPSILON;
+        for (int a = 0; a < nn; a++) {
+            const double Raa = static_cast<double>(R[a * nn + a]);
+            if (!(std::fabs(e[a] - static_cast<double>(E[a])) <= eps * std::sqrt(Raa * total))) return 1;
+            for (int b = 0; b < nn; b++) {
+                const double size = std::sqrt(Raa * static_cast<double>(R[b * nn + b]));
+                if (!(std::fabs(static_cast<double>(Q(N[a * nn + b]) - R[a * nn + b])) <= eps * size)) return 2;
+            }
+        }
+    }
+    return 0;
+}
+#endif
+"""
+
+
+def test_matrix_of_margins_with_missing_rows_has_no_cancellation(tmp_path):
+    code = _runs(tmp_path, _NORMAL_ROWS)
+    if code == 77:
+        pytest.skip("needs __float128")
+    assert code == 0
+
+
+_EXIT = """
+#include "calib_dispatch.hpp"
+#include "chebyshev.hpp"
+#include "greg.hpp"
+#include "logit_calib.hpp"
+#include "newton_calib.hpp"
+using namespace lbw;
+void MarginGroups::sums(const double*, double*, double*) {}  // for the linker: this program has no groups
+// Two rows with equal design weights and the targets (.5, .5) of a fit or (.9, .1) of a miss.
+template <class Result> int exit_status(const char* failed, double t0) {
+    const double t[2] = {t0, 1.0 - t0}, *targets[1] = {t};
+    const int counts[1] = {2};
+    double w[2] = {1.0, 1.0};
+    CalibState st{};
+    st.n = 2; st.K = 1; st.weights = w; st.cat_counts = counts; st.targets = targets; st.max_weight = 2.0;
+    st.tol_abs = 1e-6; st.inner_max_iter = 500; st.convergence_cfg.absolute_tol = 1e-6;
+    CellTable ct{};
+    ct.M_cell = 2; ct.cell_of = {0, 1}; ct.g_per_cell = {{0, 1}}; ct.n_per_cell = {1, 1};
+    ct.n_supported_per_cell = {1, 1}; ct.W_input = 2.0; ct.has_na = {0};
+    const std::vector<double> D(w, w + 2);
+    BestExit be(st, ct, D);
+    Result res;
+    res.base.failed = failed;
+    newton_exit(st, be, res, 7);
+    return res.base.iterations == 7 ? res.base.status : -1;
+}
+template <class Result> bool right() {
+    return exit_status<Result>("part", .9) == RK_ERR_NOCONV && exit_status<Result>(nullptr, .9) == RK_ERR_STALL &&
+           exit_status<Result>("part", .5) == RK_OK;
+}
+int main() {
+    return right<ChebyshevResult>() && right<GregResult>() && right<LogitCalibResult>() && right<NewtonCalibResult>() ? 0 : 1;
+}
+"""
+
+
+def test_newton_type_methods_end_with_status_1_after_a_numerical_failure_without_a_fit(tmp_path):
+    assert _runs(tmp_path, _EXIT) == 0

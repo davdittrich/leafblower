@@ -44,12 +44,11 @@ test_that("A2: pct=0.001 default converges on smooth synthetic", {
   expect_true(is.finite(result$l1_weight_change))
   expect_lt(result$max_error, 1e-3)
   expect_equal(result$status, 0L)
-  # Verify pct_change IS computed: use a barely-converged run (max_iterations=10)
-  # where the solver stops before pct threshold is met; l1_weight_change must be > 0
-  w10 <- leafblower::harvest(data, target, max_weight = 10, method = "oris",
-    max_iterations = 10, attach_weights = FALSE)
-  r10 <- attr(w10, "result")
-  expect_gt(r10$l1_weight_change, 0)
+  # The change is that of the last sweep: later sweeps of this run move nothing.
+  w1 <- suppressWarnings(leafblower::harvest(data, target, max_weight = 10, method = "oris",
+    max_iterations = 1, attach_weights = FALSE))
+  r1 <- attr(w1, "result")
+  expect_gt(r1$l1_weight_change, 0)
 })
 
 test_that("A8a: metric='mean_err' actively stops solver", {
@@ -225,7 +224,7 @@ test_that("A4-metrics: all 6 metrics present and non-zero in calib_result", {
     expect_true(nm %in% names(result), info = sprintf("metric '%s' missing", nm))
   expect_false("pct_change" %in% names(result), info = "pct_change must be renamed")
   expect_gt(result$grake_norm, 0, label = "grake_norm must be > 0 on non-trivial data")
-  expect_gt(result$l1_weight_change, 0, label = "l1_weight_change must be > 0 after calibration")
+  expect_gte(result$l1_weight_change, 0)  # 0: the last sweep moved nothing
 })
 
 test_that("A4b: plateau rule rejects tol >= 1", {
@@ -456,4 +455,24 @@ test_that("dtkn.8: method + convergence keys reject partial matches (CR-F8)", {
   # exact values still accepted
   expect_silent(leafblower:::parse_convergence(list(metric = "max_err")))
   expect_identical(leafblower:::map_method("sinkhorn"), "sinkhorn")
+})
+
+test_that("l1_weight: the stop rule, the score and the report read the change of one sweep", {
+  set.seed(3)
+  d  <- data.frame(a = sample(c("x", "y", "z"), 400, TRUE, c(.6, .3, .1)), b = sample(c("s", "t", "u"), 400, TRUE, c(.5, .3, .2)))
+  tg <- list(a = c(x = .2, y = .3, z = .5), b = c(s = .25, t = .25, u = .5))
+  run <- function(d, tg, m, tol, cap, budget) attr(suppressWarnings(harvest(d, tg, method = m, max_weight = cap,
+    max_iterations = budget, convergence = list(metric = "l1_weight", rule = "threshold", tol = tol), attach_weights = FALSE)), "result")
+  for (m in c("oris", "raking", "sinkhorn", "newton_kl")) {
+    r <- run(d, tg, m, 1e-4, 6, 500)
+    expect_identical(r$status, 0L, label = m)
+    expect_identical(r$best_error, r$l1_weight_change, label = m)
+    expect_lt(r$l1_weight_change, 1e-4, label = m)
+    # oris and sinkhorn check every 10 sweeps: at the check before the stop, a sweep still moved more.
+    if (m %in% c("oris", "sinkhorn")) expect_identical(run(d, tg, m, 1e-4, 6, r$convergence_used$fired_at_iter - 10L)$status, 4L, label = m)
+  }
+  # Sweep 11 ends the budget. It is no multiple of 10, and it is the first one that moves less than the tolerance.
+  r <- run(data.frame(a = c("0", "0", "1"), b = c("0", "1", "0")), list(a = c("0" = .6, "1" = .4), b = c("0" = .6, "1" = .4)),
+           "sinkhorn", 5e-5, 3, 11)
+  expect_identical(c(r$status, r$convergence_used$fired_at_iter), c(0L, 11L))
 })
