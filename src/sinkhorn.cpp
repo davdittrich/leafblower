@@ -75,8 +75,8 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
                 double na = 0.0;
                 for (int c = 0; c < ct.M_cell; c++) if (ct.g_per_cell[k][c] < 0) na += X[c];
                 if (!named_mass(st.targets[k], bucket.data(), st.cat_counts[k], na, st.n, m)) continue;
-                for (int c = 0; c < ct.M_cell; c++) if (ct.g_per_cell[k][c] < 0) X[c] *= m.na_factor;
             }
+            scale[st.cat_counts[k]] = ct.has_na[k] ? m.na_factor : 1.0;  // the missing cells
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 if (!(bucket[j] > 0.0)) continue;
                 // A ratio above DBL_MAX: this sweep takes a part of it, the next one the rest.
@@ -85,12 +85,11 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
                 scale[j] = ratio;
             }
             if (check) for (int j = 0; j < st.cat_counts[k]; j++) r[cat_offset[k] + j] = std::log(scale[j]);
-            for (int c = 0; c < ct.M_cell; c++) {
-                int g = ct.g_per_cell[k][c];
-                if (g < 0 || g >= st.cat_counts[k]) continue;
-                // A product below the smallest double would round to 0, and an empty cell never comes back.
-                X[c] = X[c] > 0.0 ? std::max(X[c] * scale[g], DBL_TRUE_MIN) : 0.0;
-            }
+            const int* g = ct.g_per_cell[k].data();
+            const unsigned nj = static_cast<unsigned>(st.cat_counts[k]);
+            // A product below the smallest double would round to 0, and an empty cell never comes back.
+            for (int c = 0; c < ct.M_cell; c++)
+                X[c] = X[c] > 0.0 ? std::max(X[c] * scale[std::min(static_cast<unsigned>(g[c]), nj)], DBL_TRUE_MIN) : 0.0;
         }
 
         // Capacity step: the KL projection of X * q onto sum n within the cell box. The sum is n,
