@@ -377,36 +377,50 @@ inline void row_multipliers(const CalibState& st, const CellTable& ct, const int
 /// mass of margin k in e[nn + k]: d0 - e_i would lose a rest far below e_i.
 inline void normal_rows(const CalibState& st, const CellTable& ct, const int* off, double* N,
                         std::size_t nn, double* e, double* v, double d0) {
-    std::vector<double> s(nn);
+    constexpr std::size_t kCols = 16;  // columns per block; with 2 or more, the scratch also holds two sums per category
+    std::vector<double> scratch(kCols * (st.K ? *std::max_element(st.cat_counts, st.cat_counts + st.K) : 0));
     for (int k = 0; k < st.K; k++) {
         if (!ct.has_na[k]) continue;
         const int nj = st.cat_counts[k];
         const std::size_t a0 = off[k];
         const double* t = st.targets[k];
-        double E = 0.0;
-        for (int j = 0; j < nj; j++) E += e[a0 + j];
-        std::fill(s.begin(), s.end(), 0.0);
-        for (int j = 0; j < nj; j++) for (std::size_t b = 0; b < nn; b++) s[b] += N[(a0 + j) * nn + b];
-        for (int j = 0; j < nj; j++) for (std::size_t b = 0; b < nn; b++) N[(a0 + j) * nn + b] -= t[j] * s[b];
-        for (std::size_t a = 0; a < nn; a++) {
-            if (a >= a0 && a < a0 + nj) continue;
-            for (int j = 0; j < nj; j++) N[a * nn + a0 + j] = N[(a0 + j) * nn + a];
-        }
+        double* p = e + a0;
+        // The other margins: x_j <- (1 - t_j) x_j - t_j (the sum of the others). x_j - t_j (the sum of all) would cancel.
+        for (auto [from, to] : {std::pair<std::size_t, std::size_t>{0, a0}, {a0 + nj, nn}})
+            for (; from < to; from += kCols) {
+                const std::size_t m = std::min(kCols, to - from);
+                double sum[kCols] = {};
+                for (int j = 0; j < nj; j++) {
+                    const double* x = N + (a0 + j) * nn + from;
+                    double* before = scratch.data() + j * kCols;
+                    for (std::size_t b = 0; b < m; b++) { before[b] = sum[b]; sum[b] += x[b]; }
+                }
+                std::fill(sum, sum + kCols, 0.0);
+                for (int j = nj; j-- > 0;) {
+                    double* x = N + (a0 + j) * nn + from;
+                    const double *before = scratch.data() + j * kCols, u = 1.0 - t[j];
+                    for (std::size_t b = 0; b < m; b++) {
+                        const double x0 = x[b];
+                        x[b] = N[(from + b) * nn + a0 + j] = u * x0 - t[j] * (before[b] + sum[b]);
+                        sum[b] += x0;
+                    }
+                }
+            }
+        // Its own margin, where N = diag(p). before, after: the weight of the categories below and above j.
+        double *before = scratch.data(), *after = before + nj;
+        before[0] = after[nj - 1] = 0.0;
+        for (int j = 1; j < nj; j++) before[j] = before[j - 1] + p[j - 1];
+        for (int j = nj - 1; j-- > 0;) after[j] = after[j + 1] + p[j + 1];
         for (int i = 0; i < nj; i++) {
-            double o = 0.0;
-            for (int j = 0; j < nj; j++) if (j != i) o += e[a0 + j];
-            const double u = 1.0 - t[i], p = e[a0 + i];
-            for (int j = 0; j < nj; j++)
-                N[(a0 + i) * nn + a0 + j] = i == j ? u * u * p + t[i] * t[i] * o
-                                                   : t[i] * t[j] * E - t[j] * p - t[i] * e[a0 + j];
-            if (v) v[a0 + i] = d0 > 0.0 ? u * u * p * ((o + e[nn + k]) / d0) + t[i] * t[i] * o * ((p + e[nn + k]) / d0) + 2.0 * t[i] * u * p * (o / d0) : 0.0;
+            const double u = 1.0 - t[i], o = before[i] + after[i];
+            N[(a0 + i) * nn + a0 + i] = u * u * p[i] + t[i] * t[i] * o;
+            double between = 0.0;
+            for (int j = i + 1; j < nj; between += p[j++])
+                N[(a0 + i) * nn + a0 + j] = N[(a0 + j) * nn + a0 + i] =
+                    t[i] * t[j] * (before[i] + between + after[j]) - t[j] * u * p[i] - t[i] * (1.0 - t[j]) * p[j];
+            if (v) v[a0 + i] = d0 > 0.0 ? u * u * p[i] * ((o + e[nn + k]) / d0) + t[i] * t[i] * o * ((p[i] + e[nn + k]) / d0) + 2.0 * t[i] * u * p[i] * (o / d0) : 0.0;
         }
-        for (int j = 0; j < nj; j++) s[j] = e[a0 + j];
-        for (int j = 0; j < nj; j++) {
-            double o = 0.0;
-            for (int i = 0; i < nj; i++) if (i != j) o += s[i];
-            e[a0 + j] = (1.0 - t[j]) * s[j] - t[j] * o;
-        }
+        for (int j = 0; j < nj; j++) p[j] = (1.0 - t[j]) * p[j] - t[j] * (before[j] + after[j]);
     }
 }
 
