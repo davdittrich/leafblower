@@ -1,5 +1,12 @@
 # leafblower 0.1.2
 
+* `"greenkhorn"` with `accelerate = TRUE` now solves problems that it could miss although the plain method solves
+  them, mostly with tiny design weights. An accelerated step could undo earlier progress while the metric did not
+  change. Each such step must now raise the objective that the method maximizes. On 1,500 random problems, each with
+  a loose and a strict tolerance, no solved run was lost, 6 more were solved, and the runs took a third fewer steps
+  in total. Weights with `accelerate = TRUE` can change: without a solution, the margin KL fell by more than 1% in
+  32 runs and rose by more than 1% in 20 (by 44% at most). Without `accelerate`, the weights are the same.
+
 * `"chebyshev"` no longer stops far above the smallest `max_err`, and it takes fewer steps on some problems without
   a solution. The second-order term of each step is now damped by the part of the first step that is possible. On
   4,800 random problems with random targets, 14 runs had stopped at 1.7 to 4.5 times the smallest `max_err`; all
