@@ -9,6 +9,11 @@
   smaller tolerance for a closer one. `l1_weight_change` of these two methods under another metric is now that of the
   last sweep, too.
 
+* The metrics `chi2` and `grake_norm` count a margin with missing values by its shares, as all other metrics do. Before,
+  they were multiplied by the weight of its rows with a value. With little such weight, a run could report status 0 at
+  a share error of .2. Their values rise in data with missing values, and other data give the same values as before.
+  `"greg"` minimizes the new `chi2` when no weights meet the targets.
+
 * `"greg"` with `bounds_mode = "unit"` could run without end when design weights differ by many powers of ten. It now ends.
 
 * `"raking"` and `"sinkhorn"` no longer lose a row with an extremely small design weight (near 1e-320) that the targets

@@ -44,6 +44,8 @@ After each round the solver computes an upper bound for the distance to the smal
 - the bound is at rounding level and the selected metric meets its tolerance or the fit no longer improves, or
 - the fit no longer improves at the last `ε` and the bound is at most 1e-3 of the present chi².
 
+**Missing rows**: `S_j` is then compared with `t_j D`, where `D` is the weight of the rows with a value. The chi² of the margin is `n Σ (S_j / D − t_j)² / t_j`. It is not convex, because `D` changes with the weights. The bound still proves that no weights meet the targets. After this proof, each round minimizes the quadratic that has the value and the slope of the chi² at the last point. The run then ends when no weights lower the chi² by more than .1% to first order, or when a round at the last `ε` gains nothing. This is a local result: neither exit proves the smallest chi².
+
 A bound below the present chi² proves that no weights meet the targets. A problem with a solution therefore never ends with status 5 because of a slow phase. It ends with status 0, or with status 4 when `max_iterations` is spent.
 
 A run does not stop at the first step that meets the tolerance. It continues to the exact weights.
@@ -80,7 +82,7 @@ flowchart TD
 
 - The weights are a linear function of the auxiliaries inside the bounds, which makes variance estimation easy.
 - A few steps solve a problem without active bounds.
-- The result is defined and proved in both cases, with and without a solution.
+- The result is defined and proved in both cases, with and without a solution. Without a solution, the proof needs margins without missing rows.
 
 ## Drawbacks
 
@@ -95,7 +97,7 @@ flowchart TD
 | Without bounds, the solution is the closed-form GREG estimator | **Strong** | Deville & Särndal (1992) |
 | The rounds converge to the solution, or to the closest margins when none exists | **Strong** | Chiche & Gilbert (2016), convex quadratic programs |
 | The Newton steps of a round are finite in exact arithmetic | **Strong** | Li & Swetits (1997), piecewise quadratic function with exact line search |
-| The stop bound is an upper bound of the distance to the smallest chi² | **Strong** | convexity: linear minorant over the bounds (Frank–Wolfe gap) |
+| The stop bound is an upper bound of the distance to the smallest chi² | **Strong** | convexity: linear minorant over the bounds (Frank–Wolfe gap). Not with missing rows when no weights meet the targets |
 | The same in floating point for design weights down to 1e-20 | **Measured** | random problems against Clarabel |
 
 ## Code references
@@ -243,7 +245,7 @@ leafblower also works on the dual `λ`, with these differences:
 | Bounds | Clipped after each step; can oscillate near the bounds | Part of the function; the line search is exact, so each step lowers the same objective |
 | Total | One more equation | Exact in each iterate, through one scalar |
 | Collinear margins | Generalized inverse or failure | The penalty keeps the matrix positive definite and vanishes at the solution |
-| No solution | Error or a warning with the last iterate | The smallest chi² of the margins, with a proof and status 5 |
+| No solution | Error or a warning with the last iterate | The smallest chi² of the margins, with a proof and status 5 (with missing rows: a point where no direction lowers it) |
 
 ---
 

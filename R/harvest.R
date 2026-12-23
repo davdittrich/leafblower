@@ -89,11 +89,6 @@
 #'   prove that no weights within the bounds meet the tolerance. The value of the metric can then be higher than
 #'   after all of \code{max_iterations}. There is no such proof for \code{l1_weight}.
 #'
-#'   \strong{chi2 cross-solver note:} chi2 is not directly comparable
-#'   across methods. ORIS uses unnormalized cell mass as \code{W_total};
-#'   raking uses \code{n}. Use chi2 as a convergence criterion
-#'   within one method; do not compare values across methods.
-#'
 #'   \strong{chebyshev note:} \code{method="chebyshev"} minimizes the largest margin error. Many
 #'   weights can share the smallest such error; it returns those with (nearly) the lowest margin KL. This choice is
 #'   made at the error that the first part of the run reached: a slightly larger error can allow a much lower KL, and

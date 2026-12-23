@@ -563,7 +563,8 @@ inline CellMetrics compute_cell_metrics(
             if (err > m.errRp)      m.errRp = err;
             kl_k += kl_bin(S[j], tot, T);
             if (!extra) continue;
-            double obs = S[j], pop = T * tot;
+            // On the scale of the total W: a margin counts by its shares, however little non-missing weight it has.
+            double obs = ct.has_na[k] ? S_p * W : S[j], pop = T * W;
             // Pearson chi2: (obs - pop)^2 / pop. Skip bins with pop <= kMetricEps:
             // T_j = 0 means the bin is not part of the test (no expected count), and the
             // chi2 contribution is undefined under standard Pearson semantics. Prior
