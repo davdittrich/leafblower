@@ -24,7 +24,9 @@
 #'   \code{accelerate=TRUE}. Distinct from \code{scheduler="greedy"} on raking,
 #'   which sorts all K margins but still sweeps all per round),
 #'   \code{"logit"} (Newton calibration with a logistic link: the bounds hold without
-#'   clamping; see \strong{Logit calibration} for the distance it minimizes).
+#'   clamping; see \strong{Logit calibration} for the distance it minimizes),
+#'   \code{"newton_kl"} (damped Newton steps to the weights within the bounds that meet the targets and are
+#'   closest to the design weights by the Kullback-Leibler divergence).
 #' @param verbose Integer verbosity: 0=silent, 1=progress, 2=debug.
 #' @param max_iterations Largest number of steps of every method: sweeps, Newton steps or
 #'   interior-point steps. The \code{"oris"} warm start of \code{"chebyshev"} counts toward
@@ -250,16 +252,20 @@
 #' the design weight. With a large \code{max_weight} the result approaches raking. A
 #' logistic link holds the bounds without clamping. Most runs need 5 to 35 Newton steps.
 #' @examples
-#' \dontrun{
-#' df  <- data.frame(sex = factor(sample(c("M","F"), 500, TRUE)))
-#' tgt <- list(sex = c(M = 0.5, F = 0.5))
+#' # 500 people: 60 % women, and a third in each age group
+#' df <- data.frame(sex = rep(c("F", "F", "F", "M", "M"), 100),
+#'                  age = rep(c("18-39", "40-64", "65+"), length.out = 500))
+#' target <- list(sex = c(F = .51, M = .49),
+#'                age = c("18-39" = .30, "40-64" = .42, "65+" = .28))
 #'
-#' # Greenkhorn (greedy coordinate-descent IPF)
-#' r_grk <- harvest(df, tgt, method = "greenkhorn")
+#' weighted <- harvest(df, target)
+#' head(weighted)
+#' diagnose_weights(df, target, weighted$weights)
 #'
-#' # Newton calibration with a logistic link
-#' r_logit <- harvest(df, tgt, method = "logit")
-#' }
+#' # The weights alone, with a tighter cap and the logistic link
+#' w <- harvest(df, target, method = "logit", max_weight = 1.5, attach_weights = FALSE)
+#' range(w)
+#' attr(w, "result")$design_effect
 #' @export
 harvest <- function(
   data,
