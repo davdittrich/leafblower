@@ -41,6 +41,7 @@ iters  <- r[["iterations"]]
 status <- r[["status"]]
 
 write.csv(
-  data.frame(weight = w, iterations = iters, status = status),
+  data.frame(weight = w, iterations = iters, status = status,
+             margin_kl = r[["margin_kl"]], max_error = r[["max_error"]]),
   args[3], row.names = FALSE
 )
