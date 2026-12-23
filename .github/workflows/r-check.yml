@@ -60,7 +60,7 @@ jobs:
 
   # The wheel jobs have no R, so the tests that compare R with Python skip there.
   r-python-parity:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # the system libraries of 26.04 need AVX2, so R does not start in the last step
     env:
       OMP_NUM_THREADS: 1
       OPENBLAS_NUM_THREADS: 1
