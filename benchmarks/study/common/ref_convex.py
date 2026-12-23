@@ -99,7 +99,14 @@ def _objective(family: str, w: cp.Variable, d: np.ndarray, L: float, U: float):
                 "(matches leafblower's own guard, src/logit_calib.cpp:46 "
                 "'max_weight must be finite and positive')."
             )
-        return -cp.sum(cp.entr(w - L)) - cp.sum(cp.entr(U - w))
+        if np.any(d <= 0):
+            raise ValueError(
+                "ref_convex: logit family requires d_i > 0 for all i (got "
+                "d_i<=0); exclude zero-design-weight rows before calling "
+                "solve_ref()."
+            )
+        return (cp.sum(cp.kl_div(w - L, np.maximum(d - L, 0.01 * d)))
+                + cp.sum(cp.kl_div(U - w, np.maximum(U - d, 0.01 * d))))
     else:
         raise ValueError(f"ref_convex: unsupported strictly-convex family: {family}")
 

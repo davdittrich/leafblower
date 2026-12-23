@@ -72,6 +72,21 @@ res_logit <- solve_ref(problem, "logit")
 check_true("logit mode == weight_vector", identical(res_logit$mode, "weight_vector"))
 check_true("logit weights match hand-derived vector", max(abs(res_logit$weights - W_HAND)) < 1e-8)
 
+cat("\n== logit family: the distance starts at the design weights ==\n")
+# Mean design weight 1, so that harvest() and the anchor share the scale of the weights.
+dw <- rep(c(0.5, 1, 1, 1.5), each = 2)
+unequal <- list(id = "logit_unequal_d",
+                data = data.frame(x = factor(rep(c("a", "a", "b", "b"), each = 2)),
+                                  y = factor(rep(c("a", "b", "a", "b"), each = 2))),
+                design_weights = dw, margins = c("x", "y"),
+                targets = list(x = c(a = 0.6, b = 0.4), y = c(a = 0.3, b = 0.7)),
+                bounds = list(min = 0.2, max = 3))
+lb <- leafblower::harvest(unequal$data, unequal$targets, method = "logit", min_weight = 0.2,
+                          max_weight = 3, design_weights = dw, attach_weights = FALSE,
+                          convergence = list(metric = "max_err", absolute = 1e-12))
+check("logit anchor == harvest(method = 'logit') for unequal design weights",
+      solve_ref(unequal, "logit")$weights, as.numeric(lb), tol = 1e-6)
+
 cat("\n== minimax family (Blocker G: objective_value anchor, not weight-vector) ==\n")
 res_mm <- solve_ref(problem, "minimax")
 check_true("minimax mode == objective_value (never weight_vector)",

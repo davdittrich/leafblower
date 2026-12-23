@@ -22,14 +22,13 @@
 #   chi2   Sum (w_i-d_i)^2/d_i                        (Deville-Sarndal
 #          "linear"/chi-square GREG distance; DESIGN.md Section 2 "chi2
 #          linear -- GREG").
-#   logit  Sum[(w_i-L)log(w_i-L) + (U-w_i)log(U-w_i)] (re-derived from
-#          the logit KKT structure w = L + (U-L)*sigma(z) with z a linear
-#          combination of duals -- i.e. dD/dw = log((w-L)/(U-w)) = z at the
-#          optimum. Integrating gives the objective above (verified:
-#          d/dw[(w-L)log(w-L)+(U-w)log(U-w)] = log((w-L)/(U-w))). NOTE this
-#          distance has NO d_i anchor term. src/logit_calib.cpp minimizes the
-#          distance to the design weights inside the bounds, so the two agree
-#          only for equal design weights.
+#   logit  Sum[(w_i-L)log((w_i-L)/a_i) + (U-w_i)log((U-w_i)/b_i)], a_i = d_i-L
+#          and b_i = U-d_i (Deville-Sarndal logit distance with bounds on w).
+#          dD/dw = log((w-L)/(U-w)) - log(a/b): the link of
+#          src/logit_calib.cpp, w = L + (U-L)*sigma(z0 + duals), z0 = log(a/b).
+#          As there, a_i and b_i are at least .01 d_i, so that a d_i at or
+#          outside a bound has a finite z0. CVXR: kl_div(w-L,a)+kl_div(U-w,b)
+#          == this distance + a constant, because (w-L)+(U-w) = U-L.
 #   minimax  min_w max_{k,j} |S_kj/N - T_kj|  s.t. Sum(w)==N (population
 #          total preserved -- standard calibration convention; also the
 #          convention that makes this genuinely an LP, matching DESIGN.md
@@ -107,7 +106,11 @@ REF_ANCHOR_KIND <- list(kl = "weight_vector", chi2 = "weight_vector",
            "leafblower's own guard, src/logit_calib.cpp:46 'max_weight must ",
            "be finite and positive').", call. = FALSE)
     }
-    -sum(entr(w - L)) - sum(entr(U - w))
+    if (any(d <= 0)) {
+      stop("ref_convex: logit family requires d_i > 0 for all i (got d_i<=0); ",
+           "exclude zero-design-weight rows before calling solve_ref().", call. = FALSE)
+    }
+    sum(kl_div(w - L, pmax(d - L, 0.01 * d))) + sum(kl_div(U - w, pmax(U - d, 0.01 * d)))
   } else {
     stop("ref_convex: unsupported strictly-convex family: ", family, call. = FALSE)
   }
