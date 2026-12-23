@@ -110,6 +110,12 @@ GregResult greg_solve(CalibState& st) {
         }
         return true;
     };
+    // With row bounds a cell has the pieces of its rows: X = R(v), and only the part free1 of w moves.
+    // shortcut: a row lighter than kRound of its cell counts as that heavy, as a light cell does (w above).
+    RowBounds rb;
+    rb.build(ct, st.n, st.weights, st.min_weight, hi_eff, st.bounds_mode, L, U, kRound);
+    std::vector<double> free_w(M), free1(M);
+    std::vector<int> at0(rb.at);  // the pieces of v
     double nu = 0.0;
     // X1 = clamp(v + w (s du + nu), L, U) with total n: Newton on a piecewise linear function, in a bracket.
     auto evaluate = [&](double s) {
@@ -120,8 +126,15 @@ GregResult greg_solve(CalibState& st) {
                 const double x = v[c] + w[c] * (s * du[c] + nu);
                 side1[c] = !(x > L[c]) ? -1 : !(x < U[c]) ? 1 : 0;
                 X1[c] = side1[c] < 0 ? L[c] : side1[c] > 0 ? U[c] : x;
+                free1[c] = side1[c] == 0 ? w[c] : 0.0;
+                if (rb.on) {
+                    const int p = rb.piece(c, x);
+                    X1[c] = rb.fixed[p] + rb.slope[p] * x;
+                    free1[c] = w[c] * rb.slope[p];
+                    side1[c] = rb.slope[p] > 0.0 ? 0 : p == rb.start[c] ? -1 : 1;
+                }
                 f -= X1[c];
-                h += side1[c] == 0 ? w[c] : 0.0;
+                h += free1[c];
             }
             if (std::fabs(f) <= 0x1p-52 * M * n) return;
             (f > 0.0 ? lo : hi) = nu;
@@ -130,8 +143,13 @@ GregResult greg_solve(CalibState& st) {
                 next = f > 0.0 ? kInf : -kInf;
                 double wc = kInf;
                 for (int c = 0; c < M; c++) {
-                    if (!(w[c] > 0.0 && L[c] < U[c]) || side1[c] != (f > 0.0 ? -1 : 1)) continue;
-                    const double at = ((f > 0.0 ? L[c] : U[c]) - v[c]) / w[c] - s * du[c];
+                    double edge = f > 0.0 ? L[c] : U[c];
+                    if (rb.on) {  // the first row that leaves its bound
+                        const int p = rb.at[c] + (f > 0.0);
+                        if (p == rb.start[c] || p == rb.start[c + 1]) continue;
+                        edge = rb.from[p];
+                    } else if (!(w[c] > 0.0 && L[c] < U[c]) || side1[c] != (f > 0.0 ? -1 : 1)) continue;
+                    const double at = (edge - v[c]) / w[c] - s * du[c];
                     if (f > 0.0 ? at < next : at > next) { next = at; wc = w[c]; }
                 }
                 next += f / wc;
@@ -155,7 +173,10 @@ GregResult greg_solve(CalibState& st) {
             v[c] += w[c] * (s * du[c] + nu);
             changed |= side[c] != side1[c];
         }
+        changed |= at0 != rb.at;
+        at0 = rb.at;
         X.swap(X1);
+        free_w.swap(free1);
         side.swap(side1);
         return changed;
     };
@@ -264,7 +285,7 @@ GregResult greg_solve(CalibState& st) {
         step++;
         if (factor || ray) plain = 0.0;
         if (factor && !ray) {  // N = A D A' + eps P, scaled to a unit diagonal
-            for (int c = 0; c < M; c++) D[c] = side[c] == 0 || (keep && D[c] > 0.0) ? w[c] : 0.0;
+            for (int c = 0; c < M; c++) D[c] = std::max(free_w[c], keep ? D[c] : 0.0);
             compute_normal_equations(ct, D.data(), N.data(), off.data(), K, nn);
             for (size_t i = 0; i < nn; i++) e[i] = N[i * nn + i];
             normal_rows(model, ct, off.data(), N.data(), nn, e.data(), nullptr, 0.0);
@@ -322,17 +343,22 @@ GregResult greg_solve(CalibState& st) {
             double f = slope - s * q, m0 = 0.0, m1 = 0.0, h = q;
             for (int c = 0; c < M; c++) {
                 double moved = X1[c] - X[c];
-                if (side1[c] == 0) {  // from the distance to the bound, not from two rounded masses
+                m0 += free1[c];
+                m1 += free1[c] * du[c];
+                if (rb.on) {
+                    const double dv = w[c] * (s * du[c] + nu);
+                    moved = 0.0;
+                    rb.walk(at0[c], rb.at[c], v[c], v[c] + dv, dv,
+                            [&](int p, double, double, double len) { moved += rb.slope[p] * len; });
+                } else if (side1[c] == 0) {  // from the distance to the bound, not from two rounded masses
                     moved = w[c] * (s * du[c] + nu) + (side[c] == 0 ? 0.0 : v[c] - X[c]);
-                    m0 += w[c];
-                    m1 += w[c] * du[c];
                 }
                 f -= du[c] * moved;
             }
             if (std::fabs(f) <= kSearch * std::fabs(slope) || (f > 0.0 && s >= most)) break;
             (f > 0.0 ? lo : hi) = s;
             const double mean = m0 > 0.0 ? m1 / m0 : 0.0;
-            for (int c = 0; c < M; c++) if (side1[c] == 0) h += w[c] * (du[c] - mean) * (du[c] - mean);
+            for (int c = 0; c < M; c++) h += free1[c] * (du[c] - mean) * (du[c] - mean);
             double next = s + f / h;
             if (!(next > lo && next < hi)) next = std::isfinite(hi) ? lo + 0.5 * (hi - lo) : 2.0 * s;
             if (!(next > lo && next < hi)) break;  // the bracket is one rounding step wide
@@ -365,11 +391,16 @@ GregResult greg_solve(CalibState& st) {
     res.base.status = RK_OK;  // the gate below sets 4 or 5 when the returned weights miss the tolerance
     if (failed) std::snprintf(res.message, sizeof(res.message), "greg: %s failed at step %d", failed, step);
     else std::snprintf(res.message, sizeof(res.message), "greg: %d Newton steps", step);
+    const bool unit = st.bounds_mode == RK_BOUNDS_UNIT;
+    const std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
     const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
     regate_on_selected_metric(res.base, st, sel, step);
-    double dist = 0.0;  // greg's own objective: the design distance of the returned cell masses
-    for (int c = 0; c < M; c++)
-        if (d[c] > 0.0) dist += (be.best.best_weights[c] - d[c]) / d[c] * (be.best.best_weights[c] - d[c]);
+    double dist = 0.0;  // greg's own objective: the design distance of the returned weights
+    if (!unit) be.score(be.best.best_weights);  // cell mode: the cell masses of the exit
+    const double* wt = unit ? st.weights : be.exit_cells().data();
+    const double* w0 = unit ? design.data() : d.data();
+    for (int i = 0; i < (unit ? st.n : M); i++)
+        if (w0[i] > 0.0) dist += (wt[i] - w0[i]) / w0[i] * (wt[i] - w0[i]);
     res.base.convergence_solver_objective = dist;
     return res;
 }

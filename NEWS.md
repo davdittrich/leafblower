@@ -1,10 +1,20 @@
 # leafblower 0.1.2
 
+* `bounds_mode = "unit"` now gives the closest weights within the caps, also when design weights differ inside a
+  cell (one combination of the margin categories). Before, the solvers applied the cap to the mean of a cell, and
+  the caps of the single rows only at the end. The weights kept the caps and the targets, but were too far from the
+  design weights: in the median by 4% (`"oris"`, `"sinkhorn"`, `"greenkhorn"`), 7% (`"greg"`) and 26% (`"logit"`).
+  `"raking"` now trims at the caps of the rows in each step. Such calls take 4% to 40% more time, `"logit"` up to
+  twice the time. Cell mode and calls with equal design weights inside the cells keep their weights. A row with
+  less than 1e-13 (`"greg"`, `"sinkhorn"`) or 1e-20 (`"oris"`) of the design weight of its cell can still miss its
+  closest weight.
+
 * The weight KL is accurate near its minimum and never negative, in `convergence_used$solver_objective` (Python:
   `objective`) of `"oris"`, `"raking"`, `"sinkhorn"`, `"greenkhorn"` and `"newton_kl"`, and in `weight_kl` (R).
   Before, terms of both signs cancelled: at weights 1e-9 from the design weights the value was 111 times too high.
 
-  - `solver_objective` now describes the returned weights, not the cell totals before the last scaling and capping.
+  - `solver_objective` now describes the returned weights, not the cell totals before the last scaling and capping, also
+    for `"greg"` and `"logit"`. With `bounds_mode = "unit"` it was too low, in the median by 25% to 41%.
   - Rows with design weight 0 add nothing to it. If they get a positive weight (`bounds_mode = "unit"` with a
     positive `min_weight`), the value is now higher than before, because the other rows then have a lower total.
   - No weight and no status changes.

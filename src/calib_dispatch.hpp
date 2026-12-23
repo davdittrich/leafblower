@@ -1538,8 +1538,8 @@ struct BestExit {
         return win;
     }
 
-    /// Keeps the X that score() just scored when it wins.
-    void keep(const std::vector<double>& X, int step) {
+    /// Keeps the X that score() just scored when it wins, and says so.
+    bool keep(const std::vector<double>& X, int step) {
         double v = 0.0;
         if (l1) {
             for (int c = 0; c < ct.M_cell; c++) v += std::fabs(X[c] - X_prev[c]);
@@ -1548,13 +1548,14 @@ struct BestExit {
         } else {
             v = select_metric(metric, cm);
         }
-        if (!(W > 0.0 && std::isfinite(v) && wins(v))) return;
+        if (!(W > 0.0 && std::isfinite(v) && wins(v))) return false;
         best.best_metric = best.best_objective = v;  // no second comparison: a tie can win with a larger v
         best.best_iter    = step;
         best.best_weights = X;
+        return true;
     }
 
-    void offer(const std::vector<double>& X, int step) { score(X); keep(X, step); }
+    bool offer(const std::vector<double>& X, int step) { score(X); return keep(X, step); }
 
     /// The cell masses of the last score: total n, inside the box.
     const std::vector<double>& exit_cells() const noexcept { return Y_; }
@@ -1593,13 +1594,15 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     base.best_iter          = be.best.best_iter;
     base.convergence_metric = static_cast<int>(be.metric);  // best_error is on this scale
     if (be.l1) base.l1_weight_change = be.best.best_metric;
-    const bool rows = st.bounds_mode == RK_BOUNDS_UNIT;  // cell mode: all rows of a cell share one factor
-    const std::vector<double> design(st.weights, st.weights + (rows ? st.n : 0));
+    const bool unit = st.bounds_mode == RK_BOUNDS_UNIT;
+    const std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
     finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
                          n_bounds_violated, n_bounds_clamped);
     base.best_weights.assign(st.weights, st.weights + st.n);
     std::vector<double> mass;
     const double v = report_returned_metrics(st, be.ct, st.weights, base, &mass);
+    // When the exit moved no row to a bound, all rows of a cell share one factor, and the sum over the cells is enough.
+    const bool rows = unit && n_bounds_clamped > 0;
     base.convergence_solver_objective =
         rows ? compute_weight_kl(base.best_weights, design, st.n) : compute_weight_kl(mass, be.D, st.n);
     const CalibConvergenceCfg& cfg = st.convergence_cfg;

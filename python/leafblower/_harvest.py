@@ -276,9 +276,12 @@ def harvest(
                   and sum(weights) = n (a cell outside its bounds moves to the bound and
                   the other cells take up the difference); individual weights may fall
                   outside the bounds when base weights are skewed within a cell.
-                  "unit": per-observation strict bounds
-                  via intra-cell water-filling redistribution, and
-                  sum(weights) = n. Bounds whose cell box cannot hold a total of n stop
+                  "unit": every single weight stays within the bounds and
+                  sum(weights) = n. Methods that return the weights closest to the
+                  design weights (all but "raking" and "chebyshev") then return the
+                  closest ones under these bounds. They are farther from the design
+                  weights than those of cell mode, where single weights can pass the cap.
+                  Bounds whose cell box cannot hold a total of n stop
                   at entry with an infeasible status. A row with design
                   weight 0 stays at min_weight, so only rows with design weight above 0
                   count at max_weight in the cell box. In unit mode a problem
