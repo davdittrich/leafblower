@@ -12,8 +12,8 @@
 
 namespace lbw {
 
-GreenkornResult greenkhorn_solve(CalibState& st) {
-    GreenkornResult res;
+GreenkhornResult greenkhorn_solve(CalibState& st) {
+    GreenkhornResult res;
     res.base.status = RK_ERR_NOCONV;
 
     CellTable ct;

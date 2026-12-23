@@ -6,7 +6,7 @@
 
 namespace lbw {
 
-struct GreenkornResult {
+struct GreenkhornResult {
     CalibResult base;
     // ── Greenkhorn-specific extras ──
     // +inf sentinel — first-iter finite objective always strictly improves it.
@@ -16,6 +16,6 @@ struct GreenkornResult {
     // ── End extras ──
 };
 
-GreenkornResult greenkhorn_solve(CalibState& st);
+GreenkhornResult greenkhorn_solve(CalibState& st);
 
 } // namespace lbw

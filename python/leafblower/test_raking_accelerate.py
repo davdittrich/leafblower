@@ -32,6 +32,12 @@ def test_accelerated_and_marginal_kl_by_default():
     assert np.array_equal(w, w_on) and r["iterations"] == r_on["iterations"] < r_off["iterations"] / 2
 
 
+@pytest.mark.parametrize("accelerate", [1, "True", [True, True], np.nan])
+def test_accelerate_takes_true_false_or_none_only(accelerate):
+    with pytest.raises(ValueError, match="accelerate must be"):
+        harvest(G, TG, method="raking", accelerate=accelerate)
+
+
 def test_both_forms_fit_better_out_of_reach():
     assert _fit(G, UNMET)[1]["margin_kl"] < .5320
     assert _fit(G, UNMET, accelerate=False)[1]["margin_kl"] < .5306

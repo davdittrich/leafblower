@@ -63,7 +63,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
 
 | Method | Doc |
 |--------|-----|
-| ORIS (+ SOFT) | [oris.md](oris.md) |
+| ORIS | [oris.md](oris.md) |
 | Raking | [raking.md](raking.md) |
 | Sinkhorn | [sinkhorn.md](sinkhorn.md) |
 | Greenkhorn | [greenkhorn.md](greenkhorn.md) |

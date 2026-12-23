@@ -178,8 +178,8 @@ tests treat their tolerances as the bound on how much this asymmetry may
 move a result, not as something to equalize away.
 
 `-mavx2` (the one package-set non-portable flag CRAN's check flagged above)
-is required because `oris.cpp`, `sinkhorn.cpp`, and `chebyshev.cpp` use
-`_mm256_*` intrinsics via `bulk_scaled_exp`; it is substituted into
+is required because `bulk_log` and `bulk_exp_clipped` (`src/lbw_math.hpp`)
+use `_mm256_*` intrinsics; it is substituted into
 `PKG_CXXFLAGS` via the `@MAVX2_FLAG@` placeholder only after `configure`
 feature-tests that the host compiler accepts it (see `configure` lines
 67-88), so it does not appear, and the intrinsics are not compiled, on

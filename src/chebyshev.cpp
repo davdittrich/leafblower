@@ -497,7 +497,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         const double kl = be.kl_win;
         for (int c = 0; c < M; c++) X[cell[c]] = x_kept[c] * n_d;
         if (be.score(X) && be.cm.errRp <= cap && be.cm.marginal_kl < kl) {
-            be.best.best_metric = be.best.best_objective = be.cm.errRp;
+            be.best.best_metric = be.cm.errRp;
             be.best.best_iter = step_kept; be.best.best_weights = X;
         }
     }

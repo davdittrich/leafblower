@@ -113,6 +113,19 @@ def test_pandas_available_flag_gone():
         "_PANDAS_AVAILABLE dead-fallback machinery should be removed"
 
 
+@pytest.mark.filterwarnings("ignore:leafblower")
+def test_collapse_vars_alone_collapses():
+    """GH1-F123: mirrors R (tests/testthat/test-autocollapse.R, dtkn.2)."""
+    df = pd.DataFrame({"age": ["a"] * 100 + ["b"] * 90 + ["y"] * 5 + ["z"] * 5})
+    tgt = {"age": {"a": .45, "b": .45, "y": .08, "z": .02}}
+    for one in (["age"], "age"):  # R accepts a single name too
+        out = harvest(df, tgt, collapse_vars=one)
+        assert set(out["age"]) == {"a", "b", "__other__"}
+    with pytest.warns(UserWarning, match="no target margin named 'typo'"):
+        out = harvest(df, tgt, collapse_vars=["typo"])
+    assert set(out["age"]) == {"a", "b", "y", "z"}
+
+
 # ── 5ye4.6: hoist value_counts in auto_collapse (behavior-identical) ─────────
 def test_auto_collapse_hoist_identical_with_nan():
     """Hoisted value_counts must flag the same rare levels, incl. a NaN-bearing

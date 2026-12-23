@@ -206,7 +206,7 @@ def harvest(
     design_weights=None,
     target_map=None,
     ridge_lambda: float = 0.0,
-    **_kwargs,  # absorbed for forward-compat; not passed to R
+    **_kwargs,  # every other name raises TypeError
 ):
     """
     Calibrate survey weights. Drop-in for R leafblower::harvest().
@@ -404,6 +404,8 @@ def harvest(
         raise ValueError(
             f"max_iterations must be a positive integer; got: {max_iterations!r}"
         )
+    if accelerate is not None and not isinstance(accelerate, (bool, np.bool_)):
+        raise ValueError(f"accelerate must be True, False or None; got: {accelerate!r}")
 
     # Convert DataFrame target to dict (mirrors R parse_target())
     targets = _parse_target(targets, target_map)
@@ -415,11 +417,13 @@ def harvest(
     # columns / parsed dict-of-floats (was crashing on dict-data / DataFrame-targets).
     # CR-E7 (5ye4.7): bool(auto_collapse) — truthy 1 enables, 0/False/None disable
     # (was `is True`, which silently ignored auto_collapse=1).
-    if bool(auto_collapse) or (collapse_vars is not None and auto_collapse is not False):
-        vars_to_collapse = collapse_vars if collapse_vars is not None else list(targets.keys())
+    if isinstance(collapse_vars, str):
+        collapse_vars = [collapse_vars]
+    if bool(auto_collapse) or collapse_vars is not None:
         data = data.copy()  # avoid mutating caller's DataFrame
-        for v in vars_to_collapse:
+        for v in targets if collapse_vars is None else collapse_vars:
             if v not in targets:
+                warnings.warn(f"collapse_vars: no target margin named '{v}'; ignored", UserWarning, stacklevel=2)
                 continue
             ids, levels, t = margins[v]
             rare = (t < 0.01) | (np.bincount(ids[ids >= 0], minlength=len(t)) < 30)
@@ -470,7 +474,6 @@ def harvest(
         "tol_abs":        absolute_tol if absolute_tol > 0.0 else 1e-6,
         "verbose":        verbose,
         "algorithm":      alg_int,
-        "epsilon":        0.05,
         "bounds_mode":    _bounds_mode_int,
         # Convergence config (WU-G)
         "pct_tol":        pct_tol,

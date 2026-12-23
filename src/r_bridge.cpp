@@ -14,7 +14,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include "logit.hpp"
 #include "cell_table.hpp"
 #include "types.hpp"
 #include "oris.hpp"
@@ -22,7 +21,7 @@
 #include "sinkhorn.hpp"
 #include "greg.hpp"
 #include "chebyshev.hpp"
-#include "calib_dispatch.hpp" // SC1: shared dispatch table (leafblower-rywn)
+#include "calib_dispatch.hpp"
 #include "greenkhorn.hpp"
 #include "logit_calib.hpp"
 #include "newton_calib.hpp"
@@ -41,7 +40,7 @@ static inline int scalar_int(SEXP x, const char* name) {
 
 // CR-D9 (j7x8.9): deferred-throw variants for the C_rk_calibrate hot path. The
 // direct-Rf_error versions above longjmp past live C++ destructors (group_ids,
-// tgt_storage, weights, res_best_weights, pre_error/solver_error) -- a leak on
+// tgt_storage, weights, dres.best_weights, pre_error/solver_error) -- a leak on
 // every bad-scalar arg. These set pre_error (first-error-wins) and return a
 // harmless 0 instead; the single deferred error exit at the end of
 // C_rk_calibrate releases all heap-backed locals before its Rf_error, so this
@@ -90,9 +89,6 @@ const std::unordered_map<std::string_view, rk_algorithm_t> kAlgMap = {
 } // anonymous namespace
 
 extern "C" {
-SEXP C_logit_F_at_zero(SEXP, SEXP);
-SEXP C_logit_range_check(SEXP, SEXP, SEXP);
-SEXP C_logit_Hprime_check(SEXP, SEXP, SEXP);
 SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -110,48 +106,12 @@ static void r_log_trampoline(const char* msg, void* /*ctx*/) {
     Rprintf("[leafblower] %s\n", msg);
 }
 
-// Initialize CalibState from rk_params_t plus pre-built data buffers.
-// Replaces the field-by-field copy block; encapsulates the rk_params_t -> CalibState
-// projection contract so it lives in one named place.
-static void init_calib_state(lbw::CalibState& st,
-                             int n, int K,
-                             const rk_params_t& p,
-                             std::vector<double>& weights,
-                             std::vector<const int32_t*>& group_ids,
-                             std::vector<int>& cat_counts,
-                             std::vector<const double*>& targets) {
-    st.n = n; st.K = K;
-    st.weights = weights.data();
-    st.group_ids = const_cast<const int32_t**>(group_ids.data());
-    st.cat_counts = cat_counts.data();
-    st.targets = const_cast<const double**>(targets.data());
-    st.min_weight    = p.min_weight;
-    st.max_weight    = p.max_weight;
-    st.tol_abs       = p.tol_abs;
-    st.inner_max_iter = p.inner_max_iter;
-    st.verbose       = p.verbose;
-    st.bounds_mode   = p.bounds_mode;
-    st.log_fn        = p.log_fn;
-    st.log_ctx       = p.log_ctx;
-    st.scheduler                = (p.scheduler == RK_SCHED_GREEDY)
-                                    ? lbw::SchedulerMode::GREEDY
-                                    : lbw::SchedulerMode::ROUND_ROBIN;
-    st.convergence_cfg.pct_tol      = p.pct_tol;
-    st.convergence_cfg.absolute_tol = p.absolute_tol;
-    st.convergence_cfg.metric       = static_cast<lbw::CalibMetric>(p.metric);
-    st.convergence_cfg.rule         = static_cast<lbw::CalibRule>(p.rule);
-    st.convergence_cfg.stop_when    = static_cast<lbw::CalibStopWhen>(p.stop_when);
-}
-
 extern "C" {
 
 SEXP C_rk_design_effect(SEXP, SEXP, SEXP, SEXP, SEXP);  // defined below
 
 void R_init_leafblower(DllInfo* dll) {
     static const R_CallMethodDef call_methods[] = {
-        {"C_logit_F_at_zero",    (DL_FUNC)&C_logit_F_at_zero,    2},
-        {"C_logit_range_check",  (DL_FUNC)&C_logit_range_check,  3},
-        {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
         {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       20},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
@@ -165,40 +125,6 @@ void R_init_leafblower(DllInfo* dll) {
     };
     R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
-}
-
-// Test bridge: return F(0) for given L, U
-SEXP C_logit_F_at_zero(SEXP Lsxp, SEXP Usxp) {
-    double L = scalar_real(Lsxp, "L");
-    double U = scalar_real(Usxp, "U");
-    lbw::LinkFn fn(L, U);
-    return Rf_ScalarReal(fn.F(0.0));
-}
-
-// Test bridge: return F(u) for a vector of u values
-SEXP C_logit_range_check(SEXP Lsxp, SEXP Usxp, SEXP usxp) {
-    double L = scalar_real(Lsxp, "L");
-    double U = scalar_real(Usxp, "U");
-    int n = LENGTH(usxp);
-    SEXP out = PROTECT(Rf_allocVector(REALSXP, n));
-    lbw::LinkFn fn(L, U);
-    const double* u = REAL(usxp);
-    double* res = REAL(out);
-    for (int i = 0; i < n; i++) res[i] = fn.F(u[i]);
-    UNPROTECT(1);
-    return out;
-}
-
-// Test bridge: return |H'(u0) - F(u0)| via numerical diff (step 1e-7)
-SEXP C_logit_Hprime_check(SEXP Lsxp, SEXP Usxp, SEXP u0sxp) {
-    double L = scalar_real(Lsxp, "L");
-    double U = scalar_real(Usxp, "U");
-    double u0 = scalar_real(u0sxp, "u0");
-    double h = 1e-7;
-    lbw::LinkFn fn(L, U);
-    double Hprime_numerical = (fn.H(u0 + h) - fn.H(u0 - h)) / (2.0 * h);
-    double diff = std::fabs(Hprime_numerical - fn.F(u0));
-    return Rf_ScalarReal(diff);
 }
 
 // Main calibration bridge.
@@ -384,46 +310,10 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         }
     }
 
-    // WU-E: call C++ solvers directly (bypasses flat C ABI) to access best_weights vector.
-    // Build CalibState mirroring c_api.cpp:rk_calibrate() setup.
+    // Calls the solvers through dispatch_solver, not through rk_calibrate, to get best_weights and lm_mu_final.
+    p.ridge_lambda = scalar_real(ridge_lambda_sexp, "ridge_lambda", pre_error);
     lbw::CalibState st;
-    init_calib_state(st, n, K, p, weights, group_ids, cat_counts, targets);
-    // Tikhonov ridge on dual λ; 0.0 = off.
-    st.ridge_lambda = scalar_real(ridge_lambda_sexp, "ridge_lambda", pre_error);
-    st.accelerate = p.accelerate;
-
-    // Scalar fields mirrored from rk_result_t for compatibility with downstream assembly.
-    int    res_status     = RK_ERR_NOCONV;
-    int    res_iterations = 0;
-    double res_max_error  = 1.0;
-    int    res_alg_used   = (int)RK_ALG_ORIS;
-    char   res_message[256] = "";
-    char   res_solver_message[256] = "";  // eb79.25: captured solver res.message (error statuses)
-    int    res_n_bounds_violated = 0;
-    int    res_n_bounds_clamped  = 0;
-    double res_mean_error        = 0.0;
-    double res_kl                = 0.0;
-    double res_margin_kl         = 0.0;
-    double res_chi2              = 0.0;
-    double res_l1_weight_change  = 0.0;
-    double res_grake_norm        = 0.0;
-    int    res_conv_metric       = 0;
-    int    res_conv_rule         = 1;
-    double res_conv_tol          = 0.001;
-    int    res_conv_iter         = -1;
-    double res_best_error        = std::numeric_limits<double>::infinity();
-    int    res_best_iter   = 0;
-    double res_conv_objective          = 0.0;
-    /* Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
-    double res_lm_mu_final             = 0.0;
-    std::vector<double> res_best_weights;  // obs-level, length n
-    // SC1 (leafblower-rywn): scratch struct for the shared dispatch table
-    // (calib_dispatch.hpp). Solvers not yet migrated (D-01) leave this
-    // default-constructed and unused; migrated branches populate it via
-    // lbw::dispatch_solver then copy into the res_* locals above.
-    // Function-scope (not branch-scope) so its heap-backed best_weights
-    // member is covered by both Rf_error swap-release blocks below, per the
-    // RAII convention (RESEARCH.md Pitfall 4).
+    lbw::init_calib_state(st, n, K, p, weights.data(), group_ids.data(), cat_counts.data(), targets.data());
     lbw::DispatchResult dres;
 
     std::string solver_error;
@@ -439,53 +329,9 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
 #ifdef __GLIBC__
     malloc_trim(0);  // compact heap before solver — reduces fragmentation-induced LLC cache misses
 #endif
-    // SC1 (leafblower-rywn, plan 07 Task 3): p.algorithm was already resolved
-    // and validated against kAlgMap above (CR-D10, near method_str's
-    // resolution) — C_rk_calibrate now dispatches purely off that resolved
-    // enum, the same shape c_api.cpp's rk_calibrate() already used, instead
-    // of re-deriving it via a strcmp(method_str, ...) chain.
-    const rk_algorithm_t alg = p.algorithm;
-    if (alg == RK_ALG_GREENKHORN && st.min_weight >= st.max_weight && st.max_weight > 0.0)
+    if (p.algorithm == RK_ALG_GREENKHORN && st.min_weight >= st.max_weight && st.max_weight > 0.0)
         throw std::runtime_error("greenkhorn requires min_weight < max_weight");
-
-    lbw::dispatch_solver(alg, st, dres);
-    {  // one result copy for AUTO and every explicit method
-        res_status             = dres.status;
-        res_iterations         = dres.iterations;
-        res_max_error          = dres.max_error;
-        res_alg_used           = static_cast<int>(dres.alg_used);
-        res_mean_error         = dres.mean_error;
-        res_kl                 = dres.kl;
-        res_margin_kl          = dres.marginal_kl;
-        res_chi2               = dres.chi2;
-        res_l1_weight_change   = dres.l1_weight_change;
-        res_grake_norm         = dres.grake_norm;
-        res_conv_metric        = dres.convergence_metric;
-        res_conv_rule          = dres.convergence_rule;
-        res_conv_tol           = dres.convergence_tol;
-        res_conv_iter          = dres.convergence_iter;
-        res_conv_objective     = dres.convergence_solver_objective;
-        res_best_error         = dres.best_error;
-        res_best_iter          = dres.best_iter;
-        res_n_bounds_violated  = dres.n_bounds_violated;
-        res_n_bounds_clamped   = dres.n_bounds_clamped;
-        // eb79.25/CR-D11: dres.solver_message is already correctly populated
-        // (or cleared — RakingResult/ORISResult carry no message field, and
-        // dispatch_solver's RAKING arm clears it there) per
-        // algorithm by dispatch_solver itself; one snprintf covers every arm.
-        std::snprintf(res_solver_message, sizeof(res_solver_message), "%s", dres.solver_message);
-        // newton_kl-only diagnostic: 0 for every other method.
-        res_lm_mu_final        = dres.lm_mu_final;
-        // best_weights: dispatch_solver's CHEBYSHEV arm already
-        // applies its own empty-check + zero-fill sentinel internally;
-        // sinkhorn.cpp/raking.cpp guarantee a length-st.n vector via their
-        // own internal fallback (assign(st.n, 0.0) on the violation path),
-        // and greg/greenkhorn/logit_calib/oris never leave it empty on any
-        // path (verified by reading each solver's best_weights assignment
-        // sites) — a plain move reproduces every algorithm's pre-migration
-        // behavior exactly.
-        res_best_weights       = std::move(dres.best_weights);
-    }
+    lbw::dispatch_solver(p.algorithm, st, dres);
     } catch (const std::exception& e) {
         solver_error = e.what();
     } catch (...) {
@@ -515,129 +361,78 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         std::vector<std::vector<double>>().swap(tgt_storage);
         std::vector<const double*>().swap(targets);
         std::vector<double>().swap(weights);
-        std::vector<double>().swap(res_best_weights);
-        std::vector<double>().swap(dres.best_weights);  // SC1: DispatchResult's heap member
+        std::vector<double>().swap(dres.best_weights);
         Rf_error("%s", msg);
     }
 
-    // SC1 (plan 07): the single lbw::kAlgNames table of record
-    // (calib_dispatch.hpp) replaces this file's own copy.
-    const char* alg_name_cstr = (res_alg_used >= 0 && res_alg_used < lbw::kAlgNamesLen)
-        ? lbw::kAlgNames[res_alg_used]
-        : "unknown";
+    const char* alg_name = lbw::kAlgNames[dres.alg_used];
     // eb79.25: for ERROR statuses, surface the solver's own message (e.g. logit's
     // structural-INFEAS margin name, a specific BADARG reason) when it set one — instead
     // of the generic 'alg: N iters, max_error' summary that discarded it. Empty-message
     // error paths (greg INFEAS/BADARG) and non-error statuses keep the summary.
     // GH1-F6, T4b, F65: a status-0 or status-1 message that names its cause passes through too.
-    if (((res_status == RK_ERR_INFEAS || res_status == RK_ERR_BADARG)
-         && res_solver_message[0] != '\0')
-        || ((res_status == RK_OK || res_status == RK_ERR_NOCONV)
-            && lbw::names_noconv_cause(res_solver_message))) {
-        std::snprintf(res_message, 256, "%s", res_solver_message);
+    char message[256];
+    if (((dres.status == RK_ERR_INFEAS || dres.status == RK_ERR_BADARG)
+         && dres.solver_message[0] != '\0')
+        || ((dres.status == RK_OK || dres.status == RK_ERR_NOCONV)
+            && lbw::names_noconv_cause(dres.solver_message))) {
+        std::snprintf(message, sizeof(message), "%s", dres.solver_message);
     } else {
-        std::snprintf(res_message, 256, "%s: %d iters, max_error=%.2e",
-                      alg_name_cstr, res_iterations, res_max_error);
+        std::snprintf(message, sizeof(message), "%s: %d iters, max_error=%.2e",
+                      alg_name, dres.iterations, dres.max_error);
     }
 
     // CR-D9b (j7x8.18): the result-list build below calls Rf_allocVector/Rf_mkChar,
     // any of which can Rf_error (OOM) and longjmp past every function-scope C++ local
-    // -> leak. Only `weights` (->wts) and `res_best_weights` (->best_weights field)
-    // still feed the result; the input-side locals are dead. Swap-release them now
-    // (mirrors the error-site release above), shrinking the OOM-leak surface to just
-    // the two still-live result vectors (weights, res_best_weights).
+    // -> leak. Only `weights` and `dres.best_weights` still feed the result; the
+    // input-side locals are dead. Swap-release them now (mirrors the error-site release
+    // above), shrinking the OOM-leak surface to just the two still-live result vectors.
     std::string().swap(pre_error);
     std::string().swap(solver_error);
     std::vector<const int32_t*>().swap(group_ids);
     std::vector<int>().swap(cat_counts);
     std::vector<std::vector<double>>().swap(tgt_storage);
     std::vector<const double*>().swap(targets);
-    std::vector<double>().swap(dres.best_weights);  // SC1: DispatchResult is dead past this point
 
-    // Build return list: list(weights=numeric[n], result=list(22 fields))
-    // PROTECT out first so wts/res_list/res_names sit above it on the stack;
-    // each is UNPROTECTed immediately after adoption, in LIFO order.
-    SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));  // owns wts + res_list below
-
-    SEXP wts = PROTECT(Rf_allocVector(REALSXP, n));
+    // out owns wts and res; each scalar below is adopted by res before the next allocation.
+    const char* out_names[] = {"weights", "result", ""};
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP, out_names));
+    SEXP wts = Rf_allocVector(REALSXP, n);
+    SET_VECTOR_ELT(out, 0, wts);
     memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
 
-    constexpr int N_RESULT_FIELDS = 22;
-    SEXP res_list  = PROTECT(Rf_allocVector(VECSXP,  N_RESULT_FIELDS));
-    SEXP res_names = PROTECT(Rf_allocVector(STRSXP,  N_RESULT_FIELDS));
-    SET_STRING_ELT(res_names, 0, Rf_mkChar("status"));
-    SET_STRING_ELT(res_names, 1, Rf_mkChar("iterations"));
-    SET_STRING_ELT(res_names, 2, Rf_mkChar("max_error"));
-    SET_STRING_ELT(res_names, 3, Rf_mkChar("algorithm_used"));
-    SET_STRING_ELT(res_names, 4, Rf_mkChar("message"));
-    SET_STRING_ELT(res_names, 5, Rf_mkChar("n_bounds_violated"));
-    SET_STRING_ELT(res_names, 6, Rf_mkChar("n_bounds_clamped"));
-    SET_VECTOR_ELT(res_list, 0, Rf_ScalarInteger(res_status));
-    SET_VECTOR_ELT(res_list, 1, Rf_ScalarInteger(res_iterations));
-    SET_VECTOR_ELT(res_list, 2, Rf_ScalarReal(res_max_error));
-    SET_VECTOR_ELT(res_list, 3, Rf_mkString(alg_name_cstr));
-    SET_VECTOR_ELT(res_list, 4, Rf_mkString(res_message));
-    SET_VECTOR_ELT(res_list, 5, Rf_ScalarInteger(res_n_bounds_violated));
-    SET_VECTOR_ELT(res_list, 6, Rf_ScalarInteger(res_n_bounds_clamped));
-    /* Quality metric scalars */
-    SET_STRING_ELT(res_names, 7, Rf_mkChar("mean_error"));
-    SET_STRING_ELT(res_names, 8, Rf_mkChar("kl"));
-    SET_STRING_ELT(res_names, 9, Rf_mkChar("chi2"));
-    SET_STRING_ELT(res_names, 10, Rf_mkChar("l1_weight_change"));
-    SET_STRING_ELT(res_names, 11, Rf_mkChar("best_error"));
-    SET_STRING_ELT(res_names, 12, Rf_mkChar("best_iter"));
-    SET_VECTOR_ELT(res_list, 7, Rf_ScalarReal(res_mean_error));
-    SET_VECTOR_ELT(res_list, 8, Rf_ScalarReal(res_kl));
-    SET_VECTOR_ELT(res_list, 9, Rf_ScalarReal(res_chi2));
-    SET_VECTOR_ELT(res_list, 10, Rf_ScalarReal(res_l1_weight_change));
-    SET_VECTOR_ELT(res_list, 11, Rf_ScalarReal(res_best_error));
-    SET_VECTOR_ELT(res_list, 12, Rf_ScalarInteger(res_best_iter));
-    /* best_weights REALSXP (WU-E) */
-    SET_STRING_ELT(res_names, 13, Rf_mkChar("best_weights"));
-    {
-        int bw_n = (int)res_best_weights.size();
-        SEXP bw_sxp = PROTECT(Rf_allocVector(REALSXP, bw_n));
-        double* bw  = REAL(bw_sxp);
-        // eb79.14: memcpy the contiguous REALSXP from the contiguous std::vector<double>
-        // (matches the nearby weights memcpy); 0-length is a no-op.
-        if (bw_n > 0) std::memcpy(bw, res_best_weights.data(), (size_t)bw_n * sizeof(double));
-        SET_VECTOR_ELT(res_list, 13, bw_sxp);
-        UNPROTECT(1);  // bw_sxp adopted by res_list
-    }
-    /* convergence diagnostics (WU-A) */
-    SET_STRING_ELT(res_names, 14, Rf_mkChar("grake_norm"));
-    SET_STRING_ELT(res_names, 15, Rf_mkChar("convergence_metric"));
-    SET_STRING_ELT(res_names, 16, Rf_mkChar("convergence_rule"));
-    SET_STRING_ELT(res_names, 17, Rf_mkChar("convergence_tol"));
-    SET_STRING_ELT(res_names, 18, Rf_mkChar("convergence_iter"));
-    SET_VECTOR_ELT(res_list, 14, Rf_ScalarReal(res_grake_norm));
-    SET_VECTOR_ELT(res_list, 15, Rf_ScalarInteger(res_conv_metric));
-    SET_VECTOR_ELT(res_list, 16, Rf_ScalarInteger(res_conv_rule));
-    SET_VECTOR_ELT(res_list, 17, Rf_ScalarReal(res_conv_tol));
-    SET_VECTOR_ELT(res_list, 18, Rf_ScalarInteger(res_conv_iter));
-    /* convergence_objective (Task 1) */
-    SET_STRING_ELT(res_names, 19, Rf_mkChar("solver_objective"));
-    SET_VECTOR_ELT(res_list,  19, Rf_ScalarReal(res_conv_objective));
-    /* Newton-KL Levenberg-Marquardt diagnostic (newton_kl only; zero elsewhere) */
-    SET_STRING_ELT(res_names, 20, Rf_mkChar("lm_mu_final"));
-    SET_VECTOR_ELT(res_list,  20, Rf_ScalarReal(res_lm_mu_final));
-    SET_STRING_ELT(res_names, 21, Rf_mkChar("margin_kl"));
-    SET_VECTOR_ELT(res_list,  21, Rf_ScalarReal(res_margin_kl));
-    Rf_setAttrib(res_list, R_NamesSymbol, res_names);
-    UNPROTECT(1);  // res_names adopted by res_list
-
-    SET_VECTOR_ELT(out, 1, res_list);
-    UNPROTECT(1);  // res_list adopted by out
-    SET_VECTOR_ELT(out, 0, wts);
-    UNPROTECT(1);  // wts adopted by out
-    {
-        SEXP out_names = PROTECT(Rf_allocVector(STRSXP,  2));
-        SET_STRING_ELT(out_names, 0, Rf_mkChar("weights"));
-        SET_STRING_ELT(out_names, 1, Rf_mkChar("result"));
-        Rf_setAttrib(out, R_NamesSymbol, out_names);
-        UNPROTECT(1);  // out_names adopted by out
-    }
-    UNPROTECT(1);  // out: return transfers ownership to caller
+    const char* names[] = {
+        "status", "iterations", "max_error", "algorithm_used", "message", "n_bounds_violated", "n_bounds_clamped",
+        "mean_error", "kl", "chi2", "l1_weight_change", "best_error", "best_iter", "best_weights", "grake_norm",
+        "convergence_metric", "convergence_rule", "convergence_tol", "convergence_iter", "solver_objective",
+        "lm_mu_final", "margin_kl", ""};
+    SEXP res = Rf_mkNamed(VECSXP, names);
+    SET_VECTOR_ELT(out, 1, res);
+    SET_VECTOR_ELT(res, 0, Rf_ScalarInteger(dres.status));
+    SET_VECTOR_ELT(res, 1, Rf_ScalarInteger(dres.iterations));
+    SET_VECTOR_ELT(res, 2, Rf_ScalarReal(dres.max_error));
+    SET_VECTOR_ELT(res, 3, Rf_mkString(alg_name));
+    SET_VECTOR_ELT(res, 4, Rf_mkString(message));
+    SET_VECTOR_ELT(res, 5, Rf_ScalarInteger(dres.n_bounds_violated));
+    SET_VECTOR_ELT(res, 6, Rf_ScalarInteger(dres.n_bounds_clamped));
+    SET_VECTOR_ELT(res, 7, Rf_ScalarReal(dres.mean_error));
+    SET_VECTOR_ELT(res, 8, Rf_ScalarReal(dres.kl));
+    SET_VECTOR_ELT(res, 9, Rf_ScalarReal(dres.chi2));
+    SET_VECTOR_ELT(res, 10, Rf_ScalarReal(dres.l1_weight_change));
+    SET_VECTOR_ELT(res, 11, Rf_ScalarReal(dres.best_error));
+    SET_VECTOR_ELT(res, 12, Rf_ScalarInteger(dres.best_iter));
+    SEXP best = Rf_allocVector(REALSXP, (R_xlen_t)dres.best_weights.size());
+    SET_VECTOR_ELT(res, 13, best);
+    std::copy(dres.best_weights.begin(), dres.best_weights.end(), REAL(best));
+    SET_VECTOR_ELT(res, 14, Rf_ScalarReal(dres.grake_norm));
+    SET_VECTOR_ELT(res, 15, Rf_ScalarInteger(dres.convergence_metric));
+    SET_VECTOR_ELT(res, 16, Rf_ScalarInteger(dres.convergence_rule));
+    SET_VECTOR_ELT(res, 17, Rf_ScalarReal(dres.convergence_tol));
+    SET_VECTOR_ELT(res, 18, Rf_ScalarInteger(dres.convergence_iter));
+    SET_VECTOR_ELT(res, 19, Rf_ScalarReal(dres.convergence_solver_objective));
+    SET_VECTOR_ELT(res, 20, Rf_ScalarReal(dres.lm_mu_final));
+    SET_VECTOR_ELT(res, 21, Rf_ScalarReal(dres.marginal_kl));
+    UNPROTECT(1);
     return out;
 }
 

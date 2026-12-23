@@ -105,8 +105,6 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.verbose = params_dict["verbose"].cast<int>();
             if (params_dict.contains("algorithm"))
                 p.algorithm = (rk_algorithm_t)params_dict["algorithm"].cast<int>();
-            if (params_dict.contains("epsilon"))
-                p.epsilon = params_dict["epsilon"].cast<double>();
             if (params_dict.contains("bounds_mode"))
                 p.bounds_mode = (rk_bounds_mode_t)params_dict["bounds_mode"].cast<int>();
             // Convergence config (WU-G)
