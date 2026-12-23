@@ -14,7 +14,7 @@ test_that("chebyshev and greenkhorn surface non-zero n_bounds_violated (CR-D16)"
   for (m in c("chebyshev", "greenkhorn")) {
     r <- attr(suppressWarnings(
       harvest(df, tg, method = m, design_weights = dw,
-              min_weight = 0.6, max_weight = 1.5, max_iter = 200)), "result")
+              min_weight = 0.6, max_weight = 1.5, max_iterations = 200)), "result")
     expect_true(is.numeric(r$n_bounds_violated),
                 info = sprintf("%s: n_bounds_violated must be surfaced (not NULL)", m))
     expect_gt(r$n_bounds_violated, 0L)   # within-cell design-weight skew leaves obs out of bounds
@@ -29,7 +29,7 @@ test_that("logit surfaces n_bounds_violated field (wired; 0 by bounds-constructi
                    b = factor(sample(c("p", "q"), n, TRUE)))
   tg <- list(a = c(x = .5, y = .5), b = c(p = .5, q = .5))
   r <- attr(suppressWarnings(
-    harvest(df, tg, method = "logit", min_weight = 0.2, max_weight = 3, max_iter = 100)), "result")
+    harvest(df, tg, method = "logit", min_weight = 0.2, max_weight = 3, max_iterations = 100)), "result")
   expect_true(is.numeric(r$n_bounds_violated))
   expect_gte(r$n_bounds_violated, 0L)
 })

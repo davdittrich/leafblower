@@ -36,7 +36,7 @@ test_that("AUTO path completes quickly on hard input (no lbfgsb hang)", {
   )
   elapsed <- proc.time()["elapsed"] - t0
   expect_lt(elapsed, 15.0)
-  alg     <- attr(r, "result")$algorithm
+  alg     <- attr(r, "result")$algorithm_used
   expect_true(alg %in% c("oris", "newton_kl", "raking"))
 })
 

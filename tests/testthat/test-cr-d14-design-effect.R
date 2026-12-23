@@ -7,7 +7,7 @@ test_that("design_effect indexing correct after 64-bit conversion (CR-D14)", {
   df <- data.frame(a = factor(sample(c("x", "y", "z"), n, TRUE)),
                    b = factor(sample(c("p", "q"), n, TRUE)))
   tg <- list(a = c(x = 1/3, y = 1/3, z = 1/3), b = c(p = .5, q = .5))
-  r <- attr(suppressWarnings(harvest(df, tg, method = "raking", max_iter = 200)), "result")
+  r <- attr(suppressWarnings(harvest(df, tg, method = "raking", max_iterations = 200)), "result")
   expect_true(is.finite(r$design_effect))
   expect_gt(r$design_effect, 0)
 })

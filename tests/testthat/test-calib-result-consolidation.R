@@ -20,7 +20,7 @@ for (m in c("oris", "chebyshev", "raking", "sinkhorn", "greg",
       r <- harvest(d$df, d$pop,
                    method           = method,
                    max_iterations   = 300L,
-                   base_weights     = d$wts)
+                   design_weights   = d$wts)
       raw <- attr(r, "result")
       # iterations must be positive
       expect_true(raw$iterations > 0L,
