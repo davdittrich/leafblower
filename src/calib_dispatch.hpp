@@ -1091,10 +1091,11 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
 /// (select_metric(cfg.metric)); in the degenerate case the largest target. For
 /// l1_weight the value is the solver's last iterate change (base.l1_weight_change),
 /// because that metric is not a function of the returned weights. Feed it to
-/// regate_on_selected_metric.
-inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
-                                      const double* w, CalibResult& base) {
-    std::vector<double> X_ret(ct.M_cell, 0.0);
+/// regate_on_selected_metric. `mass`, when given, gets the returned cell masses.
+inline double report_returned_metrics(const CalibState& st, const CellTable& ct, const double* w,
+                                      CalibResult& base, std::vector<double>* mass = nullptr) {
+    std::vector<double> own, &X_ret = mass ? *mass : own;
+    X_ret.assign(ct.M_cell, 0.0);
     for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += w[i];
     double W_ret = 0.0;
     for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
@@ -1592,12 +1593,15 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     base.best_iter          = be.best.best_iter;
     base.convergence_metric = static_cast<int>(be.metric);  // best_error is on this scale
     if (be.l1) base.l1_weight_change = be.best.best_metric;
-    const std::vector<double> design(st.weights, st.weights + st.n);
+    const bool rows = st.bounds_mode == RK_BOUNDS_UNIT;  // cell mode: all rows of a cell share one factor
+    const std::vector<double> design(st.weights, st.weights + (rows ? st.n : 0));
     finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
                          n_bounds_violated, n_bounds_clamped);
     base.best_weights.assign(st.weights, st.weights + st.n);
-    base.convergence_solver_objective = compute_weight_kl(base.best_weights, design, st.n);
-    const double v = report_returned_metrics(st, be.ct, st.weights, base);
+    std::vector<double> mass;
+    const double v = report_returned_metrics(st, be.ct, st.weights, base, &mass);
+    base.convergence_solver_objective =
+        rows ? compute_weight_kl(base.best_weights, design, st.n) : compute_weight_kl(mass, be.D, st.n);
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
     // The relative tolerance of a history rule: alone, with "any" when the absolute one is missed, with "all" when
     // only the rule has not fired (status 0 on entry: the criterion fired).
