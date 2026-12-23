@@ -14,7 +14,8 @@ from typing import Mapping, Optional, TYPE_CHECKING
 
 import numpy as np
 
-from leafblower._leafblower import _design_effect as _c_design_effect
+from ._harvest import _level_ids
+from ._leafblower import _design_effect as _c_design_effect
 
 if TYPE_CHECKING:  # annotation-only; runtime pandas import is lazy (see design_effect body)
     import pandas as pd
@@ -56,7 +57,7 @@ def design_effect(
         raise ValueError("design_effect: weights must be a numeric vector")
     weights = np.ascontiguousarray(warr, dtype=np.float64)
     if outcome is None:
-        return float(_c_design_effect(weights, None, None, None, 0)["deff_K"])
+        return float(_c_design_effect(weights)["deff_K"])
     if data is None or target is None:
         raise ValueError("design_effect: 4-argument form requires both 'data' and 'target'")
     n = weights.shape[0]
@@ -69,35 +70,11 @@ def design_effect(
         raise ValueError(
             f"design_effect: nrow(data) ({data.shape[0]}) != len(weights) ({n})"
         )
-    K = len(target)
-    if K == 0:
-        return float(_c_design_effect(weights, outcome, None, None, 0)["deff_K"])
-    missing = [v for v in target if v not in data.columns]
-    if missing:
-        raise ValueError(f"design_effect: data missing target column(s): {missing}")
-    try:
-        import pandas as pd
-    except ImportError as exc:
-        raise ImportError(
-            "design_effect with 'data'/'target' arguments requires pandas. "
-            "Install it with: pip install pandas"
-        ) from exc
-    data_codes = np.empty(n * K, dtype=np.int32)
-    cat_counts = np.empty(K, dtype=np.int32)
-    for k, var in enumerate(target):
-        levs = list(target[var].keys())
-        col = data[var]
-        if col.isna().any():
-            raise ValueError(f"design_effect: data[{var!r}] contains NA")
-        bad = set(col.unique()) - set(levs)
-        if bad:
-            raise ValueError(
-                f"design_effect: data[{var!r}] has level(s) {sorted(bad)} not in target"
-            )
-        cat = pd.Categorical(col, categories=levs)
-        data_codes[k::K] = cat.codes
-        cat_counts[k] = len(levs)
-    res = _c_design_effect(weights, outcome, data_codes, cat_counts, K)
+    ids = _level_ids(data, target)
+    for v, g in ids.items():
+        if (g < 0).any():
+            raise ValueError(f"design_effect: data[{v!r}] contains NA")
+    res = _c_design_effect(weights, outcome, list(ids.values()), [len(t) for t in target.values()])
     return float(res["deff_H"])
 
 

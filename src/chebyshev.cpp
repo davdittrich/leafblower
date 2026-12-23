@@ -506,7 +506,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     if (be.best.best_metric < tol) mark_converged(res, step);
     else if (failed) {
         res.base.status = RK_ERR_NOCONV;
-        std::snprintf(res.message, sizeof(res.message), "%s at step %d", kIpmFailTag, step);
+        std::snprintf(res.message, sizeof(res.message), "chebyshev: numerical failure at step %d", step);
     } else res.base.status = unmet_status(step, st);
     const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
     regate_on_selected_metric(res.base, st, sel, step);

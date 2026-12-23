@@ -40,7 +40,7 @@ test_that("AUTO path completes quickly on hard input (no lbfgsb hang)", {
   expect_true(alg %in% c("oris", "newton_kl", "raking"))
 })
 
-test_that("unknown method rejected by R layer (C++ kAlgMap fallback not reachable via harvest)", {
+test_that("unknown method rejected by the R layer", {
   # harvest.R validates method via match.arg before reaching C++.
   # This test confirms the R-level guard works (catching unknown methods with
   # "must be exactly one of" error). The C++ RK_ALG_RAKING fallback is a safety net

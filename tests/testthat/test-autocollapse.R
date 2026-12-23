@@ -48,8 +48,9 @@ test_that("collapse_vars alone triggers collapse without auto_collapse (dtkn.2)"
   df <- data.frame(x = factor(c(rep("a", 100), rep("b", 90), rep("y", 5), rep("z", 5))))
   res <- .muffle_sparse_category_diag(
     harvest(df, list(x = c(a = .45, b = .45, y = .08, z = .02)), collapse_vars = "x", max_weight = 5))
-  expect_setequal(levels(res$x), c("a", "b", "__other__"))
-  expect_equal(sum(res$weights[res$x == "__other__"]) / 200, .10, tolerance = 1e-6)
+  expect_identical(res$x, df$x)
+  expect_equal(sum(res$weights[191:200]) / 200, .10, tolerance = 1e-6)
+  expect_length(unique(res$weights[191:200]), 1L)  # y and z are one category: one common factor
 })
 
 test_that("collapse_vars naming no target margin warns loudly (dtkn.2)", {
@@ -59,6 +60,15 @@ test_that("collapse_vars naming no target margin warns loudly (dtkn.2)", {
             collapse_vars = "typo_var", max_weight = 5),
     "no target margin named"
   ))
+})
+
+test_that("the diagnostics accept the data that harvest(auto_collapse = TRUE) returns", {
+  df  <- data.frame(g = c(rep("a", 100), rep("b", 95), rep("c", 6)))
+  tgt <- list(g = c(a = .5, b = .4, c = .1))
+  res <- .muffle_sparse_category_diag(harvest(df, tgt, auto_collapse = TRUE))
+  expect_identical(res$g, df$g)
+  expect_identical(diagnose_weights(res, tgt, res$weights)$level, c("a", "b", "c"))
+  expect_equal(get_current_miss(res, tgt, res$weights), c(g = 0), tolerance = 1e-6)
 })
 
 test_that("the sparseness table lists a level below the target share or the row count", {

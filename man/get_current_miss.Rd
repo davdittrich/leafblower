@@ -11,7 +11,7 @@ get_current_miss(data, target, weights)
 
 \item{target}{Named list of target proportions.}
 
-\item{weights}{Numeric weight vector. Must be >= 0 (a negative weight is an error).}
+\item{weights}{Numeric weight vector. Each must be finite and >= 0.}
 }
 \value{
 Named numeric vector of max absolute errors per variable, the largest

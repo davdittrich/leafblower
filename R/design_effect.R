@@ -40,44 +40,16 @@ design_effect <- function(weights, outcome = NULL, data = NULL, target = NULL) {
   # both entry paths (GH1-F16).
   if (!is.numeric(weights))
     stop("design_effect: weights must be a numeric vector")
-  if (is.null(outcome)) {
-    res <- .Call(C_rk_design_effect, as.double(weights), NULL, NULL, NULL, 0L)
-    return(res$deff_K)
-  }
+  if (is.null(outcome)) return(.Call(C_rk_design_effect, as.double(weights), NULL, NULL, NULL)$deff_K)
   if (is.null(data) || is.null(target))
     stop("design_effect: 4-argument form requires both 'data' and 'target'")
   n <- length(weights)
   if (length(outcome) != n) stop("design_effect: 'outcome' length must equal length(weights)")
   if (nrow(data) != n) stop("design_effect: nrow(data) must equal length(weights)")
-  K <- length(target)
-  if (K == 0L) {
-    res <- .Call(C_rk_design_effect, as.double(weights), as.double(outcome), NULL, NULL, 0L)
-    return(res$deff_H)
-  }
-  missing_cols <- setdiff(names(target), names(data))
-  if (length(missing_cols) > 0L)
-    stop(sprintf("design_effect: data is missing column(s) named in target: %s",
-                 paste(missing_cols, collapse = ", ")))
-  data_codes <- integer(n * K)
-  cat_counts  <- integer(K)
-  for (k in seq_len(K)) {
-    var  <- names(target)[k]
-    levs <- names(target[[k]])
-    col  <- data[[var]]
-    if (anyNA(col))
-      stop(sprintf("design_effect: data[['%s']] contains NA", var))
-    bad <- setdiff(unique(col), levs)
-    if (length(bad) > 0L)
-      stop(sprintf("design_effect: data[['%s']] has level(s) {%s} not in target",
-                   var, paste(bad, collapse = ", ")))
-    f <- factor(col, levels = levs)
-    code_vec <- as.integer(f) - 1L   # 0-based for C
-    data_codes[seq(k, n * K, by = K)] <- code_vec
-    cat_counts[k] <- length(levs)
-  }
-  res <- .Call(C_rk_design_effect, as.double(weights), as.double(outcome),
-               data_codes, cat_counts, as.integer(K))
-  res$deff_H
+  ids <- .level_ids(data, target)
+  for (v in names(ids)) if (any(ids[[v]] < 0L)) stop(sprintf("design_effect: data[['%s']] contains NA", v))
+  .Call(C_rk_design_effect, as.double(weights), as.double(outcome), ids,
+        vapply(target, function(t) length(unlist(t)), integer(1L)))$deff_H
 }
 
 #' Effective sample size given calibrated weights

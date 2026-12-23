@@ -148,7 +148,8 @@
 #'   ordinary level.
 #' @param auto_collapse When \code{TRUE}, automatically merge rare categories
 #'   (target proportion < 0.01 or fewer than 30 observations) into an
-#'   \code{"__other__"} bin across all target variables. Default \code{FALSE}.
+#'   \code{"__other__"} bin across all target variables. The returned column keeps its
+#'   values. Default \code{FALSE}.
 #' @param collapse_vars Optional character vector of target variable names to
 #'   collapse. When supplied it \emph{always} takes effect (rare categories in
 #'   those variables are merged into \code{"__other__"}), independent of
@@ -167,9 +168,7 @@
 #'         \item \code{status}: integer status code. 0=converged (RK_OK): the run's
 #'           selected convergence metric, computed on the returned weights, meets its
 #'           tolerance, and the \code{convergence} rule is met;
-#'           1=numerical failure or rejected result (RK_ERR_NOCONV). When a log-space
-#'           overflow stops \code{"oris"}, the best weights
-#'           reached before it are returned;
+#'           1=numerical failure or rejected result (RK_ERR_NOCONV);
 #'           2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
 #'           4=\code{max_iterations} spent before the convergence criterion was met
 #'           (RK_ERR_BUDGET);
@@ -331,18 +330,8 @@ harvest <- function(
                 paste0("'", unknown_cv, "'", collapse = ", "),
                 "; ignored", call. = FALSE)
     }
-    for (v in intersect(vars_to_collapse, names(target))) {
-      t <- margins[[v]]$t
-      rare <- t < 0.01 | tabulate(margins[[v]]$ids + 1L, length(t)) < 30L
-      if (!any(rare)) next
-      # An existing level "__other__" takes the rare ones.
-      col <- as.character(data[[v]])
-      col[col %in% names(t)[rare]] <- "__other__"
-      other <- names(t) == "__other__"
-      target[[v]] <- c(t[!rare & !other], "__other__" = sum(t[rare | other]))
-      data[[v]]    <- factor(col, levels = names(target[[v]]))
-      margins[v]   <- .margin_view(data, target[v])
-    }
+    vars <- intersect(vars_to_collapse, names(target))
+    margins[vars] <- lapply(margins[vars], .collapse_rare)
   }
 
   method  <- map_method(method, verbose)
@@ -384,8 +373,8 @@ harvest <- function(
   if (length(sparse_diag) > 0) {
     n_flagged <- sum(vapply(sparse_diag, length, FUN.VALUE = integer(1)))
     warning(sprintf(
-      "leafblower: %d sparse categories detected (T_kj < 1%% or n_kj < 30); see result$diagnostics$sparseness",
-      n_flagged), call. = FALSE)
+      "leafblower: %d sparse categories detected (T_kj < %g%% or n_kj < %d); see result$diagnostics$sparseness",
+      n_flagged, 100 * .RARE$target, .RARE$obs), call. = FALSE)
   }
 
   # parse_bounds_mode() is match.arg-based over c("cell","unit"), so it either
@@ -423,7 +412,7 @@ harvest <- function(
                as.integer(verbose),
                as.integer(max_iterations),
                sw_vec,
-               as.double(if (conv$absolute_tol > 0) conv$absolute_tol else 1e-6),  # legacy tol_abs
+               as.double(if (isTRUE(conv$absolute_tol > 0)) conv$absolute_tol else 1e-6),  # legacy tol_abs
                as.integer(bounds_mode_int),
                as.character(scheduler),
                ## Convergence config (WU-A)
@@ -472,22 +461,9 @@ harvest <- function(
   calib_result[c("convergence_metric", "convergence_rule", "convergence_tol",
                  "convergence_iter", "solver_objective")] <- NULL
 
-  # Check hard-stop statuses before normalization: status 2/3 mean weights are
-  # meaningless; normalizing near-zero weights before stopping produces NaN.
-  # NULL-guard required: `NULL == 2L` returns logical(0), and `if (logical(0))`
-  # throws "argument is of length zero" (it does NOT silently skip). The C layer
-  # always returns a status, so these guards are defensive-parity only.
-  if (!is.null(calib_result$status) && calib_result$status == 2L)
-    stop("leafblower: ", if (nchar(calib_result$message) > 0) calib_result$message
-         else "infeasible problem")
-  if (!is.null(calib_result$status) && calib_result$status == 3L)
-    stop("leafblower: invalid arguments \u2014 ", calib_result$message)
-
   # Solver returns sum(weights) = n (enforced at exit by
   # lbw::finalize_weights_buf and checked by lbw::dispatch_solver, status 2 otherwise).
-  # No wrapper-level
-  # normalization -- removing it preserves the bounds_mode="unit" strict-bounds
-  # guarantee (oris's water-fill clamps are final; not re-pushed by post-scale).
+  # No wrapper-level normalization -- a scale here would push weights at a bound outside it.
 
   # NOTE: No post-normalization clamp to [min_weight, max_weight]. Clamping
   # here would break sum(weights * d) == target totals when per-cell mixing
@@ -497,48 +473,10 @@ harvest <- function(
   # is the invariant that preserves calibration. See
   # tests/testthat/test-oris-nonuniform-d.R.
 
-  e_final  <- calib_result$best_error
-  b_iter   <- calib_result$best_iter
-  iters    <- calib_result$iterations
-  mstr     <- calib_result$convergence_used$metric
-  if (is.na(mstr)) mstr <- "<metric>"
-  if (!is.null(calib_result$status) && calib_result$status == 4L)
-    warning(sprintf(
-      "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
-      mstr, e_final, iters), call. = FALSE)
-  # dtkn.15: guard the bare status-equality branches (NULL == 5L -> logical(0), which
-  # errors in `if`), matching the 2L/3L/4L guards (dtkn.10). Defensive-parity only --
-  # the C layer always returns a status.
-  if (!is.null(calib_result$status) && calib_result$status == 5L)
-    warning(sprintf(
-      "leafblower: stopped without progress at %d iterations; %s=%.2e misses the tolerance",
-      iters, mstr, e_final), call. = FALSE)
-  if (!is.null(calib_result$status) && calib_result$status == 6L)
-    warning(sprintf(
-      "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
-      calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
-  if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(grepl("^(chebyshev: numerical failure|logit: numerical failure|non-finite weights:)", calib_result$message)))
-      warning("leafblower: ", calib_result$message)
-    else
-      warning("leafblower: did not converge (status 1: numerical failure or rejected result)")
-  }
-
-  # Stall detection: PCT converged (status=0) but max_error >> pct_tol
-  # signals infeasible problem. Threshold: 10x pct_tol.
-  # Threshold derivation: well-posed problems have errRp/pct_change ratio 1-5x;
-  # infeasible stalls show 100x+; 10x cleanly separates the two regimes.
-  if (!is.null(calib_result$status) && calib_result$status == 0L &&
-      mstr %in% c("max_err", "mean_err") &&
-      !is.null(conv$pct_tol) && conv$pct_tol > 0 &&
-      !is.null(calib_result$max_error) &&
-      calib_result$max_error > 10 * conv$pct_tol) {
-    warning(sprintf(
-      "leafblower: PCT convergence stall: max_error=%.3g >> pct_tol=%.3g (%.0fx). Possible contradictory or infeasible targets.",
-      calib_result$max_error, conv$pct_tol,
-      calib_result$max_error / conv$pct_tol),
-      call. = FALSE)
-  }
+  # The core owns the text of every status (rk_calibrate); status 3 is an error of the bridge.
+  if (calib_result$status == 2L)
+    stop(errorCondition(paste0("leafblower: ", calib_result$message), class = "leafblower_infeasible"))
+  if (calib_result$status != 0L) warning("leafblower: ", calib_result$message, call. = FALSE)
 
   if (!is.null(calib_result$n_bounds_violated) && calib_result$n_bounds_violated > 0) {
     warning(sprintf(
@@ -547,7 +485,7 @@ harvest <- function(
   }
   if (!is.null(calib_result$n_bounds_clamped) && calib_result$n_bounds_clamped > 0) {
     warning(sprintf(
-      "unit-mode bounds: %d weights clamped to [%.3f, %.3f] during per-cell water-filling.",
+      "unit-mode bounds: %d weights clamped to [%.3f, %.3f].",
       calib_result$n_bounds_clamped, min_weight, max_weight))
   }
 
@@ -567,7 +505,7 @@ harvest <- function(
       pct_bounds_clamped = if (!is.null(calib_result$n_bounds_clamped))
                              calib_result$n_bounds_clamped / n_obs
                            else 0,
-      thresholds         = list(target = 0.01, obs = 30L)
+      thresholds         = .RARE
     )
   )
 
@@ -588,30 +526,54 @@ harvest <- function(
 
 # --- Helpers (each <= 15 lines, independently testable) ---
 
-# One entry per target variable: its name, the 0-based category of every row (-1 for a missing value) and the
-# targets by level name. A value without a target is an error.
-.margin_view <- function(data, target) {
+# The 0-based category of every row (-1 for a missing value) per target variable, matched by level name.
+# A value without a target is an error. The values of the targets are not read.
+.level_ids <- function(data, target) {
   absent <- setdiff(names(target), names(data))
   if (length(absent) > 0L)
     stop("leafblower: variable(s) not found in data: ", paste(absent, collapse = ", "), call. = FALSE)
   lapply(stats::setNames(nm = names(target)), function(v) {
-    col <- data[[v]]
-    t   <- unlist(target[[v]])
+    col  <- data[[v]]
+    levs <- names(unlist(target[[v]]))
     # A factor needs one match per level, not one per row.
-    ids <- if (is.factor(col)) match(levels(col), names(t))[as.integer(col)]
-           else match(as.character(col), names(t))
+    ids <- if (is.factor(col)) match(levels(col), levs)[as.integer(col)]
+           else match(as.character(col), levs)
     bad <- col[is.na(ids)]
     bad <- as.character(bad[!is.na(bad)])
     bad <- bad[!is.na(bad)]  # NA as a factor level
     if (length(bad) > 0L)
       stop(sprintf("leafblower: variable '%s': %d row(s) have a value without a target: %s", v, length(bad),
                    paste0("'", utils::head(unique(bad), 5L), "'", collapse = ", ")), call. = FALSE)
-    if (!(is.numeric(t) && all(t >= 0) && abs(sum(t) - 1) <= 1e-6))
+    ids[is.na(ids)] <- 0L
+    ids - 1L
+  })
+}
+
+# One entry per target variable: its name, the category of every row (.level_ids) and the targets by level name.
+.margin_view <- function(data, target) {
+  ids <- .level_ids(data, target)
+  lapply(stats::setNames(nm = names(target)), function(v) {
+    t <- unlist(target[[v]])
+    if (!(is.numeric(t) && isTRUE(all(t >= 0)) && abs(sum(t) - 1) <= 1e-6))
       stop(sprintf("leafblower: the target of variable '%s' does not sum to 1 (within 1e-6) or has a negative value", v),
            call. = FALSE)
-    ids[is.na(ids)] <- 0L
-    list(name = v, ids = ids - 1L, t = stats::setNames(as.double(t), names(t)))
+    list(name = v, ids = ids[[v]], t = stats::setNames(as.double(t), names(t)))
   })
+}
+
+# Which categories of a margin are rare: a target below .RARE$target or fewer rows than .RARE$obs.
+.RARE <- list(target = 0.01, obs = 30L)
+.rare <- function(m, n_kj = tabulate(m$ids + 1L, length(m$t))) m$t < .RARE$target | n_kj < .RARE$obs
+
+# auto_collapse: the rare categories of a margin become one category "__other__", with a level of that name.
+.collapse_rare <- function(m) {
+  into <- .rare(m)
+  if (!any(into)) return(m)
+  into  <- into | names(m$t) == "__other__"
+  slot  <- ifelse(into, sum(!into), cumsum(!into) - 1L)
+  m$ids <- c(-1L, slot)[m$ids + 2L]
+  m$t   <- c(m$t[!into], "__other__" = sum(m$t[into]))
+  m
 }
 
 # add_na_proportion: the missing rows of a margin become one more category. Its target is their share
@@ -634,10 +596,10 @@ harvest <- function(
   })
 }
 
-compute_sparseness_diag <- function(margins, cat_threshold = 0.01, obs_threshold = 30L) {
+compute_sparseness_diag <- function(margins) {
   sparse <- lapply(margins, function(m) {
     n_kj <- tabulate(m$ids + 1L, length(m$t))
-    lapply(which(m$t < cat_threshold | n_kj < obs_threshold),
+    lapply(which(.rare(m, n_kj)),
            function(j) list(level = names(m$t)[j], T_kj = m$t[[j]], n_kj = n_kj[j]))
   })
   lapply(sparse[lengths(sparse) > 0L], unname)

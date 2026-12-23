@@ -24,7 +24,7 @@ def _deff(w, y, codes, cats=None):
     codes = np.asarray(codes, dtype=np.int32).reshape(len(w), -1)
     cats = codes.max(axis=0) + 1 if cats is None else cats
     return _design_effect(np.asarray(w, dtype=float), np.asarray(y, dtype=float),
-                          codes.ravel(), np.asarray(cats, dtype=np.int32), codes.shape[1])
+                          list(codes.T), [int(c) for c in cats])
 
 
 def _exact(w, y, codes):

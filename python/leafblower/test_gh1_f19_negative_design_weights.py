@@ -58,7 +58,7 @@ def test_solve_nan_still_rejected_as_non_finite():
 ])
 def test_raw_design_effect_rejects_negative(w, idx, txt):
     with pytest.raises(ValueError, match=txt.replace("[", r"\[").replace("]", r"\]")):
-        _design_effect(np.array(w), None, None, None, 0)
+        _design_effect(np.array(w))
 
 
 @pytest.mark.parametrize("fn", [design_effect, effective_sample_size])
@@ -76,10 +76,22 @@ def _df():
     return pd.DataFrame({"a": ["x", "y"] * 10}), {"a": {"x": 0.5, "y": 0.5}}
 
 
-def test_diagnose_weights_rejects_negative():
+@pytest.mark.parametrize("bad", [-5.0, np.nan, np.inf])
+def test_diagnose_weights_rejects_negative_and_non_finite(bad):
     df, tg = _df()
-    with pytest.raises(ValueError, match="non-negative"):
-        diagnose_weights(df, tg, np.array([-5.0] + [1.0] * 19))
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        diagnose_weights(df, tg, np.array([bad] + [1.0] * 19))
+
+
+def test_diagnose_weights_sorted_sums_equal_the_masked_sums():
+    from leafblower._harvest import _pow2_share, _pow2_sum
+    rng = np.random.default_rng(3)
+    g = rng.choice(["a", "b", "c", None], 3000)
+    w = 10.0 ** rng.uniform(-300, 300, 3000)
+    total = _pow2_sum(w[g != None])  # noqa: E711
+    got = diagnose_weights(pd.DataFrame({"g": g}), {"g": {"a": .2, "b": .3, "c": .4, "empty": .1}}, w)
+    want = [_pow2_share(_pow2_sum(w[g == lv]), total) for lv in ["a", "b", "c", "empty"]]
+    assert got["prop_weighted"].tolist() == want
 
 
 def test_diagnose_weights_accepts_ones():

@@ -253,5 +253,4 @@ test_that("harvest() warns with the core's text when weights are not finite", {
     stub(paste("non-finite weights: 0 of 400 returned weights and 3 of 400 best_weights are NaN or Inf;",
                "they are not valid calibration weights")),
     "leafblower: non-finite weights: 0 of 400 returned weights and 3 of 400 best_weights", fixed = TRUE)
-  expect_warning(stub("raking: 3 iters"), "did not converge", fixed = TRUE)
 })

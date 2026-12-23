@@ -42,28 +42,6 @@
 
 namespace lbw {
 
-// The one table of algorithm names, indexed by rk_algorithm_t; both bridges read it. Slots 2, 7 and 8 stay empty.
-// The names are the values of algorithm_used in the R result.
-inline constexpr const char* kAlgNames[] = {
-    "",           // 0 = RK_ALG_AUTO
-    "oris",       // 1 = RK_ALG_ORIS
-    "",           // 2 = (removed lbfgsb slot)
-    "raking",     // 3 = RK_ALG_RAKING
-    "sinkhorn",   // 4 = RK_ALG_SINKHORN
-    "chebyshev",  // 5 = RK_ALG_CHEBYSHEV
-    "greg",       // 6 = RK_ALG_GREG
-    "",           // 7 = deprecated GRAKE
-    "",           // 8 = (removed oris_soft slot)
-    "greenkhorn", // 9 = RK_ALG_GREENKHORN
-    "logit",      // 10 = RK_ALG_LOGIT
-    "newton_kl",  // 11 = RK_ALG_NEWTON_KL
-};
-inline constexpr int kAlgNamesLen = 12;
-static_assert(RK_ALG_NEWTON_KL == 11,
-    "lbw::kAlgNames table needs update on enum change");
-static_assert(sizeof(kAlgNames) / sizeof(kAlgNames[0]) == 12,
-    "lbw::kAlgNames must cover all 12 enum slots 0..11");
-
 /// The one owner of the default metric of a method; harvest() in R and Python and the C API send
 /// CalibMetric::METHOD_DEFAULT when the user names none. AUTO resolves with oris.
 inline CalibMetric default_metric(rk_algorithm_t alg) noexcept {
@@ -1578,7 +1556,7 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
 
 // ── Shared solver dispatch ─────────────────────────────────────────────────
 
-/// The result of dispatch_solver: the CalibResult part of the solver plus what both bridges report.
+/// The result of dispatch_solver: the CalibResult part of the solver plus what the bridges report.
 /// best_weights is on the heap: release it before a call of Rf_error.
 struct DispatchResult : CalibResult {
     rk_algorithm_t alg_used            = RK_ALG_ORIS;
@@ -1588,19 +1566,6 @@ struct DispatchResult : CalibResult {
     bool           auto_retry          = false;  // status 1, 4 or 6 before the returned-total check (auto_solve)
     double         lm_mu_final         = 0.0;    // newton_kl only
 };
-
-/// Prefixes of the messages that name their cause: chebyshev's and logit's numerical failure,
-/// and the validator's. The R bridge surfaces a status-0
-/// or status-1 message that starts with one of them, and harvest() (R and Python) turns a
-/// status-1 one into the warning.
-inline constexpr char kIpmFailTag[]          = "chebyshev: numerical failure";
-inline constexpr char kLogitFailTag[]        = "logit: numerical failure";
-inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
-inline bool names_noconv_cause(const char* msg) noexcept {
-    return std::strncmp(msg, kIpmFailTag, sizeof(kIpmFailTag) - 1) == 0 ||
-           std::strncmp(msg, kLogitFailTag, sizeof(kLogitFailTag) - 1) == 0 ||
-           std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0;
-}
 
 struct BufScan { int nonfinite = 0; bool all_zero = true; double total = 0.0; };
 
@@ -1643,16 +1608,16 @@ inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
     out.convergence_iter = -1;
     if (have_snap)
         std::snprintf(out.solver_message, sizeof(out.solver_message),
-            "%s %d of %d returned weights and %d of %d best_weights are NaN or Inf; "
+            "non-finite weights: %d of %d returned weights and %d of %d best_weights are NaN or Inf; "
             "they are not valid calibration weights",
-            kNonFiniteWeightsTag, ret.nonfinite, st.n, snap.nonfinite, st.n);
+            ret.nonfinite, st.n, snap.nonfinite, st.n);
     else
         std::snprintf(out.solver_message, sizeof(out.solver_message),
-            "%s %d of %d returned weights are NaN or Inf; they are not valid calibration weights",
-            kNonFiniteWeightsTag, ret.nonfinite, st.n);
+            "non-finite weights: %d of %d returned weights are NaN or Inf; they are not valid calibration weights",
+            ret.nonfinite, st.n);
 }
 
-/// The CalibState of a validated call; both bridges use it.
+/// The CalibState of a validated call.
 inline void init_calib_state(CalibState& st, int n, int K, const rk_params_t& p, double* weights,
                              const int32_t** group_ids, const int* cat_counts, const double** targets) {
     st.n = n; st.K = K;
@@ -1678,9 +1643,14 @@ inline void init_calib_state(CalibState& st, int n, int K, const rk_params_t& p,
     st.ridge_lambda  = p.ridge_lambda;
 }
 
+/// The one path of both bridges: checks the input, solves, and fills *result with its text (rk_calibrate). dres holds
+/// what the C result has no field for: the best_weights snapshot (empty or all 0 without one) and lm_mu_final.
+int calibrate(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
+              const double** targets, const rk_params_t* params, rk_result_t* result, DispatchResult& dres);
+
 inline void auto_solve(CalibState& st, DispatchResult& out);
 
-/// The one solver dispatch of the R and the C bridge. RK_ALG_AUTO goes to auto_solve, which calls
+/// The one solver dispatch. RK_ALG_AUTO goes to auto_solve, which calls
 /// back with oris and newton_kl.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
     if (alg == RK_ALG_AUTO) return auto_solve(st, out);

@@ -407,11 +407,6 @@ GreenkhornResult greenkhorn_solve(CalibState& st) {
         lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
     // GH1-F14: 4 when the step counter is spent, 5 when the proof ended the run before that.
     if (res.base.status == RK_ERR_NOCONV) res.base.status = lbw::unmet_status(res.base.iterations, st);
-    if (res.base.status == RK_ERR_BUDGET) {
-        std::snprintf(res.message, sizeof(res.message),
-            "greenkhorn: budget exhausted after %d steps; best err=%.4e",
-            res.base.iterations, res.base.best_error);
-    }
     // Status 0 only when the selected metric on the returned weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st, selected_ret, res.base.iterations);
 

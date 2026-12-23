@@ -504,3 +504,11 @@ def test_sparseness_table_lists_a_level_below_the_share_or_the_row_count():
         r = harvest(df, {"a": {"v": .01, "w": .6, "y": .0099, "z": .3801}}, max_weight=50., attach_weights=False)["result"]
     assert r["diagnostics"]["sparseness"]["sparse_categories"] == {
         "a": [{"level": "y", "T_kj": .0099, "n_kj": 441}, {"level": "z", "T_kj": .3801, "n_kj": 29}]}
+
+
+@pytest.mark.parametrize("bad", [float("nan"), None])
+def test_a_target_with_nan_names_its_variable(bad):
+    import pandas as pd
+    from leafblower import harvest
+    with pytest.raises(ValueError, match="target of variable 'a' does not sum to 1"):
+        harvest(pd.DataFrame({"a": ["x", "y"]}), {"a": {"x": bad, "y": 1.0}})

@@ -11,7 +11,7 @@ extern "C" {
 /* Bounds enforcement mode (appended field in rk_params_t; default RK_BOUNDS_CELL) */
 typedef enum {
     RK_BOUNDS_CELL = 0,  /* cell-aggregate bounds (current default; may violate per-obs) */
-    RK_BOUNDS_UNIT = 1   /* per-observation strict bounds via intra-cell water-filling; the cell box counts only design-weight>0 rows at max_weight (cell_box) */
+    RK_BOUNDS_UNIT = 1   /* per-observation strict bounds: kl_box_project fills each cell; the cell box counts only design-weight>0 rows at max_weight (cell_box) */
 } rk_bounds_mode_t;
 
 /* ── Overlay enums ── */
@@ -118,9 +118,9 @@ typedef struct {
  * weights[n]       Calibrated weights. All-finite, no NA, each >= 0, sum > 0.
  * outcome[n]       Outcome variable. All-finite, no NA. Pass NULL for Kish-only.
  *                  out->deff_H = NaN.
- * data_codes[n*K]  Row-major integer-coded categorical (0-based level indices).
+ * group_ids[K][n]  group_ids[k][i] in 0..cat_counts[k]-1, as for rk_calibrate but without -1.
  *                  Pass NULL when K=0 or outcome=NULL.
- * cat_counts[K]    Number of levels per margin (>= 2). Pass NULL when K=0.
+ * cat_counts[K]    Number of levels per margin (>= 1); a level can have no rows. Pass NULL when K=0.
  * n                Number of observations (>= 1).
  * K                Number of calibration margins (>= 0).
  *
@@ -129,7 +129,7 @@ typedef struct {
 int rk_design_effect(
     const double* weights,
     const double* outcome,           /* nullable */
-    const int*    data_codes,        /* nullable when outcome=NULL or K=0 */
+    const int32_t* const* group_ids, /* nullable when outcome=NULL or K=0 */
     const int*    cat_counts,        /* nullable when outcome=NULL or K=0 */
     int n, int K,
     rk_design_effect_result_t* out

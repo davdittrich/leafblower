@@ -385,7 +385,6 @@ GregResult greg_solve(CalibState& st) {
     res.base.convergence_iter = be.best.best_iter;
     res.base.status = RK_OK;  // the gate below sets 4 or 5 when the returned weights miss the tolerance
     if (failed) std::snprintf(res.message, sizeof(res.message), "greg: %s failed at step %d", failed, step);
-    else std::snprintf(res.message, sizeof(res.message), "greg: %d Newton steps", step);
     const bool unit = st.bounds_mode == RK_BOUNDS_UNIT;
     const std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
     const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
