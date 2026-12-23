@@ -30,7 +30,7 @@ test_that("expand_obs shares each cell's mass by design weight", {
 
 test_that("expand_obs turns an invalid mass into NaN", {
   expect_identical(expand(c(1, 1, 1), c(NaN, Inf, -1), c(1, 1, 1)), rep(NaN, 3))
-  expect_identical(expand(1, NaN, 0), NaN)
+  expect_identical(expand(0, NaN, 0), NaN)
 })
 
 test_that("expand_obs equals exact scaling by powers of two", {
