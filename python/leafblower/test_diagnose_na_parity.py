@@ -1,7 +1,6 @@
 """R-parity test for diagnose_weights with missing rows (NABIN.3 / leafblower-4ihf.3)."""
 
 import json
-import os
 import subprocess
 
 import numpy as np
@@ -11,10 +10,6 @@ import pytest
 from leafblower import diagnose_weights
 
 pytestmark = pytest.mark.usefixtures("current_r_package")
-
-_REPO_ROOT = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
-)
 
 
 def _make_fixture(seed: int = 1, n: int = 500, na_frac: float = 0.20):
@@ -69,7 +64,7 @@ def test_diagnose_weights_no_na_bin_excludes_na_r_python_parity():
         json.dump(fixture, fh)
 
     r_script = (
-        f'devtools::load_all("{_REPO_ROOT}", quiet = TRUE); '
+        'library(leafblower); '
         f'f <- jsonlite::fromJSON("{fx_path}"); '
         'g_raw <- f$g; g_raw[g_raw == "NA"] <- NA; '
         'g <- factor(g_raw, levels = c("a", "b", "c")); '

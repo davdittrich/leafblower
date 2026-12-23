@@ -2,7 +2,9 @@ name: r-check
 
 on:
   push:
+    branches: ["**"]  # a tag runs this file through python-wheels.yml, before the publish job
   pull_request:
+  workflow_call:
 
 jobs:
   r-check:
@@ -55,3 +57,45 @@ jobs:
         with:
           args: 'c("--as-cran")'
           error-on: '"warning"'
+
+  # The wheel jobs have no R, so the tests that compare R with Python skip there.
+  r-python-parity:
+    runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      MKL_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a
+        with:
+          use-public-rspm: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install both packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y liblapack-dev qemu-user
+          Rscript -e 'install.packages("jsonlite")'
+          R CMD INSTALL --preclean .
+          python -m pip install "./python[test]"
+
+      # The parity tests skip only without Rscript or without the R package. This step fails then.
+      - name: Load the R package
+        run: Rscript -e 'library(leafblower)'
+
+      - name: Python tests with the R package
+        run: python -m pytest -q -rs python
+
+      - name: The R package reports a CPU without AVX2
+        run: |
+          R_HOME="$(R RHOME)"
+          export R_HOME
+          export LD_LIBRARY_PATH="$R_HOME/lib"
+          out="$(qemu-x86_64 -cpu Nehalem "$R_HOME/bin/exec/R" --no-echo --no-restore --vanilla -e 'library(leafblower)' 2>&1 || true)"
+          echo "$out"
+          grep -q "needs a CPU with AVX2" <<< "$out"

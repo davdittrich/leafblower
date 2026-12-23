@@ -20,10 +20,6 @@ None confirmed in this audit. This is not a search for bugs.
 
 No network or credential surface. The publish job uses trusted publishing, not a stored token (`.github/workflows/python-wheels.yml`).
 
-**Publish does not wait for the R check:**
-- Files: `.github/workflows/python-wheels.yml` (`publish-to-pypi` needs `python-wheels` and `build-sdist` only).
-- Impact: a tag can publish while `r-check` fails (`leafblower-ited`).
-
 ## Performance Bottlenecks
 
 None confirmed by measurement in this audit. Measured times are in `docs/performance.md`.
@@ -32,7 +28,7 @@ None confirmed by measurement in this audit. Measured times are in `docs/perform
 
 **Binaries depend on the build machine:**
 - Files: `configure` (libmvec probe, then `-mavx2`), `python/CMakeLists.txt` (`check_cxx_source_runs`), `python/leafblower/_bindings.cpp` (`PYBIND11_MODULE`), `src/r_bridge.cpp` (`R_init_leafblower`).
-- Why fragile: the probe runs on the build host. The Python module stops at import on a CPU without AVX2. The R package has no such check, so an R binary built with AVX2 can crash on an older CPU.
+- Why fragile: the probe runs on the build host. The Python module stops at import on a CPU without AVX2. The R package stops at load (`R_init_leafblower`, compiled without AVX).
 - Safe modification: keep any new instruction-set code behind a runtime check in both builds.
 
 **Exit order:**
@@ -74,7 +70,7 @@ None confirmed.
 
 ## Missing Critical Features
 
-- R binary safety on CPUs without AVX2 (see Fragile Areas, `leafblower-b38w`).
+None confirmed.
 
 Open tickets on this date:
 - `leafblower-v3ux`: publish 0.1.2 to PyPI.
@@ -84,8 +80,7 @@ Open tickets on this date:
 ## Test Coverage Gaps
 
 **R against Python in CI:**
-- What's not tested: parity tests skip without the installed R package (`python/conftest.py`, `current_r_package`), and `python-wheels.yml` installs no R package.
-- Priority: High (`leafblower-kl73`). Run parity locally before a release.
+- The job `r-python-parity` in `r-check.yml` runs the parity tests on Linux only. They skip in the wheel jobs, which have no R package.
 
 **Platforms:**
 - `r-check.yml` has no macOS; `python-wheels.yml` has no Windows.
