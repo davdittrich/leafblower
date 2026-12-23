@@ -206,7 +206,7 @@ def harvest(
     design_weights=None,
     target_map=None,
     ridge_lambda: float = 0.0,
-    **_kwargs,  # absorbed for forward-compat; not passed to R
+    **_kwargs,  # every other name raises TypeError
 ):
     """
     Calibrate survey weights. Drop-in for R leafblower::harvest().

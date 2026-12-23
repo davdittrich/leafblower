@@ -53,8 +53,7 @@ typedef struct {
                                        * marginal_kl: the sweeps and the refinement each count
                                        * from the sweep where the refinement starts */
     double          tol_abs;         /* convergence tolerance, default 1e-6.
-                                       * ORIS: max absolute primal error max_k max_j |S_kj/W - tau_kj|.
-                                       * (L-BFGS-B reference removed) */
+                                       * ORIS: max absolute primal error max_k max_j |S_kj/W - tau_kj|. */
     rk_algorithm_t  algorithm;       /* default RK_ALG_AUTO */
     int             verbose;         /* 0=silent, 1=progress, 2=debug */
     void            (*log_fn)(const char* msg, void* ctx);

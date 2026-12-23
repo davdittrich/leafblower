@@ -21,7 +21,7 @@
 #include "sinkhorn.hpp"
 #include "greg.hpp"
 #include "chebyshev.hpp"
-#include "calib_dispatch.hpp" // SC1: shared dispatch table (leafblower-rywn)
+#include "calib_dispatch.hpp"
 #include "greenkhorn.hpp"
 #include "logit_calib.hpp"
 #include "newton_calib.hpp"

@@ -1,6 +1,5 @@
 #pragma once
-// calib_dispatch.hpp — shared CalibMetric / CalibRule helpers (WU-B).
-// Eliminates triplicated switch blocks across oris, raking, and lbfgsb_solver.
+// calib_dispatch.hpp — the helpers that the solvers share, and the solver dispatch.
 //
 // Semantics:
 //   select_metric — map CalibMetric enum → the pre-computed scalar value.
@@ -14,9 +13,6 @@
 //   PLATEAU    : !(curr < prev * (1 - tol))  — i.e. metric did not improve by ≥tol fraction.
 //                curr < history_floor has fired too, as in IMPROVEMENT.
 //                Skip (false) when prev is non-finite (first check).
-//
-// The caller is responsible for passing the correct local variable names for each
-// metric; lbfgsb passes pct_change for L1_WEIGHT because it is a batch solver.
 
 #include "leafblower.h"
 #include "types.hpp"
@@ -46,21 +42,8 @@
 
 namespace lbw {
 
-// Single source of truth for rk_algorithm_t -> algorithm name (SC1, plan
-// 07). Positional, indexed by the enum value; slots 2 (removed LBFGSB) and
-// 7 (withdrawn GRAKE) stay permanently empty holes (CLAUDE.md: "enum slots
-// 2 and 7 permanently reserved"). Both bridges read from this ONE table;
-// previously r_bridge.cpp and c_api.cpp each carried an independent,
-// hand-synced copy that had already drifted (r_bridge: lowercase canonical
-// names identical to kAlgMap's keys below; c_api: different display
-// spellings -- "ORIS"/"ORIS-soft"/"(reserved)"/"(gap)" -- for the same
-// slots). r_bridge.cpp's spellings win: they feed a STRUCTURED, tested
-// SEXP result field (r_bridge.cpp's res_list element 3, the R-visible
-// `algorithm_used` string), not just free text, so they cannot change.
-// c_api.cpp's spellings only ever fed rk_result_t's default `message` free
-// text (grepped: no R/Python test or R/harvest.R asserts on that specific
-// capitalization) and converge to these canonical names with this
-// migration -- see 02-07-SUMMARY.md for the observability finding.
+// The one table of algorithm names, indexed by rk_algorithm_t; both bridges read it. Slots 2, 7 and 8 stay empty.
+// The names are the values of algorithm_used in the R result.
 inline constexpr const char* kAlgNames[] = {
     "",           // 0 = RK_ALG_AUTO
     "oris",       // 1 = RK_ALG_ORIS
@@ -139,9 +122,6 @@ inline double kl_rounding_level(CalibMetric metric, int n, int K) noexcept {
 // from the halting curr.  Callers that continue iterating despite a fired
 // rule (e.g. stop_when=ALL waiting on a second criterion) must update prev
 // themselves (see check_convergence below).
-//
-// Note: lbfgsb_solver does NOT use this helper because it is a batch solver
-// with no per-iteration baseline; it retains its own THRESHOLD-only logic.
 inline bool apply_rule(
     CalibRule rule,
     double    curr,
@@ -1777,9 +1757,10 @@ inline bool weights_usable(const CalibState& st, const CellTable& ct, const doub
 
 /// GH1-F116: the whole solve of AUTO: oris, then newton_kl on the same allowance when it can still
 /// help. That is after status 1, 4 or 6 of oris (auto_retry). Status 6 with marginal_kl is the
-/// exception: oris stops there at a fit within .1% of the best one. This is measured, not proven,
-/// for rows with missing values. The second run is kept only when it is usable and the first is
-/// not, or when its selected metric is strictly lower. l1_weight does not measure fit, so
+/// exception: without missing rows, oris stops there at a fit within .1% of the best one. With missing
+/// rows the fit is not proven best when the targets cannot be met; there is still no second run, which
+/// would double the time for a small gain. The second run is kept only when it is usable and the first
+/// is not, or when its selected metric is strictly lower. l1_weight does not measure fit, so
 /// marginal_kl ranks those runs. st.weights and `out` hold the kept run.
 inline void auto_solve(CalibState& st, DispatchResult& out) {
     const std::vector<double> design(st.weights, st.weights + st.n);

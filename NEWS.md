@@ -1,5 +1,14 @@
 # leafblower 0.1.2
 
+* Python collapses the rare categories of the variables in `collapse_vars`, also without `auto_collapse = True`, as R
+  does. Before, `collapse_vars` alone did nothing. A name that is no target variable now gives a warning.
+
+* `accelerate` takes only `TRUE`, `FALSE` or `NULL` (Python: `True`, `False` or `None`). Any other value stops with an
+  error. Before, R read a value such as `1` or `"TRUE"` as `FALSE` without a message.
+
+* The C structs `rk_params_t` and `rk_result_t` no longer have the field `epsilon` and the reserved fields that no code
+  read, so their size and layout change. Compile C code that uses them again.
+
 * `bounds_mode = "unit"` now gives the closest weights within the caps, also when design weights differ inside a
   cell (one combination of the margin categories). Before, the solvers applied the cap to the mean of a cell, and
   the caps of the single rows only at the end. The weights kept the caps and the targets, but were too far from the
@@ -142,7 +151,7 @@
   target 0.
 
 * The C result and the Python result now have `margin_kl`, the sum of the margin KLs of the returned
-  weights, as the R result does. It uses a reserved slot of `rk_result_t`, so the size does not change.
+  weights, as the R result does.
 
 * The default convergence metric of `"sinkhorn"` and `"greenkhorn"` is now `"marginal_kl"`, the sum of the
   margin KLs (before: `"kl"`, the largest one). Both methods take the same steps; the metric selects the step
@@ -198,8 +207,7 @@
   `homotopy_levels_used` and `homotopy_final_factor` are gone. At least 400 of 420 test problems kept
   the same fit, and the levels took 1.8 to 5.4 times the run time on 100,000 rows. For the smallest
   `max_err` when the targets cannot be met, use `"chebyshev"`. In R, the arguments after
-  them move forward, so give them by name. The C struct `rk_homotopy_cfg_t` is gone, and
-  `rk_params_t` keeps its slot.
+  them move forward, so give them by name. The C struct `rk_homotopy_cfg_t` is gone.
 
 * `scheduler = "greedy"` is now an option of `"raking"` only. Every other method stops with an error.
   In `"oris"` it changed the fit in 18 of 420 test problems, 9 for the better and 9 for the worse,
@@ -209,7 +217,7 @@
 * The result fields `metric_first_check`, `metric_prev_check`, `prev_check_iter` and (R only)
   `sraa_demoted` are gone. The first three were filled for `"oris"` only, and nothing used them
   there. `sraa_demoted` was always `FALSE`. The warning of status 4 no longer has a text about an
-  asymptotic rate, which could never appear. The C struct keeps reserved slots.
+  asymptotic rate, which could never appear.
 
 * `"oris"` needs far fewer sweeps when margins overlap or caps bind. Between two sweeps it now takes
   one longer step, and only when this step cannot move it away from the solution. It also stops as
@@ -221,8 +229,7 @@
   a few sweeps, the fit can be worse than before.
 
   `"oris"` has no `sor` any more. The result list `sor`, the result field
-  `n_xcur_writes_per_iter_last` and the environment variable `LBW_ORIS_FORCE_PATH` are gone. The C
-  structs keep reserved slots.
+  `n_xcur_writes_per_iter_last` and the environment variable `LBW_ORIS_FORCE_PATH` are gone.
 
 * `"oris"` now keeps very small weights exact. Before, its log path raised a weight below about
   1e-304 to a larger value, in one case 4431 times too large. With a fixed `sor` factor that makes
@@ -234,8 +241,7 @@
   4 steps meet the targets.
 
 * `convergence_used$minimized_metric` is gone, because it did not name what a method minimizes. The
-  method name does, and `solver_objective` (Python: `objective`) holds the value. The C struct keeps
-  the slot as `_reserved_minimized_metric`, always 0.
+  method name does, and `solver_objective` (Python: `objective`) holds the value.
 
 * `"oris"` now finds a better fit when no weights within the caps meet the targets. When its sweeps
   stall above the tolerance, a refinement lowers `marginal_kl` within the caps. When it proves that
@@ -247,8 +253,8 @@
 
   The method `"oris_soft"` is gone, with its arguments `capacity_penalty` and `alm_penalty` and the
   four `alm_*` result fields. Use `"oris"`, which now fits better under a cap. There is no alias. In
-  R, the arguments after `max_weight` move two places forward, so give them by name. The C structs
-  keep reserved slots, and algorithm number 8 is an error.
+  R, the arguments after `max_weight` move two places forward, so give them by name. In C,
+  algorithm number 8 is an error.
 
 * A target is now a share of the weight of the rows with a value in that variable. Before, every
   method compared the weight of a category with the total weight, so rows with a missing value
@@ -304,8 +310,7 @@
   the returned weights.
 
 * `harvest()` no longer has the argument `newton_tsvd_ratio`, and the result no longer has
-  `n_projected_dims`. They set and reported a cutoff that `"newton_kl"` no longer uses. In C, the
-  field stays as `_reserved_tsvd_ratio`, so the size of `rk_params_t` does not change.
+  `n_projected_dims`. They set and reported a cutoff that `"newton_kl"` no longer uses.
 
 * `"greenkhorn"` with a cap now reaches targets that can be met, and returns the weights closest
   to the design weights. Before, it cut a mass at the cap and forgot the rest. On 225 solvable
@@ -496,7 +501,7 @@
   `"greenkhorn"` never spend one evaluation too many.
 
   The C function `rk_calibrate()` rejects `inner_max_iter` below 1 for every method, and the
-  field `outer_max_iter` of `rk_params_t` is now `_reserved_outer_max_iter` and ignored.
+  field `outer_max_iter` of `rk_params_t` is gone.
 
 * Warnings for status 4, 5 and 6 state what happened and give no advice. They no longer say
   "constrained optimum" or "fixed point". In Python, `convergence_used` has the new key

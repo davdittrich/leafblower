@@ -112,11 +112,11 @@ Both solve the **same KL/IPF fixed point on the margins** — without caps, the 
 | Axis | ORIS (this method) | Sinkhorn (`sinkhorn.md`) |
 |------|---------------------|--------------------------|
 | **Box constraint `[L_c,U_c]`** | Every margin sum reads each cell within its box. The total can differ from `n` until the exit. | Enforced **jointly each iteration** by **Dykstra** correction vectors `q[c]` + `kl_box_project_all`, the exact projection onto the capacity box in KL geometry. |
-| **State carried between iterations** | The log factors `lf`, and the last six sweeps for the longer step. | The Dykstra correction `a[c]` is iterate-history ⇒ **stateful, not SRAA-able**. |
+| **State carried between iterations** | The log factors `lf`, and the last six sweeps for the longer step. | The Dykstra correction `q[c]` is iterate-history ⇒ **stateful, not SRAA-able**. |
 | **Step control** | Plain step on the bounded masses, and one guarded longer step per sweep. **No proximal term.** | Plain Sinkhorn step + Dykstra; no over-relaxation. |
 | **Mass `Σw`** | Re-scaled to `n` at finalize (normalize→bounds order). | `Σ = n` after each capacity step (projection onto total `n`). |
 | **No capped solution** | A refinement lowers the margin KL after the stall and proves that no solution exists. | See [sinkhorn.md](sinkhorn.md). |
-| **Stopping** | metric-improvement / plateau, or the proof. | fixed point, no improvement rule (`convergence_rule = 0`). |
+| **Stopping** | The rule of the user (`check_convergence`), or the proof. | The same rule. The proof ends the run only when the fit is flat too. |
 
 **One-line summary**: ORIS = *Sinkhorn on masses within their box, with one guarded longer step per sweep, then a margin-KL refinement*; Sinkhorn = *plain Sinkhorn with a Dykstra projection onto the box and the total `n` in every iteration*. ORIS does less work per sweep, because it does not hold the total at `n`; the exit does.
 
@@ -153,7 +153,7 @@ ORIS, the [Sinkhorn](sinkhorn.md) solver, and [Greenkhorn](greenkhorn.md) are **
 |--------|----------|-----------|
 | **Sinkhorn** (2-marginal) | normalise *all* rows, then *all* columns | full parallel within a margin, strict alternation between the two |
 | **Cyclic / Gauss–Seidel IPF = ORIS core** | normalise margins one at a time, round-robin over the K margins | one margin block per step, sweep order matters (Gauss–Seidel) |
-| **Greenkhorn** | normalise only the **single worst-violated** margin (`argmax_k errRp[k]`) | greedy coordinate descent on the dual |
+| **Greenkhorn** | normalise only the **single margin with the largest KL** to its targets (`argmax_k KL_k`) | greedy coordinate descent on the dual |
 
 In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margins they differ in sweep structure. Greenkhorn (Altschuler–Weed–Rigollet 2017 [altschuler2017greenkhorn]) trades the full sweep for a greedy single-coordinate pick and proves the **same asymptotic linear rate** as Sinkhorn with a better near-linear-time constant on sparse problems.
 
@@ -162,12 +162,12 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 **Differences in short.**
 
 - **vs. Sinkhorn (+Dykstra)**: the same fixed point. ORIS takes a longer step between sweeps and reads each cell within its box. Sinkhorn projects onto the box and the total `n` in every iteration. (Full table under *ORIS vs. Sinkhorn* above.)
-- **vs. Greenkhorn**: Greenkhorn takes the margin with the largest error first. ORIS takes all margins in a fixed order, which makes the longer steps possible.
+- **vs. Greenkhorn**: each Greenkhorn step takes the margin with the largest KL to its targets. ORIS takes all margins in a fixed order and tries a longer step between two sweeps.
 
 ## Advantages
 
 - **Simple, cheap iterations**: each sweep is O(non-zero cell incidences); no linear solve.
-- **Robust default**: converges on severely skewed dual landscapes where interior-point/Newton methods stall (see comment in `c_api.cpp`).
+- **Robust default**: converges on severely skewed dual landscapes where interior-point/Newton methods stall.
 - **Range**: masses that become very small or very large are computed from the log factors again, so no sweep has to restart.
 - **Zero targets** never become a factor. In the sweeps, the cells of such a category sit at the lower bound (exactly 0 when `min_weight` is 0), and the other margins count that mass.
 - **The over-relaxed step** needs a fifth of the sweeps of the plain iteration on a mixed test set, and it needs no option.
@@ -197,7 +197,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 
 | Component | File | Key symbols |
 |-----------|------|-------------|
-| Core loop | `src/oris.cpp` | `oris_solve`, `compute_alpha` |
+| Core loop | `src/oris.cpp` | `oris_solve` |
 | Margin step, over-relaxed step, guard, stop proof | `src/dual_sweep.hpp` | `margin_step`, `over_relax`, `dual_move`, `end_sweep` |
 | Refinement | `src/oris_finalize.cpp`, `src/calib_dispatch.hpp` | `kl_refine`, `margin_kl_slope`, `tangent_gap` |
 | Finalize / bounds / obs-expand | `src/oris_finalize.cpp` | unit/cell branch |
@@ -273,7 +273,7 @@ The table below maps standard IPF idioms to leafblower's design choices. All cla
 | **Step size** | Plain multiplicative ratio in `survey::rake`, `ipfp`, `mipfp` | Plain ratio on the bounded masses, and one guarded longer step between two sweeps | Better: fewer sweeps when margins overlap or caps bind. Worse: one more pass over the cells per sweep |
 | **Bounds handling** | Either no bounds (`ipfp`, `mipfp`), or bounds folded into every iteration via bisection or logit transform (`survey`, `icarus`, `ReGenesees`) | Every margin sum reads each cell within its box; `finalize_weights_buf` restores the total `n` within the box at the exit | Better: no inner loop, and a refinement for problems without a capped solution. Worse: the iterates hold the box, but the total `n` only at the exit |
 | **Acceleration** | None in most packages; SQUAREM in some R wrappers | Anderson extrapolation of the log factors, accepted only when the dual cannot fall | Better: always on, no option |
-| **Zero-cell semantics** | Division-by-zero halts or NaN-propagates | `X_init[c] = 0` cells are skipped; if the corresponding target is positive, `RK_ERR_INFEAS` is latched after the sweep | Better: explicit infeasibility reporting with (k,j) enumeration instead of silent NaN. Same fundamental limitation: a zero seed cell cannot be filled |
+| **Zero-cell semantics** | Division-by-zero halts or NaN-propagates | A cell with `X_init[c] = 0` stays at 0. A category with a positive target and no design mass stops the run at entry with `RK_ERR_INFEAS` | Better: the message names the margin and the category, instead of silent NaN. Same fundamental limitation: a zero seed cell cannot be filled |
 | **Convergence criterion** | Max absolute margin error < tol | Metric-improvement + plateau detection (`kErrCheckInterval`, best-iterate tracking) | Better: detects stalls that look like slow convergence, and returns the best fit reached (status 6). Worse: slightly more complex stopping logic; can terminate early on a metric plateau that would eventually resolve |
 | **Variance estimation** | Replication or Taylor linearization (design-weight aware) | Not provided — leafblower is a weight-production library, not a variance estimator | Out of scope by design; downstream tools must account for calibration |
 

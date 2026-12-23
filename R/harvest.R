@@ -14,8 +14,9 @@
 #'   \code{"oris"} (default: over-relaxed iterative scaling with hard caps, then a
 #'   margin-KL refinement),
 #'   \code{"auto"} (runs \code{"oris"}. When it misses its tolerance, \code{"newton_kl"} runs too and
-#'   the better fit is returned. No second run follows status 6 with the metric \code{"marginal_kl"},
-#'   because \code{"oris"} then stopped at its best fit),
+#'   the better fit is returned. No second run follows status 6 with the metric \code{"marginal_kl"}.
+#'   Without missing values, the fit of \code{"oris"} is then proven to be within .1\% of the best one.
+#'   With missing values it is not proven best when the targets cannot be met),
 #'   \code{"raking"} (iterative proportional fitting that trims the weights inside each step), \code{"sinkhorn"} (KL Bregman Dykstra),
 #'   \code{"greg"} (Newton QP, Deville-Sarndal 1992), \code{"chebyshev"}
 #'   (L-infinity LP via IPM), \code{"greenkhorn"} (greedy coordinate-descent IPF -- Altschuler-Weed-Rigollet 2017;
