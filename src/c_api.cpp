@@ -64,8 +64,8 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
                                dres.status == RK_ERR_NOCONV ? "numerical failure after " : "", dres.iterations, dres.max_error);
             return;
     }
-    if (cause[0] != '\0' && len >= 0 && static_cast<std::size_t>(len) < size)
-        std::snprintf(out + len, size - len, " (%s)", cause);
+    const int room = static_cast<int>(size) - len - 4;  // for the cause, without " (", ")" and the final 0
+    if (cause[0] != '\0' && len >= 0 && room > 0) std::snprintf(out + len, size - len, " (%.*s)", room, cause);
 }
 
 // The quality of the returned weights, which sum to n: their KL divergence from equal weights and their Kish design effect.
