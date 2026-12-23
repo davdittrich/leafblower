@@ -1,7 +1,4 @@
 #include "leafblower.h"
-#ifdef __GLIBC__
-#include <malloc.h>
-#endif
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
@@ -199,9 +196,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // The core replaces the start weights (any positive scale) by the result.
     if (Rf_isNull(start_weights_sexp)) std::fill_n(REAL(wts), n, 1.0);
     else memcpy(REAL(wts), REAL(start_weights_sexp), (size_t)n * sizeof(double));
-#ifdef __GLIBC__
-    malloc_trim(0);  // compact heap before solver — reduces fragmentation-induced LLC cache misses
-#endif
     rk_result_t r;
     rk_result_init(&r);
     bool have_best = false;
