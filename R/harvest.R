@@ -307,12 +307,14 @@ harvest <- function(
     stop("leafblower: 'data' must be a non-empty data.frame", call. = FALSE)
 
   margins <- .margin_view(data, target)
+  switches <- list(attach_weights = attach_weights, auto_collapse = auto_collapse,
+                   add_na_proportion = add_na_proportion)
+  for (s in names(switches)) if (!isTRUE(switches[[s]]) && !isFALSE(switches[[s]]))
+    stop(s, " must be TRUE or FALSE; got: ", deparse1(switches[[s]]), call. = FALSE)
 
   # --- 81bx: auto_collapse -- merge rare categories into __other__ ---
-  # CR-F2 (dtkn.2): explicit collapse_vars ALWAYS takes effect. The prior
-  # `!isFALSE(auto_collapse)` guard was dead -- auto_collapse defaults FALSE, so
-  # `!isFALSE(FALSE)` is FALSE and a bare collapse_vars silently no-op'd.
-  if (isTRUE(auto_collapse) || !is.null(collapse_vars)) {
+  # CR-F2 (dtkn.2): explicit collapse_vars ALWAYS takes effect.
+  if (auto_collapse || !is.null(collapse_vars)) {
     vars_to_collapse <- if (!is.null(collapse_vars)) collapse_vars else names(target)
     # CR-F2 (dtkn.2): a collapse_vars entry naming no target variable is the same
     # silent-no-op class this ticket fixes -- surface it loudly.
@@ -331,9 +333,9 @@ harvest <- function(
   conv    <- parse_convergence(convergence)
   # CR-D2 (dtkn/j7x8.2): reject NA/non-finite iteration budgets and bounds before
   # they reach the C layer as INT_MIN / NaN and return garbage weights as RK_OK.
-  if (length(max_iterations) != 1L || is.na(max_iterations) ||
-      !is.finite(max_iterations) || max_iterations < 1) {
-    stop("max_iterations must be a single positive integer; got: ",
+  if (length(max_iterations) != 1L || !is.numeric(max_iterations) ||
+      !isTRUE(max_iterations >= 1 && max_iterations <= .Machine$integer.max && max_iterations %% 1 == 0)) {
+    stop("max_iterations must be a whole number from 1 to 2147483647; got: ",
          deparse(max_iterations), call. = FALSE)
   }
   if (length(min_weight) != 1L || is.na(min_weight) || !is.finite(min_weight)) {
@@ -359,7 +361,7 @@ harvest <- function(
       start_weights <- design_weights
   }
   sw_vec  <- as_start_weights(start_weights, nrow(data))
-  if (isTRUE(add_na_proportion)) margins <- .pin_missing(margins, sw_vec)
+  if (add_na_proportion) margins <- .pin_missing(margins, sw_vec)
 
   # --- c8w1: sparseness diagnostic (pre-solve) ---
   sparse_diag <- compute_sparseness_diag(margins)
@@ -528,10 +530,14 @@ harvest <- function(
   lapply(stats::setNames(nm = names(target)), function(v) {
     col  <- data[[v]]
     levs <- names(unlist(target[[v]]))
-    if (anyDuplicated(levs))
+    # Numbers match as numbers (15 digits): the text of 1e5 is "1e+05" or "100000", by options(scipen).
+    num  <- is.numeric(col) && !is.object(col)
+    key  <- if (num) suppressWarnings(as.numeric(levs)) else levs
+    if (anyDuplicated(levs) || anyDuplicated(key, incomparables = NA))
       stop(sprintf("leafblower: the target of variable '%s' names a level twice", v), call. = FALSE)
     # A factor needs one match per level, not one per row.
     ids <- if (is.factor(col)) match(levels(col), levs)[as.integer(col)]
+           else if (num) match(signif(col, 15), key, incomparables = NA)
            else match(as.character(col), levs)
     bad <- col[is.na(ids)]
     bad <- as.character(bad[!is.na(bad)])

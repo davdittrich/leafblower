@@ -5,6 +5,7 @@
 #include <vector>
 #include <string>
 #include <cstring>
+#include <type_traits>
 
 namespace py = pybind11;
 
@@ -93,39 +94,30 @@ PYBIND11_MODULE(_leafblower, m) {
             // Build params
             rk_params_t p;
             rk_params_init(&p);
-            if (params_dict.contains("min_weight"))
-                p.min_weight = params_dict["min_weight"].cast<double>();
-            if (params_dict.contains("max_weight"))
-                p.max_weight = params_dict["max_weight"].cast<double>();
-            if (params_dict.contains("inner_max_iter"))
-                p.inner_max_iter = params_dict["inner_max_iter"].cast<int>();
-            if (params_dict.contains("tol_abs"))
-                p.tol_abs = params_dict["tol_abs"].cast<double>();
-            if (params_dict.contains("verbose"))
-                p.verbose = params_dict["verbose"].cast<int>();
-            if (params_dict.contains("algorithm"))
-                p.algorithm = (rk_algorithm_t)params_dict["algorithm"].cast<int>();
-            if (params_dict.contains("bounds_mode"))
-                p.bounds_mode = (rk_bounds_mode_t)params_dict["bounds_mode"].cast<int>();
-            // Convergence config (WU-G)
-            if (params_dict.contains("pct_tol"))
-                p.pct_tol = params_dict["pct_tol"].cast<double>();
-            if (params_dict.contains("absolute_tol"))
-                p.absolute_tol = params_dict["absolute_tol"].cast<double>();
-            if (params_dict.contains("metric"))
-                p.metric = params_dict["metric"].cast<int>();
-            if (params_dict.contains("rule"))
-                p.rule = params_dict["rule"].cast<int>();
-            if (params_dict.contains("stop_when"))
-                p.stop_when = params_dict["stop_when"].cast<int>();
-            // Scheduler (PY-1)
-            if (params_dict.contains("scheduler"))
-                p.scheduler = (rk_scheduler_t)params_dict["scheduler"].cast<int>();
-            // SRAA (PY-2)
-            if (params_dict.contains("accelerate"))
-                p.accelerate = params_dict["accelerate"].cast<int>();
-            if (params_dict.contains("ridge_lambda"))
-                p.ridge_lambda = params_dict["ridge_lambda"].cast<double>();
+            const auto read = [&](const char* name, auto& field) {
+                using T = std::decay_t<decltype(field)>;
+                if (!params_dict.contains(name)) return;
+                try {
+                    field = static_cast<T>(params_dict[name].cast<std::conditional_t<std::is_same_v<T, double>, double, int>>());
+                } catch (const py::cast_error&) {
+                    throw py::value_error(std::string("leafblower: ") + name + " has a wrong type or is out of range");
+                }
+            };
+            read("min_weight", p.min_weight);
+            read("max_weight", p.max_weight);
+            read("inner_max_iter", p.inner_max_iter);
+            read("tol_abs", p.tol_abs);
+            read("verbose", p.verbose);
+            read("algorithm", p.algorithm);
+            read("bounds_mode", p.bounds_mode);
+            read("pct_tol", p.pct_tol);
+            read("absolute_tol", p.absolute_tol);
+            read("metric", p.metric);
+            read("rule", p.rule);
+            read("stop_when", p.stop_when);
+            read("scheduler", p.scheduler);
+            read("accelerate", p.accelerate);
+            read("ridge_lambda", p.ridge_lambda);
 
             // Wire log callback if verbose and callable provided
             PyObject* callable_ptr = nullptr;
