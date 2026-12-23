@@ -14,9 +14,10 @@
   a share error of .2. Their values rise in data with missing values, and other data give the same values as before.
   `"greg"` minimizes the new `chi2` when no weights meet the targets.
 
-* No method returns weights that fit worse than the design weights by the selected metric. Before, `"oris"` could do so
-  when no weights meet the targets and a category has target 0. One exception stays: `"greg"` keeps the rows of such a
-  category at `min_weight`, also when the design weights fit better.
+* A run that misses its tolerance no longer returns weights that fit worse than the design weights by the selected
+  metric. Before, `"oris"` could do so when no weights meet the targets and a category has target 0. One exception
+  stays: `"greg"` keeps the rows of such a category at `min_weight`, also when the design weights fit better. A run that
+  meets its tolerance keeps its weights, also when the design weights fit better.
 
 * Weights that leave no weight in the categories of a margin have no fit value, so no method prefers them. Before,
   `"greg"` could return them in data with missing values when no weights meet the targets. If the rows of a category
