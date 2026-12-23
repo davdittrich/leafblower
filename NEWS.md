@@ -104,7 +104,7 @@
   where the first part ended at another point in the last digits and a tiny change of the error moves the KL a lot. On
   the stepstone data at `max_weight = 5`, the margin KL goes from .047 to .0052, with the same `max_err`.
 
-  - The price is run time on problems without a solution: 4% to 7% on the stepstone data, and up to 90% on
+  - The price is run time on problems without a solution: 4% to 10% on the stepstone data, and up to 82% on
     100,000 rows with 10 margins of 4 categories and `max_weight = 1.5`. Problems with a solution take the same time.
   - The choice is made at the `max_err` that was found, and a slightly larger one can allow a much lower KL. With
     missing values the result is only a local minimum. There is no choice by KL when the tolerance is met, when
