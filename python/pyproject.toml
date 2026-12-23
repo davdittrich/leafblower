@@ -8,7 +8,7 @@ name = "leafblower"
 # The ../DESCRIPTION relative path is fragile in sdist builds where the
 # directory layout differs from a local source tree.
 version = "0.1.2"
-description = "High-performance survey calibration (ORIS, raking, Sinkhorn, Chebyshev IPM, GREG)"
+description = "Bounded survey weight calibration: ORIS, raking, Sinkhorn, Greenkhorn, GREG, logit, Newton-KL, Chebyshev"
 # python/README.md is a symlink to ../README.md (single source of truth) --
 # a real file/symlink here, not a force-include target, because scikit-build-core
 # reads `readme` directly off disk at metadata-generation time (editable installs
@@ -24,6 +24,8 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
 
@@ -54,9 +56,10 @@ exclude = ["src/*.o", "src/*.so", "src/Makevars", "src/Makevars.bak", "src/lbw_c
 "../src" = "src"
 
 [tool.cibuildwheel]
-build = "cp39-* cp310-* cp311-* cp312-* cp313-*"
+build = "cp39-* cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*"
 skip = "*-musllinux*"
-test-command = "python -c \"import leafblower; leafblower.harvest\""
+test-extras = ["test"]
+test-command = "python -m pytest -q {project}/python"
 
 [tool.cibuildwheel.linux]
 before-all = """
