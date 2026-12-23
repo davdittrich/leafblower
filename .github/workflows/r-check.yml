@@ -23,7 +23,7 @@ jobs:
 
       - uses: r-lib/actions/setup-tinytex@1e03434f9fdf4224c0fdecbfa86c12cc9505979a
 
-      - name: Install courier TeX Live package (Rd2pdf's T1/pcr font metrics)
+      - name: Install the TeX Live packages that TinyTeX lacks (courier fonts, makeindex for the manual index)
         run: |
           TLMGR="$(command -v tlmgr || true)"
           if [ -z "$TLMGR" ]; then
@@ -33,7 +33,7 @@ jobs:
             TLMGR="$(find "$APPDATA/TinyTeX/bin" -iname 'tlmgr*' 2>/dev/null | head -1)"
           fi
           echo "Using tlmgr: $TLMGR"
-          "$TLMGR" install courier
+          "$TLMGR" install courier makeindex
 
       - uses: r-lib/actions/setup-r-dependencies@1e03434f9fdf4224c0fdecbfa86c12cc9505979a
         with:
