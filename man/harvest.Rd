@@ -125,7 +125,11 @@ the core scales them to sum n.}
   raking uses \code{n}. Use chi2 as a convergence criterion
   within one method; do not compare values across methods.
 
-  \strong{chebyshev note:} \code{method="chebyshev"} minimizes the largest margin error. Its
+  \strong{chebyshev note:} \code{method="chebyshev"} minimizes the largest margin error. Many
+  weights can share the smallest such error; it returns those with (nearly) the lowest margin KL. This choice is
+  made at the error that the first part of the run reached: a slightly larger error can allow a much lower KL, and
+  with missing values the choice is only a local minimum. There is no such choice when the tolerance is met, when
+  \code{max_iterations} ends the first part, or with another \code{metric}. Its
   interior-point steps ignore \code{rule}; its \code{"oris"} warm start uses \code{rule} and
   \code{stop_when}. \code{metric} selects which of its candidates it returns; the default is
   \code{max_err}. With another metric this is often the \code{"oris"} warm start. The warm start

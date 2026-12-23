@@ -53,9 +53,20 @@
   a solution. The second-order term of each step is now damped by the part of the first step that is possible. On
   4,800 random problems with random targets, 14 runs had stopped at 1.7 to 4.5 times the smallest `max_err`; all
   of them now reach it. On 16 problems without a solution, with 100,000 or 300,000 rows, the total time fell by 4%
-  (by 22% on the best one). Many weights share the smallest `max_err`, and the run now often ends at other ones:
-  their margin KL was about 1% higher on average, and on some data much higher. For a low margin KL, use
-  `convergence = list(metric = "marginal_kl")`.
+  (by 22% on the best one).
+
+* `"chebyshev"` now chooses by the margin KL among the weights that share the smallest `max_err`. After the steps for
+  `max_err`, further steps move only the cells and shares that can move at this error. On 686 random problems without a
+  solution, the sum of the margin KLs fell by 19%: it fell by more than 1% in 558 and rose by more than 1% in 3,
+  where the first part ended at another point in the last digits and a tiny change of the error moves the KL a lot. On
+  the stepstone data at `max_weight = 5`, the margin KL goes from .047 to .0052, with the same `max_err`.
+
+  - The price is run time on problems without a solution: 4% to 7% on the stepstone data, and up to 90% on
+    100,000 rows with 10 margins of 4 categories and `max_weight = 1.5`. Problems with a solution take the same time.
+  - The choice is made at the `max_err` that was found, and a slightly larger one can allow a much lower KL. With
+    missing values the result is only a local minimum. There is no choice by KL when the tolerance is met, when
+    `max_iterations` ends the first part, or with another metric. For the lowest margin KL at any `max_err`, use
+    `convergence = list(metric = "marginal_kl")`.
 
 * `"oris"` can now give weight to rows of a category with target 0 when no weights within the caps meet the
   targets and this lowers `marginal_kl`. Before, it held these rows at `min_weight`. On 779 random problems

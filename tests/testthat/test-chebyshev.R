@@ -311,3 +311,48 @@ test_that("chebyshev reaches the smallest max_err when most first steps are shor
   expect_equal(attr(w, "result")$max_error, .0322032448, tolerance = 1e-5)
   expect_lte(max(w), 20 * (1 + 1e-12))
 })
+
+# GH1-F115: many weights can reach the smallest max_error. chebyshev returns those with the lowest margin KL.
+.f115_run <- function(d, tg, ...) attr(suppressWarnings(harvest(d, tg, method = "chebyshev", max_weight = 1.5,
+  attach_weights = FALSE, ...)), "result")
+
+test_that("chebyshev returns the lowest margin KL at the smallest max_error", {
+  # Rows per cell of x by y. The smallest max_error and the lowest KL at it are from clarabel.
+  d <- expand.grid(x = c("a", "b", "c"), y = c("s", "t", "u"), stringsAsFactors = FALSE)
+  chk <- function(n, x, y, err, kl) {
+    r <- .f115_run(d[rep(1:9, n), ], list(x = setNames(x, c("a", "b", "c")), y = setNames(y, c("s", "t", "u"))))
+    expect_lte(r$max_error, err * (1 + 1e-6))
+    expect_lte(r$margin_kl, kl * 1.03)
+    expect_identical(r$status, 5L)
+  }
+  chk(c(2, 3, 1, 3, 1, 1, 5, 6, 3), c(.5, .1, .4), c(.6, .3, .1), .24, .25333459)
+  chk(c(2, 6, 1, 3, 1, 6, 5, 2, 2), c(.1, .2, .7), c(.5, .2, .3), .2178571429, .13401882)
+})
+
+test_that("chebyshev lowers the margin KL at the smallest max_error with missing rows", {
+  v <- function(s) { x <- strsplit(s, "")[[1]]; x[x == "."] <- NA; x }
+  d <- data.frame(a = v("211421221112114341442111.441114323121244.4134423242143414131"),
+                  b = v("2232.53123351121223222124223222352.325.222112231122222213352"),
+                  c = v("121212121221122121112222212122..2112221222121121222222221222"))
+  w <- c(2.43, 1.82, .72, .49, .68, .29, 2.74, .38, .45, .79, 2.08, 1.09, .73, .98, .97, 1.8, .34, 1.53, .2, 1.85,
+         .96, .58, .81, 1.04, .85, 1.27, 2.02, 3.05, .79, .88, .36, 1.13, 1.03, 2.39, 1.45, 1.51, 1.1, .78, .47, .32,
+         1.29, 2.02, 2.61, 1.41, .79, .54, .56, .68, .59, .29, 1.18, .87, 1.04, 1.21, .89, 2.21, .83, 1.6, 1.4, .88)
+  tg <- list(a = c("1" = .3414, "2" = .1, "3" = .1045, "4" = .4541),
+             b = c("1" = .0177, "2" = .3667, "3" = .2636, "4" = .0083, "5" = .3437), c = c("1" = .035, "2" = .965))
+  tg$b <- tg$b / sum(tg$b)
+  r <- .f115_run(d, tg, design_weights = w)
+  # Without the choice by KL: max_error .208565215867 and margin KL .4830.
+  expect_lte(r$max_error, .208565215867 * (1 + 1e-5))
+  expect_lte(r$margin_kl, .32)
+})
+
+test_that("a larger budget does not raise chebyshev's margin KL", {
+  # Rows are the categories of b, columns those of a; the last of each is missing.
+  n <- c(8, 8, 4, 7,  9, 4, 1, 8,  4, 10, 9, 1,  9, 7, 6, 4)
+  d <- data.frame(a = rep(rep(c("1", "2", "3", NA), 4), n), b = rep(rep(c("1", "2", "3", NA), each = 4), n))
+  tg <- list(a = c("1" = 64, "2" = 91, "3" = 13) / 168, b = c("1" = 27, "2" = 12, "3" = 29) / 68)
+  r <- lapply(c(62L, 500L), function(b) .f115_run(d, tg, max_iterations = b,
+                                                  convergence = list(metric = "max_err", absolute = 1e-9)))
+  expect_lte(r[[2]]$margin_kl, r[[1]]$margin_kl)
+  expect_lte(r[[2]]$max_error, r[[1]]$max_error * (1 + 1e-9))
+})
