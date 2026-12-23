@@ -194,14 +194,7 @@ struct Raker {
         double e[kBlock], z[kBlock];
         for (int b = 0; b < ct.M_cell; b += kBlock) {
             const int m = std::min(kBlock, ct.M_cell - b);
-            std::fill(e, e + m, 0.0);
-            for (int k = 0; k < st.K; k++) {
-                const int* q = ct.g_per_cell[k].data() + b;
-                const double* v = d.data() + off[k];
-                const unsigned na = static_cast<unsigned>(st.cat_counts[k]);
-#pragma omp simd
-                for (int c = 0; c < m; c++) e[c] += v[std::min(static_cast<unsigned>(q[c]), na)];
-            }
+            slot_sums(st, ct, off.data(), d.data(), b, m, e);
             bulk_exp_clipped(e, z, m, 700.0);
             if (rows.on) {
                 for (int c = 0; c < m; c++) {

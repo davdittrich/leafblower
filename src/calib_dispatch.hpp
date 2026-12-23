@@ -22,6 +22,7 @@
 #include <limits>
 #include <numeric>
 #include <type_traits>
+#include <utility>
 #include "cell_table.hpp"
 #include "calib_validate.hpp"
 #include "calib_linalg.hpp"
@@ -371,6 +372,20 @@ inline void row_multipliers(const CalibState& st, const CellTable& ct, const int
     }
 }
 
+/// out[c] = the sum of v over the slots of cell b0 + c, c < m. Margin k has the slots off[k] + j, the last one for
+/// "missing".
+inline void slot_sums(const CalibState& st, const CellTable& ct, const int* off, const double* v, int b0, int m,
+                      double* out) noexcept {
+    std::fill(out, out + m, 0.0);
+    for (int k = 0; k < st.K; k++) {
+        const int* g = ct.g_per_cell[k].data() + b0;
+        const double* vk = v + off[k];
+        const unsigned na = static_cast<unsigned>(st.cat_counts[k]);
+#pragma omp simd
+        for (int c = 0; c < m; c++) out[c] += vk[std::min(static_cast<unsigned>(g[c]), na)];  // missing is -1
+    }
+}
+
 /// N = A diag(D) A' of the categories to P N P', the matrix of the rows S_j - t_j D, for the margins
 /// with missing rows. e: A D 1 on entry, P A D 1 on return. v (optional, size nn): there the
 /// diagonal of P N P' - e e' / d0 as a sum of non-negative terms (d0 = sum D). It needs the missing
@@ -472,10 +487,6 @@ inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
         });
     }
 }
-
-/// NaN-sticky maximum: once m is NaN it stays NaN, so a non-finite residual is never
-/// hidden behind a finite one.
-inline void max_nan(double& m, double v) noexcept { if (v > m || std::isnan(v)) m = v; }
 
 constexpr double kMetricEps = 1e-10;
 
@@ -1319,7 +1330,7 @@ inline double tangent_gap(int M, const double* s, const double* X, const double*
     return std::min(gap1, gap2) / n;
 }
 
-/// The run stopped at `iter` because its criterion fired. return_best reports the rule and its tolerance.
+/// The run stopped at `iter` because its criterion fired.
 template <typename ResT>
 inline void mark_converged(ResT& res, int iter) noexcept {
     res.base.status           = RK_OK;

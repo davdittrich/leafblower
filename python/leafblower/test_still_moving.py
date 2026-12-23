@@ -147,7 +147,7 @@ double dual(const DualSweep& s) {  // no caps
     double h = 0.0;
     for (std::size_t i = 0; i < s.t.size(); i++) h += s.B * s.t[i] * s.lf[i];
     std::vector<double> e(s.M);
-    slot_sums(s, s.lf.data(), 0, s.M, e.data());
+    slot_sums(s.st, s.ct, s.off.data(), s.lf.data(), 0, s.M, e.data());
     for (int c = 0; c < s.M; c++) h -= std::exp(std::log(s.D[c]) + e[c]);
     return h;
 }
