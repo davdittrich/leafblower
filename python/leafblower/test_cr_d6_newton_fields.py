@@ -7,9 +7,8 @@ convergence_solver_objective at its Inf sentinel), and the AUTO-fallback branch
 dropped grake_norm. Both c_api paths now route through the shared
 pack_dispatch_result_c helper, so the field set is complete.
 
-The explicit branch is reachable through the public harvest() API. AUTO is R-only at
-the wrapper layer, so the c_api AUTO-fallback branch is exercised via the low-level
-_leafblower.calibrate binding with algorithm=0 (RK_ALG_AUTO).
+The explicit branch runs through the public harvest() API, the AUTO-fallback branch through the
+low-level _leafblower.calibrate binding with algorithm=0 (RK_ALG_AUTO).
 """
 
 import os
@@ -55,16 +54,14 @@ def test_explicit_newton_kl_populates_complete_fields():
         warnings.simplefilter("ignore")
         r = harvest(df, tg, method="newton_kl", max_iterations=50,
                     attach_weights=False)["result"]
-    assert r["algorithm_used"] == RK_ALG_NEWTON_KL
-    _assert_complete_newton_fields(r, "explicit")
+    assert r["algorithm_used"] == "newton_kl"
+    _assert_complete_newton_fields({**r, "convergence_solver_objective": r["convergence_used"]["solver_objective"]}, "explicit")
     assert "minimized_metric" not in r["convergence_used"]
-    assert "objective" in r["convergence_used"]
 
 
 def test_auto_fallback_newton_kl_via_c_api_populates_complete_fields():
     # ORIS misses its criterion in 50 sweeps, and the newton_kl retry fits better, so AUTO keeps
-    # the retry (GH #1 T4b). Driven through the raw c_api binding because "auto" is disabled in
-    # the harvest() wrapper.
+    # the retry (GH #1 T4b). Driven through the raw c_api binding.
     from leafblower.test_oris_best_reached import _KEEP, _keep, _raw
     _, r, _ = _raw(_keep(), algorithm=RK_ALG_AUTO, inner_max_iter=50, **_KEEP)
     assert r["algorithm_used"] == RK_ALG_NEWTON_KL, "AUTO must keep the better newton_kl retry"

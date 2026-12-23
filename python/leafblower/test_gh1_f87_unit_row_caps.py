@@ -22,7 +22,7 @@ def run(method, mode="unit"):
 def test_reported_distance_is_that_of_the_returned_rows(method, mode):
     w, res = run(method, mode)
     want = np.sum((w - DW) ** 2 / DW) if method == "greg" else np.sum(w * np.log(w / DW)) / 5
-    assert res["convergence_used"]["objective"] == pytest.approx(want, rel=1e-12)
+    assert res["convergence_used"]["solver_objective"] == pytest.approx(want, rel=1e-12)
 
 
 WANT = {

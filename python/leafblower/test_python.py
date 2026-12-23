@@ -259,7 +259,7 @@ def test_f88_logit_design_weights_that_meet_the_targets():
     w, r, _ = _f34_logit(_F88_COLS, tg, design_weights=_F88_DW, min_weight=0., max_weight=5.)
     assert r["status"] == 0
     np.testing.assert_allclose(w, _F88_DW * 200 / s, rtol=0, atol=1e-12)
-    assert abs(r["convergence_solver_objective"]) < 1e-20
+    assert abs(r["convergence_used"]["solver_objective"]) < 1e-20
 
 
 def test_f88_logit_smallest_design_weight_can_move():
@@ -267,7 +267,7 @@ def test_f88_logit_smallest_design_weight_can_move():
                          min_weight=.1, max_weight=5.)
     assert r["status"] == 0
     np.testing.assert_allclose(w, [1, 1], rtol=1e-5)
-    assert np.isfinite(r["convergence_solver_objective"])
+    assert np.isfinite(r["convergence_used"]["solver_objective"])
 
 
 def test_f88_logit_ends_when_a_step_changes_nothing():
@@ -287,10 +287,10 @@ def test_f85_logit_cap_1e308_equals_cap_1e300(mode):
 
 
 def test_logit_l1_and_objective_populated_eb79_20():
-    """eb79.20: logit populates l1_weight_change + convergence_solver_objective.
+    """eb79.20: logit populates l1_weight_change + solver_objective.
 
     Before eb79.20 both stayed at struct defaults (l1_weight_change=0,
-    convergence_solver_objective=+inf sentinel from c_api.cpp:124). Now logit_calib.cpp
+    solver_objective=+inf sentinel from c_api.cpp:124). Now logit_calib.cpp
     computes l1 = Sigma_i|w_out-w_in|/n and the logit distance D_L to the design weights. Deterministic fixture bit-identical to R's test-logit.R eb79.20 case.
     """
     import pandas as pd
@@ -313,10 +313,10 @@ def test_logit_l1_and_objective_populated_eb79_20():
     assert abs(l1 - np.mean(np.abs(w - 1.0))) < 1e-6, (
         f"l1_weight_change {l1} != mean(|w-1|) {np.mean(np.abs(w - 1.0))}")
 
-    # convergence_solver_objective = Sigma_c D_L(w_best[c]) >= 0; must have overwritten
+    # solver_objective = Sigma_c D_L(w_best[c]) >= 0; must have overwritten
     # the +inf default (proves the field is now populated, not the c_api sentinel).
-    obj = result["convergence_solver_objective"]
-    assert np.isfinite(obj), f"convergence_solver_objective must be finite (was +inf), got {obj}"
+    obj = result["convergence_used"]["solver_objective"]
+    assert np.isfinite(obj), f"solver_objective must be finite (was +inf), got {obj}"
     assert obj >= 0.0, f"D_L is >= 0 (0 at the design weights), got {obj}"
 
 

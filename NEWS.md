@@ -13,6 +13,11 @@
 * `weight_column` must be one non-empty string. Before, `weight_column = 1` replaced the first data column in R, and
   `None` added a column named `nan` in Python.
 
+* Python accepts `method="auto"`, as R does. The Python result has the names of the R result: `algorithm_used` is the
+  name of the method, not its number. `convergence_used["solver_objective"]` replaces `["objective"]`. The fields
+  `convergence_metric`, `convergence_rule`, `convergence_tol`, `convergence_iter` and `convergence_solver_objective`,
+  copies of those in `convergence_used`, are gone.
+
 * A numeric column matches its target by number. Before, R compared the text of the number, so the code `100000` in a
   column of doubles did not match the target name `"100000"` (its text is `1e+05`), and the call stopped.
 

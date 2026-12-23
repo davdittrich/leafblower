@@ -1,7 +1,6 @@
 """GH1-F3 (leafblower-s36o): the ORIS run of AUTO keeps its "[AUTO->ORIS] " log prefix.
 
-harvest() in Python rejects method="auto", so this drives the raw binding with
-algorithm=0 (RK_ALG_AUTO).
+This drives the raw binding, which takes a log function, with algorithm=0 (RK_ALG_AUTO).
 """
 
 import os

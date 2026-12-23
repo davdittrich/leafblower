@@ -16,6 +16,7 @@ Choose one with `method=`.
 - `greg`: linear calibration (generalized regression estimator)
 - `logit`: bounded calibration with the logit distance
 - `newton_kl`: damped Newton method for the raking distance
+- `auto`: `oris`, then `newton_kl` when `oris` misses its tolerance; returns the better fit
 - `chebyshev`: makes the largest margin error as small as possible
 
 ## Install

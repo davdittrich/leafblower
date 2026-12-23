@@ -2,7 +2,7 @@
 tolerance, improvement and pct only the relative one, tol the one that the rule uses."""
 import pytest
 
-from leafblower._harvest import _RULE_MAP, _parse_convergence
+from leafblower._harvest import _RULES, _parse_convergence
 
 
 @pytest.mark.parametrize("conv, pct_tol, absolute_tol, rule", [
@@ -25,4 +25,4 @@ from leafblower._harvest import _RULE_MAP, _parse_convergence
 ])
 def test_each_key_combination_gives_these_tolerances_and_this_rule(conv, pct_tol, absolute_tol, rule):
     got = _parse_convergence(conv)
-    assert (got[0], got[1], got[3]) == (pct_tol, absolute_tol, _RULE_MAP[rule])
+    assert (got[0], got[1], got[3]) == (pct_tol, absolute_tol, _RULES.index(rule))

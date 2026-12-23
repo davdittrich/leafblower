@@ -9,18 +9,16 @@ from ._leafblower import calibrate
 _TARGET_SUM_TOL = 1e-6  # the tolerance of the core for targets summing to 1
 
 
-_METRIC_MAP = {
-    "max_err": 0, "mean_err": 1, "kl": 2, "chi2": 3,
-    "grake_norm": 4, "l1_weight": 5, "marginal_kl": 6,
-}
-_RULE_MAP = {"threshold": 0, "improvement": 1, "plateau": 2}
-_STOP_WHEN_MAP = {"any": 0, "all": 1}
+# The names of each setting in the order of its enum in leafblower.h: the number is the position.
+_METRICS = ("max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl")
+_RULES = ("threshold", "improvement", "plateau")
+_STOP_WHEN = ("any", "all")
+_METHODS = {"auto": 0, "oris": 1, "raking": 3, "sinkhorn": 4, "chebyshev": 5, "greg": 6, "greenkhorn": 9, "logit": 10,
+            "newton_kl": 11}  # rk_algorithm_t; the other numbers are of removed methods
+_REASONS = {0: "criterion", 1: "failed", 4: "budget", 5: "stall", 6: "best_reached"}
 _KNOWN_CONVERGENCE_KEYS = frozenset({
     "metric", "rule", "tol", "pct", "absolute", "improvement", "stop_when",
 })
-# Reverse-lookup arrays mirror CalibMetric/CalibRule enum order in leafblower.h
-_METRIC_NAMES = ["max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl"]
-_RULE_NAMES   = ["threshold", "improvement", "plateau"]
 
 
 def _text(x):
@@ -170,12 +168,12 @@ def _parse_convergence(conv):
     stop_when_str = conv.get("stop_when", "any")
 
     # a missing key leaves the choice to the core; an explicit None is an error
-    if (metric_str is not None or "metric" in conv) and metric_str not in _METRIC_MAP:
-        raise ValueError(f"metric must be one of {list(_METRIC_MAP)}")
-    if rule_str not in _RULE_MAP:
-        raise ValueError(f"rule must be one of {list(_RULE_MAP)}")
-    if stop_when_str not in _STOP_WHEN_MAP:
-        raise ValueError(f"stop_when must be 'any' or 'all'")
+    if (metric_str is not None or "metric" in conv) and metric_str not in _METRICS:
+        raise ValueError(f"metric must be one of {list(_METRICS)}")
+    if rule_str not in _RULES:
+        raise ValueError(f"rule must be one of {list(_RULES)}")
+    if stop_when_str not in _STOP_WHEN:
+        raise ValueError("stop_when must be 'any' or 'all'")
 
     # tol sets the one that the rule uses
     if "tol" in conv:
@@ -199,8 +197,8 @@ def _parse_convergence(conv):
         if explicit_pct and not (0.0 < pct_tol < 1.0):
             raise ValueError("convergence pct must be a finite value in (0,1) for rule='plateau'")
 
-    metric = -1 if metric_str is None else _METRIC_MAP[metric_str]
-    return pct_tol, absolute_tol, metric, _RULE_MAP[rule_str], _STOP_WHEN_MAP[stop_when_str]
+    metric = -1 if metric_str is None else _METRICS.index(metric_str)
+    return pct_tol, absolute_tol, metric, _RULES.index(rule_str), _STOP_WHEN.index(stop_when_str)
 
 
 def _parse_target(target, target_map=None):
@@ -274,8 +272,10 @@ def harvest(
     min_weight : float, lower bound on weights (default 0 = no bound). Must be finite
         and >= 0; a negative value raises ValueError for every method.
     max_weight : float, upper bound on weights (default 5)
-    method : str, one of "oris" (default), "raking", "sinkhorn",
-        "chebyshev", "greg", "greenkhorn", "logit", "newton_kl"
+    method : str, one of "oris" (default), "auto", "raking", "sinkhorn",
+        "chebyshev", "greg", "greenkhorn", "logit", "newton_kl". "auto" runs "oris". When it misses
+        its tolerance, "newton_kl" runs too and the better fit is returned. No second run follows
+        status 6 with the metric "marginal_kl".
     verbose : int, 0=silent, 1=progress, 2=debug
     max_iterations : int, largest number of steps of every method: sweeps, Newton steps or
         interior-point steps; the "oris" warm start of "chebyshev" counts toward it. A run
@@ -289,7 +289,7 @@ def harvest(
     convergence : dict controlling the stopping criterion. Keys:
         "metric" (str) — one of "max_err", "mean_err", "kl", "chi2",
             "grake_norm", "l1_weight", "marginal_kl". The default depends on the method:
-            "marginal_kl" for "oris", "raking", "newton_kl", "sinkhorn" and "greenkhorn",
+            "marginal_kl" for "oris", "auto", "raking", "newton_kl", "sinkhorn" and "greenkhorn",
             "chi2" for "greg", "max_err" for "chebyshev" and "logit". "l1_weight" is the weight
             change of the solver from one step to the next; status 0 needs it below the
             tolerance. greg, chebyshev, greenkhorn and logit do not measure it, so
@@ -375,13 +375,14 @@ def harvest(
         6 = best reached ("oris"): stopped before max_iterations, the
             best weights reached miss the tolerance.
     Status 2 (infeasible) raises RuntimeError and 3 (bad argument) raises ValueError.
+    result["algorithm_used"] is the name of the method that ran.
     result["weight_kl"], ["design_effect"] and ["effective_observations"] describe the returned weights: their
     Kullback-Leibler divergence from equal weights (the mean of w log w), their Kish design effect, and n divided by it.
     result["convergence_used"]["convergence_reason"] names the status in words:
     "criterion" (0), "failed" (1), "budget" (4), "stall" (5), "best_reached" (6).
     Its "tol" is the tolerance that ended the run, or the one that the run misses. newton_kl,
     logit, chebyshev and greg test only the absolute tolerance (1e-6 when none is set).
-    Its "objective" is for oris, raking, sinkhorn, greenkhorn and newton_kl the distance of the
+    Its "solver_objective" is for oris, raking, sinkhorn, greenkhorn and newton_kl the distance of the
     returned weights w from the design weights d, both with sum n: the sum of w log(w / d) - w + d
     over the rows with a design weight above 0, divided by n. No term is negative. Rows with design
     weight 0 add nothing: their distance has no finite value, and in unit mode they stay at min_weight
@@ -431,17 +432,9 @@ def harvest(
     if n == 0:  # mirror R harvest.R:420-421
         raise ValueError("leafblower: 'data' must be a non-empty data.frame")
 
-    # Method mapping
     method_lc = method.lower()
-
-    alg_map = {
-        "oris": 1, "raking": 3,
-        "sinkhorn": 4, "chebyshev": 5, "greg": 6,
-        "greenkhorn": 9, "logit": 10, "newton_kl": 11,
-    }  # "auto" (0) removed from Python user API; "grake" (7) removed; "lbfgsb" (2) and "oris_soft" (8) removed — enum gaps
-    if method_lc not in alg_map:
-        raise ValueError(f"method must be one of {sorted(alg_map)}; 'auto' is R-only and not supported in Python")
-    alg_int = alg_map[method_lc]
+    if method_lc not in _METHODS:
+        raise ValueError(f"method must be one of {sorted(_METHODS)}")
 
     if bounds_mode not in ("cell", "unit"):
         raise ValueError(f"bounds_mode must be 'cell' or 'unit', got {bounds_mode!r}")
@@ -524,7 +517,7 @@ def harvest(
         # legacy tol_abs: use absolute_tol when set, else fall back to 1e-6 for old C path
         "tol_abs":        absolute_tol if absolute_tol > 0.0 else 1e-6,
         "verbose":        verbose,
-        "algorithm":      alg_int,
+        "algorithm":      _METHODS[method_lc],
         "bounds_mode":    _bounds_mode_int,
         # Convergence config (WU-G)
         "pct_tol":        pct_tol,
@@ -545,24 +538,15 @@ def harvest(
         [len(t) for _, _, t in margins.values()], [t for _, _, t in margins.values()], params, log_fn
     )
 
-    # Build convergence_used nested dict from raw integer fields (WU-G).
-    # Mirrors R's harvest.R WU-E2 block.
-    def _safe_metric_name(idx):
-        if 0 <= idx < len(_METRIC_NAMES):
-            return _METRIC_NAMES[idx]
-        raise RuntimeError(
-            f"C bridge returned out-of-range metric id {idx} "
-            f"(valid: 0..{len(_METRIC_NAMES)-1}). Check leafblower build version."
-        )
+    # The names of R: numbers become names, and the convergence fields move into convergence_used.
+    result_dict["algorithm_used"] = next(m for m, i in _METHODS.items() if i == result_dict["algorithm_used"])
     result_dict["convergence_used"] = {
-        "metric":        _safe_metric_name(result_dict.get("convergence_metric", 0)),
-        "rule":          _RULE_NAMES[result_dict.get("convergence_rule", 1)],
-        "tol":           result_dict.get("convergence_tol", 0.001),
-        "fired_at_iter": result_dict.get("convergence_iter", -1),
-        "objective":         result_dict.get("convergence_solver_objective", float("inf")),
-        "convergence_reason": {
-            0: "criterion", 1: "failed", 4: "budget", 5: "stall", 6: "best_reached",
-        }.get(result_dict["status"]),
+        "metric":             _METRICS[result_dict.pop("convergence_metric")],
+        "rule":               _RULES[result_dict.pop("convergence_rule")],
+        "tol":                result_dict.pop("convergence_tol"),
+        "fired_at_iter":      result_dict.pop("convergence_iter"),
+        "solver_objective":   result_dict.pop("convergence_solver_objective"),
+        "convergence_reason": _REASONS.get(result_dict["status"]),
     }
 
     # The core owns the text of every status (rk_calibrate).

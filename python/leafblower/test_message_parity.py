@@ -58,7 +58,7 @@ def test_status_and_text_are_the_same_in_r_and_python(current_r_package, tmp_pat
     data = {"solvable": capped(2.)[0][:2], "unmet": unmet_r20()[:2], "empty": (unmet_p()[0], empty)}
     rule = {"metric": "max_err", "absolute": 1e-9}
     cases = [dict(data=d, method=m, budget=b, cap=c, convergence=rule)
-             for d, c in (("solvable", 5.), ("unmet", 1.5)) for m in METHODS for b in (1, 2, 500)]
+             for d, c in (("solvable", 5.), ("unmet", 1.5)) for m in [*METHODS, "auto"] for b in (1, 2, 500)]
     cases += [dict(data="empty", method=m, budget=50, cap=5., convergence=rule) for m in METHODS]
     cases += [dict(data="solvable", method="oris", budget=50, cap=.5, convergence=rule),
               dict(data="solvable", method="oris", budget=50, cap=5., convergence={"absolute": -1.})]
@@ -89,3 +89,13 @@ def test_a_ridge_lambda_that_is_negative_or_not_finite_is_an_error(bad):
     df, tg = unmet_r20()[:2]
     with pytest.raises(ValueError, match="ridge_lambda must be finite and >= 0"):
         harvest(df, tg, method="newton_kl", ridge_lambda=bad)
+
+
+def test_the_result_uses_names_and_holds_each_field_once():
+    df, tg = unmet_r20()[:2]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = harvest(df, tg, method="auto", max_iterations=2, max_weight=1.5, attach_weights=False)["result"]
+    assert r["algorithm_used"] in ("oris", "newton_kl")
+    assert list(r["convergence_used"]) == ["metric", "rule", "tol", "fired_at_iter", "solver_objective", "convergence_reason"]
+    assert not [k for k in r if k.startswith("convergence_") and k != "convergence_used"]

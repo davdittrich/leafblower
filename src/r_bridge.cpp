@@ -7,8 +7,6 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
-#include <string_view>
-#include <unordered_map>
 #include <vector>
 #include "calib_dispatch.hpp"
 static inline double scalar_real(SEXP x, const char* name) {
@@ -25,20 +23,6 @@ static inline int scalar_int(SEXP x, const char* name) {
     return INTEGER(x)[0];
 }
 
-
-namespace {
-const std::unordered_map<std::string_view, rk_algorithm_t> kAlgMap = {
-    {"oris",       RK_ALG_ORIS},
-    {"raking",     RK_ALG_RAKING},
-    {"greg",       RK_ALG_GREG},
-    {"chebyshev",  RK_ALG_CHEBYSHEV},
-    {"sinkhorn",   RK_ALG_SINKHORN},
-    {"auto",       RK_ALG_AUTO},
-    {"greenkhorn", RK_ALG_GREENKHORN},
-    {"logit",      RK_ALG_LOGIT},
-    {"newton_kl",  RK_ALG_NEWTON_KL},
-};
-} // anonymous namespace
 
 extern "C" {
 SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP,
@@ -171,9 +155,13 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     if (TYPEOF(method_sexp) != STRSXP || LENGTH(method_sexp) != 1)
         Rf_error("method must be a length-1 character string");
     const char* method = CHAR(STRING_ELT(method_sexp, 0));
-    const auto alg = kAlgMap.find(method);
-    if (alg == kAlgMap.end()) Rf_error("method: unrecognized algorithm \"%s\"", method);
-    p.algorithm = alg->second;
+    int alg = RK_ALG_AUTO;
+    if (strcmp(method, "auto") != 0) {
+        alg = lbw::kAlgNamesLen - 1;
+        while (alg > 0 && strcmp(method, lbw::kAlgNames[alg]) != 0) alg--;
+        if (alg == 0) Rf_error("method: unrecognized algorithm \"%s\"", method);
+    }
+    p.algorithm = (rk_algorithm_t) alg;
 
     // out owns wts and res; each scalar below is adopted by res before the next allocation.
     const char* out_names[] = {"weights", "result", ""};

@@ -48,7 +48,6 @@ _TOL = {
     "chebyshev":  (1e-8, 1e-8, 1e-5),   # CR-A2 landed → GREEN
     "newton_kl":  (1e-8, 1e-8, 1e-5),   # BLAS reassociation
     "oris":       (1e-8, 1e-8, 1e-5),
-    # "auto" is R-only (R harvest dispatches; Python API rejects it) — omitted.
 }
 
 

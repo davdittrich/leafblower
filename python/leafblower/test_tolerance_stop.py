@@ -59,7 +59,7 @@ def test_a_tolerance_that_no_weights_meet_ends_the_run(method, status, metric):
 @pytest.mark.parametrize("tg", [_FAR, _NEAR])
 @pytest.mark.parametrize("method", ["oris", "raking", "sinkhorn", "greenkhorn", "newton_kl", "logit", "greg", "chebyshev"])
 def test_the_result_names_the_tolerance_of_the_run(method, tg):
-    tol = lambda conv: _run(_D, tg, method, conv, 3)["convergence_tol"]
+    tol = lambda conv: _run(_D, tg, method, conv, 3)["convergence_used"]["tol"]
     assert tol({"metric": "max_err", "absolute": 1e-8}) == 1e-8
     assert tol({"metric": "max_err", "rule": "threshold", "tol": 0}) == 1e-6
     direct = method in ("newton_kl", "logit", "greg", "chebyshev")
@@ -84,4 +84,4 @@ def test_a_run_with_two_thresholds_reports_the_one_it_uses(method, tg):
     for rel, absolute in ((.1, .001), (.001, .1)):
         for both, want in (("all", .001), ("any", .1)):
             conv = {"metric": "max_err", "rule": "threshold", "improvement": rel, "absolute": absolute, "stop_when": both}
-            assert _run(_D, tg, method, conv, 3)["convergence_tol"] == want
+            assert _run(_D, tg, method, conv, 3)["convergence_used"]["tol"] == want

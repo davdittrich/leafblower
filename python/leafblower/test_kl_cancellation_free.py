@@ -67,7 +67,7 @@ def test_the_objective_keeps_its_accuracy_near_the_design_weights(method, d):
         ctx.prec = 80
         ws = [Decimal(float(w)) for w in out["weights"]]
         exact = float(sum(w * w.ln() - w + 1 for w in ws) / 2)
-    assert abs(out["result"]["convergence_solver_objective"] / exact - 1) <= 1e-14
+    assert abs(out["result"]["convergence_used"]["solver_objective"] / exact - 1) <= 1e-14
     assert abs(out["result"]["weight_kl"] / exact - 1) <= 1e-14  # the design weights are equal
 
 
@@ -91,4 +91,4 @@ def test_a_row_with_design_weight_0_adds_nothing_to_the_objective(method):
     np.testing.assert_allclose(out["weights"], [.2, 1.4, 1.4, 1, 1, 1], rtol=1e-7)
     # the sum of w log(w / d) - w + d over the five rows with design weight, over n
     exact = (2.8 * np.log(7 / 6) - 3 * np.log(1.2) + .2) / 6
-    assert out["result"]["convergence_used"]["objective"] == pytest.approx(exact, rel=1e-6)
+    assert out["result"]["convergence_used"]["solver_objective"] == pytest.approx(exact, rel=1e-6)

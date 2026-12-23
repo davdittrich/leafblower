@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
-from leafblower._harvest import _METRIC_NAMES
+from leafblower._harvest import _METRICS
 from leafblower._leafblower import calibrate
 from leafblower.test_helpers import ALG
 
@@ -33,12 +33,12 @@ def _metric(method, convergence):
 
 @pytest.mark.parametrize("method", ALG)
 def test_a_core_call_without_a_metric_uses_the_default_of_the_method(method):
-    assert _METRIC_NAMES[_raw(method)[1]["convergence_metric"]] == WANT[method]
-    assert _METRIC_NAMES[_raw(method, metric=0)[1]["convergence_metric"]] == "max_err"
+    assert _METRICS[_raw(method)[1]["convergence_metric"]] == WANT[method]
+    assert _METRICS[_raw(method, metric=0)[1]["convergence_metric"]] == "max_err"
 
 
 @pytest.mark.parametrize("conv", [None, {"tol": 1e-3}, {"absolute": 1e-6}, {"improvement": 1e-3}])
-@pytest.mark.parametrize("method", [m for m in ALG if m != "auto"])
+@pytest.mark.parametrize("method", ALG)
 def test_harvest_without_a_metric_uses_the_default_of_the_method(method, conv):
     assert _metric(method, conv) == WANT[method]
 
@@ -64,4 +64,4 @@ def test_metric_none_is_an_error(conv):
 @pytest.mark.parametrize("params, want", [({}, "max_err"), ({"metric": 2}, "kl")])
 def test_an_early_exit_reports_the_resolved_metric(params, want):
     status, r = _raw("logit", max_weight=float("inf"), **params)
-    assert status == 3 and _METRIC_NAMES[r["convergence_metric"]] == want
+    assert status == 3 and _METRICS[r["convergence_metric"]] == want

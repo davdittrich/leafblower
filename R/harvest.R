@@ -384,16 +384,6 @@ harvest <- function(
   # Overlay arg resolution
   scheduler <- match.arg(scheduler)
 
-  # CalibMetric: -1=default of the method (default_metric in C++)
-  #              0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL
-  # META.2: pct alias resolved to l1_weight in parse_convergence; no duplicate entry here
-  metric_int    <- c(max_err = 0L, mean_err = 1L, kl = 2L, chi2 = 3L,
-                     grake_norm = 4L, l1_weight = 5L,
-                     marginal_kl = 6L)
-  # CalibRule: 0=THRESHOLD 1=IMPROVEMENT 2=PLATEAU
-  rule_int      <- c(threshold = 0L, improvement = 1L, plateau = 2L)
-  stop_when_int <- c(any = 0L, all = 1L)
-
   n_obs        <- nrow(data)
 
   # xc1s.13(b): registered-symbol form (matches design_effect.R's .Call(C_rk_design_effect,
@@ -416,9 +406,9 @@ harvest <- function(
                ## Convergence config (WU-A)
                as.double(conv$pct_tol),
                as.double(conv$absolute_tol),
-               if (is.null(conv$metric)) -1L else metric_int[[conv$metric]],
-               as.integer(rule_int[[conv$rule]]),
-               as.integer(stop_when_int[[conv$stop_when]]),
+               if (is.null(conv$metric)) -1L else match(conv$metric, .METRICS) - 1L,  # -1: the default of the method
+               match(conv$rule, .RULES) - 1L,
+               match(conv$stop_when, .STOP_WHEN) - 1L,
                ## accelerate: 1 on, 0 off, -1 the default of the method
                accelerate_int,
                ## Tikhonov ridge on dual lambda (default 0.0 = off)
@@ -428,17 +418,9 @@ harvest <- function(
   calib_result    <- raw$result
 
   # WU-E2: nest convergence diagnostics under $convergence_used for clean namespace.
-  # metric_names and rule_names mirror CalibMetric/CalibRule enum order in leafblower.h.
-  .metric_names <- c("max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl")
-  .rule_names   <- c("threshold", "improvement", "plateau")
-  # C1: guard +1L indexing -- integer index from C may be NA or out of range.
-  .safe_lookup <- function(v, idx) {
-    if (is.integer(idx) && !is.na(idx) && idx >= 0L && idx < length(v)) v[idx + 1L]
-    else NA_character_
-  }
   calib_result$convergence_used <- list(
-    metric           = .safe_lookup(.metric_names, calib_result$convergence_metric),
-    rule             = .safe_lookup(.rule_names,   calib_result$convergence_rule),
+    metric           = .METRICS[calib_result$convergence_metric + 1L],
+    rule             = .RULES[calib_result$convergence_rule + 1L],
     tol              = calib_result$convergence_tol,
     fired_at_iter    = calib_result$convergence_iter,
     solver_objective = calib_result$solver_objective,   # Task 2: solver mathematical objective
@@ -516,6 +498,11 @@ harvest <- function(
 }
 
 # --- Helpers (each <= 15 lines, independently testable) ---
+
+# The names of each setting in the order of its enum in leafblower.h: the number is the position - 1.
+.METRICS   <- c("max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl")
+.RULES     <- c("threshold", "improvement", "plateau")
+.STOP_WHEN <- c("any", "all")
 
 # The 0-based category of every row (-1 for a missing value) per target variable, matched by level name.
 # A value without a target is an error. The values of the targets are not read.
@@ -693,8 +680,7 @@ parse_convergence <- function(convergence) {
   metric_raw <- convergence[["metric"]] %||%
                 (if (explicit_pct && !explicit_improvement) "l1_weight")
   metric <- if (!is.null(metric_raw)) match_exact(metric_raw,
-    c("max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl"),
-    "convergence$metric")
+    .METRICS, "convergence$metric")
 
   # pct is autumn/anesrake compatible: stops when sum|dw| STOPS IMPROVING (plateau).
   # Default its rule to "plateau" when pct is specified without an explicit rule.
@@ -705,8 +691,7 @@ parse_convergence <- function(convergence) {
                    else if (!rule_explicit && explicit_abs && !explicit_pct) "threshold"
                    else "improvement"
   rule_raw      <- convergence[["rule"]] %||% rule_default
-  rule         <- match_exact(rule_raw, c("threshold", "improvement", "plateau"),
-                              "convergence$rule")
+  rule         <- match_exact(rule_raw, .RULES, "convergence$rule")
 
   # "tol" shorthand: overrides pct_tol for threshold rule, pct_tol otherwise.
   if (explicit_tol) {
@@ -731,8 +716,7 @@ parse_convergence <- function(convergence) {
   if (explicit_pct && rule == "plateau" && (!is.finite(pct_tol) || pct_tol <= 0 || pct_tol >= 1))
     stop("convergence pct must be a finite value in (0,1) for rule='plateau'")
 
-  stop_when <- match_exact(convergence[["stop_when"]] %||% "any", c("any", "all"),
-                           "convergence$stop_when")
+  stop_when <- match_exact(convergence[["stop_when"]] %||% "any", .STOP_WHEN, "convergence$stop_when")
   list(pct_tol = pct_tol, absolute_tol = absolute_tol,
        metric = metric, rule = rule, stop_when = stop_when)
 }
