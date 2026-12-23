@@ -675,7 +675,7 @@ map_method <- function(method, verbose = 0) {
 parse_convergence <- function(convergence) {
   if (!is.null(convergence) && !is.list(convergence))
     stop("convergence must be a named list or NULL (e.g. list(pct = 0.001))")
-  valid_keys <- c("pct", "absolute", "metric", "criterion", "rule", "stop_when",
+  valid_keys <- c("pct", "absolute", "metric", "rule", "stop_when",
                   "tol", "improvement")
   bad <- setdiff(names(convergence), valid_keys)
   if (length(bad))
@@ -700,11 +700,8 @@ parse_convergence <- function(convergence) {
              else 0.0
   absolute_tol <- convergence[["absolute"]] %||% 0.0
 
-  # "criterion" is a legacy alias for "metric" (backward compat)
-  metric_raw <- convergence[["metric"]] %||% convergence[["criterion"]] %||%
-                (if (explicit_pct && !explicit_improvement) "pct")
-  # META.2: resolve pct alias to l1_weight before metric_int lookup
-  if (!is.null(metric_raw) && identical(metric_raw, "pct")) metric_raw <- "l1_weight"
+  metric_raw <- convergence[["metric"]] %||%
+                (if (explicit_pct && !explicit_improvement) "l1_weight")
   metric <- if (!is.null(metric_raw)) match_exact(metric_raw,
     c("max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl"),
     "convergence$metric")

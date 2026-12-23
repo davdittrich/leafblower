@@ -64,15 +64,12 @@ test_that("RVAL.2: normal call with no ... does not emit unknown-arg warning", {
 # ---------------------------------------------------------------------------
 # META.2: pct alias in metric_int — resolve earlier, remove duplicate
 # ---------------------------------------------------------------------------
-test_that("META.2: convergence metric='pct' selects l1_weight (integer 5L)", {
+test_that("a metric has one name, as in Python", {
   set.seed(1)
   df  <- data.frame(x = factor(sample(c("a", "b"), 200, replace = TRUE)))
   tgt <- list(x = c(a = 0.5, b = 0.5))
-  # Should complete without error; pct maps to l1_weight=5L
-  expect_no_error(
-    harvest(df, tgt,
-            convergence = list(metric = "pct", absolute = 1e-4))
-  )
+  expect_error(harvest(df, tgt, convergence = list(metric = "pct")), "metric")
+  expect_error(harvest(df, tgt, convergence = list(criterion = "kl")), "Unknown convergence key")
 })
 
 test_that("META.2: convergence list(pct=0.005) still works (pct shorthand)", {
