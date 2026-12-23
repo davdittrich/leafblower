@@ -417,6 +417,8 @@ def harvest(
     # columns / parsed dict-of-floats (was crashing on dict-data / DataFrame-targets).
     # CR-E7 (5ye4.7): bool(auto_collapse) — truthy 1 enables, 0/False/None disable
     # (was `is True`, which silently ignored auto_collapse=1).
+    if isinstance(collapse_vars, str):
+        collapse_vars = [collapse_vars]
     if bool(auto_collapse) or collapse_vars is not None:
         data = data.copy()  # avoid mutating caller's DataFrame
         for v in targets if collapse_vars is None else collapse_vars:

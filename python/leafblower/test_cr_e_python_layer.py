@@ -116,13 +116,14 @@ def test_pandas_available_flag_gone():
 @pytest.mark.filterwarnings("ignore:leafblower")
 def test_collapse_vars_alone_collapses():
     """GH1-F123: mirrors R (tests/testthat/test-autocollapse.R, dtkn.2)."""
-    df = pd.DataFrame({"x": ["a"] * 100 + ["b"] * 90 + ["y"] * 5 + ["z"] * 5})
-    tgt = {"x": {"a": .45, "b": .45, "y": .08, "z": .02}}
-    out = harvest(df, tgt, collapse_vars=["x"])
-    assert set(out["x"]) == {"a", "b", "__other__"}
+    df = pd.DataFrame({"age": ["a"] * 100 + ["b"] * 90 + ["y"] * 5 + ["z"] * 5})
+    tgt = {"age": {"a": .45, "b": .45, "y": .08, "z": .02}}
+    for one in (["age"], "age"):  # R accepts a single name too
+        out = harvest(df, tgt, collapse_vars=one)
+        assert set(out["age"]) == {"a", "b", "__other__"}
     with pytest.warns(UserWarning, match="no target margin named 'typo'"):
         out = harvest(df, tgt, collapse_vars=["typo"])
-    assert set(out["x"]) == {"a", "b", "y", "z"}
+    assert set(out["age"]) == {"a", "b", "y", "z"}
 
 
 # ── 5ye4.6: hoist value_counts in auto_collapse (behavior-identical) ─────────
