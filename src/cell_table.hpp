@@ -47,7 +47,7 @@ inline void cell_box(const CellTable& ct, int c, double lo, double hi,
 /// Bulk fill of cell_box over all cells: resizes L and U to M_cell.
 inline void compute_cell_bounds(const CellTable& ct, double lo, double hi,
                                 rk_bounds_mode_t mode,
-                                std::vector<double>& L, std::vector<double>& U) noexcept {
+                                std::vector<double>& L, std::vector<double>& U) {
     L.resize(ct.M_cell); U.resize(ct.M_cell);
     for (int c = 0; c < ct.M_cell; c++) cell_box(ct, c, lo, hi, mode, L[c], U[c]);
 }

@@ -1127,7 +1127,7 @@ inline void regate_on_selected_metric(CalibResult& base, const CalibState& st,
 /// Builds prefix-sum cat_offset[k] and returns n_cats_total.
 /// cat_offset[k] = sum of cat_counts[0..k-1].
 inline int build_cat_offset(int K, const int* cat_counts,
-                             std::vector<int>& cat_offset) noexcept
+                             std::vector<int>& cat_offset)
 {
     cat_offset.resize(K);
     int nct = 0;
@@ -1345,7 +1345,7 @@ inline void mark_converged(ResT& res, int iter) noexcept {
 /// status and the message of res and is returned.
 template <typename ResT>
 inline int solver_setup_cells(CalibState& st, CellTable& ct, std::vector<double>& X_init, int n_cats_total,
-                              ResT& res) noexcept {
+                              ResT& res) {
     if (build_cell_table(st.n, st.K, st.group_ids, st.cat_counts, st.weights, ct) != 0) {
         std::snprintf(res.message, sizeof(res.message), "build_cell_table failed");
         return res.base.status = RK_ERR_BADARG;
@@ -1364,7 +1364,7 @@ inline int solver_setup_cells(CalibState& st, CellTable& ct, std::vector<double>
 template <typename ResT>
 inline int solver_setup_ct(CalibState& st, CellTable& ct, std::vector<double>& X_init, double& hi_eff,
                            std::vector<double>& L_cell, std::vector<double>& U_cell, std::vector<int>& cat_offset,
-                           int& n_cats_total, ResT& res) noexcept {
+                           int& n_cats_total, ResT& res) {
     n_cats_total = build_cat_offset(st.K, st.cat_counts, cat_offset);
     hi_eff = resolve_hi(st);
     const int rc = solver_setup_cells(st, ct, X_init, n_cats_total, res);
