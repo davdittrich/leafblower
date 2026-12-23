@@ -123,7 +123,7 @@ test_that("T9: the validator rejects a returned or best-iterate total off n", {
   }
   ret <- "returned weights sum to 3\\.6000000000000001, not n = 4"
   expect_probe(probe(bad, 5L), 2L, FALSE, ret)
-  # AUTO retries on 1, 4 and 6, read before the total check changes the status.
+  # auto_retry reads 1, 4 and 6 before the total check changes the status.
   for (s in c(4L, 6L)) expect_probe(probe(bad, s), 2L, TRUE, ret)
   expect_probe(probe(c(1, 1, 1, 1 + 2^-50), 0L), 0L, FALSE, "")
   expect_probe(probe(c(1, 1, 1, 1 - 2.5e-14), 0L), 2L, FALSE, "returned weights sum to 3\\.99999999999997")

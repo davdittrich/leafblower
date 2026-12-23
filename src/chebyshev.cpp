@@ -43,8 +43,6 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     static constexpr int    kPatience = 8;      // steps without progress; 2 once the gap is below 1e-4
     ChebyshevResult res;
     res.base.status = RK_ERR_STALL;
-    res.base.convergence_rule = 0;
-    res.base.convergence_tol = 0.0;
     CellTable ct;
     std::vector<double> X_init, L, U;
     double hi_eff;
@@ -502,12 +500,12 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     }
 
     res.base.iterations = step;
-    if (be.best.best_metric < tol) mark_converged(res, st.convergence_cfg, step, st.tol_abs);
+    if (be.best.best_metric < tol) mark_converged(res, step);
     else if (failed) {
         res.base.status = RK_ERR_NOCONV;
         std::snprintf(res.message, sizeof(res.message), "%s at step %d", kIpmFailTag, step);
     } else res.base.status = unmet_status(step, st);
-    const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
+    const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
     regate_on_selected_metric(res.base, st, sel, step);
     res.base.convergence_solver_objective = res.base.max_error;  // the minimax error of the returned weights
     res.base.convergence_metric = static_cast<int>(st.convergence_cfg.metric);

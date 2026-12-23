@@ -11,9 +11,11 @@
 #'   and at least 0; a negative value stops with an error for every method.
 #' @param max_weight Upper bound on weights. Default 5.
 #' @param method Calibration method (ORIS: Over-Relaxed Iterative Scaling). One of
-#'   \code{"auto"} (default: ORIS or raking based on M_cell/n ratio),
-#'   \code{"oris"} (over-relaxed iterative scaling with hard caps, then a
+#'   \code{"oris"} (default: over-relaxed iterative scaling with hard caps, then a
 #'   margin-KL refinement),
+#'   \code{"auto"} (runs \code{"oris"}. When it misses its tolerance, \code{"newton_kl"} runs too and
+#'   the better fit is returned. No second run follows status 6 with the metric \code{"marginal_kl"},
+#'   because \code{"oris"} then stopped at its best fit),
 #'   \code{"raking"} (iterative proportional fitting that trims the weights inside each step), \code{"sinkhorn"} (KL Bregman Dykstra),
 #'   \code{"greg"} (Newton QP, Deville-Sarndal 1992), \code{"chebyshev"}
 #'   (L-infinity LP via IPM), \code{"greenkhorn"} (greedy coordinate-descent IPF -- Altschuler-Weed-Rigollet 2017;
@@ -51,7 +53,9 @@
 #'       stop when metric falls below \code{tol} absolutely; \code{"plateau"} --
 #'       stop when metric changes less than \code{tol} over a window. \code{"improvement"} and
 #'       \code{"plateau"} do not end a run that misses its tolerance while its factors still
-#'       move the weights toward the targets.
+#'       move the weights toward the targets. They also end a run whose fit counts as exact: a value of
+#'       \code{kl}, \code{marginal_kl} or \code{chi2} below 1e-15, or of another metric below 2.2e-8.
+#'       A lower \code{absolute} replaces this limit.
 #'     \item \code{tol}: tolerance value (default \code{0.001}).
 #'     \item \code{stop_when}: \code{"any"} (default) or \code{"all"}.
 #'   }
@@ -80,6 +84,10 @@
 #'   \code{tol}, a share can still miss its target by up to \code{sqrt(tol / 2)}, for example
 #'   .0007 with \code{absolute = 1e-6}. For a limit on the share errors, name the metric:
 #'   \code{list(metric = "max_err", absolute = 1e-6)}.
+#'
+#'   \strong{A tolerance out of reach:} \code{oris} and \code{sinkhorn} stop when the fit is flat and they can
+#'   prove that no weights within the bounds meet the tolerance. The value of the metric can then be higher than
+#'   after all of \code{max_iterations}. There is no such proof for \code{l1_weight}.
 #'
 #'   \strong{chi2 cross-solver note:} chi2 is not directly comparable
 #'   across methods. ORIS uses unnormalized cell mass as \code{W_total};
@@ -116,7 +124,7 @@
 #'   With \code{accelerate} the order changes only between two extrapolations. \code{"greedy"} with
 #'   any other method stops with an error.
 #' @param accelerate \code{TRUE}, \code{FALSE} or \code{NULL} (default: \code{TRUE} for
-#'   \code{"raking"}, also when \code{"auto"} picks it, and \code{FALSE} for \code{"greenkhorn"}).
+#'   \code{"raking"}, \code{FALSE} for \code{"greenkhorn"}).
 #'   \code{"raking"}: after two sweeps SQUAREM (Varadhan & Roland 2008) extrapolates the factors of the
 #'   categories. The next sweep starts from there and counts only when it does not raise the margin KL.
 #'   Each sweep uses one of \code{max_iterations}, also a sweep that does not count.
@@ -173,6 +181,9 @@
 #'           missing value in the variable.
 #'         \item \code{margin_kl}: sum over the variables of the Kullback-Leibler divergence of
 #'           the achieved shares from the targets, at the returned weights.
+#'         \item \code{weight_kl}: Kullback-Leibler divergence of the returned weights from equal
+#'           weights, not from the design weights: the mean of \eqn{w \log w}{w log w}, with \eqn{w}
+#'           scaled to mean 1.
 #'         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
 #'           With \code{metric = "l1_weight"} it is the change of the returned sweep and
 #'           equals \code{best_error}. With another metric it is measured over the last
@@ -186,7 +197,16 @@
 #'         \item \code{grake_norm}: survey-grake normalized residual
 #'           max_k|misfit|/(1+|pop|).
 #'         \item \code{convergence_used}: Named list with \code{metric}, \code{rule},
-#'           \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
+#'           \code{tol}, and \code{fired_at_iter}. \code{tol} is the tolerance that ended the run, or the one
+#'           that the run misses. \code{newton_kl}, \code{logit}, \code{chebyshev} and \code{greg} test only
+#'           the absolute tolerance (1e-6 when none is set).
+#'         \item \code{convergence_used$solver_objective}: for \code{oris}, \code{raking},
+#'           \code{sinkhorn}, \code{greenkhorn} and \code{newton_kl} the distance of the returned
+#'           weights \eqn{w} from the design weights \eqn{d}, both with sum \code{n}: the sum of
+#'           \eqn{w \log(w/d) - w + d}{w log(w / d) - w + d} over the rows with a design weight above 0,
+#'           divided by \code{n}. No term is negative. Rows with design weight 0 add nothing: their
+#'           distance has no finite value, and in unit mode they stay at \code{min_weight} in every
+#'           solution. If all design weights are above 0, this is the Kullback-Leibler divergence.
 #'         \item \code{best_error}: the value of the selected metric
 #'           (\code{convergence_used$metric}) for the returned weights. Every method
 #'           scores the start weights and its iterates on the weights it
@@ -774,7 +794,6 @@ compute_quality_metrics <- function(weights) {
   }
   Z  <- sum(weights)
   n  <- length(weights)
-  wn <- weights * n / Z                         # normalize to mean=1
   # leafblower-on7a v3 boundary: compute_quality_metrics uses Kish (1965) deff_K
   # (cheap observation-level path). H&V 2015 4-arg deff_H lives in design_effect(w, y, data, target).
   deff <- n * sum(weights^2) / Z^2
@@ -782,6 +801,6 @@ compute_quality_metrics <- function(weights) {
   list(
     design_effect = deff,
     effective_observations = if (is.finite(deff) && deff > 0) n / deff else NA_real_,
-    weight_kl = sum(wn * log(pmax(wn, 1e-15))) / n
+    weight_kl = .Call(C_lbw_weight_kl, as.double(weights), rep(Z / n, n), n) * n / Z
   )
 }

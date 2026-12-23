@@ -250,7 +250,9 @@ def harvest(
             margin KL up to about .1% higher.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
             "improvement" and "plateau" do not end a run that misses its tolerance while its
-            factors still move the weights toward the targets.
+            factors still move the weights toward the targets. They also end a run whose fit
+            counts as exact: a value of "kl", "marginal_kl" or "chi2" below 1e-15, or of another
+            metric below 2.2e-8. A lower "absolute" replaces this limit.
         "tol" (float) — tolerance value (default 0.001).
         "pct" (float) — shorthand: activates l1_weight + plateau rule.
         "absolute" (float) — shorthand: activates the threshold rule.
@@ -261,6 +263,9 @@ def harvest(
             limit on the share errors, use {"metric": "max_err", "absolute": 1e-6}.
         "stop_when" (str) — "any" (default) or "all".
         Unknown keys raise ValueError.
+        A tolerance out of reach: "oris" and "sinkhorn" stop when the fit is flat and they can
+        prove that no weights within the bounds meet the tolerance. The value of the metric can
+        then be higher than after all of max_iterations. There is no such proof for "l1_weight".
         Note: method="chebyshev" minimizes the largest margin error. Many weights can share the
         smallest such error; it returns those with (nearly) the lowest margin KL. This choice is made
         at the error that the first part of the run reached: a slightly larger error can allow a much
@@ -314,6 +319,13 @@ def harvest(
     Status 2 (infeasible) raises RuntimeError and 3 (bad argument) raises ValueError.
     result["convergence_used"]["convergence_reason"] names the status in words:
     "criterion" (0), "failed" (1), "budget" (4), "stall" (5), "best_reached" (6).
+    Its "tol" is the tolerance that ended the run, or the one that the run misses. newton_kl,
+    logit, chebyshev and greg test only the absolute tolerance (1e-6 when none is set).
+    Its "objective" is for oris, raking, sinkhorn, greenkhorn and newton_kl the distance of the
+    returned weights w from the design weights d, both with sum n: the sum of w log(w / d) - w + d
+    over the rows with a design weight above 0, divided by n. No term is negative. Rows with design
+    weight 0 add nothing: their distance has no finite value, and in unit mode they stay at min_weight
+    in every solution. If all design weights are above 0, this is the Kullback-Leibler divergence.
     """
     # Removed autumn legacy params — raise TypeError with migration hint
     _REMOVED_PARAMS = {

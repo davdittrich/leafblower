@@ -7,7 +7,7 @@ test_that("LBW_TRAJECTORY_AT env var produces probe file", {
   target <- readRDS(tg)
   out <- tempfile(fileext = ".csv")
   withr::with_envvar(
-    c(LBW_TRAJECTORY_AT  = "1,10,50,100,200,500",
+    c(LBW_TRAJECTORY_AT  = "1,10,50,100,200",
       LBW_TRAJECTORY_OUT = out),
     {
       leafblower::harvest(
@@ -22,7 +22,7 @@ test_that("LBW_TRAJECTORY_AT env var produces probe file", {
   expect_true(file.exists(out))
   probes <- utils::read.csv(out)
   expect_named(probes, c("iter", "errRp"))
-  expect_equal(probes$iter, c(1L, 10L, 50L, 100L, 200L, 500L))
-  expect_length(probes$errRp, 6)
+  expect_equal(probes$iter, c(1L, 10L, 50L, 100L, 200L))
+  expect_length(probes$errRp, 5)
   expect_true(all(is.finite(probes$errRp) & probes$errRp > 0))
 })

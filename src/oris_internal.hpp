@@ -36,7 +36,6 @@ void oris_finalize(
     ORISResult&                               res,
     const CellTable&                          ct,
     BestExit&                                 be,
-    bool                                      absolute_tol_fired,
     const std::vector<std::pair<int,double>>& probe_samples);
 
 }  // namespace lbw

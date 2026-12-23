@@ -68,8 +68,6 @@ ORISResult oris_solve(CalibState& st) {
 
     if (st.verbose >= 1) {
         char msg[256];
-        // Caller (c_api.cpp) sets st.oris_auto_selected=true when routing came
-        // via AUTO; solver prepends [AUTO->ORIS] marker. Otherwise plain entry.
         const char* prefix = (st.oris_auto_selected ? "[AUTO->ORIS] " : "");
         std::snprintf(msg, sizeof(msg),
                       "%sORIS: n=%d K=%d M_cell=%d compression=%.1fx",
@@ -102,7 +100,6 @@ ORISResult oris_solve(CalibState& st) {
             if (s.hold[c]) X_start[c] = s.L[c];
     BestExit be(st, ct, X_init, &X_start);
 
-    bool absolute_tol_fired = false;  // set when absolute_tol triggers convergence
     // GH1-F64: at `mark`, kl_refine starts from the best masses. That is the regular check where the best
     // margin KL b misses the tolerance and either fell by less than 0.1% since the last check or the stop
     // rule fired, or the sweep after which over_relax proved the targets out of reach. The choice of `mark`
@@ -110,6 +107,7 @@ ORISResult oris_solve(CalibState& st) {
     KlRefined ref;
     int mark = 0;
     double best_prev = std::numeric_limits<double>::infinity();
+    FlatFit fit_flat;
     const double tol_met = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
 
     for (int iter = 1; iter <= st.inner_max_iter; iter++) {
@@ -199,21 +197,13 @@ ORISResult oris_solve(CalibState& st) {
             // Select the active metric value, apply the stopping rule, then combine
             // with the optional secondary absolute threshold via stop_when semantics.
             {
-                const auto& cfg = st.convergence_cfg;
-
-                // Step 1: active metric value of this check.
-                const double curr_metric = lbw::select_metric(metric, cm);
-
-                // Step 2: the stop predicate, shared with the other solvers.
+                // The stop predicate, shared with the other solvers.
                 bool rule_fired = false;  // a history rule fired and the sweeps miss the tolerance
                 const bool converged = check_convergence(st, cm, prev_metric_for_rule, [&] {
                     rule_fired = true;
                     std::vector<double> r(s.lf);
                     for (std::size_t i = 0; i < r.size(); i++) r[i] -= s.lf_in[i];
                     return still_moving(st, ct, s.off, r, 1.0, s.L, s.U); });
-                if (converged && cfg.absolute_tol > 0.0 &&
-                    curr_metric < std::max(cfg.absolute_tol, kl_rounding_level(metric, st.n, st.K)))
-                    absolute_tol_fired = true;
 
                 const double b = be.best.best_metric;
                 if (metric == CalibMetric::MARGINAL_KL && mark == 0 &&
@@ -233,6 +223,11 @@ ORISResult oris_solve(CalibState& st) {
                     res.base.convergence_iter = iter;
                     break;
                 }
+                // A tolerance alone ends no run that cannot meet it. Stop when the fit is flat since the last check
+                // and the factors prove that no weights within the caps meet the tolerance. A proof for the exact targets
+                // is not enough: a loose tolerance can still be met. The KL runs end in kl_refine.
+                if (metric != CalibMetric::MARGINAL_KL && iter > 1 && fit_flat(be) &&
+                    proven_out_of_reach(st, ct, s.off, s.lf, be.L, be.U, false, tolerance_mass(st, tol_met))) break;
             }
         }
     }
@@ -245,8 +240,7 @@ ORISResult oris_solve(CalibState& st) {
 
     // ════════════════════ Post-loop: obs expansion + bounds ════════════════════
     oris_finalize(st, res, ct,
-                   be, absolute_tol_fired,
-                   probe_samples);
+                   be, probe_samples);
     return res;
 }
 

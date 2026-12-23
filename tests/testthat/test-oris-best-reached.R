@@ -11,8 +11,8 @@ test_that("Test 1: a larger budget never returns a worse selected metric", {
                      convergence = .br_thr(metric))
         v <- .br_score(x, g$d, g$tg, metric)
         expect_lte(abs(v - x$r$best_error), eps, label = paste(lab, b, "gap to best_error"))
-        # With marginal_kl the run can end at the proof that the caps rule the targets out (GH1-F64).
-        expect_true(x$status == 4L || (metric == "marginal_kl" && x$status == 6L), label = paste(lab, b, "status"))
+        # The run can end at the proof that the caps rule the targets out (GH1-F64, GH1-F108).
+        expect_true(x$status %in% c(4L, 6L), label = paste(lab, b, "status"))
         if (x$status == 4L) expect_identical(x$iter, b, label = paste(lab, b, "iterations"))
         else expect_lte(x$iter, b, label = paste(lab, b, "iterations"))
         expect_lte(max(x$w), 4, label = paste(lab, b, "max weight"))
@@ -76,14 +76,19 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
   o <- .br_run(k$d, k$tg, "oris", 20L, max_weight = 130, min_weight = 0)
   expect_identical(a$alg, "newton_kl"); expect_lte(max(a$w), 130 + 1e-8)
   expect_lt(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(o$w, k$d, k$tg))
-  # (d) a status-6 primary fires the retry too; oris fits better here and stays.
+  # (d) GH1-F116: status 6 with marginal_kl is the best fit within .1%, so no second run follows.
   g <- gh1_gen_small()
   o <- .br_run(g$d, g$tg, "oris", 2000L, max_weight = 4, min_weight = 0)
   a <- .br_run(g$d, g$tg, "auto", 2000L, max_weight = 4, min_weight = 0, verbose = 1L)
   expect_identical(o$status, 6L)
-  expect_true(any(grepl("retrying with newton_kl", a$log)))
-  expect_true(any(grepl("newton_kl retry not kept", a$log)))
+  expect_false(any(grepl("newton_kl", a$log)))
   expect_identical(a$alg, "oris"); expect_identical(a$status, 6L); expect_identical(a$w, o$w)
+  # With max_err, status 6 says nothing about the best max error: the second run follows and wins.
+  mx <- list(metric = "max_err")
+  o <- .br_run(g$d, g$tg, "oris", 500L, max_weight = 4, min_weight = 0, convergence = mx)
+  a <- .br_run(g$d, g$tg, "auto", 500L, max_weight = 4, min_weight = 0, convergence = mx)
+  expect_identical(o$status, 6L); expect_identical(a$alg, "newton_kl")
+  expect_lt(gh1_mxe(a$w, g$d, g$tg), .9 * gh1_mxe(o$w, g$d, g$tg))
   # (e) guard: a better retry inside the caps is kept.
   for (s in c(3, 5, 7, 13)) {
     k <- gh1_k5(s)
@@ -117,13 +122,13 @@ test_that("Test 8: status 0 needs the user's own criterion", {
   expect_identical(st(d, tg, 2L, 5, pl)$status, 0L)
   f <- .crd5()
   for (rule in c("plateau", "improvement"))
-    expect_identical(st(f$d, f$tg, 5L, 50, list(metric = "max_err", rule = rule, tol = 1e-3))$status, 4L, label = rule)
+    expect_identical(st(f$d, f$tg, 4L, 50, list(metric = "max_err", rule = rule, tol = 1e-3))$status, 4L, label = rule)
   # (c) under the fallback tolerance 1e-6, the default rule has not fired.
   s <- .br_skewed()
   expect_identical(st(s$d, s$tg, 20L, 4, list(), design_weights = s$dw)$status, 4L)
   # (d) "all" with a history rule and an absolute tolerance; (e) "any" with both.
   both <- function(sw) list(metric = "max_err", rule = "plateau", tol = 1e-3, absolute = .2, stop_when = sw)
-  expect_identical(vapply(c(1L, 2L, 10L, 50L), function(b) st(f$d, f$tg, b, 50, both("all"))$status, 0L), c(4L, 4L, 4L, 0L))
+  expect_identical(vapply(c(1L, 2L, 4L, 50L), function(b) st(f$d, f$tg, b, 50, both("all"))$status, 0L), c(4L, 4L, 4L, 0L))
   e <- st(f$d, f$tg, 50L, 50, both("any"))
   expect_identical(c(e$status, e$iter), c(0L, 1L))
   # (f) "all" with only the absolute criterion.
