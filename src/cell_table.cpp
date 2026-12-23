@@ -1,14 +1,17 @@
 #include "cell_table.hpp"
+#include "key_index.hpp"
 #include <algorithm>
 #include <numeric>
 
 namespace lbw {
 
+namespace {
+
 // Stable counting passes from the first margin to the last, so cells are in order of the last margin
 // first, then the one before it, and so on. After each pass cell_of holds the cells of the margins so
 // far. Time O(n * K + sum of cat_counts), no comparison sort.
-int group_rows(int n, int K, const int32_t* const* group_ids, const int* cat_counts,
-               std::vector<int>& cell_of) {
+int sort_rows(int n, int K, const int32_t* const* group_ids, const int* cat_counts,
+              std::vector<int>& cell_of) {
     // Small margins share a pass while their joint categories fit the buckets; a larger margin
     // gets its own pass. The upper limit keeps the buckets in the L2 cache.
     const int64_t max_buckets = std::clamp(n, 1024, 65536);
@@ -45,6 +48,59 @@ int group_rows(int n, int K, const int32_t* const* group_ids, const int* cat_cou
         }
     }
     return cells;
+}
+
+// The cells in the order of their first rows (first), from the joined category of each row: one lookup per row, no sort.
+// False when the joined categories pass 63 bits, or for more cells than a table in the L2 cache holds.
+bool hash_rows(int n, int K, const int32_t* const* group_ids, const int* cat_counts,
+               std::vector<int>& cell_of, std::vector<int>& first) {
+    constexpr int kBlock = 1024, kMaxCells = 65536;
+    std::uint64_t stride[K_MAX], joint = 1;
+    if (K > K_MAX) return false;
+    for (int k = 0; k < K; k++) {
+        const std::uint64_t size = std::uint64_t(cat_counts[k]) + 1;
+        if (joint > (std::uint64_t{1} << 63) / size) return false;
+        stride[k] = joint;
+        joint *= size;
+    }
+    KeyIndex index;
+    cell_of.resize(n);
+    std::uint64_t key[kBlock];
+    for (int b = 0; b < n; b += kBlock) {
+        const int len = std::min(kBlock, n - b);
+        std::fill_n(key, len, 0);
+        for (int k = 0; k < K; k++) {
+            const int32_t* g = group_ids[k] + b;
+            for (int i = 0; i < len; i++) key[i] += stride[k] * static_cast<std::uint32_t>(g[i] + 1);  // NA: digit 0
+        }
+        for (int i = 0; i < len; i++) {
+            const int c = cell_of[b + i] = index(key[i]);
+            if (c == static_cast<int>(first.size())) first.push_back(b + i);
+        }
+        if (index.size() > kMaxCells) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+// The sort sees one row per cell where the hash finds the cells; its order does not depend on the way.
+int group_rows(int n, int K, const int32_t* const* group_ids, const int* cat_counts,
+               std::vector<int>& cell_of) {
+    std::vector<int> first;
+    if (!hash_rows(n, K, group_ids, cat_counts, cell_of, first)) return sort_rows(n, K, group_ids, cat_counts, cell_of);
+    const int M = static_cast<int>(first.size());
+    std::vector<int32_t> g(static_cast<std::size_t>(K) * M);
+    std::vector<const int32_t*> rows(K);
+    for (int k = 0; k < K; k++) {
+        int32_t* gk = g.data() + static_cast<std::size_t>(k) * M;
+        for (int c = 0; c < M; c++) gk[c] = group_ids[k][first[c]];
+        rows[k] = gk;
+    }
+    std::vector<int> rank;
+    sort_rows(M, K, rows.data(), cat_counts, rank);
+    for (int& c : cell_of) c = rank[c];
+    return M;
 }
 
 int build_cell_table(int n, int K,

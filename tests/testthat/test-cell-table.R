@@ -61,12 +61,16 @@ test_that("cell compression: sort determinism (same input → same cell ids)", {
 test_that("cell order: last margin first, NA last, for few, many and wide margins", {
   set.seed(109)
   shapes <- list(few = c(3, 1, 5), many = rep(3, 10), wide = c(40, 300, 7),
-                 large = c(70000, 4), wide_key = rep(600, 8))
+                 large = c(70000, 4), wide_key = rep(600, 8),
+                 over_64_bits = c(rep(1, 63), 3),  # joined categories 2^64 apart must not share a cell
+                 many_cells = c(600, 500))         # more cells than the hash table takes
   for (nm in names(shapes)) {
     J <- shapes[[nm]]
-    n <- 3000
-    pool <- lapply(J, function(j) sample(c(seq_len(j) - 1L, -1L), 400, TRUE))
-    row <- sample(400, n, TRUE)
+    n <- if (nm == "many_cells") 150000 else 3000
+    size <- if (nm == "many_cells") n else 400
+    pool <- lapply(J, function(j) sample(c(seq_len(j) - 1L, -1L), size, TRUE))
+    if (nm == "over_64_bits") pool[1:63] <- list(rep(0L, size))
+    row <- sample(size, n, TRUE)
     g <- lapply(pool, function(v) v[row])
     enc <- lapply(g, function(v) ifelse(v < 0, .Machine$integer.max, v))
     key <- do.call(paste, enc)
