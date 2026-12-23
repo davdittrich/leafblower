@@ -1616,47 +1616,17 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     return v;
 }
 
-// ── Shared solver dispatch (SC1, leafblower-rywn) ──────────────────────────
-//
-// Neutral, internal, ABI-unconstrained result type shared by both FFI
-// callers' solver dispatch. A strict superset of rk_result_t's field set
-// (see plan 02-01 Task 1's inventory, bd comment on leafblower-rywn):
-// c_api.cpp narrows it into rk_result_t (frozen 536B ABI); r_bridge.cpp
-// marshals it in full into the SEXP result list (unchanged 49-element
-// surface). Every member default-initializes to the same value the
-// corresponding res_* local in r_bridge.cpp::C_rk_calibrate used before
-// this migration.
-struct DispatchResult {
-    int             status                       = RK_ERR_NOCONV;
-    int             iterations                   = 0;
-    double          max_error                    = 1.0;
-    rk_algorithm_t  alg_used                     = RK_ALG_ORIS;
-    double          mean_error                   = 0.0;
-    double          kl                           = 0.0;
-    /* The sum of the KL over the margins (margin_kl in R, C and Python). */
-    double          marginal_kl                  = 0.0;
-    double          chi2                         = 0.0;
-    double          l1_weight_change             = 0.0;
-    double          grake_norm                   = 0.0;
-    int             convergence_metric           = 0;
-    int             convergence_rule             = 1;
-    double          convergence_tol              = 0.001;
-    int             convergence_iter             = -1;
-    double          convergence_solver_objective = 0.0;
-    double          best_error                   = std::numeric_limits<double>::infinity();
-    int             best_iter                    = 0;
-    int             n_bounds_violated            = 0;
-    int             n_bounds_clamped             = 0;
-    char            solver_message[256]          = {};
-    /* SUPERSET-ONLY: status 1, 4 or 6 before the returned-total check (auto_solve). */
-    bool            auto_retry                   = false;
-    /* SUPERSET-ONLY (no rk_result_t field, Task 1 inventory): newton_kl diagnostics. */
-    double          lm_mu_final                  = 0.0;
-    /* SUPERSET-ONLY: obs-level snapshot, distinct from rk_calibrate's in-place
-     * `weights` output param. Heap-backed — callers holding a function-scope
-     * DispatchResult across an Rf_error() call site must swap-release this
-     * member alongside their other RAII locals (RESEARCH.md Pitfall 4). */
-    std::vector<double> best_weights;
+// ── Shared solver dispatch ─────────────────────────────────────────────────
+
+/// The result of dispatch_solver: the CalibResult part of the solver plus what both bridges report.
+/// best_weights is on the heap: release it before a call of Rf_error.
+struct DispatchResult : CalibResult {
+    rk_algorithm_t alg_used            = RK_ALG_ORIS;
+    int            n_bounds_violated   = 0;
+    int            n_bounds_clamped    = 0;
+    char           solver_message[256] = {};
+    bool           auto_retry          = false;  // status 1, 4 or 6 before the returned-total check (auto_solve)
+    double         lm_mu_final         = 0.0;    // newton_kl only
 };
 
 /// Prefixes of the messages that name their cause: chebyshev's and logit's numerical failure,
@@ -1722,254 +1692,79 @@ inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
             kNonFiniteWeightsTag, ret.nonfinite, st.n);
 }
 
+/// The CalibState of a validated call; both bridges use it.
+inline void init_calib_state(CalibState& st, int n, int K, const rk_params_t& p, double* weights,
+                             const int32_t** group_ids, const int* cat_counts, const double** targets) {
+    st.n = n; st.K = K;
+    st.weights = weights;
+    st.group_ids = group_ids;
+    st.cat_counts = cat_counts;
+    st.targets = targets;
+    st.min_weight    = p.min_weight;
+    st.max_weight    = p.max_weight;
+    st.tol_abs       = p.tol_abs;
+    st.inner_max_iter = p.inner_max_iter;
+    st.verbose       = p.verbose;
+    st.bounds_mode   = p.bounds_mode;
+    st.log_fn        = p.log_fn;
+    st.log_ctx       = p.log_ctx;
+    st.scheduler     = p.scheduler == RK_SCHED_GREEDY ? SchedulerMode::GREEDY : SchedulerMode::ROUND_ROBIN;
+    st.convergence_cfg.pct_tol      = p.pct_tol;
+    st.convergence_cfg.absolute_tol = p.absolute_tol;
+    st.convergence_cfg.metric       = static_cast<CalibMetric>(p.metric);
+    st.convergence_cfg.rule         = static_cast<CalibRule>(p.rule);
+    st.convergence_cfg.stop_when    = static_cast<CalibStopWhen>(p.stop_when);
+    st.accelerate    = p.accelerate;
+    st.ridge_lambda  = p.ridge_lambda;
+}
+
 inline void auto_solve(CalibState& st, DispatchResult& out);
 
-// Shared solver-selection + result-extraction table. Both c_api.cpp's
-// rk_calibrate() and r_bridge.cpp's C_rk_calibrate() dispatch through this
-// single function instead of maintaining two independent
-// {enum/string -> solver -> result} chains (SC1, leafblower-rywn). Covers
-// RK_ALG_SINKHORN (plan 02-01, the tracer slice), RK_ALG_GREG,
-// RK_ALG_GREENKHORN, RK_ALG_LOGIT (plan 02-03), RK_ALG_CHEBYSHEV,
-// RK_ALG_RAKING (plan 02-04), RK_ALG_ORIS (plan 02-05), and
-// RK_ALG_NEWTON_KL (plan 02-06). RK_ALG_AUTO goes to auto_solve, which calls back
-// with oris and newton_kl.
+/// The one solver dispatch of the R and the C bridge. RK_ALG_AUTO goes to auto_solve, which calls
+/// back with oris and newton_kl.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
     if (alg == RK_ALG_AUTO) return auto_solve(st, out);
     normalize_to_sum_n(st.weights, st.n);   // GH1-F16: the solve is scale-free in d
     if (st.convergence_cfg.metric == CalibMetric::METHOD_DEFAULT)
         st.convergence_cfg.metric = default_metric(alg);
-    // every exit of a solver, the early ones too, reports the metric of this run
-    out.convergence_metric = static_cast<int>(st.convergence_cfg.metric);
+    auto take = [&out](auto res) {
+        static_cast<CalibResult&>(out) = std::move(res.base);
+        out.n_bounds_violated = res.n_bounds_violated;
+        out.n_bounds_clamped  = res.n_bounds_clamped;
+        std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
+    };
+    out.alg_used = alg;
     switch (alg) {
-        case RK_ALG_SINKHORN: {
-            auto res = lbw::sinkhorn_solve(st);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_SINKHORN;
-            out.best_weights                 = std::move(res.base.best_weights);
-            break;
-        }
-        case RK_ALG_GREG: {
-            auto res = lbw::greg_solve(st);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_GREG;
-            out.best_weights                 = std::move(res.base.best_weights);
-            break;
-        }
-        case RK_ALG_GREENKHORN: {
-            auto res = lbw::greenkhorn_solve(st);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_GREENKHORN;
-            out.best_weights                 = std::move(res.base.best_weights);
-            break;
-        }
-        case RK_ALG_LOGIT: {
-            auto res = lbw::logit_calibrate(st);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_LOGIT;
-            out.best_weights                 = std::move(res.base.best_weights);
-            break;
-        }
+        case RK_ALG_SINKHORN:   take(sinkhorn_solve(st));   break;
+        case RK_ALG_GREG:       take(greg_solve(st));       break;
+        case RK_ALG_GREENKHORN: take(greenkhorn_solve(st)); break;
+        case RK_ALG_LOGIT:      take(logit_calibrate(st));  break;
+        case RK_ALG_RAKING:     take(raking_solve(st));     break;
+        case RK_ALG_ORIS:       take(oris_solve(st));       break;
         case RK_ALG_CHEBYSHEV: {
-            // Oris warm-start, moved here from both bridges (previously
-            // hand-duplicated in r_bridge.cpp and c_api.cpp — xc1s.15/kxna.23)
-            // so it runs exactly once per solve. Cold code (once-per-solve,
-            // not per-iteration), so living in this header costs nothing.
-            // GH1-F14: the sweeps count toward max_iterations. GH1-F23: their number does not grow
-            // with max_iterations, so a larger budget only adds candidates. A budget of
+            // The oris warm start. GH1-F14: its sweeps count toward max_iterations. GH1-F23: their number
+            // does not grow with max_iterations, so a larger budget only adds candidates. A budget of
             // kDefaultMaxIter / 10 or less ends inside the warm start.
-            std::vector<double> w_warm_obs;
-            int warm_sweeps = 0, warm_best_iter = 0;
-            {
-                // SAFETY: weights_copy protects st.weights from oris_solve
-                // mutation. st_warm must NOT escape this block (dangling
-                // pointer into weights_copy once it is destroyed).
-                std::vector<double> weights_copy(st.weights, st.weights + st.n);
-                lbw::CalibState st_warm = st;
-                st_warm.weights = weights_copy.data();
-                st_warm.inner_max_iter = std::min(kDefaultMaxIter / 10, st.inner_max_iter);
-                auto oris_res = lbw::oris_solve(st_warm);
-                warm_sweeps    = oris_res.base.iterations;
-                warm_best_iter = oris_res.base.best_iter;
-                if (!oris_res.base.best_weights.empty() &&
-                    static_cast<int>(oris_res.base.best_weights.size()) == st.n &&
-                    std::isfinite(oris_res.base.max_error)) {
-                    w_warm_obs = std::move(oris_res.base.best_weights);
-                }
-            }
-            auto res = lbw::chebyshev_ipm(st, w_warm_obs, warm_sweeps, warm_best_iter);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_CHEBYSHEV;
-            // kxna.15/xl44: a solver_setup_ct failure leaves best_weights empty; fall back to
-            // a zero-filled sentinel of length st.n — same fallback the R
-            // bridge applied per-callsite before SC1.
-            if (!res.base.best_weights.empty())
-                out.best_weights = std::move(res.base.best_weights);
-            else
-                out.best_weights.assign(st.n, 0.0);
-            break;
-        }
-        case RK_ALG_RAKING: {
-            auto res = lbw::raking_solve(st);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_RAKING;
-            out.best_weights                 = std::move(res.base.best_weights);
-            break;
-        }
-        case RK_ALG_ORIS: {
-            auto res = lbw::oris_solve(st);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_ORIS;
-            out.best_weights                 = std::move(res.base.best_weights);
+            std::vector<double> design(st.weights, st.weights + st.n);  // oris_solve writes its weights
+            CalibState st_warm = st;
+            st_warm.weights = design.data();
+            st_warm.inner_max_iter = std::min(kDefaultMaxIter / 10, st.inner_max_iter);
+            CalibResult warm = oris_solve(st_warm).base;
+            if (!std::isfinite(warm.max_error)) warm.best_weights.clear();  // empty: a cold start
+            take(chebyshev_ipm(st, warm.best_weights, warm.iterations, warm.best_iter));
+            if (out.best_weights.empty()) out.best_weights.assign(st.n, 0.0);  // a failed setup: "no best"
             break;
         }
         case RK_ALG_NEWTON_KL: {
-            auto res = lbw::newton_calibrate(st);
-            out.status                       = res.base.status;
-            out.iterations                   = res.base.iterations;
-            out.max_error                    = res.base.max_error;
-            out.mean_error                   = res.base.mean_error;
-            out.kl                           = res.base.kl;
-            out.marginal_kl                  = res.base.marginal_kl;
-            out.chi2                         = res.base.chi2;
-            out.l1_weight_change             = res.base.l1_weight_change;
-            out.grake_norm                   = res.base.grake_norm;
-            out.convergence_rule             = res.base.convergence_rule;
-            out.convergence_tol              = res.base.convergence_tol;
-            out.convergence_iter             = res.base.convergence_iter;
-            out.convergence_solver_objective = res.base.convergence_solver_objective;
-            out.best_error                   = res.base.best_error;
-            out.best_iter                    = res.base.best_iter;
-            out.n_bounds_violated            = res.n_bounds_violated;
-            out.n_bounds_clamped             = res.n_bounds_clamped;
-            std::snprintf(out.solver_message, sizeof(out.solver_message), "%s", res.message);
-            out.alg_used                     = RK_ALG_NEWTON_KL;
-            // SUPERSET-ONLY (no rk_result_t field): newton_kl's own diagnostics.
-            out.lm_mu_final                  = res.lm_mu_final;
-            out.best_weights                 = std::move(res.base.best_weights);
+            NewtonCalibResult res = newton_calibrate(st);
+            out.lm_mu_final = res.lm_mu_final;
+            take(std::move(res));
             break;
         }
-        default:
-            break;  // unreachable: both bridges reject a number that names no method
+        default: break;  // unreachable: both bridges reject a number that names no method
     }
+    // every exit of a solver, the early ones too, reports the metric of this run
+    out.convergence_metric = static_cast<int>(st.convergence_cfg.metric);
     check_returned_weights(st, out);
 }
 
