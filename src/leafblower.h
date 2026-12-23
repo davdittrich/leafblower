@@ -75,7 +75,7 @@ typedef struct {
     /* ── Convergence config ── */
     double pct_tol;          /* threshold for IMPROVEMENT/PLATEAU rules (default 0.001) */
     double absolute_tol;     /* threshold for THRESHOLD rule + stop_when secondary (default 0.0) */
-    int    metric;           /* CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT (RK_ERR_BADARG for greg, chebyshev, logit, greenkhorn) 6=MARGINAL_KL */
+    int    metric;           /* CalibMetric: -1=default of the method (rk_params_init): 3 for greg, 0 for chebyshev and logit, 6 for all others; 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT (RK_ERR_BADARG for greg, chebyshev, logit, greenkhorn) 6=MARGINAL_KL */
     int    rule;             /* CalibRule: 0=THRESHOLD 1=IMPROVEMENT 2=PLATEAU */
     int    stop_when;        /* 0=ANY 1=ALL */
     /* removed GH #1 F45 (relaxation of raking): ABI slots kept; zeroed by rk_params_init, never read */

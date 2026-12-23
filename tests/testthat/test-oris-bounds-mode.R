@@ -16,14 +16,14 @@ test_that("P3.1: default bounds_mode='cell' preserves current behaviour", {
                          max_weight = 3, min_weight = 0.3,
                          design_weights = fx$df$design_weight,
                          max_iterations = 500L,
-                         convergence = list(absolute = 1e-5),
+                         convergence = list(metric = "max_err", absolute = 1e-5),
                          attach_weights = FALSE)
   res_explicit <- harvest(fx$df, fx$targets, method = "oris",
                           max_weight = 3, min_weight = 0.3,
                           design_weights = fx$df$design_weight,
                           bounds_mode = "cell",
                           max_iterations = 500L,
-                          convergence = list(absolute = 1e-5),
+                          convergence = list(metric = "max_err", absolute = 1e-5),
                           attach_weights = FALSE)
   expect_lt(max(abs(as.numeric(res_default) - as.numeric(res_explicit))), 1e-12)
 })
@@ -36,7 +36,7 @@ test_that("P3.1: cell-mode emits warning + n_bounds_violated > 0 on skewed-d", {
                    design_weights = fx$df$design_weight,
                    bounds_mode = "cell",
                    max_iterations = 500L,
-                   convergence = list(absolute = 1e-5),
+                   convergence = list(metric = "max_err", absolute = 1e-5),
                    attach_weights = FALSE),
     regexp = "cell-mode bounds"
   )
@@ -52,7 +52,7 @@ test_that("P3.1: unit-mode produces strict per-obs bounds (skewed-d, < 0.001·n 
                  design_weights = fx$df$design_weight,
                  bounds_mode = "unit",
                  max_iterations = 500L,
-                 convergence = list(absolute = 1e-5),
+                 convergence = list(metric = "max_err", absolute = 1e-5),
                  attach_weights = FALSE)
   expect_lte(max(as.numeric(res)), 3 + 1e-9)
   expect_gte(min(as.numeric(res)), 0.3 - 1e-9)
@@ -82,7 +82,7 @@ test_that("P3.1: unit-mode on benign uniform-d input produces ZERO clamps (spec 
                  max_weight = 3, min_weight = 0.2,
                  bounds_mode = "unit",
                  max_iterations = 500L,
-                 convergence = list(absolute = 1e-6),
+                 convergence = list(metric = "max_err", absolute = 1e-6),
                  attach_weights = FALSE)
   info <- attr(res, "result")
   expect_equal(info$n_bounds_clamped, 0L)  # spec §8 gate: zero on benign
@@ -110,7 +110,7 @@ test_that("leafblower-kssd: n_bounds_clamped counts normal-path clamps accuratel
                  design_weights = design,
                  bounds_mode = "unit",
                  max_iterations = 500L,
-                 convergence = list(absolute = 1e-6),
+                 convergence = list(metric = "max_err", absolute = 1e-6),
                  attach_weights = FALSE)
   info <- attr(res, "result")
   w <- as.numeric(res)
@@ -137,7 +137,7 @@ test_that("leafblower-6s1o: three-way scan preserves bounds + keeps cell sums ne
                  design_weights = design,
                  bounds_mode = "unit",
                  max_iterations = 500L,
-                 convergence = list(absolute = 1e-6),
+                 convergence = list(metric = "max_err", absolute = 1e-6),
                  attach_weights = FALSE)
   w <- as.numeric(res)
   expect_equal(sum(w), as.double(n), tolerance = 1e-9)
@@ -168,7 +168,7 @@ test_that("P3.1: cross-language ABI — raw integer bounds_mode agrees with stri
                         design_weights = fx$df$design_weight,
                         bounds_mode = "unit",
                         max_iterations = 500L,
-                        convergence = list(absolute = 1e-5),
+                        convergence = list(metric = "max_err", absolute = 1e-5),
                         attach_weights = FALSE)
   # Raw-integer run via debug hook: harvest() accepts bounds_mode as character,
   # but parse_bounds_mode + the .Call bridge ultimately passes an integer.
@@ -184,7 +184,7 @@ test_that("P3.1: cross-language ABI — raw integer bounds_mode agrees with stri
                        design_weights = fx$df$design_weight,
                        bounds_mode = "unit",
                        max_iterations = 500L,
-                       convergence = list(absolute = 1e-5),
+                       convergence = list(metric = "max_err", absolute = 1e-5),
                        attach_weights = FALSE)
   expect_identical(as.numeric(res_string), as.numeric(res_again))
 })

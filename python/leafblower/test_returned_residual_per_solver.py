@@ -106,7 +106,7 @@ def _run1e(m, lo=0.0, mode="unit", **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         out = harvest(df, tg, method=m, bounds_mode=mode, design_weights=d, max_weight=3.0,
-                      min_weight=lo, max_iterations=500, convergence={"absolute": 1e-8},
+                      min_weight=lo, max_iterations=500, convergence={"metric": "max_err", "absolute": 1e-8},
                       attach_weights=False, **kw)
     return np.asarray(out["weights"], dtype=np.float64), out["result"], df, d, tg
 

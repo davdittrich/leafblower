@@ -147,7 +147,7 @@ def run_leafblower(problem: dict, method: str, build: str, thread: Optional[int]
                 min_weight=problem["bounds"]["min"],
                 max_weight=problem["bounds"]["max"],
                 design_weights=problem["design_weights"],
-                convergence={"absolute": problem["tol"]},
+                convergence={"metric": "max_err", "absolute": problem["tol"]},
                 attach_weights=False,
             )
         except RuntimeError as e:

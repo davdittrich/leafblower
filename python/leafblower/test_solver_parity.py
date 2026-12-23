@@ -19,9 +19,9 @@ from the shared C++ core.
 The logit, raking, and sinkhorn default-rule cases (test_*_default_rule_parity)
 deliberately pass NO explicit rule (convergence=list()/{}) to LOCK the
 per-method DEFAULT-rule resolution across bindings.  Both R parse_convergence()
-and Python _parse_convergence() resolve method="logit" + empty convergence to
-(metric=max_err, rule=improvement, pct_tol=0.001) — integer codes metric=0,
-rule=1.  See leafblower-6uhm.2.  raking and sinkhorn resolve to rule=improvement
+and Python _parse_convergence() resolve an empty convergence to
+(rule=improvement, pct_tol=0.001) and no metric; the core (default_metric) picks
+max_err for logit.  See leafblower-6uhm.2.  raking and sinkhorn resolve to rule=improvement
 too, measured on this fixture; SC2 exists because a per-method default can
 diverge between bindings and weight parity on a machine-precision fixture
 cannot detect that divergence by itself.

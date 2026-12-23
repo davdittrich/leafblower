@@ -22,7 +22,7 @@ METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl"
 # RK_ALG_*: auto and the nine methods.
 ALG = {"auto": 0, "oris": 1, "raking": 3, "sinkhorn": 4, "chebyshev": 5, "greg": 6,
        "greenkhorn": 9, "logit": 10, "newton_kl": 11}
-ABS12 = {"absolute": 1e-12}
+ABS12 = {"metric": "max_err", "absolute": 1e-12}
 
 
 def _fix(cols, targets, d=None):
@@ -122,12 +122,12 @@ def test_t4_accelerated_runs_never_exceed_max_iterations(B):
         assert _si(_run(_r20(), "raking", B, accelerate=True, max_weight=1.5,
                         convergence={})) == (4, B)
     assert _si(_run(_p(), "greenkhorn", B, accelerate=True, max_weight=20.,
-                    convergence={"absolute": 1e-4})) == (4, B)
+                    convergence={"metric": "max_err", "absolute": 1e-4})) == (4, B)
 
 
 def test_t5_accelerated_greenkhorn_scores_the_step_that_spends_the_budget():
     f, _, cap = _capped(2.)
-    kw = dict(accelerate=True, max_weight=cap, convergence={"absolute": 2e-6})
+    kw = dict(accelerate=True, max_weight=cap, convergence={"metric": "max_err", "absolute": 2e-6})
     r = _run(f, "greenkhorn", 40, **kw)
     assert _si(r) == (0, 40)
     assert r["max_error"] < 2e-6
@@ -137,7 +137,7 @@ def test_t5_accelerated_greenkhorn_scores_the_step_that_spends_the_budget():
 @pytest.mark.parametrize("B,want,reason", [
     (5, (4, 5), "budget"), (20, (4, 20), "budget"), (50, (5, 20), "stall")])
 def test_t6_greenkhorn_returns_5_only_before_the_budget(B, want, reason):
-    r = _run(_g(), "greenkhorn", B, max_weight=5., convergence={"improvement": 1e-15})
+    r = _run(_g(), "greenkhorn", B, max_weight=5., convergence={"metric": "max_err", "improvement": 1e-15})
     assert _si(r) == want
     assert r["convergence_used"]["convergence_reason"] == reason
 
@@ -152,7 +152,7 @@ def test_t8_logit_without_progress_on_its_one_step_returns_4():
              {"a": {"x": 0.485188010530083, "y": 0.0871913373010638, "z": 0.427620652168853}},
              np.array([3.91436618072739, 5.7399871128625, 0.422937395256525, 0.555009022185958]))
     assert _run(f, "logit", 1, max_weight=2.15577411064878,
-                convergence={"absolute": 1e-10})["status"] == 4
+                convergence={"metric": "max_err", "absolute": 1e-10})["status"] == 4
 
 
 def _raw(f, alg, B, **params):

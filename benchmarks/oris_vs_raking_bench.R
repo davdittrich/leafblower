@@ -55,7 +55,7 @@ time_method <- function(d, method) {
   t0 <- Sys.time()
   suppressWarnings(
     harvest(d$df, d$tgt, method = method,
-            convergence = list(absolute = d$tol),
+            convergence = list(metric = "max_err", absolute = d$tol),
             max_iterations = 500,
             max_weight = 3)
   )

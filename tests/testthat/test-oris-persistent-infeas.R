@@ -29,7 +29,7 @@ test_that("WU-1: ORIS converges on structurally feasible K=5 overlapping margins
     res <- harvest(df, targets, method = "oris",
                    max_weight = 5, min_weight = 0,
                    max_iterations = 500L,
-                   convergence = list(absolute = 1e-4),
+                   convergence = list(metric = "max_err", absolute = 1e-4),
                    attach_weights = FALSE)
   )
   diag <- diagnose_weights(df, targets, res)
@@ -52,7 +52,7 @@ test_that("WU-1: truly infeasible input (empty target cell) still reports INFEAS
     suppressWarnings(harvest(df, targets, method = "oris",
                              max_weight = 5, min_weight = 0,
                              max_iterations = 500L,
-                             convergence = list(absolute = 1e-6))),
+                             convergence = list(metric = "max_err", absolute = 1e-6))),
     regexp = "persistent empty cell|infeasible problem"
   )
 })
@@ -84,7 +84,7 @@ test_that("WU-1: oscillating streak (spec §4 edge case) returns NOCONV not INFE
     suppressWarnings(harvest(df, targets, method = "oris",
                              max_weight = 5, min_weight = 0,
                              max_iterations = 30L,
-                             convergence = list(absolute = 1e-10)))
+                             convergence = list(metric = "max_err", absolute = 1e-10)))
     "converged"
   }, error = function(e) {
     if (grepl("persistent empty cell", conditionMessage(e))) "infeas"

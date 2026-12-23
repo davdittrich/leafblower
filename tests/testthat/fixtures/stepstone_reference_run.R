@@ -115,7 +115,7 @@ r_lb <- suppressWarnings(
   leafblower::harvest(df, tgt, method="oris",
           max_weight=MAX_WEIGHT, min_weight=0,
           max_iterations=MAX_ITER,
-          convergence=list(absolute=1e-10),
+          convergence=list(metric = "max_err", absolute=1e-10),
           attach_weights=FALSE)
 )
 lb_wall_s <- as.numeric(Sys.time() - t0, units="secs")

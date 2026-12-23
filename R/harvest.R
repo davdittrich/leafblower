@@ -38,9 +38,10 @@
 #' @param weight_column Name of weight column. Default "weights".
 #' @param convergence Named list controlling the stopping criterion. Accepted keys:
 #'   \itemize{
-#'     \item \code{metric}: quality metric to monitor. One of \code{"max_err"}
-#'       (default), \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
-#'       \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}.
+#'     \item \code{metric}: quality metric to monitor. One of \code{"max_err"},
+#'       \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
+#'       \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}. The default depends on
+#'       the method, see below.
 #'       \code{"l1_weight"} is the weight change of the solver from one step to the next.
 #'       Status 0 needs that change below the tolerance. \code{greg}, \code{chebyshev},
 #'       \code{greenkhorn} and \code{logit} do not measure it, so \code{"l1_weight"} and
@@ -54,20 +55,19 @@
 #'     \item \code{tol}: tolerance value (default \code{0.001}).
 #'     \item \code{stop_when}: \code{"any"} (default) or \code{"all"}.
 #'   }
-#'   Shorthand keys (each sets metric+rule+tol simultaneously):
+#'   Shorthand keys (each sets rule and tol; \code{pct} also sets the metric):
 #'   \itemize{
 #'     \item \code{pct}: sets \code{metric="l1_weight"}, \code{rule="plateau"},
 #'       \code{tol=pct}. Example: \code{list(pct = 0.001)}.
-#'     \item \code{absolute}: sets \code{metric="max_err"}, \code{rule="threshold"},
+#'     \item \code{absolute}: sets \code{rule="threshold"},
 #'       \code{tol=absolute}. Example: \code{list(absolute = 1e-4)}.
-#'     \item \code{improvement}: sets \code{metric="max_err"}, \code{rule="improvement"},
+#'     \item \code{improvement}: sets \code{rule="improvement"},
 #'       \code{tol=improvement}. Example: \code{list(improvement = 0.001)}.
 #'   }
 #'   Shorthands and explicit keys may be combined; explicit keys override shorthand
-#'   defaults. \code{convergence = list()} selects a per-method default metric equal
-#'   to that solver's natural objective (applied only when none of \code{metric},
-#'   \code{criterion}, \code{improvement}, \code{pct}, or \code{absolute} is set;
-#'   \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
+#'   defaults. Without any key, \code{rule="improvement"} and \code{tol = 0.001} apply. When no
+#'   \code{metric} (or \code{pct}) is named, also with \code{absolute} or \code{improvement}, the
+#'   metric is that of the method:
 #'   \itemize{
 #'     \item \code{oris}, \code{auto}, \code{raking}, \code{newton_kl}, \code{greenkhorn},
 #'       \code{sinkhorn}: \code{marginal_kl}
@@ -76,6 +76,10 @@
 #'     \item \code{greg}: \code{chi2}.
 #'     \item \code{chebyshev}, \code{logit}: \code{max_err}.
 #'   }
+#'   \code{marginal_kl} grows with the square of the share errors: below the tolerance
+#'   \code{tol}, a share can still miss its target by up to \code{sqrt(tol / 2)}, for example
+#'   .0007 with \code{absolute = 1e-6}. For a limit on the share errors, name the metric:
+#'   \code{list(metric = "max_err", absolute = 1e-6)}.
 #'
 #'   \strong{chi2 cross-solver note:} chi2 is not directly comparable
 #'   across methods. ORIS uses unnormalized cell mass as \code{W_total};
@@ -315,30 +319,6 @@ harvest <- function(
 
   method  <- map_method(method, verbose)
   conv    <- parse_convergence(convergence)
-  # Per-method default convergence metric: use the solver's natural objective.
-  # Only applied when the user has not explicitly specified any metric or tol shorthand.
-  # User-provided metric/criterion/improvement/pct/absolute always take precedence.
-  .no_explicit_metric <-
-    is.null(convergence[["metric"]])      &&
-    is.null(convergence[["criterion"]])   &&
-    is.null(convergence[["improvement"]]) &&
-    is.null(convergence[["pct"]])         &&
-    is.null(convergence[["absolute"]])
-  if (.no_explicit_metric) {
-    conv$metric <- switch(method,
-      # KL minimizers -- marginal_kl is monotone across full sweeps (Csiszar-Tusnady).
-      "oris"        = "marginal_kl",
-      "auto"        = "marginal_kl",  # auto routes to oris in most cases
-      "raking"      = "marginal_kl",
-      "greenkhorn"  = "marginal_kl",
-      "sinkhorn"    = "marginal_kl",
-      "newton_kl"   = "marginal_kl",
-      # chi2 minimizer -- use its actual objective.
-      "greg"        = "chi2",
-      # Remaining (chebyshev minimizes L-inf = max_err; logit has no natural KL):
-      conv$metric   # keep max_err default
-    )
-  }
   # CR-D2 (dtkn/j7x8.2): reject NA/non-finite iteration budgets and bounds before
   # they reach the C layer as INT_MIN / NaN and return garbage weights as RK_OK.
   if (length(max_iterations) != 1L || is.na(max_iterations) ||
@@ -387,7 +367,8 @@ harvest <- function(
   # Overlay arg resolution
   scheduler <- match.arg(scheduler)
 
-  # CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL
+  # CalibMetric: -1=default of the method (default_metric in C++)
+  #              0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL
   # META.2: pct alias resolved to l1_weight in parse_convergence; no duplicate entry here
   metric_int    <- c(max_err = 0L, mean_err = 1L, kl = 2L, chi2 = 3L,
                      grake_norm = 4L, l1_weight = 5L,
@@ -418,7 +399,7 @@ harvest <- function(
                ## Convergence config (WU-A)
                as.double(conv$pct_tol),
                as.double(conv$absolute_tol),
-               as.integer(metric_int[[conv$metric]]),
+               if (is.null(conv$metric)) -1L else metric_int[[conv$metric]],
                as.integer(rule_int[[conv$rule]]),
                as.integer(stop_when_int[[conv$stop_when]]),
                ## accelerate: 1 on, 0 off, -1 the default of the method
@@ -518,7 +499,7 @@ harvest <- function(
   # Threshold derivation: well-posed problems have errRp/pct_change ratio 1-5x;
   # infeasible stalls show 100x+; 10x cleanly separates the two regimes.
   if (!is.null(calib_result$status) && calib_result$status == 0L &&
-      conv$metric %in% c("max_err", "mean_err") &&
+      mstr %in% c("max_err", "mean_err") &&
       !is.null(conv$pct_tol) && conv$pct_tol > 0 &&
       !is.null(calib_result$max_error) &&
       calib_result$max_error > 10 * conv$pct_tol) {
@@ -713,24 +694,18 @@ parse_convergence <- function(convergence) {
          "'stop_when'. Use stop_when = 'any' or 'all' to fire on either or both.")
   }
 
-  # Shorthand: improvement=X -> max_err + improvement rule + X as pct_tol
-  if (explicit_improvement) {
-    tol_val <- convergence[["improvement"]]
-    return(list(pct_tol = as.double(tol_val), absolute_tol = 0.0,
-                metric = "max_err", rule = "improvement", stop_when = "any"))
-  }
-
-  pct_tol <- if (explicit_pct) convergence[["pct"]]
+  pct_tol <- if (explicit_improvement) as.double(convergence[["improvement"]])
+             else if (explicit_pct) convergence[["pct"]]
              else if (!explicit_abs) 0.001
              else 0.0
   absolute_tol <- convergence[["absolute"]] %||% 0.0
 
   # "criterion" is a legacy alias for "metric" (backward compat)
   metric_raw <- convergence[["metric"]] %||% convergence[["criterion"]] %||%
-                (if (explicit_pct) "pct" else "max_err")
+                (if (explicit_pct && !explicit_improvement) "pct")
   # META.2: resolve pct alias to l1_weight before metric_int lookup
   if (!is.null(metric_raw) && identical(metric_raw, "pct")) metric_raw <- "l1_weight"
-  metric <- match_exact(metric_raw,
+  metric <- if (!is.null(metric_raw)) match_exact(metric_raw,
     c("max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl"),
     "convergence$metric")
 
@@ -738,7 +713,8 @@ parse_convergence <- function(convergence) {
   # Default its rule to "plateau" when pct is specified without an explicit rule.
   # absolute= with no explicit rule maps to "threshold" (hard stopping criterion).
   rule_explicit <- !is.null(convergence[["rule"]])
-  rule_default  <- if (!rule_explicit && explicit_pct) "plateau"
+  rule_default  <- if (explicit_improvement) "improvement"
+                   else if (!rule_explicit && explicit_pct) "plateau"
                    else if (!rule_explicit && explicit_abs && !explicit_pct) "threshold"
                    else "improvement"
   rule_raw      <- convergence[["rule"]] %||% rule_default

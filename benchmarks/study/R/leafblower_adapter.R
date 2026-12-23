@@ -134,7 +134,7 @@ run_leafblower <- function(problem, method, build, thread = NULL) {
         min_weight     = problem$bounds$min,
         max_weight     = problem$bounds$max,
         design_weights = problem$design_weights,
-        convergence    = list(absolute = problem$tol),
+        convergence    = list(metric = "max_err", absolute = problem$tol),
         attach_weights = FALSE
       ),
       error = function(e) e

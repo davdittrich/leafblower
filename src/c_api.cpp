@@ -82,7 +82,7 @@ void rk_params_init(rk_params_t* p) {
     p->scheduler               = RK_SCHED_ROUND_ROBIN;
     p->pct_tol                 = 0.001;
     p->absolute_tol            = 0.0;
-    p->metric                  = 0;  /* MAX_ERR */
+    p->metric                  = -1; /* the default of the method */
     p->rule                    = 1;  /* IMPROVEMENT */
     p->stop_when               = 0;  /* ANY */
     p->_reserved_sor_enabled = p->_reserved_sor_auto = 0;

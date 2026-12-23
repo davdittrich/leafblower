@@ -16,7 +16,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     LogitCalibResult res;
     // Logit defaults differ from CalibResult — override here to preserve existing behavior.
     res.base.status                       = RK_ERR_NOCONV;
-    res.base.convergence_metric           = static_cast<int>(CalibMetric::CHI2);
     res.base.convergence_rule             = 0;
     res.base.convergence_tol             = 0.0;
     res.base.convergence_iter             = -1;

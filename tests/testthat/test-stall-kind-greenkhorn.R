@@ -13,7 +13,7 @@ test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall convergence_reason", {
   w <- harvest(
     data, target,
     method        = "greenkhorn",
-    convergence   = list(improvement = 1e-15),
+    convergence   = list(metric = "max_err", improvement = 1e-15),
     max_iterations = 50L,
     attach_weights = FALSE
   )

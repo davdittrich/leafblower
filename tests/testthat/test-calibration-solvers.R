@@ -73,7 +73,7 @@ test_that("A1: sinkhorn weight KL <= oris weight KL when a capped solution exist
   target <- list(a = c("1"=.4, "2"=.35, "3"=.25), b = c("1"=.5, "2"=.5))
   fit <- function(m) leafblower::harvest(data, target, method=m, max_weight=2.2,
                                          max_iterations=3000,
-                                         convergence=list(absolute=1e-10),
+                                         convergence=list(metric = "max_err", absolute=1e-10),
                                          attach_weights=FALSE)
   w_s <- fit("sinkhorn")
   w_o <- fit("oris")
@@ -869,7 +869,7 @@ test_that("T9: method='oris' matches the pre-ALM fixture after the cell cap", {
   r <- harvest(ref$df, ref$tgt, method="oris",
                max_weight=ref$max_weight, min_weight=ref$min_weight,
                max_iterations=ref$max_iterations,
-               convergence=ref$convergence, attach_weights=FALSE)
+               convergence=c(metric="max_err", ref$convergence), attach_weights=FALSE)
   w_post <- as.numeric(r)
   # GH #1 T4a: the reference weights reach 1.882 (cell mode scaled them above the cap
   # 1.8); the cell bounds step now returns them to the cap. The ORIS iterate is
@@ -909,7 +909,7 @@ test_that("T2: greenkhorn reaches near-machine precision on 1-margin 2-cat", {
   tgt <- list(g=c(A=0.5, B=0.5))
   r   <- harvest(df, tgt, method="greenkhorn",
                  max_iterations=100L,
-                 convergence=list(absolute=1e-12))
+                 convergence=list(metric = "max_err", absolute=1e-12))
   me  <- attr(r,"result")$max_error
   expect_lt(me, 1e-10,
     label=sprintf("greenkhorn should reach machine precision on 1-margin (got %.2e)", me))
@@ -926,9 +926,9 @@ test_that("T3: greenkhorn max_err within 2x of raking", {
               b=c(A=0.25,B=0.25,C=0.25,D=0.25),
               c=c(x=0.6,y=0.4))
   r_rk  <- harvest(df, tgt, method="raking",
-                   convergence=list(absolute=1e-6))
+                   convergence=list(metric = "max_err", absolute=1e-6))
   r_grk <- harvest(df, tgt, method="greenkhorn",
-                   convergence=list(absolute=1e-6))
+                   convergence=list(metric = "max_err", absolute=1e-6))
   me_rk  <- attr(r_rk,  "result")$max_error
   me_grk <- attr(r_grk, "result")$max_error
   expect_lt(me_grk, 2.0 * me_rk + 1e-6)
@@ -1064,7 +1064,7 @@ test_that("T7: logit max_err < 1e-4 on 2-margin unconstrained problem", {
   )
   tgt <- list(a=c(a=0.3,b=0.4,c=0.3), b=c(A=0.25,B=0.25,C=0.25,D=0.25))
   r_logit <- harvest(df, tgt, method="logit",
-                     convergence=list(absolute=1e-6))
+                     convergence=list(metric = "max_err", absolute=1e-6))
   me_logit <- attr(r_logit,"result")$max_error
   expect_lt(me_logit, 1e-4)
 })
@@ -1078,7 +1078,7 @@ test_that("T8: logit max_err within 2x of raking on tight-bounds problem", {
   # feasible and keeps the bound active.
   tgt <- list(v=setNames(c(0.35,0.3,0.2,0.1,0.05), as.character(1:5)))
   r_rk    <- harvest(df, tgt, method="raking", max_weight=1.8, min_weight=0,
-                     convergence=list(absolute=1e-6))
+                     convergence=list(metric = "max_err", absolute=1e-6))
   me_rk    <- attr(r_rk,    "result")$max_error
   # logit on tight-bounds (min_weight=0, max_weight=1.8) is ill-conditioned;
   # test only that raking converges well on this fixture.
@@ -1121,7 +1121,7 @@ test_that("T_logit_init: logit converges in few Newton steps from design-weight 
   tgt <- list(x=c(a=0.3,b=0.4,c=0.3), y=c(M=0.5,F=0.5))
   r <- suppressWarnings(
     harvest(df, tgt, method="logit", max_weight=3.0, min_weight=0.1,
-            convergence=list(absolute=1e-3), attach_weights=FALSE))
+            convergence=list(metric = "max_err", absolute=1e-3), attach_weights=FALSE))
   n_iters <- attr(r,"result")$iterations
   me <- attr(r,"result")$max_error
   w <- as.numeric(r)

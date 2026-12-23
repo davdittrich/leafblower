@@ -129,6 +129,6 @@ def test_oris_reports_max_error_of_returned_weights():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         out = harvest(df, target, method="oris", max_weight=2.5,
-                      convergence={"absolute": 0.001}, attach_weights=False)
+                      convergence={"metric": "max_err", "absolute": 0.001}, attach_weights=False)
     returned, _, _ = _rederive(np.asarray(out["weights"], dtype=np.float64), df, target)
     assert out["result"]["max_error"] == pytest.approx(returned, rel=1e-10)

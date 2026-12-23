@@ -30,7 +30,7 @@ def _run(df, tg, **kw):
 def test_oris_status0_meets_tolerance_on_returned_weights():
     df = pd.DataFrame({"v": ["x", "y", "y", "y"]})
     tg = {"v": {"x": .63, "y": .37}}
-    r = _run(df, tg, method="oris", max_weight=2.5, convergence={"absolute": .002})
+    r = _run(df, tg, method="oris", max_weight=2.5, convergence={"metric": "max_err", "absolute": .002})
     ret = _max_err(r["weights"], df, tg)
     # x <= 2.5 of n = 4 caps its share at .625: no capped weights reach .002.
     assert r["result"]["status"] != 0 or ret <= .002, (r["result"]["status"], ret)
@@ -61,7 +61,7 @@ def test_solvable_capped_oris_exits_on_criterion():
     key = np.repeat(["ps", "pt", "qs", "qt", "rs", "rt"], [60, 40, 30, 70, 20, 80])
     df = pd.DataFrame({"a": [k[0] for k in key], "b": [k[1] for k in key]})
     tg = {"a": {"p": .45, "q": .30, "r": .25}, "b": {"s": .35, "t": .65}}
-    r = _run(df, tg, method="oris", max_weight=1.48, convergence={"absolute": 1e-8},
+    r = _run(df, tg, method="oris", max_weight=1.48, convergence={"metric": "max_err", "absolute": 1e-8},
              max_iterations=2000)
     assert r["result"]["status"] == 0
     assert _max_err(r["weights"], df, tg) <= 1e-8

@@ -1,4 +1,4 @@
-test_that("convergence=list(absolute=1e-6) is backward compat (max_err criterion)", {
+test_that("convergence=list(absolute=1e-6) returns one weight per row", {
   set.seed(101)
   n <- 2000
   data <- data.frame(
@@ -276,11 +276,11 @@ test_that("A4: explicit improvement rule with absolute tol fires on raking", {
                            attach_weights = FALSE)
   result <- attr(w, "result")
   expect_equal(result$status, 0L)
-  # rule="improvement" -> rule=improvement, metric=max_err (via convergence_used)
+  # rule="improvement" -> rule=improvement, metric = the default of raking
   expect_equal(result$convergence_used$rule, "improvement",
                info = "rule=improvement must produce convergence_used$rule=improvement")
-  expect_equal(result$convergence_used$metric, "max_err",
-               info = "default metric must be max_err")
+  expect_equal(result$convergence_used$metric, "marginal_kl",
+               info = "default metric must be marginal_kl")
 })
 
 test_that("A4-metrics: all 6 metrics present and non-zero in calib_result", {
@@ -314,7 +314,7 @@ test_that("A4b: plateau rule rejects tol >= 1", {
   )
 })
 
-test_that("A5: list(absolute=1e-6) sets convergence_used rule=threshold metric=max_err", {
+test_that("A5: list(absolute=1e-6) sets convergence_used rule=threshold metric=marginal_kl", {
   set.seed(44)
   n <- 2000
   data <- data.frame(
@@ -328,11 +328,11 @@ test_that("A5: list(absolute=1e-6) sets convergence_used rule=threshold metric=m
                            attach_weights = FALSE)
   result <- attr(w, "result")
   expect_equal(result$status, 0L)
-  expect_lt(result$max_error, 1e-6)
+  expect_lt(result$margin_kl, 1e-6)
   expect_equal(result$convergence_used$rule, "threshold",
                info = "list(absolute=) must map to rule=threshold")
-  expect_equal(result$convergence_used$metric, "max_err",
-               info = "list(absolute=) must map to metric=max_err")
+  expect_equal(result$convergence_used$metric, "marginal_kl",
+               info = "list(absolute=) must keep the default metric")
 })
 
 test_that("A6: grake_norm+threshold converges on raking (skip if no survey pkg)", {
@@ -413,7 +413,7 @@ test_that("vpby: stop_when=ANY prev not mutated to post-halt curr — improvemen
   )
   w <- leafblower::harvest(
     data, target, max_weight = 5, method = "oris",
-    convergence = list(improvement = 0.01, absolute = 1e-4, stop_when = "any"),
+    convergence = list(metric = "max_err", improvement = 0.01, absolute = 1e-4, stop_when = "any"),
     max_iterations = 500L,
     attach_weights = FALSE
   )
@@ -486,7 +486,7 @@ test_that("4jx9: mark_converged stores absolute_tol when abs-only convergence fi
   abs_tol <- 1e-5
   w <- leafblower::harvest(
     data, target, method = "raking",
-    convergence = list(absolute = abs_tol),
+    convergence = list(metric = "max_err", absolute = abs_tol),
     max_iterations = 2000L,
     attach_weights = FALSE
   )
@@ -523,8 +523,7 @@ test_that("dtkn.8: method + convergence keys reject partial matches (CR-F8)", {
   expect_error(leafblower:::parse_convergence(list(rule = "thresh", pct = 0.01)),
                "convergence\\$rule must be exactly one of")
   # "a" is an ambiguous prefix of both "any" and "all" (old match.arg gave an opaque
-  # multiple-match error). NB: not combined with improvement=, which early-returns
-  # before stop_when is validated.
+  # multiple-match error).
   expect_error(leafblower:::parse_convergence(list(stop_when = "a")),
                "convergence\\$stop_when must be exactly one of")
   # exact values still accepted

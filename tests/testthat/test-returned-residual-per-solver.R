@@ -79,7 +79,7 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
 .run1e <- function(m, lo = 0, mode = "unit", f = .fix1e(), ...) {
   w <- suppressWarnings(harvest(f$df, f$tg, method = m, bounds_mode = mode,
          design_weights = f$d, max_weight = 3, min_weight = lo, max_iterations = 500L,
-         convergence = list(absolute = 1e-8), attach_weights = FALSE, ...))
+         convergence = list(metric = "max_err", absolute = 1e-8), attach_weights = FALSE, ...))
   list(w = as.numeric(w), r = attr(w, "result"), f = f)
 }
 

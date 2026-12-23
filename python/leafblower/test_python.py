@@ -165,7 +165,7 @@ def test_f34_logit_joint_conflict_stops():
     w4, r4, _ = _f34_logit(*_F34_JOINT, max_weight=6., min_weight=.2, max_iterations=r["iterations"])
     assert r4["status"] == 4
     np.testing.assert_array_equal(w4, w)
-    r300 = _f34_logit(*_F34_JOINT, max_weight=6., min_weight=.2, convergence={"absolute": 1e-300})[1]
+    r300 = _f34_logit(*_F34_JOINT, max_weight=6., min_weight=.2, convergence={"metric": "max_err", "absolute": 1e-300})[1]
     assert r300["iterations"] == r["iterations"]
 
 
@@ -363,86 +363,6 @@ def test_best_error_le_max_error():
     assert r["best_error"] <= r["max_error"] + 1e-12, (
         f"best_error={r['best_error']} > max_error={r['max_error']}"
     )
-
-
-def test_per_method_default_metric():
-    """Per-method natural convergence metric selected when user gives no explicit metric."""
-    import pandas as pd
-    import numpy as np
-    from leafblower._harvest import _METRIC_MAP
-
-    n = 200
-    rng = np.random.default_rng(42)
-    df = pd.DataFrame({
-        "age": rng.choice(["18-34", "35-54", "55+"], n),
-        "sex": rng.choice(["M", "F"], n),
-    })
-    tgt = {
-        "age": {"18-34": 0.35, "35-54": 0.40, "55+": 0.25},
-        "sex": {"M": 0.48, "F": 0.52},
-    }
-
-    cases = [
-        ("oris",       _METRIC_MAP["marginal_kl"]),
-        ("raking",      _METRIC_MAP["marginal_kl"]),
-        ("greenkhorn",  _METRIC_MAP["marginal_kl"]),
-        ("sinkhorn",    _METRIC_MAP["marginal_kl"]),
-        ("newton_kl",   _METRIC_MAP["marginal_kl"]),
-        ("greg",        _METRIC_MAP["chi2"]),
-        ("chebyshev",   _METRIC_MAP["max_err"]),
-        ("logit",       _METRIC_MAP["max_err"]),
-    ]
-
-    import leafblower._harvest as _h
-    _orig_calibrate = _h.calibrate
-    captured = {}
-
-    def _mock_calibrate(n, K, w, gids, cats, tgts, params, log_fn):
-        captured["metric"] = params["metric"]
-        weights = np.ones(n, dtype=np.float64)
-        result = {
-            "status": 0, "iterations": 1, "max_error": 0.0,
-            "algorithm_used": 0, "message": "", "n_bounds_violated": 0,
-            "n_bounds_clamped": 0, "mean_error": 0.0, "kl": 0.0, "chi2": 0.0,
-            "l1_weight_change": 0.0, "grake_norm": 0.0,
-            "convergence_metric": params["metric"], "convergence_rule": params["rule"],
-            "convergence_tol": params["pct_tol"], "convergence_iter": 1,
-            "convergence_solver_objective": 0.0,
-            "best_error": 0.0, "best_iter": 1,
-        }
-        return 0, weights, result
-
-    for method, expected_metric in cases:
-        captured.clear()
-        try:
-            _h.calibrate = _mock_calibrate  # inside try so restore fires on KI/SIG too
-            _h.harvest(df, tgt, method=method, convergence={"tol": 1e-4},
-                       max_iterations=1, verbose=0, attach_weights=False)
-        except (TypeError, KeyError, IndexError) as exc:
-            # post-calibrate result unpacking may fail with mock result — acceptable
-            if not captured:
-                raise AssertionError(f"mock never called for method={method!r}") from exc
-        finally:
-            _h.calibrate = _orig_calibrate
-        assert captured.get("metric") == expected_metric, (
-            f"method={method!r}: expected metric={expected_metric}, got {captured.get('metric')}"
-        )
-
-    # Guard: user-explicit metric must NOT be overridden by per-method default
-    for method in ("oris", "raking", "greg"):
-        captured.clear()
-        try:
-            _h.calibrate = _mock_calibrate
-            _h.harvest(df, tgt, method=method,
-                       convergence={"metric": "kl", "tol": 1e-4},
-                       max_iterations=1, verbose=0, attach_weights=False)
-        except (TypeError, KeyError, IndexError):
-            pass
-        finally:
-            _h.calibrate = _orig_calibrate
-        assert captured.get("metric") == _METRIC_MAP["kl"], (
-            f"explicit metric='kl' overridden for method={method!r}: got {captured.get('metric')}"
-        )
 
 
 def test_sparseness_counts_missing_rows_of_a_pinned_margin():

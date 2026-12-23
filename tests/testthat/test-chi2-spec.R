@@ -14,7 +14,7 @@ test_that("chi2-spec: T=0 bin contributes zero (not delta^2)", {
   target <- list(a = c("1" = 0.5, "2" = 0.5, "3" = 0))
   w <- leafblower::harvest(data, target, method = "raking",
                             max_iterations = 500, min_weight = 0.2,
-                            convergence = list(absolute = 1e-8),
+                            convergence = list(metric = "max_err", absolute = 1e-8),
                             attach_weights = FALSE)
   result <- attr(w, "result")
   chi2_lb <- result$chi2
@@ -57,7 +57,7 @@ test_that("chi2-spec: rare bin (T~1e-4) not distorted by floor", {
   target <- list(b = c("1" = 1 - T_rare, "2" = T_rare))
   w <- leafblower::harvest(data, target, method = "raking",
                             max_iterations = 200,
-                            convergence = list(absolute = 1e-8),
+                            convergence = list(metric = "max_err", absolute = 1e-8),
                             attach_weights = FALSE)
   result <- attr(w, "result")
   chi2_lb <- result$chi2

@@ -84,11 +84,12 @@ def _parse_convergence(conv):
     """Derive pct_tol, absolute_tol, metric, rule, stop_when from convergence dict.
 
     Mirrors R's parse_convergence() logic exactly:
-      - Default: max_err + improvement + tol=0.001
-      - 'improvement' key: max_err + improvement rule, tol = improvement value
+      - Default: improvement + tol=0.001
+      - 'improvement' key: improvement rule, tol = improvement value
       - 'pct' key: l1_weight + plateau rule, tol = pct value
-      - 'absolute' key alone: max_err + threshold rule, tol = absolute value
+      - 'absolute' key alone: threshold rule, tol = absolute value
       - 'metric'/'rule'/'tol' keys override the derived defaults
+      - no metric named (and no 'pct'): -1, the core picks the default of the method
     """
     if conv is None:
         conv = {}
@@ -106,13 +107,13 @@ def _parse_convergence(conv):
             "'stop_when'. Use stop_when='any' (fire on either) or 'all' (require both).")
 
     if explicit_impr:
-        default_metric, default_rule, default_tol = "max_err", "improvement", float(conv["improvement"])
+        default_metric, default_rule, default_tol = None, "improvement", float(conv["improvement"])
     elif explicit_pct:
         default_metric, default_rule, default_tol = "l1_weight", "plateau", float(conv["pct"])
     elif not explicit_abs:
-        default_metric, default_rule, default_tol = "max_err", "improvement", 0.001
+        default_metric, default_rule, default_tol = None, "improvement", 0.001
     else:
-        default_metric, default_rule, default_tol = "max_err", "threshold", float(conv["absolute"])
+        default_metric, default_rule, default_tol = None, "threshold", float(conv["absolute"])
 
     metric_str    = conv.get("metric", default_metric)
     rule_str      = conv.get("rule", default_rule)
@@ -120,7 +121,8 @@ def _parse_convergence(conv):
     abs_tol_raw   = float(conv.get("absolute", 0.0))
     stop_when_str = conv.get("stop_when", "any")
 
-    if metric_str not in _METRIC_MAP:
+    # a missing key leaves the choice to the core; an explicit None is an error
+    if (metric_str is not None or "metric" in conv) and metric_str not in _METRIC_MAP:
         raise ValueError(f"metric must be one of {list(_METRIC_MAP)}")
     if rule_str not in _RULE_MAP:
         raise ValueError(f"rule must be one of {list(_RULE_MAP)}")
@@ -148,7 +150,8 @@ def _parse_convergence(conv):
         if explicit_pct and not (0.0 < pct_tol < 1.0):
             raise ValueError("convergence pct must be a finite value in (0,1) for rule='plateau'")
 
-    return pct_tol, absolute_tol, _METRIC_MAP[metric_str], _RULE_MAP[rule_str], _STOP_WHEN_MAP[stop_when_str]
+    metric = -1 if metric_str is None else _METRIC_MAP[metric_str]
+    return pct_tol, absolute_tol, metric, _RULE_MAP[rule_str], _STOP_WHEN_MAP[stop_when_str]
 
 
 def _parse_target(target, target_map=None):
@@ -252,8 +255,12 @@ def harvest(
             factors still move the weights toward the targets.
         "tol" (float) — tolerance value (default 0.001).
         "pct" (float) — shorthand: activates l1_weight + plateau rule.
-        "absolute" (float) — shorthand: activates max_err + threshold rule.
-        "improvement" (float) — shorthand: activates max_err + improvement rule.
+        "absolute" (float) — shorthand: activates the threshold rule.
+        "improvement" (float) — shorthand: activates the improvement rule.
+            Both use the default metric of the method when "metric" is not named. "marginal_kl"
+            grows with the square of the share errors: below the tolerance tol, a share can still
+            miss its target by up to sqrt(tol / 2), for example .0007 with {"absolute": 1e-6}. For a
+            limit on the share errors, use {"metric": "max_err", "absolute": 1e-6}.
         "stop_when" (str) — "any" (default) or "all".
         Unknown keys raise ValueError.
         Note: method="chebyshev" minimizes the largest margin error. Its interior-point
@@ -352,21 +359,6 @@ def harvest(
 
     # Method mapping
     method_lc = method.lower()
-
-    # Mirror R harvest.R:308-331: per-method natural convergence objective.
-    # Only fires when user gave no explicit metric/improvement/pct/absolute.
-    _conv = convergence or {}
-    if not any(k in _conv for k in ("metric", "improvement", "pct", "absolute")):
-        _method_metric = {
-            "oris": "marginal_kl",
-            "raking": "marginal_kl", "greenkhorn": "marginal_kl",
-            "sinkhorn": "marginal_kl", "newton_kl": "marginal_kl",
-            "greg": "chi2",
-            # chebyshev: omitted — max_err is its natural objective (L-inf)
-            # logit: omitted — no natural KL objective, keep max_err
-        }.get(method_lc)
-        if _method_metric is not None:
-            metric = _METRIC_MAP[_method_metric]
 
     alg_map = {
         "oris": 1, "raking": 3,

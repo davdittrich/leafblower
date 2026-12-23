@@ -14,7 +14,7 @@
 test_that("oris reports the max_error of its returned weights", {
   f <- .t1_fixture()
   r <- suppressWarnings(harvest(f$df, f$tgt, method = "oris", max_weight = 2.5,
-                                convergence = list(absolute = .001)))
+                                convergence = list(metric = "max_err", absolute = .001)))
   reported <- attr(r, "result")$max_error
   returned <- .t1_max_margin_err(r$weights, f$df)
   .expect_resid(reported, returned)
