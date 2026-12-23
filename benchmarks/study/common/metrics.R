@@ -1,21 +1,15 @@
 # benchmarks/study/common/metrics.R
 #
 # Shared quality metrics for the leafblower benchmark study (DESIGN.md §6).
-# Reconciles THREE existing, mutually-inconsistent implementations:
-#   benchmarks/stepstone_all_methods.R:22   fit_metrics      (:34 t>0&S>0 gate BUG, :37 d_i=1 BUG)
-#   benchmarks/python_ipf_benchmark.py:31   compute_metrics  (same two bugs)
-#   benchmarks/allmethod_bench.R:30         compute_metrics  (3rd, differently-normalised weight_kl/chi2)
-# This file is the canonical, bug-fixed replacement. Read-only w.r.t. the three
-# files above — none of them are modified here.
 #
 # Guards enforced (DESIGN.md §6, ticket leafblower-2ouc.2):
 #  - margin KL is DIVERGENT-AWARE: a starved category (T_kj>0, p_kj->0) yields
 #    +Inf and sets a `divergent` flag. The term is NEVER dropped (no T>0&p>0
 #    gate) — that gate is precisely the bug that flatters catastrophic solver
-#    failures in the two `t>0 & S>0`-gated legacy impls above.
+#    failures.
 #  - weight_kl uses the REAL per-problem design weights d_i (never hardcoded
-#    d_i=1) and is reported family-native with an explicit neutral-axis
-#    caveat: it IS the KL/raking dual objective, so it flatters that family.
+#    d_i=1), scales w to their total first, and is reported family-native
+#    with an explicit neutral-axis caveat: it IS the KL/raking dual objective, so it flatters that family.
 #  - DEFF is reported as "Kish weighting DEFF/UWE" (raw-w) — NOT the true
 #    design effect — plus a SEPARATE g-weight efficiency 1+CV^2(g), g=w/d,
 #    whenever d_i != 1 (Deville-Saerndal; conflated base-design and
@@ -109,7 +103,8 @@ ess_deff <- function(w, d = NULL) {
 
 # ---- closeness-to-design weight_kl (family-native) -------------------------
 
-#' weight_kl = Sum w_i*log(w_i/d_i), REAL per-problem d_i (never hardcoded 1).
+#' weight_kl = Sum u_i*log(u_i/d_i), u = w scaled to the total of d, so the value
+#' is the same for w and any multiple of w; REAL per-problem d_i (never hardcoded 1).
 #' Rows with d_i==0 excluded (0*Inf guard on a divergent shift); w_i==0
 #' contributes 0 by convention (0*log(0/d)=0).
 #' @param family objective family string ("kl","chi2","logit","minimax",...);
@@ -117,14 +112,19 @@ ess_deff <- function(w, d = NULL) {
 weight_kl <- function(w, d, family = NA_character_) {
   stopifnot(length(w) == length(d))
   use <- d > 0
-  w_u <- w[use]; d_u <- d[use]
-  term <- ifelse(w_u > 0, w_u * log(w_u / d_u), 0)
+  d_u <- d[use]
+  r <- w[use] * (sum(d_u) / sum(w[use])) / d_u
+  # Sum d (r - 1) = 0, so Sum d r log r = Sum d (r log r - r + 1), whose terms are >= 0.
+  # Near r = 1 those cancel: use the series, whose first dropped term is t^4 / 15 relative (< 1e-13).
+  t <- r - 1
+  phi <- ifelse(abs(t) < 1e-3, t^2 / 2 * (1 - t / 3 + t^2 / 6 - t^3 / 10),
+                r * log(ifelse(r > 0, r, 1)) - t)
   native <- !is.na(family) && family %in% KL_NATIVE_FAMILIES
   note <- if (native)
     "weight_kl IS this family's objective (KL/raking dual) -- not a neutral cross-family axis"
   else
     "weight_kl reported as closeness-to-design diagnostic (non-native for this family)"
-  list(weight_kl = sum(term), excluded_zero_design = sum(!use),
+  list(weight_kl = sum(d_u * phi), excluded_zero_design = sum(!use),
        family = family, neutral_axis_note = note)
 }
 
