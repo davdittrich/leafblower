@@ -21,9 +21,9 @@ All eight solve the same shape of problem — **adjust design weights so every m
 | **Raking** | 3 | Cyclic IPF, trimmed in each step, + SQUAREM | none under a cap (KL without one) | 1st | inline trimming (hard, each step) | cheap-medium | SQUAREM built in | metric improvement / plateau; proof that no solution exists | Strong (targets met) |
 | **Sinkhorn** | 4 | Sinkhorn + Dykstra | KL on margins+box | 1st | Dykstra correction + `kl_box_project_all` | medium | ❌ (stateful) | improvement rule (STALL) | Strong if a solution exists |
 | **Greenkhorn** | 9 | Greedy coordinate IPF on log factors | bounded KL | 1st | exact KL box projection each step | cheap/step | ✅ | metric improvement / plateau; proof that no solution exists | Moderate→Strong |
-| **Chebyshev** | 5 | Mehrotra interior-point LP | minimax (L∞) margin error | 2nd | LP box inequalities | heavy | ❌ | gap to a lower bound ≤ 1e-6 of the error | Strong |
+| **Chebyshev** | 5 | Mehrotra interior-point LP | minimax (L∞) margin error | 2nd | LP box inequalities | heavy | ❌ | gap to a lower bound ≤ 1e-6 of the error (1e-5 with missing rows) | Strong |
 | **GREG** | 6 | Augmented Lagrangian + Newton (QP) | χ² distance (Deville–Särndal linear) | 2nd | clamp at the total n in each step | medium-heavy | ❌ | proved distance to the smallest margin chi² ≤ 1e-9 | Strong |
-| **Newton-KL** | 11 | Damped Newton on the bounded dual | KL on margins+box | 2nd | inline `kl_box_project_all` (hard, each step) | heavy (Cholesky/iter) | ❌ | selected metric and largest share error within tolerance, or tangent bound ≤ 1% | Strong if a solution exists |
+| **Newton-KL** | 11 | Damped Newton on the bounded dual | KL on margins+box | 2nd | inline `kl_box_project_all` (hard, each step) | heavy (Cholesky/iter) | ❌ | selected metric and largest share error within tolerance, or tangent bound ≤ 1% (with missing rows: flat fit) | Strong if a solution exists |
 | **Logit** | 10 | Damped Newton + line search on the dual | two-sided KL to the design weights inside the bounds (Deville–Särndal logit distance for equal design weights) | 2nd | **by construction** (logistic link) | medium-heavy | ❌ | selected metric within tolerance, or flat step and proof that no solution exists | Strong est. / Moderate conv. |
 
 ### Reading the table
@@ -34,7 +34,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
   - **χ² (quadratic)** → GREG (interpretable linear weights, but can go negative without the box).
   - **logit distance** → Logit (bounds for free via the link).
   - **minimax (L∞)** → Chebyshev (minimises the *worst* margin error, ignores closeness-to-design).
-- **Bounds enforcement** is the sharpest design axis: *finalize-only* (Newton-KL) → *masses read within the box* (ORIS) → *inline projection* (Raking trimming, Sinkhorn Dykstra, Greenkhorn on uncapped factors) → *clamp at the total n* (GREG) → *parametrised away* (Logit logistic link) → *LP constraint* (Chebyshev).
+- **Bounds enforcement** is the sharpest design axis: *masses read within the box* (ORIS) → *inline projection* (Raking trimming, Sinkhorn Dykstra, Greenkhorn on uncapped factors, Newton-KL each step) → *clamp at the total n* (GREG) → *parametrised away* (Logit logistic link) → *LP constraint* (Chebyshev).
 - **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be accelerated from outside: Raking (SQUAREM) and Greenkhorn (SRAA-m). ORIS has its own guarded extrapolation, which is always on; `accelerate = TRUE` is an error for ORIS. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
 - **Over-relaxation**: ORIS takes one longer step between two sweeps, on the whole vector of log factors, and accepts it only when the dual cannot fall [bertrandmassias2021anderson, thibault2021overrelaxed]. It needs no option. **Raking**, **Sinkhorn** and **Greenkhorn** run the plain step.
 
@@ -53,11 +53,11 @@ All eight solve the same shape of problem — **adjust design weights so every m
 
 ## Critical-appraisal summary (GRADE-style)
 
-- **Strongest guarantees**: ORIS, Sinkhorn, Raking, GREG — rest on textbook convex/projection/QP theorems faithfully implemented and (for Sinkhorn's bracketing) re-proved in source.
+- **Strongest guarantees**: ORIS, Sinkhorn, Raking, GREG — rest on textbook convex/projection/QP theorems faithfully implemented.
 - **Strong-but-scoped**: Newton-KL (proven for the non-saturating regime), Logit (estimator + bound-feasibility proven; convergence conditional on feasibility), Chebyshev (minimax LP with a lower bound; missing values can limit the accuracy).
 - **Moderate**: Greenkhorn — base algorithm proven, but greedy tie-handling and Anderson steps are empirically guarded rather than formally proven.
 
-> **Honest caveat (no method has a universal convergence proof here).** Every solver carries engineering guards (stall reverts, dual-explosion guards, iteration caps) precisely because the clean theorems assume feasibility and conditioning the production inputs do not always meet. The guarantees above are for the *idealised* problem; the guards are what make the *real* inputs terminate.
+> **Honest caveat (no method has a universal convergence proof here).** Every solver carries engineering guards (refused steps, limits on exponents, iteration caps) precisely because the clean theorems assume feasibility and conditioning the production inputs do not always meet. The guarantees above are for the *idealised* problem; the guards are what make the *real* inputs terminate.
 
 ## Per-method documents
 
@@ -82,7 +82,7 @@ All citations in the per-method docs resolve against [`references.bib`](referenc
 RK_ALG_AUTO       = 0   // dispatcher (resolves to a concrete method)
 RK_ALG_ORIS       = 1   // IPF/Sinkhorn + guarded over-relaxed step  (KL)
 // 2 = removed (was LBFGSB)
-RK_ALG_RAKING     = 3   // cyclic IPF + water-fill (bounded KL)
+RK_ALG_RAKING     = 3   // cyclic IPF, trimmed at the bounds in each step (+ SQUAREM)
 RK_ALG_SINKHORN   = 4   // Sinkhorn + Dykstra (KL on margins+box)
 RK_ALG_CHEBYSHEV  = 5   // Mehrotra interior-point (minimax LP)
 RK_ALG_GREG       = 6   // augmented Lagrangian + Newton (χ², Deville–Särndal)
