@@ -335,9 +335,13 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         newton(0.0);
         lengths(1.0);
         const double ratio = comp(ap, ad) / mu;
-        // Mehrotra's second-order term: the target of each pair is smu - ds_aff dy_aff.
-        for (int c = 0; c < M; c++) { cl[c] = dx[c] * dzl[c]; ch[c] = -dx[c] * dzh[c]; }
-        for (int m = 0; m < nct; m++) { cu[m] = (dd - dr[m]) * dp[m]; cd[m] = (dd + dr[m]) * dq[m]; }
+        // Mehrotra's second-order term, damped by the part of the first step that fits: the target of each pair is
+        // smu - fit ds_aff dy_aff. A full-size term can be far larger than the products, and then the second step
+        // has almost no length. The idea of a damped corrector is from Colombo and Gondzio (Comput. Optim. Appl.
+        // 41, 2008), who search for the weight.
+        const double fit = std::min(ap, ad);
+        for (int c = 0; c < M; c++) { cl[c] = fit * dx[c] * dzl[c]; ch[c] = -fit * dx[c] * dzh[c]; }
+        for (int m = 0; m < nct; m++) { cu[m] = fit * (dd - dr[m]) * dp[m]; cd[m] = fit * (dd + dr[m]) * dq[m]; }
         // The rows of A move with x. Without the first-order change of A' a along the first step, ap (dx, dr),
         // each step leaves a new residual in Rx, and the run needs more steps. While lb = 0 the targets may be
         // reachable; then the multipliers fall to 0, and their change is noise.

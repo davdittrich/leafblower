@@ -297,3 +297,17 @@ test_that("chebyshev ends when rows without any category can hold all the weight
     expect_identical(r$status, 5L); expect_equal(r$max_error, .25, tolerance = 1e-6); expect_lt(r$iterations, 100L)
   }
 })
+
+test_that("chebyshev reaches the smallest max_err when most first steps are short", {
+  # GH1-F110. The minimum is from HiGHS. A corrector of full size gave steps of almost no length; the run
+  # then ended after 9 steps with the start weights and a max_err of .129.
+  n <- 600L; u <- numeric(n * 5L + 40L); x <- 60
+  for (i in seq_along(u)) { x <- (16807 * x) %% 2147483647; u[i] <- x / 2147483647 }
+  g <- matrix(floor(8 * u[seq_len(n * 5L)]^1.5), n); t <- matrix(.02 - log(u[-seq_len(n * 5L)]), 8)
+  df <- as.data.frame(lapply(setNames(1:5, paste0("m", 1:5)), function(k) letters[g[, k] + 1]))
+  tg <- lapply(setNames(1:5, names(df)), function(k) setNames(t[, k] / sum(t[, k]), letters[1:8]))
+  w <- suppressWarnings(harvest(df, tg, method = "chebyshev", min_weight = 0, max_weight = 20,
+    max_iterations = 500L, attach_weights = FALSE, convergence = list(metric = "max_err", absolute = 1e-9)))
+  expect_equal(attr(w, "result")$max_error, .0322032448, tolerance = 1e-5)
+  expect_lte(max(w), 20 * (1 + 1e-12))
+})
