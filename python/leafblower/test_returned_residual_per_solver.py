@@ -246,7 +246,7 @@ def test_f13_gate_oris_family(method):
 def test_f13_gate_guards():
     assert _f13("raking", _L1)["status"] == 0
     assert _f13("oris", _L1)["status"] == 0
-    assert _f13("raking", _L1, 2.0)["status"] == 5
+    assert _f13("raking", _L1, 2.0)["status"] == 0
 
 
 def test_f13_newton_kl_reports_l1_weight():

@@ -1091,7 +1091,7 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
 /// (select_metric(cfg.metric)); in the degenerate case the largest target. For
 /// l1_weight the value is the solver's last iterate change (base.l1_weight_change),
 /// because that metric is not a function of the returned weights. Feed it to
-/// regate_status.
+/// regate_on_selected_metric.
 inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
                                       const double* w, CalibResult& base) {
     std::vector<double> X_ret(ct.M_cell, 0.0);
@@ -1133,34 +1133,29 @@ inline int unmet_status(int steps, const CalibState& st) noexcept {
     return steps >= st.inner_max_iter ? RK_ERR_BUDGET : RK_ERR_STALL;
 }
 
-/// kxna.20 (CR-C7c), GH #1 S2c: demote a converged result whose RETURNED weights miss
-/// the tolerance (owner decision 2026-12-21: status 0 only when the run's selected
-/// metric, computed on the returned weights, meets its tolerance). RK_OK ->
-/// `demoted`, unmet_status() for a solver exit (best-effort valid weights; NOT hard INFEAS
-/// — matches jy0m.1/.2 + harvest.R STALL vocabulary; ORIS classifies its own status in
-/// oris_finalize). Works in either bounds_mode: the unit water-fill can leave a fully-pinned cell off-target, the
-/// cell-mode pre-bounds scale can push a cell mean past the cap, and a relative
-/// stopping rule can fire while the margins still miss the tolerance.
-///
-/// `returned_metric` MUST be measured on the RETURNED weights, in the units of `tol`.
-/// A NaN or Inf metric does not meet any tolerance, so it demotes like every other miss;
-/// check_returned_weights then sets status 1 when the weights themselves are not finite.
-/// Never clobbers an already-non-OK status (e.g. an INFEAS promotion wins).
-inline void regate_status(CalibResult& base, double returned_metric, double tol,
-                          int demoted = RK_ERR_STALL) noexcept {
-    if (base.status == RK_OK && !(returned_metric < tol)) {
-        base.status           = demoted;
-        base.convergence_iter = -1;  // no valid convergence — matches other non-OK exits
-    }
+/// GH1-F119: the one test for status 0 of a method: `returned`, the selected metric of the returned weights, meets the
+/// tolerance. A history rule must also have fired (`fired`) when it is the only criterion or "all" needs it.
+inline bool criterion_met(const CalibConvergenceCfg& cfg, double tol_abs_fallback, double returned,
+                          bool fired) noexcept {
+    const bool history_gate = cfg.rule != CalibRule::THRESHOLD && cfg.pct_tol > 0.0 &&
+                              (cfg.stop_when == CalibStopWhen::ALL || !(cfg.absolute_tol > 0.0));
+    return returned < convergence_abs_tol(cfg, tol_abs_fallback) && (!history_gate || fired);
 }
 
-/// regate_status on the run's own stop predicate: tolerance =
-/// convergence_abs_tol(st.convergence_cfg, st.tol_abs), `selected_returned_metric` =
-/// the return value of report_returned_metrics, `steps` = the steps the run took.
+/// The status of a solver exit from its RETURNED weights: 0 when they meet the criterion, whatever the last iterate
+/// did. A 0 on entry means that the loop's criterion fired; without criterion_met it becomes unmet_status. The two can
+/// differ in both bounds modes: the unit fill can leave a full cell off its target, and a relative rule can fire
+/// while the margins miss the tolerance. A NaN or Inf metric meets no tolerance. oris has its own status 6.
+/// `returned` = the return value of report_returned_metrics, `steps` = the steps the run took.
 inline void regate_on_selected_metric(CalibResult& base, const CalibState& st,
-                                      double selected_returned_metric, int steps) noexcept {
-    regate_status(base, selected_returned_metric,
-                  convergence_abs_tol(st.convergence_cfg, st.tol_abs), unmet_status(steps, st));
+                                      double returned, int steps) noexcept {
+    if (criterion_met(st.convergence_cfg, st.tol_abs, returned, base.status == RK_OK)) {
+        if (base.status != RK_OK) base.convergence_iter = base.best_iter;
+        base.status = RK_OK;
+    } else if (base.status == RK_OK) {
+        base.status           = unmet_status(steps, st);
+        base.convergence_iter = -1;
+    }
 }
 
 /// Builds prefix-sum cat_offset[k] and returns n_cats_total.

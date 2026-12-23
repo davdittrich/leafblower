@@ -69,15 +69,9 @@ test_that("raking SRAA (accelerate=TRUE) bounds-blocked plateau exits STALL(5) (
   expect_equal(r$status, 5L)      # STALL(5): stopped without progress, not false RK_OK, not BUDGET
 })
 
-test_that("box-infeasibility overrides even an explicit user tolerance → STALL(5) (jy0m.1)", {
-  # An EXPLICIT loose user tolerance (convergence=list(metric = "max_err", absolute=0.6)) accepts errRp up
-  # to 0.6, and the seed-88 fixture plateaus at errRp≈0.5. But this fixture is PROVABLY
-  # box-infeasible (a=p: target .2 vs empirical .7 needs ratio 0.29 < min_weight 0.7),
-  # so RK_OK would be a false success claim on an unreachable margin. The box
-  # certificate denies RK_OK regardless of the user's tolerance → STALL(5); the
-  # best-effort weights are still returned. (Feasible problems above 1pp still honor
-  # the user tol — see the min_weight=0.2 over-strictness test above, which is
-  # box-feasible.)
+test_that("a category that cannot reach its target does not hide a met tolerance (GH1-F119)", {
+  # a=p has target .2 and share .7, so it needs a ratio of .29, below min_weight .7. The user accepts a
+  # max error of .6, and the returned weights have .5: status 0, as in every other method.
   set.seed(88); n <- 1000L
   df <- data.frame(a = factor(sample(c("p", "q", "r"), n, TRUE, prob = c(.7, .2, .1))),
                    b = factor(sample(c("s", "t"), n, TRUE, prob = c(.6, .4))))
@@ -87,7 +81,8 @@ test_that("box-infeasibility overrides even an explicit user tolerance → STALL
                                 attach_weights = FALSE,
                                 convergence = list(absolute = 0.6, metric = "max_err")))
   r <- attr(w, "result")
-  expect_equal(r$status, 5L)      # box-infeasible ⇒ STALL(5), even under a loose user tol
+  expect_lt(r$max_error, .6)
+  expect_equal(r$status, 0L)
 })
 
 test_that("raking SRAA (accelerate=TRUE) returns real diagnostics, not zeros (CR-C6)", {
@@ -108,13 +103,8 @@ test_that("raking SRAA (accelerate=TRUE) returns real diagnostics, not zeros (CR
               is.finite(r$l1_weight_change))
 })
 
-test_that("raking SRAA metric='l1_weight' + abs tol not bypassed by phantom l1 (jy0m.3)", {
-  # compute_cell_metrics never writes CellMetrics.l1 (stays 0). Before jy0m.3, the SRAA
-  # gate's user_abs_met = select_metric(l1)=0 < absolute_tol was spuriously true from
-  # iter 1, marking a bounds-blocked run RK_OK regardless of margins. jy0m.3 populates
-  # last_F_metrics.l1 with the honest obs-level Σ|ΔX|/n BEFORE the select_metric read,
-  # so the feasibility gate (jy0m.1 box-cert + errRp) is no longer bypassed and the
-  # box-infeasible seed-88 fixture correctly exits STALL(5), not a false RK_OK(0).
+test_that("raking with l1_weight stops on the real weight change of a sweep (jy0m.3)", {
+  # l1_weight measures the last weight change, not the fit: a run whose weights no longer move meets it.
   set.seed(88); n <- 1000L
   df <- data.frame(a = factor(sample(c("p", "q", "r"), n, TRUE, prob = c(.7, .2, .1))),
                    b = factor(sample(c("s", "t"), n, TRUE, prob = c(.6, .4))))
@@ -124,6 +114,6 @@ test_that("raking SRAA metric='l1_weight' + abs tol not bypassed by phantom l1 (
                                 attach_weights = FALSE,
                                 convergence = list(absolute = 1e-6, metric = "l1_weight")))
   r <- attr(w, "result")
-  expect_false(r$status == 0L)    # phantom-l1 no longer yields a false RK_OK
-  expect_equal(r$status, 5L)      # STALL(5) via box-cert + honest l1
+  expect_lt(r$l1_weight_change, 1e-6)
+  expect_equal(r$status, 0L)
 })
