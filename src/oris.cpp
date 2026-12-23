@@ -68,8 +68,6 @@ ORISResult oris_solve(CalibState& st) {
 
     if (st.verbose >= 1) {
         char msg[256];
-        // Caller (c_api.cpp) sets st.oris_auto_selected=true when routing came
-        // via AUTO; solver prepends [AUTO->ORIS] marker. Otherwise plain entry.
         const char* prefix = (st.oris_auto_selected ? "[AUTO->ORIS] " : "");
         std::snprintf(msg, sizeof(msg),
                       "%sORIS: n=%d K=%d M_cell=%d compression=%.1fx",

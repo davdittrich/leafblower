@@ -1,5 +1,19 @@
 # leafblower 0.1.2
 
+* `method = "auto"` now always runs `"oris"` first. Before, it chose `"oris"`, `"raking"` or `"newton_kl"` from the
+  shape of the data. It runs `"newton_kl"` as a second method only when that can still help: after status 1 or 4 of
+  `"oris"`, and after status 6 when the metric is not `"marginal_kl"`. It returns the better fit.
+
+  - On 846 timed problems the total time fell from 25.5 to 11.2 seconds. `margin_kl` became lower in 129 of the 135
+    problems without a solution where `"auto"` started with another method before, and higher in none.
+  - 130 of the 846 calls take more than 10% longer. Most have 5 or more margins and targets that can be met: 14% to
+    21% longer, at most 28 ms. For the times of before, name `"newton_kl"` or `"raking"`.
+  - With `metric = "l1_weight"` or `pct`, `"auto"` more often ends with status 0 at the weights of `"oris"`, because
+    this metric does not measure the fit. The margin KL can then be higher than before, in one of 70 such runs almost
+    3 times as high.
+  - With `metric = "max_err"` or `"mean_err"` the fit is better on average, but 3 of 73 problems without a solution
+    got a higher error, at most 1.6 times as high.
+
 * Python reads `convergence` as R does. `absolute` sets only the absolute tolerance, `improvement` and `pct` only the
   relative one, and `tol` the one that the rule uses. Before, Python put the value of a shorthand into the tolerance
   of the named rule: `{"absolute": x, "rule": "improvement"}` set the relative tolerance to `x`.
@@ -17,9 +31,9 @@
   - `harvest()` in R no longer ignores `metric`, `rule`, `tol`, `absolute` and `stop_when` next to `improvement`.
 
 * BREAKING: `"raking"` runs accelerated by default, and the argument `sor` is gone from `harvest()` in R and Python.
-  `accelerate` is now `NULL` (Python: `None`): on for `"raking"`, also when `"auto"` picks it, and off for
-  `"greenkhorn"`. The acceleration of `"raking"` is now SQUAREM (Varadhan & Roland 2008) and no longer Anderson
-  acceleration. `accelerate = FALSE` gives the weights of classical raking as before.
+  `accelerate` is now `NULL` (Python: `None`): on for `"raking"` and off for `"greenkhorn"`. The acceleration of
+  `"raking"` is now SQUAREM (Varadhan & Roland 2008) and no longer Anderson acceleration. `accelerate = FALSE` gives
+  the weights of classical raking as before.
 
   `"raking"` meets the targets within the caps. When a cap binds, its weights are not the closest ones to the
   design weights, as the documentation said before; `"oris"` gives those.
@@ -170,7 +184,7 @@
   the targets cannot be met, the run ends with status 6. Without missing values, the returned
   `marginal_kl` is then at most .1% above the lowest one within the caps. Runs whose sweeps meet the tolerance, and runs with another metric, return the same
   weights as before. A larger `max_iterations` can now return a `marginal_kl` up to about .1%
-  higher, because the run stops at the proof. `"auto"` uses `"oris"` for some problems and gets the
+  higher, because the run stops at the proof. `"auto"` runs `"oris"` first and gets the
   better fit too.
 
   The method `"oris_soft"` is gone, with its arguments `capacity_penalty` and `alm_penalty` and the
@@ -230,7 +244,6 @@
 
   The default metric is now `marginal_kl`, before `kl`. `best_error` and `best_weights` now describe
   the returned weights.
-  `method = "auto"` keeps its `"newton_kl"` retry more often, because the retry now fits better.
 
 * `harvest()` no longer has the argument `newton_tsvd_ratio`, and the result no longer has
   `n_projected_dims`. They set and reported a cutoff that `"newton_kl"` no longer uses. In C, the
@@ -412,8 +425,7 @@
 * `method = "auto"` keeps its `"newton_kl"` retry only when the retry is finite, inside the
   bounds and better by the selected metric (by `marginal_kl` for `"l1_weight"`). Before, the
   retry always replaced the first result: one run returned `marginal_kl` .996 for .057, another
-  a weight of 121 over `max_weight = 10`. The retry also runs after status 6, and never takes
-  more steps than `max_iterations`.
+  a weight of 121 over `max_weight = 10`. The retry never takes more steps than `max_iterations`.
 
 * `max_iterations` alone caps every method, and a run that spends it without meeting its
   tolerance returns status 4. Before, `"sinkhorn"`, `"greg"`, `"chebyshev"` and `"newton_kl"`
@@ -423,8 +435,7 @@
   `"greg"` and `"logit"` stopped after 50 steps, `"chebyshev"` after 500, and `"newton_kl"` in R
   ran up to 50 steps for any `max_iterations`. All four now run up to `max_iterations`. The
   `"oris"` warm start of `"chebyshev"` counts toward it, and accelerated `"raking"` and
-  `"greenkhorn"` never spend one evaluation too many. `method = "auto"` now also retries a
-  `"raking"` run that stops on its last allowed sweep.
+  `"greenkhorn"` never spend one evaluation too many.
 
   The C function `rk_calibrate()` rejects `inner_max_iter` below 1 for every method, and the
   field `outer_max_iter` of `rk_params_t` is now `_reserved_outer_max_iter` and ignored.
@@ -688,10 +699,7 @@
   fixed-point map of the log factors alone. `accelerate = TRUE` is now an error for
   both methods.
 
-* AUTO routing for severe-skew margins (K >= 5, zero compression, target skew > 5)
-  still tries ORIS first, but no longer forces acceleration. Plain ORIS can exhaust
-  its budget there, and AUTO then retries with `"newton_kl"` (see above for when it keeps
-  the retry).
+* `method = "auto"` no longer runs ORIS with acceleration.
 
 * `"oris"` and `"oris_soft"` now report `max_error`, `mean_error`, `kl`, `chi2` and
   `grake_norm` computed once from the weights they return. Before, `"oris_soft"`

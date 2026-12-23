@@ -44,9 +44,11 @@ and at least 0; a negative value stops with an error for every method.}
 \item{max_weight}{Upper bound on weights. Default 5.}
 
 \item{method}{Calibration method (ORIS: Over-Relaxed Iterative Scaling). One of
-\code{"auto"} (default: ORIS or raking based on M_cell/n ratio),
-\code{"oris"} (over-relaxed iterative scaling with hard caps, then a
+\code{"oris"} (default: over-relaxed iterative scaling with hard caps, then a
 margin-KL refinement),
+\code{"auto"} (runs \code{"oris"}. When it misses its tolerance, \code{"newton_kl"} runs too and
+the better fit is returned. No second run follows status 6 with the metric \code{"marginal_kl"},
+because \code{"oris"} then stopped at its best fit),
 \code{"raking"} (iterative proportional fitting that trims the weights inside each step), \code{"sinkhorn"} (KL Bregman Dykstra),
 \code{"greg"} (Newton QP, Deville-Sarndal 1992), \code{"chebyshev"}
 (L-infinity LP via IPM), \code{"greenkhorn"} (greedy coordinate-descent IPF -- Altschuler-Weed-Rigollet 2017;
@@ -154,7 +156,7 @@ With \code{accelerate} the order changes only between two extrapolations. \code{
 any other method stops with an error.}
 
 \item{accelerate}{\code{TRUE}, \code{FALSE} or \code{NULL} (default: \code{TRUE} for
-\code{"raking"}, also when \code{"auto"} picks it, and \code{FALSE} for \code{"greenkhorn"}).
+\code{"raking"}, \code{FALSE} for \code{"greenkhorn"}).
 \code{"raking"}: after two sweeps SQUAREM (Varadhan & Roland 2008) extrapolates the factors of the
 categories. The next sweep starts from there and counts only when it does not raise the margin KL.
 Each sweep uses one of \code{max_iterations}, also a sweep that does not count.

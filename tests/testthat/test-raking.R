@@ -190,14 +190,14 @@ test_that("GH1-F45: a run without a solution ends when its fit is flat", {
   expect_no_match(z$warns, "PCT convergence stall")
 })
 
-test_that("GH1-F45: auto gives the weights of raking with its default when it picks raking", {
+test_that("GH1-F116: auto gives the weights of oris where raking stops at a worse fit", {
   p <- withr::with_seed(41005, {
     d <- as.data.frame(lapply(c(a = 18, b = 19, c = 20), function(m) factor(sample(m, 200, TRUE), levels = 1:m)))
     list(d = d, tg = lapply(d, function(x) { t <- rexp(nlevels(x)) + .1; setNames(t / sum(t), levels(x)) })) })
   a <- .f45(p$d, p$tg, max_weight = 2, method = "auto")
-  expect_identical(a$algorithm_used, "raking")
-  expect_identical(a$w, .f45(p$d, p$tg, max_weight = 2)$w)
-  expect_gt(max(abs(a$w - .f45(p$d, p$tg, max_weight = 2, accelerate = FALSE)$w)), 1e-6)
+  expect_identical(c(a$algorithm_used, a$status), c("oris", "6"))
+  expect_identical(a$w, .f45(p$d, p$tg, max_weight = 2, method = "oris")$w)
+  expect_lt(gh1_mkl_solver(a$w, p$d, p$tg), .9 * gh1_mkl_solver(.f45(p$d, p$tg, max_weight = 2)$w, p$d, p$tg))
 })
 
 # The step by its definition: clamp(g v, lo, hi) with total S, g by bisection. With prior, entries

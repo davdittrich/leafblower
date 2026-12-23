@@ -30,7 +30,7 @@ typedef enum { RK_SCHED_ROUND_ROBIN = 0, RK_SCHED_GREEDY = 1 } rk_scheduler_t;
 
 /* ── Algorithm selector ── */
 typedef enum {
-    RK_ALG_AUTO   = 0,
+    RK_ALG_AUTO   = 0,   /* oris, then newton_kl when it can still help */
     RK_ALG_ORIS  = 1,
     /* 2 = removed (was RK_ALG_LBFGSB) */
     RK_ALG_RAKING    = 3,

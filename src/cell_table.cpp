@@ -80,22 +80,6 @@ int build_cell_table(int n, int K,
     return 0;
 }
 
-int estimate_M_cell(int n, int K,
-                    const int32_t* const* group_ids,
-                    const int* cat_counts) {
-    if (K <= 0 || n <= 0) return 0;
-    if (K > 8) {
-        int64_t prod = 1;
-        for (int k = 0; k < K; k++) {
-            prod *= static_cast<int64_t>(cat_counts[k]);
-            if (prod >= static_cast<int64_t>(n)) return n;
-        }
-        return static_cast<int>(prod);
-    }
-    std::vector<int> cell_of;
-    return group_rows(n, K, group_ids, cat_counts, cell_of);
-}
-
 std::vector<std::vector<std::vector<int>>>
 build_cells_per_cat(const CellTable& ct, int K, const int* cat_counts)
 {
