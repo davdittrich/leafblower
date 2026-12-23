@@ -48,6 +48,38 @@ test_that("every column type gets the category of its value, and -1 where it is 
   expect_error(ids(addNA(factor(c("a", "q", NA, "q"))), ab), "2 row(s) have a value without a target: 'q'", fixed = TRUE)
 })
 
+test_that("a column of any type gives the ids that a lookup of every row gives", {
+  each_row <- function(col, levs) {  # the rule, one lookup per row
+    x <- if (inherits(col, "haven_labelled")) unclass(col) else col
+    i <- if (is.numeric(x) && !is.object(x)) match(signif(x, 15), suppressWarnings(as.numeric(levs)), incomparables = NA)
+         else match(as.character(x), levs)
+    ifelse(is.na(i), -1L, i - 1L)
+  }
+  latin <- "M\xfcnchen"; Encoding(latin) <- "latin1"
+  day <- as.Date("2024-02-28") + 0:3
+  cols <- list(
+    text = c(latin, enc2utf8(latin), "", "b", NA), number = c(0, -0, 1e5, 1e15, .1 + .2, NA, NaN), whole = c(3L, -1L, NA),
+    logical = c(TRUE, FALSE, NA), day = c(day, NA), time = as.POSIXct(c(day, NA)) + .5, factor = addNA(factor(c("u", "v", NA))),
+    labelled = structure(c(1e5, 2, NA), labels = c(yes = 2), class = c("haven_labelled", "vctrs_vctr", "double")),
+    list = list("u", "v"), many = as.character(1:3000)  # more values than the first table holds
+  )
+  set.seed(1)
+  for (type in names(cols)) {
+    x <- cols[[type]]
+    levs <- unique(if (is.numeric(x) && !is.object(x)) format(x[!is.na(x)], digits = 15, trim = TRUE, scientific = FALSE)
+                   else as.character(unclass(x)[!is.na(x)]))
+    if (inherits(x, c("Date", "POSIXct", "factor"))) levs <- unique(as.character(x[!is.na(as.character(x))]))
+    if (type == "labelled") levs <- c("100000", "2")
+    d <- data.frame(row = 1:5000)
+    d$v <- x[c(seq_along(x), sample.int(length(x), 5000 - length(x), TRUE))]
+    if (type == "labelled") class(d$v) <- class(x)
+    levs <- rev(levs)
+    got <- .level_ids(d, list(v = stats::setNames(rep(1 / length(levs), length(levs)), levs)))$v
+    expect_identical(got, as.integer(each_row(d$v, levs)), label = type)
+    expect_true(length(unique(got)) >= length(levs), label = type)
+  }
+})
+
 test_that("SPSS missing codes count as missing", {
   # The package haven has such a method for its class haven_labelled_spss.
   registerS3method("is.na", "lbw_test_spss", function(x) is.na(unclass(x)) | unclass(x) == 9)

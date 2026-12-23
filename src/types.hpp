@@ -1,5 +1,6 @@
 #pragma once
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -108,6 +109,11 @@ struct DispatchResult : CalibResult {
 /// each category, unless the status is RK_ERR_BADARG.
 int calibrate(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts, const double** targets,
               const rk_params_t* params, rk_result_t* result, DispatchResult& dres, int* const* category_rows = nullptr);
+
+/// Writes base + the number (0, 1, ... in the order of first use) of the i-th value to code[i] and returns how many
+/// distinct values there are. A value is width (4 or 8) bytes at values + i * stride; two values are equal when their
+/// bits are. Stops with limit + 1 at more than limit distinct values, and with -1 when it has too little memory.
+int number_distinct(const void* values, int width, std::ptrdiff_t stride, int n, int base, int limit, int* code) noexcept;
 
 struct CellTable;
 

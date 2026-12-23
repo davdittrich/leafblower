@@ -35,6 +35,7 @@ SEXP C_lbw_margin_groups(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
+SEXP C_lbw_distinct(SEXP);
 SEXP C_lbw_chebyshev_warm(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 }
 
@@ -79,12 +80,38 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
         {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   6},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
+        {"C_lbw_distinct",       (DL_FUNC)&C_lbw_distinct,       1},
         {"C_lbw_chebyshev_warm", (DL_FUNC)&C_lbw_chebyshev_warm, 6},
         {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           4},
         {NULL, NULL, 0}
     };
     R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
+}
+
+// list(code, first) of a logical, integer, double or character vector: x[first][code] is x. Values with different bits
+// (0 and -0, one text in two encodings) can have two codes. R keeps one copy of a text, so its pointer stands for it.
+SEXP C_lbw_distinct(SEXP x) {
+    const int n = Rf_length(x);
+    const void* values = nullptr;
+    int width = 8;
+    switch (TYPEOF(x)) {
+    case LGLSXP:  values = LOGICAL_RO(x); width = 4; break;
+    case INTSXP:  values = INTEGER_RO(x); width = 4; break;
+    case REALSXP: values = REAL_RO(x); break;
+    case STRSXP:  values = STRING_PTR_RO(x); width = sizeof(SEXP); break;
+    default: Rf_error("leafblower: a column of type %s has no distinct values", Rf_type2char(TYPEOF(x)));
+    }
+    SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(out, 0, Rf_allocVector(INTSXP, n));
+    int* code = INTEGER(VECTOR_ELT(out, 0));
+    const int size = lbw::number_distinct(values, width, width, n, 1, n, code);
+    if (size < 0) Rf_error("leafblower: out of memory");
+    SET_VECTOR_ELT(out, 1, Rf_allocVector(INTSXP, size));
+    int* first = INTEGER(VECTOR_ELT(out, 1));
+    for (int i = 0, k = 0; k < size; ++i) if (code[i] == k + 1) first[k++] = i + 1;
+    UNPROTECT(1);
+    return out;
 }
 
 // Every C++ object of a run lives here, and R allocates and stops only outside: Rf_error and a failed allocation jump

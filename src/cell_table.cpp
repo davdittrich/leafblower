@@ -1,6 +1,8 @@
 #include "cell_table.hpp"
 #include "key_index.hpp"
 #include <algorithm>
+#include <cstring>
+#include <new>
 #include <numeric>
 
 namespace lbw {
@@ -135,6 +137,28 @@ int build_cell_table(int n, int K,
         out.n_supported_per_cell[c] += row_has_support(weights[i]);
     }
     return 0;
+}
+
+template <class Key>
+static int number_keys(const char* values, std::ptrdiff_t stride, int n, int base, int limit, int* code) {
+    KeyIndex index;
+    for (int i = 0; i < n; i++) {
+        Key key;
+        std::memcpy(&key, values + i * stride, sizeof key);
+        code[i] = base + index(key);
+        if (index.size() > limit) break;
+    }
+    return index.size();
+}
+
+int number_distinct(const void* values, int width, std::ptrdiff_t stride, int n, int base, int limit, int* code) noexcept {
+    try {
+        const char* v = static_cast<const char*>(values);
+        return width == 4 ? number_keys<uint32_t>(v, stride, n, base, limit, code)
+                          : number_keys<uint64_t>(v, stride, n, base, limit, code);
+    } catch (const std::bad_alloc&) {
+        return -1;
+    }
 }
 
 std::vector<std::vector<std::vector<int>>>

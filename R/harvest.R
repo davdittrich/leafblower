@@ -525,21 +525,29 @@ harvest <- function(
     key  <- if (num) suppressWarnings(as.numeric(levs)) else levs
     if (anyDuplicated(levs) || anyDuplicated(key, incomparables = NA))
       stop(sprintf("leafblower: the target of variable '%s' names a level twice", v), call. = FALSE)
-    # A factor and a number need one lookup per distinct value, not one per row.
-    ids <- if (is.factor(x)) (match(levels(x), levs) - 1L)[as.integer(x)]
-           else if (num) {
-             u <- unique(x)
-             (match(signif(u, 15), key, incomparables = NA) - 1L)[match(x, u)]
-           } else match(as.character(x), levs) - 1L
-    if (anyNA(ids)) {
-      out <- which(is.na(ids))
-      bad <- as.character(x[out])
-      bad <- bad[!is.na(bad) & !is.na(col)[out]]  # is.na(col): NaN; is.na(bad): NA as a factor level
-      if (length(bad) > 0L)
-        stop(sprintf("leafblower: variable '%s': %d row(s) have a value without a target: %s", v, length(bad),
-                     paste0("'", utils::head(unique(bad), 5L), "'", collapse = ", ")), call. = FALSE)
-      ids[out] <- -1L
+    # One lookup per distinct value u, not one per row: x is u[code].
+    if (is.factor(x)) {
+      code <- as.integer(x)
+      u    <- levels(x)
+    } else if (typeof(x) %in% c("logical", "integer", "double", "character")) {
+      d    <- .Call(C_lbw_distinct, x)
+      code <- d[[1L]]
+      u    <- x[d[[2L]]]
+    } else {
+      code <- seq_along(x)
+      u    <- x
     }
+    text <- as.character(u)
+    ids  <- (if (num) match(signif(u, 15), key, incomparables = NA) else match(text, levs)) - 1L
+    bad  <- is.na(ids) & !is.na(text)  # is.na(text): NA as a factor level
+    if (any(bad)) {
+      out <- which(bad[code] & !is.na(col))  # is.na(col): NaN
+      if (length(out) > 0L)
+        stop(sprintf("leafblower: variable '%s': %d row(s) have a value without a target: %s", v, length(out),
+                     paste0("'", utils::head(unique(text[code[out]]), 5L), "'", collapse = ", ")), call. = FALSE)
+    }
+    ids <- ids[code]
+    if (anyNA(ids)) ids[is.na(ids)] <- -1L
     ids
   })
 }

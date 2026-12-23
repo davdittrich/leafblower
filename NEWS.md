@@ -11,9 +11,9 @@
 
 * A run that has too little memory for its setup stops with an error. Before, it ended the R or Python session.
 
-* The columns of a run are read faster in R: a factor in about a third of the time, a numeric column in 60%, and a
-  labelled column of the package `haven` in about an eighth. The codes of a labelled column now match as numbers, so
-  the code `100000` matches the target name `"100000"`.
+* The columns of a run are read faster in R: a text column in about a tenth of the time, a factor in about a third.
+  The codes of a labelled column of the package `haven` now match as numbers, so the code `100000` matches the target
+  name `"100000"`.
 
 * `weight_column` must be one non-empty string. Before, `weight_column = 1` replaced the first data column in R, and
   `None` added a column named `nan` in Python.

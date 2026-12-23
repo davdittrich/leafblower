@@ -50,6 +50,11 @@ test_that("many small terms are not lost beside large ones", {
   expect_deff_h(rep(1, length(y)), y, cbind(codes, codes), 0.500000000001819)
 })
 
+test_that("the sum of the weights keeps the light rows", {
+  n <- 2^18  # each light row is below the rounding of its lane; together they move the result by 2^-38
+  expect_equal(design_effect(c(rep(1, 8), rep(2^-54, n))), (n + 8) / 8 * (1 - 2^-38), tolerance = 1e-14)
+})
+
 test_that("light rows in nested margins are fitted without shrinkage", {
   i <- 0:7; y <- c(0, 1, 2, 3, 1, 2, 3, 5)
   expect_deff_h(c(rep(1, 8), 1e-8), c(y, 1e5), cbind(c(i %% 2, 0), c(i %% 2, 1)), 0.13235775394523747)
