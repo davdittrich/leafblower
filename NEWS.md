@@ -1,5 +1,13 @@
 # leafblower 0.1.2
 
+* `bounds_mode = "unit"` now gives the closest weights within the caps, also when design weights differ inside a
+  cell (one combination of the margin categories). Before, the solvers applied the cap to the mean of a cell, and
+  the caps of the single rows only at the end. The weights kept the caps and the targets, but were too far from the
+  design weights: in the median by 4% (`"oris"`, `"sinkhorn"`, `"greenkhorn"`), 7% (`"greg"`) and 26% (`"logit"`).
+  `"raking"` now trims at the caps of the rows in each step. Such calls take up to about 30% more time. Cell mode and
+  calls with equal design weights inside the cells keep their weights. A row with less than 1e-13 (`"greg"`,
+  `"sinkhorn"`) or 1e-20 (`"oris"`) of the design weight of its cell can still miss its closest weight.
+
 * `convergence_used$solver_objective` (Python: `objective`) is now the design distance of the returned weights, in both
   bounds modes. Before, it was that of the cell totals before the last scaling and capping. In unit mode it was too
   low, in the median by 25% to 41%, and `"raking"` could report a negative distance. Rows with design weight 0 stay at

@@ -51,6 +51,8 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
                     log_D[c]  = kNoMass;
                     U_cell[c] = L_cell[c];
                 }
+    RowBounds rows;
+    rows.build(ct, st.n, st.weights, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
     std::vector<double> lam(n_cats_total + 1, 0.0), Z(M), X(M);
     // A margin with missing rows: the log factor of its missing cells is sum_j t_j lam_j.
     std::vector<std::vector<int>> na_cells(K);
@@ -110,11 +112,12 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             else held |= std::fabs(log_Z[c]) > kLogRange;
         }
     };
+    const auto bounded = [&](int c, double v) { return rows.on ? rows.mass(c, v) : std::clamp(v, L_cell[c], U_cell[c]); };
     bool stale = false;  // X was formed from a held Z, so it can differ from the masses of lam
     const auto rebuild = [&] {
         load_Z();
         stale = false;
-        for (int c = 0; c < M; c++) X[c] = std::clamp(Z[c], L_cell[c], U_cell[c]);
+        for (int c = 0; c < M; c++) X[c] = bounded(c, Z[c]);
         refresh();
     };
     rebuild();
@@ -136,7 +139,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         for (std::size_t t = 0; t < cells.size() && inside; t++) {
             const int c = cells[t];
             X[c] = m * Z[c];
-            inside = X[c] >= L_cell[c] && X[c] <= U_cell[c];
+            inside = rows.on ? X[c] >= rows.in0[c] && X[c] <= rows.in1[c] : X[c] >= L_cell[c] && X[c] <= U_cell[c];
         }
         if (!inside) {
             const std::size_t nc = cells.size();
@@ -146,8 +149,9 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
                 u[t] = U_cell[cells[t]];
             }
             double g = 1.0;
-            lbw::kl_box_project_all(z.data(), 1.0, x.data(), idx.data(), static_cast<int>(nc), T,
-                                    l.data(), u.data(), g, nullptr, &m);
+            if (rows.on) rows.project(z.data(), cells.data(), static_cast<int>(nc), T, x.data(), m);
+            else lbw::kl_box_project_all(z.data(), 1.0, x.data(), idx.data(), static_cast<int>(nc), T,
+                                         l.data(), u.data(), g, nullptr, &m);
             for (std::size_t t = 0; t < nc; t++) X[cells[t]] = x[t];
         }
         return m;
@@ -197,7 +201,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
                         const double b = std::log(below[j]);
                         mult[j] = std::exp(b + share * (std::log(above[j]) - b));
                         for (int c : cells_per_cat[k][j])
-                            X[c] = std::clamp(mult[j] * Z[c], L_cell[c], U_cell[c]);
+                            X[c] = bounded(c, mult[j] * Z[c]);
                     }
                     d = 0.0;
                 }
@@ -217,15 +221,16 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             const double m = std::exp(rest);
             for (int c : end < 0 ? na_cells[k] : cells_per_cat[k][end]) {
                 scale_Z(c, m);
-                X[c] = std::clamp(Z[c], L_cell[c], U_cell[c]);  // the total step can be left out
+                X[c] = bounded(c, Z[c]);  // the total step can be left out
             }
             if (end >= 0) f[end] += rest;
         }
         if (held) rebuild(); else refresh();
         if (!held && std::fabs(W - n_mass) <= 1e-12 * n_mass) return;
         double m = 1.0;
-        lbw::kl_box_project_all(Z.data(), 1.0, X.data(), idx.data(), M, n_mass,
-                                L_cell.data(), U_cell.data(), g_total, nullptr, &m);
+        if (rows.on) rows.project(Z.data(), nullptr, M, n_mass, X.data(), m);
+        else lbw::kl_box_project_all(Z.data(), 1.0, X.data(), idx.data(), M, n_mass,
+                                     L_cell.data(), U_cell.data(), g_total, nullptr, &m);
         for (int c = 0; c < M; c++) scale_Z(c, m);
         lam[n_cats_total] += std::log(m);
         if (held) { load_Z(); stale = true; }  // X stays the projection: its total is n
@@ -304,12 +309,26 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         }
         lbw::bulk_exp_clipped(b.data(), X_from.data(), M, kLogRange);
         double gain = slope, mass = 0.0;
+        // With row bounds the loop below holds where the mass is Z at both ends; the pieces give the other cells.
+        for (int c = 0; rows.on && c < M; c++) {
+            if (log_D[c] == kNoMass) continue;
+            const double z0 = Z[c], z1 = std::exp(std::min(b[c] + rest[c], 700.0));
+            if (std::min(z0, z1) >= rows.in0[c] && std::max(z0, z1) <= rows.in1[c]) continue;
+            const int p = rows.piece(c, z0);
+            double rise = 0.0;
+            rows.walk(p, rows.piece(c, z1), z0, z1 - z0, [&](int i, double a, double b, double len) {
+                const double v = lbw::log_ratio(b, a);
+                const double bend = std::fabs(v) < 0.5 ? lbw::exp_series2(v) * v * v : std::expm1(v) - v;
+                gain += rise * v + rows.slope[i] * a * bend;
+                rise += rows.slope[i] * len;
+            });
+            X_from[c] = rows.mass(c, z1);
+            r[c] = rest[c] = 0.0;
+        }
         for (int c = 0; c < M; c++) {
             // rise = X_from - X, bend = X (e^r - 1 - r); by series where the subtraction cancels.
             const double v = r[c];
-            double q = 0.0;
-            for (int i = 15; i >= 2; i--) q = (1.0 + q * v) / i;  // q v^2 = (e^v - 1 - v) (i = 2 last)
-            const double series = X[c] * q * v * v;
+            const double series = X[c] * lbw::exp_series2(v) * v * v;
             const bool small = std::fabs(v) < 0.5;
             const double rise = small ? X[c] * v + series : X_from[c] - X[c];
             const double bend = small ? series : rise - X[c] * v;

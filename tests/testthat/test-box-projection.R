@@ -63,7 +63,8 @@ test_that("tiny unit next to a large one: finite exact fill, no overflow", {
       harvest(df, tg, method = m, design_weights = c(1, 1e-320, 1, 1),
               min_weight = 0, max_weight = 1.5, bounds_mode = "unit"))
     expect_true(all(is.finite(res$weights)), label = m)
-    expect_equal(res$weights, c(1.5, .5, 1, 1), tolerance = 1e-10, label = m)
+    # oris raises the light row step by step and stops within its default tolerance.
+    expect_equal(res$weights, c(1.5, .5, 1, 1), tolerance = if (m == "oris") 1e-6 else 1e-10, label = m)
   }
 })
 

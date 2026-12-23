@@ -67,10 +67,34 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     auto log_slack = [](double slack, double D) {
         return slack > kEdge * D ? std::log(slack) : std::log(kEdge) + std::log(D);
     };
-    std::vector<double> z0(M, std::numeric_limits<double>::infinity());
-    for (int c = 0; c < M; c++)
-        if (U_cell[c] > L_cell[c])
-            z0[c] = log_slack(X_init[c] - L_cell[c], X_init[c]) - log_slack(U_cell[c] - X_init[c], X_init[c]);
+    // Units of the link: the cells, or the rows when their bounds act inside a cell.
+    const bool rows = rows_differ(ct, st.n, st.weights, st.bounds_mode);
+    const std::vector<double> design(st.weights, st.weights + st.n);
+    const int m = rows ? st.n : M;
+    const std::vector<double>& D = rows ? design : X_init;
+    std::vector<double> lo_u(L_cell), hi_u(U_cell);
+    if (rows) {
+        lo_u.assign(m, st.min_weight);
+        hi_u.assign(m, st.max_weight);
+        for (int i = 0; i < m; i++) if (!row_has_support(D[i])) hi_u[i] = st.min_weight;
+    }
+    std::vector<double> z0(m, std::numeric_limits<double>::infinity());
+    for (int i = 0; i < m; i++)
+        if (hi_u[i] > lo_u[i]) z0[i] = log_slack(D[i] - lo_u[i], D[i]) - log_slack(hi_u[i] - D[i], D[i]);
+    // The weights y of the units and dy = dw/dz. z per cell: with z0, or without it when each row has its own.
+    std::vector<double> y(m), dy(m), neg(m);
+    const auto link = [&](const std::vector<double>& z) {
+        for (int i = 0; i < m; i++) neg[i] = -std::fabs(y[i] = rows ? z0[i] + z[ct.cell_of[i]] : z[i]);
+        if (rows) bulk_exp_clipped(neg.data(), dy.data(), m, 700.0);
+        else for (int i = 0; i < m; i++) dy[i] = std::exp(neg[i]);
+#pragma omp simd
+        for (int i = 0; i < m; i++) {
+            // The smaller of s and 1 - s comes from exp(-|z|), not from a difference.
+            const double e = dy[i], hi = 1.0 / (1.0 + e), lo = e * hi, range = hi_u[i] - lo_u[i];
+            y[i]  = lo_u[i] + range * (y[i] < 0.0 ? lo : hi);
+            dy[i] = range * lo * hi;
+        }
+    };
 
     // A dual point: one multiplier per category, and there z and w per cell, dw/dz, residuals T - A w.
     struct Point { std::vector<double> lambda, z, w, dw, b; };
@@ -86,18 +110,19 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         mult = p.lambda;
         row_multipliers(st, ct, cat_offset.data(), mult.data());
         for (int c = 0; c < M; c++) {
-            double z = z0[c] + (total_row ? mult[nct] : 0.0);
+            double z = (rows ? 0.0 : z0[c]) + (total_row ? mult[nct] : 0.0);
             for (int k = 0; k < K; k++) {
                 const int g = ct.g_per_cell[k][c];
                 if (g >= 0 && g < st.cat_counts[k]) z += mult[cat_offset[k] + g];
             }
-            // The smaller of s and 1 - s comes from exp(-|z|), not from a difference.
-            const double e = std::exp(-std::fabs(z)), hi = 1.0 / (1.0 + e), lo = e * hi;
-            const double range = U_cell[c] - L_cell[c];
-            p.z[c]  = z;
-            p.w[c]  = L_cell[c] + range * (z < 0.0 ? lo : hi);
-            p.dw[c] = range * lo * hi;
+            p.z[c] = z;
         }
+        link(p.z);
+        if (rows) {
+            std::fill(p.w.begin(), p.w.end(), 0.0);
+            std::fill(p.dw.begin(), p.dw.end(), 0.0);
+            for (int i = 0; i < m; i++) { p.w[ct.cell_of[i]] += y[i]; p.dw[ct.cell_of[i]] += dy[i]; }
+        } else { p.w.swap(y); p.dw.swap(dy); }
         for (int k = 0; k < K; k++) {
             double* S = p.b.data() + cat_offset[k];
             for (int j = 0; j < st.cat_counts[k]; j++) {
@@ -123,8 +148,9 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     // Newton on the concave dual F(lambda) = T'lambda - sum_c [L z + (U - L) log(1 + exp(z))]. Its
     // gradient is b and its Hessian is -N, N = A diag(dw/dz) A'.
     evaluate(at);
-    be.offer(at.w, 0);  // no Newton step yet
     Point trial = at;
+    std::vector<double> best_z;  // of the best point of the link; empty while the start weights win
+    if (be.offer(at.w, 0)) best_z = at.z;  // no Newton step yet
     std::vector<double> d(nr), J(nr);
     const double damp = any_na ? std::max(0.25, std::sqrt(2.0 * K + 1.0) / 33.0) : 0.25;
     double resid_sq = dot(at.b, at.b);
@@ -187,7 +213,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         const bool flat = !(trial_sq < resid_sq * (1.0 - 1e-6));
         std::swap(at, trial);
         resid_sq = trial_sq;
-        be.offer(at.w, iter + 1);
+        if (be.offer(at.w, iter + 1)) best_z = at.z;
 
         // (3) Stop on success (the test below the loop), or on a flat step (the squared residual does
         // not fall by 1e-6 of it) together with the proof that the targets are out of reach. Neither
@@ -211,22 +237,26 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             "logit: stopped after %d Newton steps, tolerance not met", res.base.iterations);
     }
 
-    // return_best overwrites the design weights; l1_weight_change below needs them.
-    const std::vector<double> design(st.weights, st.weights + st.n);
+    if (rows && !best_z.empty()) {  // the exit then keeps the shares that the link gives the rows of a cell
+        link(best_z);
+        std::copy(y.begin(), y.end(), st.weights);
+        std::fill(X_init.begin(), X_init.end(), 0.0);
+        for (int i = 0; i < m; i++) X_init[ct.cell_of[i]] += y[i];
+    }
     const double returned = lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
 
-    std::vector<double> w_ret(M, 0.0);  // cell masses of the returned weights
-    for (int i = 0; i < st.n; i++) w_ret[ct.cell_of[i]] += st.weights[i];
+    std::vector<double> w_ret(m, 0.0);  // the returned weights of the units
+    for (int i = 0; i < st.n; i++) w_ret[rows ? i : ct.cell_of[i]] += st.weights[i];
 
-    // The distance the solver minimizes, on the returned cell masses, with a = w - L, b = U - w and
+    // The distance the solver minimizes, on the returned weights, with a = w - L, b = U - w and
     // a0, b0 their values at z0: sum_c a log(a / a0) + b log(b / b0). Because a + b = a0 + b0 it is a
     // sum of two weight_kl_terms, each >= 0; 0 at the design point. x is the slack that is smaller at z0.
     double solver_obj = 0.0;
-    for (int c = 0; c < M; c++) {
-        const double range = U_cell[c] - L_cell[c];
+    for (int c = 0; c < m; c++) {
+        const double range = hi_u[c] - lo_u[c];
         if (!(range > 0.0)) continue;  // L == U: the mass is fixed
         const double e = std::exp(-std::fabs(z0[c])), hi = 1.0 / (1.0 + e), x0 = range * (e * hi);
-        const double x = std::clamp(z0[c] < 0.0 ? w_ret[c] - L_cell[c] : U_cell[c] - w_ret[c], 0.0, range);
+        const double x = std::clamp(z0[c] < 0.0 ? w_ret[c] - lo_u[c] : hi_u[c] - w_ret[c], 0.0, range);
         solver_obj += weight_kl_term(range - x, range * hi, x - x0);
         // Where exp(-|z0|) underflows, log x0 = log(range) - |z0|.
         solver_obj += x == 0.0 || (std::isnormal(e) && std::isnormal(x0))

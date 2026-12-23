@@ -114,8 +114,7 @@ ORISResult oris_solve(CalibState& st) {
 
     for (int iter = 1; iter <= st.inner_max_iter; iter++) {
         if (iter > 1 && over_relax(s) && l1_metric)
-            for (int c = 0; c < ct.M_cell; c++)  // the change of the next sweep counts from its own start
-                be.X_prev[c] = std::min(std::max(s.X[c], s.L[c]), s.U[c]);
+            s.bound(s.X.data(), be.X_prev.data(), 0, ct.M_cell);  // the change of the next sweep counts from its own start
         if (s.unreachable && metric == CalibMetric::MARGINAL_KL && !(be.best.best_metric < tol_met)) {
             if (mark == 0) {
                 mark = iter - 1;

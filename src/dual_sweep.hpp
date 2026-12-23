@@ -1,6 +1,7 @@
 #pragma once
 // Cyclic margin steps on the dual of the capped calibration problem, and the guarded over-relaxed
-// step between two sweeps. The solution has the form X_c = clamp(D_c exp(sum_k lf[k, g_kc]), L_c, U_c).
+// step between two sweeps. The solution has the form X_c = clamp(D_c exp(sum_k lf[k, g_kc]), L_c, U_c); in
+// unit mode RowBounds takes the place of the clamp where row bounds act inside a cell.
 // The dual h(lf) = B sum_kj t_kj lf_kj - sum_c phi_c(lf) is concave, with slope
 //   h'(lf; d) = B sum_kj t_kj d_kj - sum_c X_c e_c,   e_c = the sum of d over the slots of cell c.
 // A margin with missing rows has one more slot, for the cells without a category. Its log factor is
@@ -35,6 +36,7 @@ struct DualSweep {
     std::vector<char> hold;                    // cells of a zero-target category: they stay at L
     int n_live = 0;                            // cells with design mass that can move
     std::vector<double> L, U;                  // the box; U = L for a held cell
+    RowBounds rows;                            // unit mode: the row bounds inside a cell, on top of the box
     std::vector<double> lf, lf_in;             // log factors now and at the start of the sweep
     std::vector<double> X;                     // D exp(sum lf) before the bounds; 0 for a held cell
     bool in_range = true;                      // every live X of the last sweep lies in [kMinLive, kMaxLive]
@@ -77,6 +79,17 @@ struct DualSweep {
         }
         compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
         for (int c = 0; c < M; c++) if (hold[c]) U[c] = L[c];
+        // shortcut: a sweep raises a factor by at most the ratio target / mass, so a row that must grow by more than
+        // 1e20 against its cell would need the whole budget. With a cell of such rows the weights meet the targets
+        // and the caps, but are not always the closest ones; newton_kl has no such limit.
+        rows.build(ct, st.n, st.weights, st.min_weight, resolve_hi(st), st.bounds_mode, L, U, 1e-20);
+    }
+    /// y = the bounded masses of the cells b .. b + m with the masses x before the bounds.
+    inline void bound(const double* x, double* y, int b, int m) noexcept {
+        if (rows.on) { rows.masses(x, y, b, m); return; }
+        const double *l = L.data() + b, *h = U.data() + b;
+#pragma omp simd
+        for (int c = 0; c < m; c++) y[c] = std::min(std::max(x[c], l[c]), h[c]);
     }
 };
 
@@ -119,10 +132,8 @@ inline void margin_sums(DualSweep& s, int k) noexcept {
     for (int b = 0; b < s.M; b += DualSweep::kBlock) {
         const int m = std::min(DualSweep::kBlock, s.M - b);
         apply_factors(s, b, m);
-        const double *x = s.X.data() + b, *l = s.L.data() + b, *h = s.U.data() + b;
         const int* g = s.ct.g_per_cell[k].data() + b;
-#pragma omp simd
-        for (int c = 0; c < m; c++) yb[c] = std::min(std::max(x[c], l[c]), h[c]);
+        s.bound(s.X.data() + b, yb, b, m);
         int c = 0;
         for (; c + kLanes <= m; c += kLanes)
             for (int i = 0; i < kLanes; i++) lane[i][std::min(static_cast<unsigned>(g[c + i]), na)] += yb[c + i];
@@ -130,13 +141,6 @@ inline void margin_sums(DualSweep& s, int k) noexcept {
     }
     s.kp = -1;
     for (int j = 0; j <= nj; j++) lane[0][j] = (lane[0][j] + lane[1][j]) + (lane[2][j] + lane[3][j]);
-}
-
-/// log(T / S) without cancellation near 1 and without overflow.
-inline double log_ratio(double T, double S) noexcept {
-    const double r = T / S;
-    return std::fabs(r - 1.0) < 0.5 ? std::log1p((T - S) / S)
-         : r > 0.0 && r <= DBL_MAX  ? std::log(r) : std::log(T) - std::log(S);
 }
 
 /// One margin step, lf_j += log(T_j / S_j), S = the bounded masses. A bounded cell moves at most
@@ -195,12 +199,11 @@ inline void end_sweep(DualSweep& s, std::vector<double>& Y) {
         for (int b = 0; b < s.M; b += DualSweep::kBlock) {
             const int m = std::min(DualSweep::kBlock, s.M - b);
             apply_factors(s, b, m);
-            const double *x = s.X.data() + b, *l = s.L.data() + b, *h = s.U.data() + b;
-            double* yb = Y.data() + b;
+            const double* x = s.X.data() + b;
+            s.bound(x, Y.data() + b, b, m);
 #pragma omp simd reduction(+:pos) reduction(min:lo) reduction(max:hi)
             for (int c = 0; c < m; c++) {
                 const double v = x[c];
-                yb[c] = std::min(std::max(v, l[c]), h[c]);
                 pos += v > 0.0;
                 lo = std::min(lo, v > 0.0 ? v : DBL_MAX);
                 hi = std::max(hi, v);
@@ -252,11 +255,12 @@ inline bool dual_move(DualSweep& s, bool take) {
         if (!take) continue;
         bulk_exp_clipped(e, z, m, 700.0);
         double* yb = s.y.data() + b;
+#pragma omp simd
+        for (int c = 0; c < m; c++) yb[c] = z[c] * x[c];  // the point that is stored
+        s.bound(yb, z, b, m);
 #pragma omp simd reduction(+:drop, dsize)
         for (int c = 0; c < m; c++) {
-            const double v = z[c] * x[c];  // the point that is stored
-            const double w = e[c] * std::min(std::max(v, l[c]), h[c]);
-            yb[c] = v;
+            const double w = e[c] * z[c];
             drop += w;
             dsize += std::fabs(w);
         }

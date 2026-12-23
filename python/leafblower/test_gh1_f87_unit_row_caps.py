@@ -23,3 +23,17 @@ def test_reported_distance_is_that_of_the_returned_rows(method, mode):
     w, res = run(method, mode)
     want = np.sum((w - DW) ** 2 / DW) if method == "greg" else np.sum(w * np.log(w / DW)) / 5
     assert res["convergence_used"]["objective"] == pytest.approx(want, rel=1e-12)
+
+
+WANT = {
+    "raking": [0.6301993, 1.5, 1.3698007, 0.8698007, 0.6301993],
+    "greg": [0.5, 1.5, 1.5, 1.0, 0.5],
+    "logit": [0.6814942, 1.4972335, 1.3212723, 0.8212723, 0.6787277],
+}
+
+
+@pytest.mark.parametrize("method", ["oris", "sinkhorn", "greenkhorn", "raking", "newton_kl", "greg", "logit"])
+def test_unit_mode_gives_the_closest_weights_under_the_row_caps(method):
+    w, res = run(method)
+    assert res["status"] == 0
+    np.testing.assert_allclose(w, WANT.get(method, [0.5327609, 1.5, 1.4672391, 0.9672391, 0.5327609]), atol=1e-6)

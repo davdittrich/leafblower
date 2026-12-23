@@ -40,7 +40,8 @@ def test_unit_tiny_next_to_large_no_overflow(method):
     # v = (2, 2e-320): excess / free_sum overflowed to Inf and gave (1.5, 1.5).
     w = _run(method, [1, 1e-320, 1, 1], {"A": .5, "B": .5}, 0, 1.5)
     assert np.all(np.isfinite(w))
-    np.testing.assert_allclose(w, [1.5, .5, 1, 1], rtol=1e-10)
+    # oris raises the light row step by step and stops within its default tolerance.
+    np.testing.assert_allclose(w, [1.5, .5, 1, 1], rtol=1e-6 if method == "oris" else 1e-10)
 
 
 _CAP_A = (

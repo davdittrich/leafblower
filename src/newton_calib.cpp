@@ -45,13 +45,10 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     // Units of the box: the cells, or the rows when a row bound acts inside a cell (unit mode, and
     // the rows of some cell differ in design weight; equal rows of a cell always get equal weights).
     std::vector<double> top_d(M, 0.0);
-    bool unit = false;
-    if (st.bounds_mode == RK_BOUNDS_UNIT) {
-        for (int i = 0; i < st.n; i++) top_d[ct.cell_of[i]] = std::max(top_d[ct.cell_of[i]], st.weights[i]);
-        for (int i = 0; i < st.n && !unit; i++) unit = st.weights[i] != top_d[ct.cell_of[i]];
-    }
+    const bool unit = rows_differ(ct, st.n, st.weights, st.bounds_mode);
     const int m = unit ? st.n : M;
-    if (!unit) top_d = D;
+    if (unit) for (int i = 0; i < st.n; i++) top_d[ct.cell_of[i]] = std::max(top_d[ct.cell_of[i]], st.weights[i]);
+    else top_d = D;
     std::vector<double> d(m), lo(L), hi(U);
     if (unit) {
         lo.assign(m, st.min_weight);

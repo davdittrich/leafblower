@@ -56,3 +56,103 @@ test_that("raking reports a distance above 0 when its best sweep misses the tota
   r <- .f87_run(p, "raking", "cell")
   expect_equal(r$dist, .f87_kl(r$w, p$dw), tolerance = 1e-12)
 })
+
+test_that("unit mode gives the closest weights under the row caps", {
+  want <- list(raking = c(.6301993, 1.5, 1.3698007, .8698007, .6301993), greg = c(.5, 1.5, 1.5, 1, .5),
+               logit = c(.6814942, 1.4972335, 1.3212723, .8212723, .6787277))
+  for (m in c(.f87_kl_methods, "greg", "logit")) {
+    r <- .f87_run(.f87_ex, m)
+    expect_identical(r$status, 0L, label = m)
+    expect_lte(max(abs(r$w - if (m %in% names(want)) want[[m]] else c(.5327609, 1.5, 1.4672391, .9672391, .5327609))), 1e-6, label = m)
+  }
+})
+
+test_that("the KL methods agree with newton_kl, which solves on the rows", {
+  for (zero in c(FALSE, TRUE)) for (i in 1:20) {
+    p <- .f87_problem(i, zero = zero)
+    want <- .f87_run(p, "newton_kl")$w
+    for (m in c("oris", "sinkhorn", "greenkhorn")) {
+      r <- .f87_run(p, m)
+      lab <- paste(m, zero, i)
+      expect_identical(r$status, 0L, label = lab)
+      expect_lte(max(abs(r$w - want)), 1e-6, label = lab)
+      expect_lte(max(r$w), p$hi, label = lab)
+      expect_gte(min(r$w), p$lo, label = lab)
+    }
+  }
+})
+
+test_that("accelerated greenkhorn keeps the row caps in its test of a trial", {
+  for (i in 1:20) {
+    p <- .f87_problem(i)
+    h <- suppressWarnings(harvest(p$d, p$tg, method = "greenkhorn", accelerate = TRUE, design_weights = p$dw, min_weight = p$lo,
+                 max_weight = p$hi, bounds_mode = "unit", attach_weights = FALSE,
+                 convergence = list(metric = "max_err", absolute = 1e-10)))
+    expect_lte(max(abs(as.numeric(h) - .f87_run(p, "newton_kl")$w)), 1e-6, label = i)
+  }
+})
+
+# The slacks of the logit link at the start: at least 1% of the design weight, then to the sum hi - lo.
+.f87_edge <- function(p) {
+  a <- pmax(p$dw - p$lo, .01 * p$dw)
+  b <- pmax(p$hi - p$dw, .01 * p$dw)
+  list(a = (p$hi - p$lo) * a / (a + b), b = (p$hi - p$lo) * b / (a + b))
+}
+
+# x is the closest point when, on its free rows, the slope of the distance is a sum of one value per
+# category, and a row on a bound would go beyond it with that value.
+.f87_optimal <- function(p, w, slope) {
+  A <- do.call(cbind, lapply(p$d, function(f) outer(f, unique(f), "==") * 1))
+  free <- w > p$lo + 1e-9 & w < p$hi - 1e-9
+  s <- qr.fitted(qr(A[free, , drop = FALSE]), slope[free])
+  coef <- qr.coef(qr(A[free, , drop = FALSE]), slope[free])
+  coef[is.na(coef)] <- 0
+  at <- drop(A %*% coef)
+  inside <- apply(A[, colSums(A[free, , drop = FALSE]) == 0, drop = FALSE], 1, sum) == 0  # its values are known
+  up <- inside & w >= p$hi - 1e-9
+  low <- inside & w <= p$lo + 1e-9 & p$dw > 0
+  c(free = max(abs(s - slope[free])), up = max(0, slope[up] - at[up]), low = max(0, at[low] - slope[low]))
+}
+test_that("greg and logit are at the closest point: a check without a solver", {
+  for (i in 1:20) {
+    p <- .f87_problem(i)
+    w <- .f87_run(p, "greg")$w
+    expect_lte(max(.f87_optimal(p, w, w / p$dw - 1)), 1e-6, label = paste("greg", i))
+    e <- .f87_edge(p)
+    w <- .f87_run(p, "logit")$w
+    z <- log((w - p$lo) / e$a) - log((p$hi - w) / e$b)
+    expect_lte(.f87_optimal(p, w, z)[["free"]], 1e-6, label = paste("logit", i))
+  }
+})
+test_that("logit reports the distance of the returned rows", {
+  kl <- function(x, y) sum(ifelse(x > 0, x * log(x / y), 0) - x + y)
+  for (i in 0:10) {
+    p <- if (i == 0) .f87_ex else .f87_problem(i, reach = i <= 5)
+    e <- .f87_edge(p)
+    r <- .f87_run(p, "logit", it = 200L)
+    expect_equal(r$dist, kl(r$w - p$lo, e$a) + kl(p$hi - r$w, e$b), tolerance = 1e-10, label = i)
+  }
+})
+
+test_that("logit returns the design weights when they already win", {
+  # Rows outside the caps in the design: the start of the link is then another point than the design.
+  p <- .f87_ex
+  p$dw <- c(.25, 1.75, 1, 1, 1)
+  p$hi <- 1.75
+  p$tg <- list(a = c(x = .6, y = .4), b = c(p = .6, q = .4))
+  h <- suppressWarnings(harvest(p$d, p$tg, method = "logit", design_weights = p$dw, max_weight = p$hi,
+                                bounds_mode = "unit", attach_weights = FALSE))
+  expect_equal(as.numeric(h), p$dw, tolerance = 1e-12)
+})
+
+test_that("a light row and a target of 0 keep the caps and the targets", {
+  d <- data.frame(a = c("x", "x", "x", "y", "y", "z"))
+  p <- list(d = d, tg = list(a = c(x = .65, y = .35, z = 0)), dw = c(3, 1e-15, 1, 1, .5, .5), lo = 0, hi = 1.5)
+  for (m in c(.f87_kl_methods, "greg", "logit")) {
+    r <- .f87_run(p, m)
+    expect_identical(r$status, 0L, label = m)
+    expect_lte(max(r$w), 1.5, label = m)
+    expect_equal(r$w[6], 0, label = m)
+    if (m != "logit") expect_equal(r$w, c(1.5, .9, 1.5, 1.4, .7, 0), tolerance = 1e-8, label = m)
+  }
+})

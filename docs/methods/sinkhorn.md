@@ -42,6 +42,8 @@ Y[c] = clamp( g · X[c] · q[c], L_c, U_c ) ,      Σ_c Y[c] = n
 
 `Σ clamp(g·X·q, L, U)` is nondecreasing and piecewise linear in `g`. A semismooth Newton iteration ends on the exact linear piece, and variable fixing takes over when it does not.
 
+With row bounds inside a cell, `R(g · X[c] · q[c])` (`00-overview.md`) takes the place of the clamp, and `RowBounds::project` finds `g`.
+
 **Zero targets**: a cell of a category with target 0 has `q[c] = 0`, so the projection puts it at its floor `L_c`. Only when the other cells cannot hold `n` even at their caps do the zero-target cells share the rest. They share it in the shape of the current `X`, which follows the margins with positive targets.
 
 **Dykstra correction**: `q[c] = g · X[c]·q[c] / Y[c]`, the input of the projection over its output. It is 1 on a free cell, above 1 at a cap and below 1 at a floor, and is limited to `[e^-30, e^30]`. This is what makes the combined iteration converge to the *joint* KL projection rather than oscillating.
@@ -64,7 +66,7 @@ flowchart TD
 - **Marginal sweep + capacity projection** alternate each iteration.
 - **Dykstra state** `q[c]` is carried across iterations (this solver is *not* stateless → no acceleration wrapper, unlike Raking and Greenkhorn).
 - The run stops at the tolerance, at a plateau of the convergence rule (status 5) or at `max_iterations` (status 4).
-- **Finalize**: Σw=n already holds up to rounding; the `bounds_mode` step still runs (cell: cell masses in `[L_c, U_c]`; unit: per-obs water-fill).
+- **Finalize**: Σw=n already holds up to rounding; the `bounds_mode` step still runs (cell: cell masses in `[L_c, U_c]`; unit: each cell mass goes to its rows as in the loop).
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, sweeps 1 to 10 and every 10th sweep: scoring every sweep costs up to 11% more time. Each is scored on the weights the exit would return for it.
 
 ## Advantages

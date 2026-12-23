@@ -5,6 +5,9 @@
 // weight that was trimmed forgets the factor that took it past its cap. So a run that meets the
 // targets stays within the caps, but it is not the point closest to the design weights when a cap
 // binds (oris gives that point).
+// Unit mode with design weights that differ inside a cell: a step acts on cells, so the rows of a cell share
+// one factor Z / D and are trimmed at their own caps (RowBounds). A cell forgets its factor only when all its
+// rows are trimmed. A state per row would forget more: its weights were farther from the design weights.
 //
 // accelerate: between two sweeps SQUAREM (scheme SqS3) extrapolates the log factors of the
 // categories. A jump that could move farther from a solution (Raker::jump) is halved up to three times,
@@ -41,6 +44,9 @@ struct Raker {
     const double n;
     const std::vector<double>&L, &U;
     std::vector<double> X;             // the current weights (cell masses), inside the bounds
+    RowBounds rows;
+    std::vector<double> Z;             // with row bounds: X = R(Z), Z trimmed where all rows of the cell are on a bound
+    std::vector<double> z, y;          // scratch
     std::vector<int> off;              // slot of category j of margin k: off[k] + j; the last one is "missing"
     std::vector<std::vector<std::vector<int>>> cells;  // per margin and category; the last list is "missing"
     std::vector<double> lo, hi, lf;    // per slot: the least and largest mass, the log factor of the last sweep
@@ -76,6 +82,8 @@ struct Raker {
             }
         }
         lf.assign(off[st.K], 0.0);
+        rows.build(ct, st.n, st.weights, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
+        if (rows.on) { Z = D; z.resize(ct.M_cell); y = z; }
         idx.resize(big);
         S.assign(big, 0.0);
         T = S;
@@ -85,6 +93,15 @@ struct Raker {
     double fill(int k, int j, double t, std::vector<double>& x) {
         const std::vector<int>& v = cells[k][j];
         double g = 1.0;
+        if (rows.on) {
+            const int m = static_cast<int>(v.size());
+            for (int i = 0; i < m; i++) z[i] = Z[v[i]];
+            rows.project(z.data(), v.data(), m, t, y.data(), g);
+            for (int i = 0; i < m; i++) x[v[i]] = y[i];
+            if (&x == &X) for (int i = 0; i < m; i++)
+                if (z[i] > 0.0) Z[v[i]] = std::min(std::max(g * z[i], rows.low(v[i])), rows.high(v[i]));
+            return g;
+        }
         std::copy(v.begin(), v.end(), idx.begin());
         kl_box_project(x.data(), idx.data(), static_cast<int>(v.size()), t,
                        [&](int c) { return L[c]; }, [&](int c) { return U[c]; }, nullptr, &g);
@@ -186,6 +203,25 @@ struct Raker {
                 for (int c = 0; c < m; c++) e[c] += v[std::min(static_cast<unsigned>(q[c]), na)];
             }
             bulk_exp_clipped(e, z, m, 700.0);
+            if (rows.on) {
+                for (int c = 0; c < m; c++) {
+                    double& x = Z[b + c];
+                    if (!(x > 0.0)) continue;
+                    const double y = x * z[c], w = std::min(std::max({y, rows.low(b + c), DBL_MIN}), rows.high(b + c));
+                    const int p = rows.piece(b + c, x);  // the integral of R over log Z, from x to w
+                    rows.walk(p, rows.piece(b + c, w), x, w - x, [&](int i, double u, double v, double len) {
+                        if (rows.fixed[i] > 0.0) gain -= rows.fixed[i] * log_ratio(v, u);
+                        gain -= rows.slope[i] * len;
+                    });
+                    if (w != y || e[c] > 700.0) {
+                        const double cut = e[c] + std::log(x) - std::log(w);
+                        gain -= cut * (cut > 0.0 ? std::min(U[b + c], n) : L[b + c]);
+                    }
+                    x = w;
+                }
+                rows.masses(Z.data() + b, X.data() + b, b, m);
+                continue;
+            }
             double* x = X.data() + b;
             const double *l = L.data() + b, *h = U.data() + b;
             for (int c = 0; c < m; c++) {
@@ -229,7 +265,7 @@ RakingResult raking_solve(CalibState& st) {
     // SQUAREM: two sweeps from one state give the log factors r and r + v, and
     // the next state is the present one times exp(2 (a - 1) r + (a^2 - 1) v), a = |r| / |v|.
     int in_cycle = 0;                     // sweeps of the present cycle
-    std::vector<double> r, r2, d, X_kept, err_kept;  // r2, X_kept, err_kept: the state before the extrapolation
+    std::vector<double> r, r2, d, X_kept, Z_kept, err_kept;  // r2, X_kept, err_kept: the state before the extrapolation
     CellMetrics kept;                     // the metrics of the last sweep that counted
     const auto extrapolate = [&] {
         double rr = 0.0, vv = 0.0;
@@ -244,6 +280,7 @@ RakingResult raking_solve(CalibState& st) {
         double a = std::min(std::sqrt(rr / vv), kMaxStep);
         d.resize(r.size());
         X_kept   = s.X;
+        Z_kept   = s.Z;
         r2       = s.lf;
         err_kept = err;
         // The margin KL is blind to a cell with a tiny mass: it can fall while such a cell loses what many
@@ -254,6 +291,7 @@ RakingResult raking_solve(CalibState& st) {
                 d[i] = (a - 1.0) * (2.0 * r[i] + (a + 1.0) * (s.lf[i] - r[i]));
             if (s.jump(d) >= 0.0) return true;
             s.X = X_kept;
+            s.Z = Z_kept;
         }
         return false;
     };
@@ -276,6 +314,7 @@ RakingResult raking_solve(CalibState& st) {
         const bool rejected = jumped && !(be.cm.marginal_kl <= kept.marginal_kl);
         if (rejected) {
             s.X.swap(X_kept);
+            s.Z.swap(Z_kept);
             s.lf.swap(r2);
             err.swap(err_kept);
             be.cm = kept;
