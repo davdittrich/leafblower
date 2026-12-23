@@ -1,5 +1,21 @@
 # leafblower 0.1.2
 
+* A run now ends when more iterations cannot help, and it reports the tolerance that it used.
+
+  - The rules `"improvement"` and `"plateau"` also end a run whose fit counts as exact for `max_err`, `mean_err`,
+    `grake_norm`, `l1_weight` and `chi2`, not only for the KL metrics. Before, a solved problem could spend all of
+    `max_iterations` and return status 4 at an error of 1e-13. Such a run can now end at an error of up to 2.2e-8.
+    For a closer fit, set `absolute`; a value below 1e-15 now counts too.
+  - `"oris"` and `"sinkhorn"` with a named metric stop when the fit is flat and they prove that no weights within the
+    bounds meet the tolerance. Before, they used all of `max_iterations`. `"oris"` then returns status 6 and not 4,
+    `"sinkhorn"` 5 and not 4. The value of the metric can be higher than after all iterations: with `max_err` and at
+    most 500 iterations, by more than 1% in 12 of 341 random problems without a solution, and by 9% at most.
+    With `chi2` it was more than 1% higher in 20 of 338, and 3.6 times as high in the worst one.
+  - `convergence_used$tol` and `$rule` name the tolerance that ended the run, or the one that it misses, for every
+    method. Before, a missed `absolute` was reported as .001 or 0. `"newton_kl"`, `"logit"`, `"chebyshev"` and
+    `"greg"` test only the absolute tolerance, so they report the rule `"threshold"`.
+  - `"chebyshev"` can return other weights, because its `"oris"` warm start now ends earlier.
+
 * `method = "auto"` now always runs `"oris"` first. Before, it chose `"oris"`, `"raking"` or `"newton_kl"` from the
   shape of the data. It runs `"newton_kl"` as a second method only when that can still help: after status 1 or 4 of
   `"oris"`, and after status 6 when the metric is not `"marginal_kl"`. It returns the better fit.

@@ -9,7 +9,6 @@ struct ChebyshevResult {
     CalibResult base;
     // ── Chebyshev-specific extras ──
     // Chebyshev defaults differ from CalibResult: set in chebyshev.cpp init block.
-    //   convergence_rule=0, convergence_tol=0.0,
     //   convergence_solver_objective=inf
     int    n_factorizations             = 0;   // Mehrotra audit counter
     int    n_bounds_violated            = 0;   // CR-D11b (j7x8.16): cell-mode bound-active count

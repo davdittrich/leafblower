@@ -110,7 +110,6 @@ void oris_finalize(
     ORISResult&                               res,
     const CellTable&                          ct,
     BestExit&                                 be,
-    bool                                      absolute_tol_fired,
     const std::vector<std::pair<int,double>>& probe_samples
 ) {
     constexpr double kInfeasStallRatio = 10.0;
@@ -122,11 +121,6 @@ void oris_finalize(
     // The metric is that of the RETURNED weights; the classification below reads it.
     const double selected_ret =
         lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
-
-    // populate convergence diagnostics at solver exit.
-    res.base.convergence_rule               = static_cast<int>(st.convergence_cfg.rule);
-    res.base.convergence_tol = (absolute_tol_fired || !(st.convergence_cfg.pct_tol > 0.0))
-        ? st.convergence_cfg.absolute_tol : st.convergence_cfg.pct_tol;
 
     // GH #1 T4b: the ONE status classification of oris; the first match wins.
     // 0 met > 4 budget spent > 6 stopped early. "Met" needs

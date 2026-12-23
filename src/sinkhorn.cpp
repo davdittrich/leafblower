@@ -17,16 +17,6 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
 
     SinkhornResult res;
     res.base.status               = RK_ERR_NOCONV;
-    res.base.convergence_rule     = 0;    // sinkhorn: no improvement criterion
-    // CR-C10 (kxna.10): report the tolerance that actually governs the run on EVERY
-    // exit path (STALL/BUDGET/INFEAS), not a hardcoded 0.001. Precedence mirrors
-    // check_convergence (used at the convergence check below): pct_tol, else
-    // absolute_tol, else the st.tol_abs fallback. mark_converged overwrites this on OK.
-    res.base.convergence_tol      = st.convergence_cfg.pct_tol > 0.0
-                                        ? st.convergence_cfg.pct_tol
-                                        : (st.convergence_cfg.absolute_tol > 0.0
-                                               ? st.convergence_cfg.absolute_tol
-                                               : st.tol_abs);
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
 
     CellTable ct;
@@ -64,6 +54,8 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     double g = 1.0;                   // its multiplier, the start of the next one
     std::vector<double> X_prev(X);
     double prev_metric_for_rule = std::numeric_limits<double>::infinity();
+    FlatFit fit_flat;
+    const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
 
     for (int iter = 1; iter <= st.inner_max_iter; iter++) {
         res.base.iterations = iter;
@@ -147,14 +139,16 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
 
             if (lbw::check_convergence(st, m, prev_metric_for_rule, [&] {
                     return lbw::still_moving(st, ct, cat_offset, r, 1.0, L_cell, U_cell); })) {
-                lbw::mark_converged(res, st.convergence_cfg, iter, st.tol_abs);
+                lbw::mark_converged(res, iter);
                 break;
             }
+            // As in oris: no weights within the caps can meet the tolerance, and the fit is flat.
+            if (iter > 1 && fit_flat(be) &&
+                proven_out_of_reach(st, ct, cat_offset, r, L_cell, U_cell, false, tolerance_mass(st, tol))) break;
         }
     }
 
-    if (res.base.status == RK_ERR_NOCONV && res.base.iterations >= st.inner_max_iter)
-        res.base.status = RK_ERR_BUDGET;
+    if (res.base.status == RK_ERR_NOCONV) res.base.status = unmet_status(res.base.iterations, st);
 
     // Status 0 only when the selected metric on the returned weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st,

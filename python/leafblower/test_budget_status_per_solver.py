@@ -111,7 +111,7 @@ def test_t3_a_budget_inside_the_chebyshev_warm_start_returns_its_best():
         _run(_p(), "oris", 1)["max_error"], rel=1e-9)
 
 
-@pytest.mark.parametrize("B", [1, 5, 50, 52])
+@pytest.mark.parametrize("B", [1, 5, 30, 37])
 def test_t3_the_warm_start_of_chebyshev_spends_the_same_budget(B):
     assert _si(_run(_p(), "chebyshev", B)) == (4, B)
 

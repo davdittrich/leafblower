@@ -9,10 +9,10 @@
 // apply_rule behaviour (all rules require tol > 0 and finite curr):
 //   THRESHOLD  : curr < tol, or a KL metric below its rounding level (kl_rounding_level)
 //   IMPROVEMENT: |curr - prev| / prev < tol
-//                Special: curr <= 1e-15 → trivially converged (metric at machine zero).
-//                Skip (false) when prev is non-finite or prev <= 1e-15 (first check).
+//                Special: curr < history_floor → converged.
+//                Skip (false) when prev is non-finite (first check) or prev <= history_floor.
 //   PLATEAU    : !(curr < prev * (1 - tol))  — i.e. metric did not improve by ≥tol fraction.
-//                A KL metric <= 1e-15 has fired too, as in IMPROVEMENT.
+//                curr < history_floor has fired too, as in IMPROVEMENT.
 //                Skip (false) when prev is non-finite (first check).
 //
 // The caller is responsible for passing the correct local variable names for each
@@ -146,7 +146,8 @@ inline bool apply_rule(
     double    curr,
     double&   prev,   // in-out: updated to curr on return ONLY when not converged
     double    tol,
-    double    kl_level) noexcept
+    double    kl_level,
+    double    floor) noexcept  // history_floor
 {
     if (!std::isfinite(curr) || tol <= 0.0) return false;
 
@@ -157,11 +158,10 @@ inline bool apply_rule(
             break;
 
         case CalibRule::IMPROVEMENT: {
-            // When curr is at machine-zero the metric cannot improve further;
-            // treat relative change as 0 (trivially converged).
-            if (curr <= 1e-15) {
+            // At the floor the metric counts as exact: treat the relative change as 0.
+            if (curr < floor) {
                 converged = true;
-            } else if (std::isfinite(prev) && prev > 1e-15) {
+            } else if (std::isfinite(prev) && prev > floor) {
                 const double rel = std::fabs(curr - prev) / prev;
                 converged = (rel < tol);
             }
@@ -177,8 +177,7 @@ inline bool apply_rule(
             // not a plateau. Only evaluate when prev>0 or when both prev=0 and
             // curr=0 (metric genuinely flatlined at zero → legitimate plateau).
             if (std::isfinite(prev) && (prev > 0.0 || curr <= 0.0)) {
-                converged = !(curr < prev * (1.0 - tol)) ||
-                            (kl_level > 0.0 && prev > 0.0 && curr <= 1e-15);
+                converged = !(curr < prev * (1.0 - tol)) || (prev > 0.0 && curr < floor);
             }
             break;
     }
@@ -257,6 +256,16 @@ inline double convergence_abs_tol(const CalibConvergenceCfg& cfg,
     return pct_thr ? cfg.pct_tol : tol_abs_fallback;
 }
 
+/// A history rule has fired at a metric below this value: there the metric counts as exact. For KL and chi2
+/// 1e-15. A margin with that KL has share errors of at most sqrt(1e-15 / 2) = 2.2e-8 (Pinsker), the floor of the
+/// other metrics. Below it a run can fall by 1% per check for thousands of sweeps and gain only digits. The floor
+/// is never above the absolute tolerance of the run.
+inline double history_floor(const CalibConvergenceCfg& cfg, double tol_abs_fallback) noexcept {
+    const bool squared = cfg.metric == CalibMetric::KL || cfg.metric == CalibMetric::MARGINAL_KL ||
+                         cfg.metric == CalibMetric::CHI2;
+    return std::min(squared ? 1e-15 : 2.2360679774997896e-8, convergence_abs_tol(cfg, tol_abs_fallback));
+}
+
 // Returns true when the convergence criterion fires. Updates prev_metric via apply_rule.
 // CalibState::tol_abs is the threshold when neither pct_tol nor absolute_tol is set.
 //
@@ -277,7 +286,8 @@ inline bool check_convergence(
     const double curr = select_metric(cfg.metric, m);
     const bool have_pct = (cfg.pct_tol > 0.0), have_abs = (cfg.absolute_tol > 0.0);
     const bool c_abs = have_abs && (curr < std::max(cfg.absolute_tol, level));
-    const bool c_pct = have_pct && apply_rule(cfg.rule, curr, prev_metric, cfg.pct_tol, level);
+    const bool c_pct = have_pct && apply_rule(cfg.rule, curr, prev_metric, cfg.pct_tol, level,
+                                               history_floor(cfg, st.tol_abs));
     if (have_pct && have_abs) {
         const bool halting = (cfg.stop_when == CalibStopWhen::ALL)
                              ? (c_pct && c_abs) : (c_pct || c_abs);
@@ -1186,19 +1196,23 @@ inline int max_cats_count(int K, const int* cat_counts) noexcept {
 // or target errs by up to 2^-1075 = u DBL_MIN, so the terms of size are at least DBL_MIN. An overflow
 // makes the bound Inf or NaN: no proof.
 // A solution holds at most n in a cell and only L in a cell of a zero-target category, so U is at most that.
+// dev > 0: no such u keeps every |S_j - t_j D| <= dev either (tolerance_mass). Then r'(S - T) >= -dev sum |r_j - m|
+// for every constant m, because S - T sums to 0 in a margin; m is the mean of r. A zero-target category j can hold
+// dev above L, which adds at most dev max (g_c - nu)_+ over its cells. Rounding: r_j - m and g_c - nu err like g_c,
+// in proportion to |r_j| + |m| and G_c + |nu|, so dev times these joins size.
 // or_empty also returns true when r leaves a margin with missing rows almost no mass in its categories:
 // every such cell with room above L has g_c <= nu - b, so a u that meets the targets has at most
 // (right side - r'T) / b above L there. The limit is n / 1000. The run then only moves mass to the missing rows.
 inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
                                 const std::vector<int>& cat_offset, const std::vector<double>& r,
                                 const std::vector<double>& L, const std::vector<double>& U,
-                                bool or_empty = false) {
+                                bool or_empty = false, double dev = 0.0) {
     const int M = ct.M_cell;
     const double n = static_cast<double>(st.n);
     std::vector<double> g(M, 0.0), G(M, 0.0), q(r), cap(M);
     for (int c = 0; c < M; c++) cap[c] = std::min(U[c], n);  // no cell can hold more than n
     row_multipliers(st, ct, cat_offset.data(), q.data());
-    double rT = 0.0, size = n * DBL_MIN;
+    double rT = 0.0, size = n * DBL_MIN, slack = 0.0, dev_size = 0.0;
     for (int k = 0; k < st.K; k++) {
         const double *rk = q.data() + cat_offset[k], *r0 = r.data() + cat_offset[k];
         double R = 0.0;  // with missing rows: the bound of the terms of row_multipliers, and the right side is 0
@@ -1214,6 +1228,13 @@ inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
             g[c] += rk[j];
             G[c] += std::fabs(r0[j]) + R;
             if (st.targets[k][j] == 0.0) cap[c] = L[c];  // a solution has no mass here
+        }
+        if (!(dev > 0.0)) continue;
+        double mean = 0.0;
+        for (int j = 0; j < st.cat_counts[k]; j++) mean += st.targets[k][j] * rk[j];
+        for (int j = 0; j < st.cat_counts[k]; j++) {
+            slack    += dev * std::fabs(rk[j] - mean);
+            dev_size += dev * (std::fabs(r0[j]) + R + std::fabs(mean));
         }
     }
     if (!std::isfinite(size)) return false;  // also keeps NaN out of the selection
@@ -1241,6 +1262,19 @@ inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
         support += f * (f > 0.0 ? cap[c] : L[c]);
         size += (G[c] + std::fabs(nu)) * cap[c];
     }
+    for (int k = 0; dev > 0.0 && k < st.K; k++) {
+        std::vector<double> top(st.cat_counts[k], 0.0), top_size(top);
+        for (int c = 0; c < M; c++) {
+            const int j = ct.g_per_cell[k][c];
+            if (j < 0 || st.targets[k][j] != 0.0 || !(U[c] > L[c])) continue;
+            top[j]      = std::max(top[j], g[c] - nu);
+            top_size[j] = std::max(top_size[j], G[c] + std::fabs(nu));
+        }
+        for (double v : top)      slack    += dev * v;
+        for (double v : top_size) dev_size += dev * v;
+    }
+    support += slack;
+    size    += dev_size;
     const double over  = rT - support;
     const double round = (static_cast<double>(M) + r.size() + st.K + 4.0) *
                          std::numeric_limits<double>::epsilon() * size;
@@ -1253,6 +1287,25 @@ inline bool proven_out_of_reach(const CalibState& st, const CellTable& ct,
         if (below < HUGE_VAL && round - over <= 1e-3 * below * n) return true;
     }
     return false;
+}
+
+/// The dev of proven_out_of_reach: the largest |S_j - t_j D| of a category in weights whose metric is computed
+/// below tol. The last term is the rounding of a share, as in kl_rounding_level.
+inline double tolerance_mass(const CalibState& st, double tol) noexcept {
+    const double n = st.n, cats = std::accumulate(st.cat_counts, st.cat_counts + st.K, 0.0);
+    double dev = HUGE_VAL;  // l1_weight is not a function of the weights: no proof
+    switch (st.convergence_cfg.metric) {
+        case CalibMetric::MAX_ERR:     dev = tol * n; break;
+        case CalibMetric::MEAN_ERR:    dev = tol * n * st.K; break;  // one margin can have the whole sum
+        case CalibMetric::GRAKE_NORM:  dev = tol * (n + 1.0); break;
+        // sum |S_j - t_j D| <= sqrt(tol n) over the bins that count (Cauchy-Schwarz). chi2 leaves out a bin with
+        // t_j D <= kMetricEps. It misses by at most that below, and by the sum of all other bins above.
+        case CalibMetric::CHI2:        dev = std::sqrt(tol * n) + kMetricEps * cats; break;
+        case CalibMetric::KL:                                        // Pinsker; the smoothed shares sum to 1 + C eps
+        case CalibMetric::MARGINAL_KL: dev = n * std::sqrt(0.5 * tol * (1.0 + kMetricEps * cats)); break;
+        default: break;
+    }
+    return dev + n * 8.0 * (n + 4.0) * 0x1p-53;
 }
 
 /// A run is not at its best fit when the log factors r, which its last `sweeps` sweeps added, still move two
@@ -1319,24 +1372,11 @@ inline double tangent_gap(int M, const double* s, const double* X, const double*
     return std::min(gap1, gap2) / n;
 }
 
-/// Populate standard convergence metadata on a result struct.
-/// ResT must have: .base.status (int), .base.convergence_metric (int),
-///                 .base.convergence_rule (int), .base.convergence_tol (double),
-///                 .base.convergence_iter (int).
+/// The run stopped at `iter` because its criterion fired. return_best reports the rule and its tolerance.
 template <typename ResT>
-inline void mark_converged(ResT& res, const CalibConvergenceCfg& cfg, int iter,
-                           double tol_abs_fallback) noexcept {
-    res.base.status             = RK_OK;
-    res.base.convergence_metric = static_cast<int>(cfg.metric);
-    res.base.convergence_rule   = static_cast<int>(cfg.rule);
-    // CR-C10b (kxna.22): when NEITHER cfg tol is set, check_convergence halts on the
-    // st.tol_abs fallback (`curr < tol_abs_fallback`), so report that same value here
-    // instead of a misleading pct_tol=0.0. Other cases unchanged (abs-only -> abs;
-    // any pct set -> pct), preserving existing reporting.
-    res.base.convergence_tol    = (cfg.absolute_tol > 0.0 && cfg.pct_tol == 0.0) ? cfg.absolute_tol
-                                : (cfg.pct_tol > 0.0)                            ? cfg.pct_tol
-                                : tol_abs_fallback;
-    res.base.convergence_iter   = iter;
+inline void mark_converged(ResT& res, int iter) noexcept {
+    res.base.status           = RK_OK;
+    res.base.convergence_iter = iter;
 }
 
 // Full cell-table setup: build_cell_table + X_init + bounds + cat_offset + validate.
@@ -1567,9 +1607,11 @@ struct FlatFit {
 /// base.best_weights, and reports the run from it. Sanctioned order: scale to n, bounds, one
 /// expansion (finalize_weights_buf); nothing rescales after it, and nothing clamps rows in cell
 /// mode (that distorts the margins). Returns the run's selected metric on the returned weights
-/// (report_returned_metrics), the value for regate_on_selected_metric.
+/// (report_returned_metrics), the value for regate_on_selected_metric. On every exit it reports the rule of the run
+/// and one tolerance: the one that ended the run, or the one it misses. history = false: the solver tests the
+/// absolute tolerance only.
 inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
-                          int& n_bounds_violated, int& n_bounds_clamped) {
+                          int& n_bounds_violated, int& n_bounds_clamped, bool history = true) {
     const std::vector<double>& X = be.best.best_weights;
     base.best_error         = be.best.best_metric;
     base.best_iter          = be.best.best_iter;
@@ -1581,7 +1623,16 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
                          n_bounds_violated, n_bounds_clamped);
     base.best_weights.assign(st.weights, st.weights + st.n);
-    return report_returned_metrics(st, be.ct, st.weights, base);
+    const double v = report_returned_metrics(st, be.ct, st.weights, base);
+    const CalibConvergenceCfg& cfg = st.convergence_cfg;
+    // The relative tolerance of a history rule: alone, with "any" when the absolute one is missed, with "all" when
+    // only the rule has not fired (status 0 on entry: the criterion fired).
+    const bool met = v < cfg.absolute_tol;
+    const bool relative = history && cfg.rule != CalibRule::THRESHOLD && cfg.pct_tol > 0.0 &&
+        (!(cfg.absolute_tol > 0.0) || (cfg.stop_when == CalibStopWhen::ANY ? !met : met && base.status != RK_OK));
+    base.convergence_rule = static_cast<int>(history ? cfg.rule : CalibRule::THRESHOLD);
+    base.convergence_tol  = relative ? cfg.pct_tol : convergence_abs_tol(cfg, st.tol_abs);
+    return v;
 }
 
 // ── Shared solver dispatch (SC1, leafblower-rywn) ──────────────────────────

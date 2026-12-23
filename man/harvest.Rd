@@ -92,7 +92,9 @@ the core scales them to sum n.}
       stop when metric falls below \code{tol} absolutely; \code{"plateau"} --
       stop when metric changes less than \code{tol} over a window. \code{"improvement"} and
       \code{"plateau"} do not end a run that misses its tolerance while its factors still
-      move the weights toward the targets.
+      move the weights toward the targets. They also end a run whose fit counts as exact: a value of
+      \code{kl}, \code{marginal_kl} or \code{chi2} below 1e-15, or of another metric below 2.2e-8.
+      A lower \code{absolute} replaces this limit.
     \item \code{tol}: tolerance value (default \code{0.001}).
     \item \code{stop_when}: \code{"any"} (default) or \code{"all"}.
   }
@@ -121,6 +123,10 @@ the core scales them to sum n.}
   \code{tol}, a share can still miss its target by up to \code{sqrt(tol / 2)}, for example
   .0007 with \code{absolute = 1e-6}. For a limit on the share errors, name the metric:
   \code{list(metric = "max_err", absolute = 1e-6)}.
+
+  \strong{A tolerance out of reach:} \code{oris} and \code{sinkhorn} stop when the fit is flat and they can
+  prove that no weights within the bounds meet the tolerance. The value of the metric can then be higher than
+  after all of \code{max_iterations}. There is no such proof for \code{l1_weight}.
 
   \strong{chi2 cross-solver note:} chi2 is not directly comparable
   across methods. ORIS uses unnormalized cell mass as \code{W_total};
@@ -235,7 +241,9 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
         \item \code{grake_norm}: survey-grake normalized residual
           max_k|misfit|/(1+|pop|).
         \item \code{convergence_used}: Named list with \code{metric}, \code{rule},
-          \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
+          \code{tol}, and \code{fired_at_iter}. \code{tol} is the tolerance that ended the run, or the one
+          that the run misses. \code{newton_kl}, \code{logit}, \code{chebyshev} and \code{greg} test only
+          the absolute tolerance (1e-6 when none is set).
         \item \code{best_error}: the value of the selected metric
           (\code{convergence_used$metric}) for the returned weights. Every method
           scores the start weights and its iterates on the weights it
