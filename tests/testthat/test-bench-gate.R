@@ -42,22 +42,17 @@ test_that("honest gate: leafblower_oris medium_100k_5margins bound/accuracy", {
   # alongside it. Both ceilings below apply to
   # leafblower_oris/medium_100k_5margins.
   #
-  # wall_s <= 0.5s: set in 2026-08 as half of the slowest doc-named competitor's
-  # time on this class (ReGenesees_e_calibrate, then 0.9051s). Measured 2026-12-22
-  # (benchmarks/results/oris_vs_competitors.csv): 0.0246s, ~20x headroom. Machine:
-  # AMD Ryzen 9 9950X3D 16-Core Processor, R 4.6.2 (2026-10-29),
-  # single-thread BLAS/LAPACK (see
-  # benchmarks/results/oris_vs_competitors_env.txt). Wall time is the
-  # most machine-sensitive column in this table, so the ceiling is set with
-  # deliberate headroom rather than at the measured value -- a gate pinned
-  # to the measurement would fail on a busier host and get disabled.
+  # wall_s <= 0.5s: set in 2026-08 as half of the time that the slowest doc-named
+  # competitor then needed on this class (ReGenesees_e_calibrate). The measured
+  # values are in benchmarks/results/oris_vs_competitors.csv, the machine in
+  # oris_vs_competitors_env.txt. Wall time is the most machine-sensitive column,
+  # so the ceiling has deliberate headroom -- a gate pinned to the measurement
+  # would fail on a busier host and get disabled.
   expect_lte(r$wall_s, 0.5,
              label = "wall_s: <=0.5s ceiling on leafblower_oris/medium_100k_5margins")
-  # n_eff >= 60000: measured n_eff=67478.2 on this row (same CSV), ~11%
-  # headroom below the measurement -- the same margin the pre-existing
-  # max_error<=1e-3 floor keeps below its own measured 7.59e-11. A floor
-  # clearly cleared today, sized to catch a real accuracy/deff regression
-  # rather than host noise.
+  # n_eff >= 60000: below the measured n_eff of this row (same CSV), as the
+  # max_error<=1e-3 floor is above its measured error. A floor clearly cleared
+  # today, sized to catch a real accuracy/deff regression rather than host noise.
   expect_gte(r$n_eff, 60000,
              label = "n_eff: >=60000 floor on leafblower_oris/medium_100k_5margins")
   cat(sprintf("honest gate: wall_s=%.4f max_error=%.3e max_w=%.4f n_eff=%.1f\n",
@@ -81,8 +76,8 @@ test_that("honest gate: leafblower_oris medium_100k_5margins bound/accuracy", {
 # on all three assertions below. The existing best_error<=1e-3 and elapsed<=30
 # thresholds are reconfirmed against this observation with large headroom (both cleared
 # by several orders of magnitude); this is NOT the 03-02 known_limit_k20_uniform
-# measurement (max_error 5.229e-03 on the skewed target) -- that is a different fixture
-# and its numbers are not comparable to this one's.
+# measurement on the skewed target -- that is a different fixture and its numbers are
+# not comparable to this one's.
 test_that("kk1204-shape regression floor: n=500k K=20 uniform target converges in <30s with best_error<1e-3", {
   skip_on_cran()
   skip_if(Sys.getenv("LBW_BENCH_GATE") == "")
