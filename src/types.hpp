@@ -78,7 +78,7 @@ struct CalibState {
     double tol_abs;
     int inner_max_iter;
     int verbose;
-    bool oris_auto_selected   = false;  // true iff AUTO routing selected ORIS; used for verbose prefix
+    bool oris_auto_selected   = false;  // set by auto_solve; used for verbose prefix
     rk_bounds_mode_t bounds_mode = RK_BOUNDS_CELL;  /* P3.1: per-obs vs cell-aggregate bounds */
     // ── Overlay config ──
     SchedulerMode        scheduler = SchedulerMode::ROUND_ROBIN;  // margin order of raking

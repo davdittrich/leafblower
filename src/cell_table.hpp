@@ -56,12 +56,6 @@ int build_cell_table(int n, int K,
                      const double* weights,
                      CellTable& out);
 
-// Cell count for AUTO routing, without the full CellTable. K <= 8: the exact count.
-// K > 8: the product of cat_counts, or n once that product reaches n.
-int estimate_M_cell(int n, int K,
-                    const int32_t* const* group_ids,
-                    const int* cat_counts);
-
 // Maximum K supported (prevents unbounded key allocation).
 inline constexpr int K_MAX = 64;
 

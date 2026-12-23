@@ -115,10 +115,7 @@ def test_weight_parity(method, tmp_path):
 
 
 def _make_correlated_fixture(tmp_path, n=5000, K=9, n_levels=5, n_clusters=50, seed=42):
-    """Generate a clustered fixture: K margins, n_clusters interaction cells in n rows.
-
-    K=9 passes the K>8 fast exit of estimate_M_cell, which then returns n.
-    """
+    """Generate a clustered fixture: K margins, n_clusters interaction cells in n rows."""
     rng = np.random.default_rng(seed)
     # n_clusters distinct row patterns, each repeated across n rows.
     cluster_patterns = rng.integers(0, n_levels, size=(n_clusters, K))

@@ -76,14 +76,19 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
   o <- .br_run(k$d, k$tg, "oris", 20L, max_weight = 130, min_weight = 0)
   expect_identical(a$alg, "newton_kl"); expect_lte(max(a$w), 130 + 1e-8)
   expect_lt(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(o$w, k$d, k$tg))
-  # (d) a status-6 primary fires the retry too; oris fits better here and stays.
+  # (d) GH1-F116: status 6 with marginal_kl is the best fit within .1%, so no second run follows.
   g <- gh1_gen_small()
   o <- .br_run(g$d, g$tg, "oris", 2000L, max_weight = 4, min_weight = 0)
   a <- .br_run(g$d, g$tg, "auto", 2000L, max_weight = 4, min_weight = 0, verbose = 1L)
   expect_identical(o$status, 6L)
-  expect_true(any(grepl("retrying with newton_kl", a$log)))
-  expect_true(any(grepl("newton_kl retry not kept", a$log)))
+  expect_false(any(grepl("newton_kl", a$log)))
   expect_identical(a$alg, "oris"); expect_identical(a$status, 6L); expect_identical(a$w, o$w)
+  # With max_err, status 6 says nothing about the best max error: the second run follows and wins.
+  mx <- list(metric = "max_err")
+  o <- .br_run(g$d, g$tg, "oris", 500L, max_weight = 4, min_weight = 0, convergence = mx)
+  a <- .br_run(g$d, g$tg, "auto", 500L, max_weight = 4, min_weight = 0, convergence = mx)
+  expect_identical(o$status, 6L); expect_identical(a$alg, "newton_kl")
+  expect_lt(gh1_mxe(a$w, g$d, g$tg), .9 * gh1_mxe(o$w, g$d, g$tg))
   # (e) guard: a better retry inside the caps is kept.
   for (s in c(3, 5, 7, 13)) {
     k <- gh1_k5(s)

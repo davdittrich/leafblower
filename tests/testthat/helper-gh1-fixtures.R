@@ -61,7 +61,7 @@ gh1_gen_small <- function(n = 20000, R = 8, seed = 1003, sk = 1.5, pz = 0.10) wi
     t <- t[levels(d[[v]])]; setNames(as.numeric(t), levels(d[[v]])) })
   list(d = d, tg = tg) })
 
-# GH1-T4b: five 5-level margins with one large target each (AUTO takes the severe-skew route).
+# GH1-T4b: five 5-level margins with one large target each.
 gh1_k5 <- function(seed) withr::with_seed(seed, { n <- 300
   d <- as.data.frame(setNames(lapply(1:5, function(k) factor(sample(letters[1:5], n, TRUE))), paste0("m", 1:5)))
   list(d = d, tg = lapply(d, function(f) setNames(c(.7, .075, .075, .075, .075), levels(f)))) })
