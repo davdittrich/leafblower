@@ -25,8 +25,10 @@ _RULE_NAMES   = ["threshold", "improvement", "plateau"]
 
 def _text(x):
     """Text of a value. A whole float has no ".0": pandas stores integer codes as floats when the
-    column has a missing value, and R prints them without it."""
-    return str(int(x)) if isinstance(x, (float, np.floating)) and float(x).is_integer() else str(x)
+    column has a missing value, and R prints them without it. Other floats have 15 digits, as in R."""
+    if not isinstance(x, (float, np.floating)):
+        return str(x)
+    return str(int(x)) if float(x).is_integer() else f"{float(x):.15g}"
 
 
 def _level_ids(df, targets):
@@ -453,10 +455,13 @@ def harvest(
     # already guards this; Python bypassed it, so max_iterations=0 collapsed the solver
     # loop to zero iterations and (for logit) returned all-zero weights with STALL — a
     # silently wrong result rather than an error.
-    if not isinstance(max_iterations, (int, np.integer)) or max_iterations < 1:
-        raise ValueError(
-            f"max_iterations must be a positive integer; got: {max_iterations!r}"
-        )
+    if (not isinstance(max_iterations, (int, np.integer)) or isinstance(max_iterations, bool)
+            or not 1 <= max_iterations <= 2**31 - 1):
+        raise ValueError(f"max_iterations must be a whole number from 1 to 2147483647; got: {max_iterations!r}")
+    for name, value in (("attach_weights", attach_weights), ("auto_collapse", auto_collapse),
+                        ("add_na_proportion", add_na_proportion)):
+        if not isinstance(value, (bool, np.bool_)):
+            raise ValueError(f"{name} must be True or False; got: {value!r}")
     if accelerate is not None and not isinstance(accelerate, (bool, np.bool_)):
         raise ValueError(f"accelerate must be True, False or None; got: {accelerate!r}")
 
@@ -468,11 +473,9 @@ def harvest(
     # CR-E5 (5ye4.5): runs AFTER dict→DataFrame coercion and _parse_target so
     # data[v].astype(str) and targets[v].items() operate on real DataFrame
     # columns / parsed dict-of-floats (was crashing on dict-data / DataFrame-targets).
-    # CR-E7 (5ye4.7): bool(auto_collapse) — truthy 1 enables, 0/False/None disable
-    # (was `is True`, which silently ignored auto_collapse=1).
     if isinstance(collapse_vars, str):
         collapse_vars = [collapse_vars]
-    if bool(auto_collapse) or collapse_vars is not None:
+    if auto_collapse or collapse_vars is not None:
         for v in targets if collapse_vars is None else collapse_vars:
             if v not in targets:
                 warnings.warn(f"collapse_vars: no target margin named '{v}'; ignored", UserWarning, stacklevel=2)
@@ -497,8 +500,7 @@ def harvest(
     else:
         w = np.ones(n, dtype=np.float64)
 
-    # CR-E7 (5ye4.7): bool() -- 0/False/None disable the pin.
-    if bool(add_na_proportion):
+    if add_na_proportion:
         margins = _pin_missing(margins, w)
 
     # c8w1: sparseness diagnostic (pre-solve)

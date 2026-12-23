@@ -204,7 +204,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 | Trajectory diagnostics | `src/oris_trajectory.cpp` | — |
 | Shared finalize | `src/calib_dispatch.hpp` | `return_best`, `finalize_weights_buf` |
 | Sources of the over-relaxed step | [bertrandmassias2021anderson], [thibault2021overrelaxed], [tibshirani2017dykstra] | guarded extrapolation, Lyapunov guard, dual blocks |
-| Rename history (NOT the algorithm source) | `docs/superpowers/specs/2026-04-23-ieppa-faithful-design.md` | iEPPA→ORIS correction; arXiv:2011.14312 + MATLAB in `docs/iEPPA/` |
+| Rename history (NOT the algorithm source) | `docs/superpowers/specs/2026-04-23-ieppa-faithful-design.md` | iEPPA→ORIS correction; the paper is [arXiv:2011.14312](https://arxiv.org/abs/2011.14312) |
 
 ## History & seminal sources
 

@@ -14,7 +14,7 @@ Description: Drop-in replacement for autumn::harvest() providing multiple
 License: MIT + file LICENSE
 Encoding: UTF-8
 NeedsCompilation: yes
-SystemRequirements: C++17 compiler, OpenMP (optional, for SIMD exp vectorisation)
+SystemRequirements: C++17 compiler
 Imports: stats
 Suggests: testthat (>= 3.0.0), bench, survey, PracTools (>= 1.4.0),
     arrow, callr, jsonlite, withr

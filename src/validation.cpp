@@ -33,12 +33,12 @@ int validate_calibrate_inputs(int n, int K,
         return RK_ERR_BADARG;
     };
 
+    if (K <= 0)     return err("at least one margin is required");
     if (!weights)   return err("weights pointer is NULL");
     if (!group_ids) return err("group_ids pointer is NULL");
     if (!cat_counts)return err("cat_counts pointer is NULL");
     if (!targets)   return err("targets pointer is NULL");
     if (n <= 0)     return err("n must be > 0");
-    if (K <= 0)     return err("K must be > 0");
     if (K > 64)     return err("K exceeds maximum (64); too many margin columns");
 
     // CR-D2 (j7x8.2): NaN bounds slip past the min>=max check (all NaN comparisons

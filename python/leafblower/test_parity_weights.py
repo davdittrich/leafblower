@@ -3,7 +3,6 @@ for all methods when both call the same C++ solver with identical input."""
 
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -23,15 +22,11 @@ from leafblower import harvest
 pytestmark = pytest.mark.usefixtures("current_r_package")
 
 # python/leafblower/test_parity_weights.py -> repo root is three levels up
-# (leafblower/ -> python/ -> repo root). Getting this wrong makes the
-# R-helper paths below resolve to nothing, which without the assertions
-# further down would silently degrade every test to pytest.skip instead
-# of failing collection loudly.
+# (leafblower/ -> python/ -> repo root). The assertions further down fail
+# collection if this is wrong.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 R_HELPER  = REPO_ROOT / "tests" / "parity" / "run_parity_r.R"
 assert R_HELPER.exists(), f"R_HELPER not found at {R_HELPER} — REPO_ROOT arithmetic is wrong"
-
-RSCRIPT_AVAILABLE = shutil.which("Rscript") is not None
 
 def _make_synthetic(tmp_path, seed=42, n=2000):
     rng = np.random.default_rng(seed)
@@ -64,8 +59,6 @@ def _r_weights(data_csv, targets_json, method, out_csv, max_iter=1000):
          str(data_csv), str(targets_json), method, str(out_csv), str(max_iter)],
         capture_output=True, text=True, timeout=120,
     )
-    if result.returncode == 2:
-        pytest.skip(f"R package not available: {result.stderr.strip()}")
     if result.returncode != 0:
         raise RuntimeError(f"Rscript failed:\n{result.stderr}")
     return pd.read_csv(out_csv)["weight"].to_numpy()
@@ -76,7 +69,6 @@ def _r_weights(data_csv, targets_json, method, out_csv, max_iter=1000):
 # test_chebyshev_default_tol_parity below, which compares status and iterations.
 # Slots 2 (removed lbfgsb), 7 (withdrawn Epic-K cp) and 8 (removed oris_soft)
 # are permanently reserved holes and intentionally absent; "auto" is not a solver.
-@pytest.mark.skipif(not RSCRIPT_AVAILABLE, reason="Rscript not found")
 @pytest.mark.parametrize("method", [
     "greenkhorn", "logit", "raking", "oris", "sinkhorn", "newton_kl",
     "chebyshev", "greg",
@@ -160,7 +152,6 @@ _CHEBYSHEV_SUBPROCESS_ENV = {**os.environ,
                               "MKL_NUM_THREADS": "1"}
 
 
-@pytest.mark.skipif(not RSCRIPT_AVAILABLE, reason="Rscript not found")
 def test_chebyshev_default_tol_parity(tmp_path):
     """R and Python must agree on weights, iter count, and status for chebyshev at tol=1e-4.
 
@@ -181,8 +172,6 @@ def test_chebyshev_default_tol_parity(tmp_path):
         capture_output=True, text=True, timeout=180,
         env=_CHEBYSHEV_SUBPROCESS_ENV,
     )
-    if result.returncode == 2:
-        pytest.skip(f"R package not available: {result.stderr.strip()}")
     if result.returncode != 0:
         raise RuntimeError(f"Rscript failed:\n{result.stderr}")
 

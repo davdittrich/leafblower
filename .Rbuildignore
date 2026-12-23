@@ -3,7 +3,6 @@
 ^\.wolf$
 ^tasks$
 ^python$
-^docs/iEPPA$
 ^\.git$
 ^cran-comments\.md$
 ^\.github$
@@ -15,12 +14,10 @@
 ^src/lbw_config\.h$
 ^CLAUDE\.md$
 ^benchmarks$
-^conftest\.py$
 ^\.metaswarm$
 ^\.worktrees$
 ^tests/testthat/fixtures$
 ^research$
-^tools/check_research_isolation\.R$
 ^cell_table_92c4f45\.cpp$
 ^cell_table_92c4f45\.hpp$
 ^ieppa_92c4f45\.cpp$

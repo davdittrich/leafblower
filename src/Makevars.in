@@ -12,7 +12,7 @@
 # -O3 is intentionally NOT set: R supplies the user/site -O level via $(CXXFLAGS)
 # in $(ALL_CXXFLAGS); a user wanting -O3 sets it in ~/.R/Makevars. WRE: "flags
 # such as -O2 ... are all specific to GCC" — packages must not hard-code them.
-PKG_CXXFLAGS = @CXXFLAGS_STD@ @OMP_FLAGS@ @SIMD_FLAGS@ @MAVX2_FLAG@ -I. -DSTRICT_R_HEADERS
+PKG_CXXFLAGS = @CXXFLAGS_STD@ @SIMD_FLAGS@ @MAVX2_FLAG@ -I. -DSTRICT_R_HEADERS
 PKG_LIBS = @MVEC_LIBS@ $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
 # DECORATIVE ONLY: R auto-globs src/*.cpp and IGNORES this list (no build rule
 # references PKG_SOURCES). Kept in sync with `ls src/*.cpp` for documentation.

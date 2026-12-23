@@ -24,6 +24,7 @@ static inline int scalar_int(SEXP x, const char* name) {
     if (TYPEOF(x) != INTSXP || LENGTH(x) != 1)
         Rf_error("leafblower: '%s' must be a length-1 integer (got type %s length %d)",
                  name, Rf_type2char(TYPEOF(x)), (int)LENGTH(x));
+    if (INTEGER(x)[0] == NA_INTEGER) Rf_error("leafblower: '%s' must be an integer, not NA", name);
     return INTEGER(x)[0];
 }
 
@@ -128,7 +129,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     const int K = LENGTH(group_ids_sexp);
     const int n = scalar_int(n_obs_sexp, "n_obs");
     if (n <= 0) Rf_error("n_obs must be a positive integer");
-    if (K <= 0) Rf_error("at least one margin is required (group_ids is empty)");
     if (TYPEOF(cat_counts_sexp) != INTSXP) Rf_error("cat_counts must be an integer vector");
     if (LENGTH(cat_counts_sexp) != K) Rf_error("cat_counts length != number of margins (K)");
     if (TYPEOF(targets_sexp) != VECSXP || LENGTH(targets_sexp) < K)

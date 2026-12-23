@@ -5,7 +5,5 @@
    Detection reproduces configure's probes (see python/CMakeLists.txt). */
 #ifndef LBW_CONFIG_H
 #define LBW_CONFIG_H
-#define LBW_HAS_OMP_SIMD @LBW_HAS_OMP_SIMD@
-#define LBW_HAS_OMP @LBW_HAS_OMP@
 #define LBW_HAS_GLIBC_MVEC @LBW_HAS_GLIBC_MVEC@
 #endif /* LBW_CONFIG_H */

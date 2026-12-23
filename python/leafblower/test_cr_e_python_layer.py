@@ -65,13 +65,11 @@ def test_auto_collapse_dataframe_targets():
     assert out["weights"].shape[0] == 100
 
 
-# ── 5ye4.7: truthiness gates (not identity) ─────────────────────────────────
-@pytest.mark.parametrize("val,collapses", [(1, True), (True, True),
-                                           (0, False), (False, False), (None, False)])
-def test_auto_collapse_truthiness(val, collapses):
-    # collapse_vars omitted (None) so only bool(auto_collapse) gates: 1/True enable,
-    # 0/False/None disable. 'rare' has count 1 (<30) so it folds into __other__ when
-    # enabled.
+# ── 5ye4.7: other values than True and False are errors (test_input_checks.py) ──
+@pytest.mark.parametrize("val,collapses", [(True, True), (False, False)])
+def test_auto_collapse_switch(val, collapses):
+    # collapse_vars omitted (None), so only auto_collapse decides. 'rare' has count 1 (<30),
+    # so it folds into __other__ when enabled.
     df = pd.DataFrame({"x": ["a"] * 50 + ["rare"] + ["b"] * 49})
     tgts = {"x": {"a": 0.5, "b": 0.49, "rare": 0.01}}
     out = harvest(df, tgts, auto_collapse=val)
@@ -80,12 +78,10 @@ def test_auto_collapse_truthiness(val, collapses):
     pd.testing.assert_series_equal(out["x"], df["x"])
 
 
-@pytest.mark.parametrize("val", [0, None, False])
-def test_add_na_proportion_disabled_values(val):
-    """0/None/False must all DISABLE NA-bin injection (was `is not False`)."""
+def test_add_na_proportion_disabled():
     df = pd.DataFrame({"x": ["a", "b", None, "a", "b", "a"]})
     tgts = {"x": {"a": 0.5, "b": 0.5}}
-    out = harvest(df, tgts, add_na_proportion=val, attach_weights=False)
+    out = harvest(df, tgts, add_na_proportion=False, attach_weights=False)
     # NA bin NOT injected → targets unchanged, no "NA" level in result targets.
     assert "NA" not in tgts["x"]  # caller dict never mutated
     assert out["weights"].shape[0] == 6
@@ -211,7 +207,7 @@ def test_max_iterations_below_one_rejected(mi):
     """R harvest guards max_iterations>=1; Python bypassed it, so max_iterations=0
     collapsed the loop and (logit) returned all-zero weights + STALL. Must raise."""
     df, tgts = _simple()
-    with pytest.raises(ValueError, match="max_iterations must be a positive integer"):
+    with pytest.raises(ValueError, match="max_iterations must be a whole number"):
         harvest(df, tgts, method="logit", max_iterations=mi)
 
 

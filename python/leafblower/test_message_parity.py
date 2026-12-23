@@ -1,7 +1,6 @@
 """One owner of the result text (rk_calibrate): R and Python give the same status and the same text."""
 import json
 import re
-import shutil
 import subprocess
 import warnings
 
@@ -53,7 +52,6 @@ def _mask(result):
     return re.sub(r"\d\.\d\de-(1[2-9]|[2-9]\d|\d{3})|0\.00e\+00", "~0", text)
 
 
-@pytest.mark.skipif(shutil.which("Rscript") is None, reason="Rscript not found")
 def test_status_and_text_are_the_same_in_r_and_python(current_r_package, tmp_path):
     empty = unmet_p()[1]
     empty["a"].update({"q": .3, "none": .1})  # a target above 0 for a level without rows

@@ -9,8 +9,6 @@ import pytest
 
 from leafblower import design_effect
 
-pytestmark = pytest.mark.usefixtures("current_r_package")
-
 
 def test_r_python_parity_kish_1arg():
     """1-arg Kish: Python and R formula produce identical float."""
@@ -20,6 +18,7 @@ def test_r_python_parity_kish_1arg():
     assert d_py == pytest.approx(expected, rel=1e-12)
 
 
+@pytest.mark.usefixtures("current_r_package")
 def test_r_python_parity_4arg_same_c_entry():
     """4-arg: Python and R both call rk_design_effect → byte-identical deff_H."""
     np.random.seed(2024)
