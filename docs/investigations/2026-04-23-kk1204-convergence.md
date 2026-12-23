@@ -1,3 +1,10 @@
+---
+type: Investigation
+title: "Convergence on 20 uniform margins"
+description: "Why no method reaches 1e-6 on a million rows with 20 random margins: every row is its own cell."
+tags: [investigation, history]
+---
+
 # kk1.20.4 Convergence + Wall-Clock Investigation
 
 **Date:** 2026-04-23

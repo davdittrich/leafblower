@@ -1,3 +1,14 @@
+---
+type: Method
+title: "sinkhorn"
+description: "Sinkhorn scaling with a Dykstra projection onto the weight bounds."
+tags: [method, kl]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: sinkhorn
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/sinkhorn.cpp
+---
+
 # SINKHORN — Sinkhorn with Dykstra Capacity Projection
 
 > Enum: `RK_ALG_SINKHORN = 4`
@@ -65,9 +76,9 @@ flowchart TD
 
 - **Marginal sweep + capacity projection** alternate each iteration.
 - **Dykstra state** `q[c]` is carried across iterations (this solver is *not* stateless → no acceleration wrapper, unlike Raking and Greenkhorn).
-- The run stops at the tolerance, at a plateau of the convergence rule (status 5) or at `max_iterations` (status 4).
+- The run stops at the tolerance, at a plateau of the convergence rule (status 5) or at `max_iterations` (status 4). It also stops with status 5 when the fit is flat and it proves that no weights within the caps meet the tolerance (`proven_out_of_reach`).
 - **Finalize**: Σw=n already holds up to rounding; the `bounds_mode` step still runs (cell: cell masses in `[L_c, U_c]`; unit: each cell mass goes to its rows as in the loop).
-- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, sweeps 1 to 10 and every 10th sweep: scoring every sweep costs up to 11% more time. Each is scored on the weights the exit would return for it.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, sweeps 1 to 10, every 10th sweep, and the last sweep of the budget when it meets the tolerance. Scoring every sweep costs up to 11% more time. Each is scored on the weights the exit would return for it.
 
 ## Advantages
 
@@ -106,7 +117,7 @@ A power step `scale = ratio^ω` [thibault2021overrelaxed] is over-relaxation onl
 |-----------|------|-------------|
 | Capacity projection | `src/calib_dispatch.hpp` | `kl_box_project_all`, `kl_box_project` |
 | Dykstra correction | `src/sinkhorn.cpp` | `q[c]`, `X_q`, `X_proj` |
-| Marginal sweep | `src/sinkhorn.cpp` | `scale[j]`, `S_kj` |
+| Marginal sweep | `src/sinkhorn.cpp` | `scale[j]`, `bucket` |
 | Finalize | `src/calib_dispatch.hpp` | `finalize_weights_buf` |
 
 ---

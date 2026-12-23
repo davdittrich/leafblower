@@ -1,6 +1,19 @@
+---
+type: Comparison
+title: "Method overview"
+description: "What the eight calibration methods share, how they differ, and which one to choose."
+tags: [method, comparison]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: calib_dispatch
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/calib_dispatch.hpp
+  - id: leafblower
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/leafblower.h
+---
+
 # Weighting Methods — Comparative Overview
 
-Eight distinct calibration ("weighting") solvers live in the C++ core (`src/`). Names in the codebase are *mostly* faithful, but the mathematical identity below is read from the **actual update rules**, not the labels. `RK_ALG_AUTO = 0` is a **dispatcher**, not a method; enum slot `2` is removed (was LBFGSB).
+Eight distinct calibration ("weighting") solvers live in the C++ core (`src/`). Names in the codebase are *mostly* faithful, but the mathematical identity below is read from the **actual update rules**, not the labels. `RK_ALG_AUTO = 0` is a **dispatcher**, not a method; enum slots `2`, `7` and `8` are removed (were LBFGSB, GRAKE and oris_soft).
 
 All eight solve the same shape of problem — **adjust design weights so every marginal total hits its target** — and differ in (a) the *distance/objective* they keep weights close under, (b) the *algorithm class*, and (c) *how hard per-cell bounds are enforced*.
 
@@ -21,7 +34,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
 |--------|------|-----------------|----------------------|-------|-----------------|---------------|------------------------|------------------|-----------------|
 | **ORIS** | 1 | IPF / Sinkhorn + guarded over-relaxed step | KL (I-divergence) | 1st | every margin sum reads the masses within the box | cheap | built in | metric improvement / plateau; proof that no solution exists | Strong |
 | **Raking** | 3 | Cyclic IPF, trimmed in each step, + SQUAREM | none under a cap (KL without one) | 1st | inline trimming (hard, each step) | cheap-medium | SQUAREM built in | metric improvement / plateau; proof that no solution exists | Strong (targets met) |
-| **Sinkhorn** | 4 | Sinkhorn + Dykstra | KL on margins+box | 1st | Dykstra correction + `kl_box_project_all` | medium | ❌ (stateful) | improvement rule (STALL) | Strong if a solution exists |
+| **Sinkhorn** | 4 | Sinkhorn + Dykstra | KL on margins+box | 1st | Dykstra correction + `kl_box_project_all` | medium | ❌ (stateful) | metric improvement / plateau; proof that no solution exists | Strong if a solution exists |
 | **Greenkhorn** | 9 | Greedy coordinate IPF on log factors | bounded KL | 1st | exact KL box projection each step | cheap/step | ✅ | metric improvement / plateau; proof that no solution exists | Moderate→Strong |
 | **Chebyshev** | 5 | Mehrotra interior-point LP | minimax (L∞) margin error | 2nd | LP box inequalities | heavy | ❌ | gap to a lower bound ≤ 1e-6 of the error (1e-5 with missing rows) | Strong |
 | **GREG** | 6 | Augmented Lagrangian + Newton (QP) | χ² distance (Deville–Särndal linear) | 2nd | clamp at the total n in each step | medium-heavy | ❌ | proved distance to the smallest margin chi² ≤ 1e-9 | Strong |
@@ -76,7 +89,7 @@ All eight solve the same shape of problem — **adjust design weights so every m
 
 ## Bibliography
 
-All citations in the per-method docs resolve against [`references.bib`](references.bib) (BibTeX, ~45 entries). Each method doc carries its own `## References` section listing the keys it cites; shared seminal sources (Csiszár 1975, Sinkhorn–Knopp 1967, Deville–Särndal 1992, …) are single entries reused across methods.
+All citations in the per-method docs resolve against [`references.bib`](references.bib) (BibTeX). Each method doc carries its own `## References` section listing the keys it cites; shared seminal sources (Csiszár 1975, Sinkhorn–Knopp 1967, Deville–Särndal 1992, …) are single entries reused across methods.
 
 ## Enum reference (`src/leafblower.h`)
 
@@ -88,6 +101,7 @@ RK_ALG_RAKING     = 3   // cyclic IPF, trimmed at the bounds in each step (+ SQU
 RK_ALG_SINKHORN   = 4   // Sinkhorn + Dykstra (KL on margins+box)
 RK_ALG_CHEBYSHEV  = 5   // Mehrotra interior-point (minimax LP)
 RK_ALG_GREG       = 6   // augmented Lagrangian + Newton (χ², Deville–Särndal)
+// 7 = removed (was GRAKE)
 // 8 = removed (was ORIS_SOFT)
 RK_ALG_GREENKHORN = 9   // greedy coordinate-descent IPF (largest margin KL)
 RK_ALG_LOGIT      = 10  // logit-link Newton

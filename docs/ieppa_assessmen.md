@@ -1,3 +1,12 @@
+---
+type: Assessment
+title: "Assessment of the iEPPA solver"
+description: "How the solver now named oris differed from standard raking when it was still named iEPPA."
+tags: [oris, history]
+status: deprecated
+superseded_by: /methods/oris.md
+---
+
 > Superseded by docs/methods/oris.md. This document was written when the solver was named iEPPA; it has since been renamed to ORIS (Over-Relaxed Iterative Scaling). References to "iEPPA" below are historical.
 
 This is a beautifully engineered piece of C++ code. You are implementing a Block Coordinate Descent (BCD) approach using Sinkhorn iterations (ORIS, formerly iEPPA), complete with a clever dual-path (linear/log-space) execution to balance speed with numerical stability. 

@@ -1,3 +1,14 @@
+---
+type: Method
+title: "greenkhorn"
+description: "Raking that always updates the margin with the largest error."
+tags: [method, kl]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: greenkhorn
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/greenkhorn.cpp
+---
+
 # GREENKHORN — Greedy Coordinate-Descent IPF
 
 > Enum: `RK_ALG_GREENKHORN = 9`
@@ -31,7 +42,9 @@ if Σ_c X_c ≠ n:                                    (a bound, or rows without 
     the same step on all cells with target n,      λ_total += log m
 ```
 
-`m` is `T n / Σ Z` when no bound binds. Otherwise the shared projection (`kl_box_project_all`) returns it. A category above its capacity goes to its upper bounds; of the factors `m` that do this, it takes the one nearest to 1. A category with target 0 stays at its lower bound.
+A margin with missing rows uses the targets `T_{k*,j} c`. Here `c` is the total of the named categories in the KL projection, held inside the box (`named_root`).
+
+`m` is the target total divided by `Σ Z` when no bound binds. Otherwise the shared projection (`kl_box_project_all`) returns it. A category above its capacity goes to its upper bounds; of the factors `m` that do this, it takes the one nearest to 1. A category with target 0 stays at its lower bound.
 
 `Z` stays within `[e^-690, e^690]`. Outside that range the solver forms `Z` from `λ` after each step, so no factor is lost, and a start weight of 2^-1074 keeps its support.
 
@@ -143,7 +156,7 @@ Leafblower applies Greenkhorn to the survey calibration / raking problem — **n
 
 | Axis | OT literature | Leafblower |
 |------|--------------|-----------|
-| Variables | Transport matrix P ∈ ℝ^{n×n} | Cell weight vector X ∈ ℝ^M, M = product of category counts |
+| Variables | Transport matrix P ∈ ℝ^{n×n} | Cell weight vector X ∈ ℝ^M, M = number of category combinations in the data |
 | Marginals | Two (row r, col c) | K ≥ 1 arbitrary margins |
 | Regulariser | Entropic (λ·H(P)) | None — pure IPF / raking |
 | Hard bounds | Typically unconstrained | Per-cell box `[L_cell, U_cell]` from `bounds_mode`, or the bounds of the rows in unit mode |

@@ -1,3 +1,10 @@
+---
+type: Benchmark Report
+title: "Performance"
+description: "Measured run time and accuracy of every method beside its closest competitor, and the command that repeats it."
+tags: [performance, benchmark]
+---
+
 # Performance
 
 Every number in the tables of this page comes from two measured files:

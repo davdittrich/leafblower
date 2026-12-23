@@ -1,3 +1,10 @@
+---
+type: Investigation
+title: "Levenberg-Marquardt damping for newton_kl"
+description: "Damping made newton_kl converge, but the error stayed above the limit of 1e-4."
+tags: [investigation, history]
+---
+
 # Newton-KL LM-Damping Convergence Fix — Result
 
 **Date:** 2026-05-01

@@ -1,3 +1,16 @@
+---
+type: Method
+title: "oris"
+description: "Over-relaxed iterative scaling, the default method: raking on log factors with a guarded longer step."
+tags: [method, kl]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: oris
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/oris.cpp
+  - id: dual_sweep
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/dual_sweep.hpp
+---
+
 # ORIS — Over-Relaxed Iterative Scaling
 
 > Enum: `RK_ALG_ORIS = 1`
@@ -59,7 +72,9 @@ B · Σ_kj t_kj d_kj − Σ_c X_c(lf + d) · e_c  ≥  its own rounding bound   
 
 The bound covers subnormal values too. `h` is concave, so this proves `h(lf + d) ≥ h(lf)`. No difference of two values of `h` is formed, so nothing cancels. A plain sweep follows every longer step. On a problem with a solution, the sweeps thus end at the same weights as the plain iteration.
 
-**Stop proof.** Masses `X` within the box that meet the targets satisfy `B · Σ t_kj d_kj = Σ_c X_c e_c` for every `d`. When the left side is larger than the largest possible right side, no such masses exist. ORIS tests this on every longer step, and on the last sweep when a log factor moved by more than 1. After the proof it takes no longer steps. With `marginal_kl`, the refinement starts there and the sweeps end.
+**Stop proof.** Masses `X` within the box that meet the targets satisfy `B · Σ t_kj d_kj = Σ_c X_c e_c` for every `d`. When the left side is larger than the largest possible right side, no such masses exist. ORIS tests this on every longer step, and on the last sweep when a log factor moved by more than 1. After the proof it takes no longer steps. With `marginal_kl`, when the best margin KL misses the tolerance, the refinement starts there and the sweeps end.
+
+With another metric, except `l1_weight`, ORIS also stops when the fit is flat and it proves that no weights within the caps meet the tolerance (status 6 before the budget is spent).
 
 **When it helps.** It helps when the plain iteration needs many sweeps, because margins overlap or caps bind. When the plain iteration needs few sweeps, both cost about the same.
 
@@ -166,7 +181,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 
 ## Advantages
 
-- **Simple, cheap iterations**: each sweep is O(non-zero cell incidences); no linear solve.
+- **Simple, cheap iterations**: each sweep is O(non-zero cell incidences). The longer step solves a system of order at most 5, and no larger one.
 - **Robust default**: converges on severely skewed dual landscapes where interior-point/Newton methods stall.
 - **Range**: masses that become very small or very large are computed from the log factors again, so no sweep has to restart.
 - **Zero targets** never become a factor. In the sweeps, the cells of such a category sit at the lower bound (exactly 0 when `min_weight` is 0), and the other margins count that mass.
@@ -200,7 +215,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 | Core loop | `src/oris.cpp` | `oris_solve` |
 | Margin step, over-relaxed step, guard, stop proof | `src/dual_sweep.hpp` | `margin_step`, `over_relax`, `dual_move`, `end_sweep` |
 | Refinement | `src/oris_finalize.cpp`, `src/calib_dispatch.hpp` | `kl_refine`, `margin_kl_slope`, `tangent_gap` |
-| Finalize / bounds / obs-expand | `src/oris_finalize.cpp` | unit/cell branch |
+| Exit and status | `src/oris_finalize.cpp` | `oris_finalize` |
 | Trajectory diagnostics | `src/oris_trajectory.cpp` | — |
 | Shared finalize | `src/calib_dispatch.hpp` | `return_best`, `finalize_weights_buf` |
 | Sources of the over-relaxed step | [bertrandmassias2021anderson], [thibault2021overrelaxed], [tibshirani2017dykstra] | guarded extrapolation, Lyapunov guard, dual blocks |
@@ -268,7 +283,7 @@ The table below maps standard IPF idioms to leafblower's design choices. All cla
 
 | Axis | Standard IPF / common packages | leafblower (this solver) | Better for / Worse for |
 |------|-------------------------------|--------------------------|------------------------|
-| **Iteration unit** | Observation-level: scale each row/column of the raw weight matrix | **Cell-level**: compress all observations sharing the same covariate pattern into a single mass `X[c]`; only `M_cell ≪ n` cells iterated | Better: O(M_cell·K) vs O(n·K) per sweep — 10–100× faster at high compression. Worse: all obs in a cell receive identical relative adjustment (design weights preserved within cell, not freed) |
+| **Iteration unit** | Observation-level: scale each row/column of the raw weight matrix | **Cell-level**: compress all observations sharing the same covariate pattern into a single mass `X[c]`; only `M_cell ≪ n` cells iterated | Better: O(M_cell·K) vs O(n·K) per sweep — 10–100× faster at high compression. Worse: all obs in a cell receive identical relative adjustment (design weights preserved within cell, not freed), except where row bounds act in unit mode |
 | **Step size** | Plain multiplicative ratio in `survey::rake`, `ipfp`, `mipfp` | Plain ratio on the bounded masses, and one guarded longer step between two sweeps | Better: fewer sweeps when margins overlap or caps bind. Worse: one more pass over the cells per sweep |
 | **Bounds handling** | Either no bounds (`ipfp`, `mipfp`), or bounds folded into every iteration via bisection or logit transform (`survey`, `icarus`, `ReGenesees`) | Every margin sum reads each cell within its box; `finalize_weights_buf` restores the total `n` within the box at the exit | Better: no inner loop, and a refinement for problems without a capped solution. Worse: the iterates hold the box, but the total `n` only at the exit |
 | **Acceleration** | None in most packages; SQUAREM in some R wrappers | Anderson extrapolation of the log factors, accepted only when the dual cannot fall | Better: always on, no option |

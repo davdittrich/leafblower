@@ -1,3 +1,10 @@
+---
+type: Investigation
+title: "Warm start of newton_kl from iEPPA"
+description: "A warm start from iEPPA made the fit of newton_kl worse than a cold start."
+tags: [investigation, history]
+---
+
 # Newton-KL IEPPA Warm-Start — Result
 
 **Date:** 2026-05-02

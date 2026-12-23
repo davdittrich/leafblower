@@ -1,3 +1,10 @@
+---
+type: Investigation
+title: "Chambolle-Pock and interior-point trial"
+description: "Neither method reached an error below 1e-3 on the 20-margin problem."
+tags: [investigation, history]
+---
+
 # ylsy CP+IPM Research Spike — Investigation Result
 
 **Date:** 2026-05-02

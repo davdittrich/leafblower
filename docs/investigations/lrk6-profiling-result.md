@@ -1,3 +1,10 @@
+---
+type: Investigation
+title: "Run time of harvest() in R and Python"
+description: "Profile of a 10,000-row run: the solver takes about 91% of the time in R."
+tags: [investigation, history]
+---
+
 # lrk6 Profiling Result
 
 **Fixture:** `tests/testthat/fixtures/stepstone_small.parquet`  

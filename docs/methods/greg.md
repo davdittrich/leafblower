@@ -1,3 +1,14 @@
+---
+type: Method
+title: "greg"
+description: "Linear calibration (generalized regression estimator) with weight bounds."
+tags: [method, chi-square]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: greg
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/greg.cpp
+---
+
 # GREG — Generalized Regression Estimator (linear method)
 
 > Enum: `RK_ALG_GREG = 6`
@@ -33,7 +44,7 @@ The augmented Lagrangian method solves both problems with one loop (Chiche and G
 
 - **Total**: each evaluation of `x` solves for `ν`, a piecewise linear equation in one unknown. Thus every iterate has the total `n` and is inside the bounds.
 - **Matrix**: `N = A D Aᵀ + ε diag(t)` over the free cells, scaled to a unit diagonal, then a Cholesky factorization. No fixed shift is added, so categories with a small mass keep their digits.
-- **Penalty**: `ε` starts at 1e-6. A few steps then solve a problem without active bounds. If bounds are active, the solver starts again at 0.1 and divides `ε` by 100 after each round that gains less than a factor of 10, down to 1e-14.
+- **Penalty**: `ε` starts at 1e-6. A few steps then solve a problem without active bounds. If bounds are active, the solver starts again at 0.1. It divides `ε` by 100 after each round while `ε` is above 1e-6, and then after each round that gains less than a factor of 10, down to 1e-14.
 - **Light cells**: at the last `ε`, a round moves the multiplier of a light cell by a small amount, always in the same direction. When a round no longer improves the fit, the solver does one line search along that direction without the penalty.
 
 ### Stop
@@ -44,7 +55,7 @@ After each round the solver computes an upper bound for the distance to the smal
 - the bound is at rounding level and the selected metric meets its tolerance or the fit no longer improves, or
 - the fit no longer improves at the last `ε` and the bound is at most 1e-3 of the present chi².
 
-**Missing rows**: `S_j` is then compared with `t_j D`, where `D` is the weight of the rows with a value. The chi² of the margin is `n Σ (S_j / D − t_j)² / t_j`. It is not convex, because `D` changes with the weights. The bound still proves that no weights meet the targets. After this proof, each round minimizes the quadratic that has the value and the slope of the chi² at the last point. The run then ends when no weights lower the chi² by more than .1% to first order, or when a round at the last `ε` gains nothing. This is a local result: neither exit proves the smallest chi².
+**Missing rows**: `S_j` is then compared with `t_j D`, where `D` is the weight of the rows with a value. The chi² of the margin is `n Σ (S_j / D − t_j)² / t_j`. It is not convex, because `D` changes with the weights. The bound still proves that no weights meet the targets. After this proof, each round minimizes the quadratic that has the value and the slope of the chi² at the last point, and `ε` falls by the factor .15 in place of 100. The run then ends when no weights lower the chi² by more than .1% to first order, or when a round at the last `ε` gains nothing. This is a local result: neither exit proves the smallest chi².
 
 `S_j = t_j D` also holds at `D = 0`, so the closest weights can leave a margin without weight. When a round ends there and no step met the tolerance, the solver starts these rounds again at the design weights. The chi² does not depend on `D`, so they keep weight in the margin.
 
@@ -76,7 +87,7 @@ flowchart TD
     G --> B
 ```
 
-- **Factorization**: only when a cell changed its piece or `ε` changed.
+- **Factorization**: only when a cell changed its piece or `ε` changed, and, with missing rows, after a solved round.
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the design weights clamped to the bounds at total `n`, and every step. Each is scored on the weights the exit would return for it.
 - **`convergence_solver_objective`**: `Σ (x − d)² / d` of the returned weights.
 

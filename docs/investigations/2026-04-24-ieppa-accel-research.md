@@ -1,3 +1,10 @@
+---
+type: Investigation
+title: "Literature on faster iEPPA"
+description: "Search for ways to speed up iEPPA (now oris) without a change of the method."
+tags: [investigation, history]
+---
+
 # iEPPA-preserving convergence acceleration — literature scoping review
 
 **Date:** 2026-04-24

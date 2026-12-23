@@ -1,3 +1,14 @@
+---
+type: Method
+title: "chebyshev"
+description: "Interior-point method that makes the largest margin error as small as possible."
+tags: [method, minimax]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: chebyshev
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/chebyshev.cpp
+---
+
 # CHEBYSHEV — Mehrotra Interior-Point Method on the Minimax Calibration LP
 
 > Enum: `RK_ALG_CHEBYSHEV = 5`
@@ -5,7 +16,7 @@
 
 ## Overview
 
-The only **interior-point / linear-programming** solver in the suite. It minimises the **worst-case (Chebyshev / L∞) margin error**: the largest difference between a weighted share and its target, subject to the weight bounds. It uses **Mehrotra's predictor–corrector** primal-dual method in the textbook form.
+The only **interior-point / linear-programming** solver in the suite. It minimises the **worst-case (Chebyshev / L∞) margin error**: the largest difference between a weighted share and its target, subject to the weight bounds. It uses **Mehrotra's predictor–corrector** primal-dual method with a damped second-order term.
 
 ## Mathematical formulation
 
@@ -32,14 +43,15 @@ D    = 1 / (zl/sl + zh/sh)            one value per cell
 K dλ = rhs,   K = A D Aᵀ − e eᵀ / d0 + [Π],   e = A D 1,   d0 = 1ᵀ D 1
 [Π]  = diag(Π) − Π Πᵀ / Σ Π           per margin, with one reference category
 σ    = min( (μ_aff / μ)³ , 1 )
-target of each pair:   s·y = σ μ − Δs_aff · Δy_aff      (Mehrotra's second-order term)
+target of each pair:   s·y = σ μ − f · Δs_aff · Δy_aff  (Mehrotra's second-order term, damped)
+f    = min(α_p, α_d) of the predictor step
 ```
 
 A cell sits in one category of every margin, so the Newton matrix of the cells is not diagonal. The step eliminates the cells through `D` and keeps `[Π]` in the matrix of the margins. This is the exact Newton direction. The slacks are updated with the step and are never recomputed by subtraction, so they keep their relative accuracy at a bound.
 
-The rows of a margin without missing values have a known sum, so `K` needs one reference category (a unit row) in each such margin. A margin with missing values has no known sum and no reference.
+The rows of a margin without missing values have a known sum, so `K` needs one reference category (a unit row) in each such margin. A margin with missing values has no known sum and no reference. In such a margin, `(A x)[m]` is a share of the non-missing weight, a ratio of two sums. Each step uses its derivative at the last `x`.
 
-The term `−Δs_aff · Δy_aff` is the genuine Mehrotra cross-term — **do not "fix" it** (see `CLAUDE.md`).
+The term `−f · Δs_aff · Δy_aff` is Mehrotra's cross-term, damped by the part `f` of the first step that fits. A full-size term can be far larger than the products, and then the second step has almost no length. The idea of a damped corrector is from Colombo and Gondzio (2008). **Do not "fix" it** (see `CLAUDE.md`).
 
 ### Lower bound and stop
 
@@ -67,8 +79,8 @@ flowchart TD
 ```
 
 - **Warm start**: up to 50 ORIS sweeps. Its winner is a candidate, not the start of the interior-point steps. It sits on the bounds, and a start there blocks the steps and makes the result depend on its last bits.
-- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, the best sweep of the ORIS warm start and every interior-point step. Each is scored on the weights the exit would return for it. Equal `max_err` or `mean_err` values, up to rounding, are a tie, and the smaller margin KL wins.
-- **Step cap**: `max_iterations` covers the ORIS sweeps plus the interior-point steps, so a budget of 50 or less ends inside the warm start and returns its best weights.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, the best sweep of the ORIS warm start and every interior-point step of the first part. The second part (margin KL) offers one result, at its end. Each is scored on the weights the exit would return for it. Equal `max_err` or `mean_err` values, up to rounding, are a tie, and the smaller margin KL wins.
+- **Step cap**: `max_iterations` covers the ORIS sweeps plus the interior-point steps. A warm start that spends the whole budget leaves no interior-point step, and the run returns the best weights of the warm start.
 - **Status**: 0 when the returned weights meet the tolerance, 4 when the budget is spent, 1 when the linear system breaks down (the best weights reached are returned). A capped problem without a solution normally ends with 5: no weights within the caps can have a max error more than about 1e-6 (1e-5 with missing rows) lower, relative. A run also stops with 5 when rounding ends its progress, and the result does not say which. So status 5 alone is no proof of the optimum.
 - `convergence_solver_objective` is the max error of the returned weights.
 
@@ -93,7 +105,7 @@ flowchart TD
 | Lower bound on the minimax error | **Strong** | Weak duality; the bound is rounded down. |
 | Mehrotra's method converges fast on well-posed LPs | **Strong in practice** | Mehrotra (1992); Wright, *Primal-Dual Interior-Point Methods*. Mehrotra's variant has no general polynomial bound. |
 | Optimum reached on calibration LPs | **Measured** | 19,927 of 19,928 random inputs end within 1.001 of the LP minimum (HiGHS); the other one missed a minimum of 0 by 1.6e-8. |
-| Second-order term | **Strong** | The target of each pair is `σμ − Δs_aff·Δy_aff`, as in Mehrotra (1992). |
+| Second-order term | **Strong** | The target of each pair is `σμ − f·Δs_aff·Δy_aff`, `f = min(α_p, α_d)`. Mehrotra (1992) has `f = 1`. |
 
 ## Code references
 
@@ -163,6 +175,7 @@ leafblower implements a **bespoke** Mehrotra predictor–corrector rather than c
 - δ and ν are eliminated by hand, so each step needs one Cholesky factorisation.
 - One reference category per margin removes the exact singularity from the known margin sums.
 - No crossover: calibration weights are continuous masses, and the interior-point solution is the deliverable.
+- The second-order term is scaled by `min(α_p, α_d)` of the predictor step.
 
 **Engineering departures (compared to production solvers):**
 - **Scaling.** The problem is stated in shares, and `K` is scaled to a unit diagonal. There is no Ruiz or MC64 equilibration.

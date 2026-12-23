@@ -1,3 +1,14 @@
+---
+type: Method
+title: "newton_kl"
+description: "Damped Newton method on the dual of the bounded raking problem."
+tags: [method, kl]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: newton_calib
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/newton_calib.cpp
+---
+
 # NEWTON-KL — Damped Newton on the Dual of the Bounded KL Problem
 
 > Enum: `RK_ALG_NEWTON_KL = 11`
@@ -37,8 +48,8 @@ H   = Cov_F(categories) + μ · diag(S/n) + ridge_lambda · I   damped Hessian
 ```
 
 - **Scaling.** The unit diagonal keeps very small categories in the step. An eigenvalue cutoff, as in the earlier version, dropped them.
-- **Damping.** μ starts at .01 and falls to a third after a full step. After a shorter step it rises by at most 10 times. In a margin with missing rows, the damping is μ times the covariance of the shares. This is the step that a damped coordinate for the missing rows would give.
-- **Line search.** The decrease of the dual is `α·G'δ − B`. `B` is a Bregman distance and a sum of terms that are never negative. A step is accepted when `B ≤ (1 − 10⁻⁴)·α·G'δ`. No difference of two dual values is computed, so steps below the rounding error of the dual still count.
+- **Damping.** μ starts at .01 and falls to a third after a full step. After a shorter step it rises by at most 10 times. In a margin with missing rows, the matrix is that of the rows `S_j − t_j D`, with `D` the weight of the rows with a value. The damping stays on the diagonal.
+- **Line search.** The decrease of the dual is `α·G'δ − B`. `B` is a Bregman distance and a sum of terms that are never negative. A step is accepted when `B ≤ (1 − 10⁻⁴)·α·G'δ`. With missing rows, it is also accepted when `B/n` is at most the rounding level of the KL. No difference of two dual values is computed, so steps below the rounding error of the dual still count.
 - **No cancellation.** The diagonal of the covariance is `f·f_rest/W`, with `f_rest` summed over the other categories.
 
 ### Stop

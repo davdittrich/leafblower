@@ -1,3 +1,10 @@
+---
+type: Investigation
+title: "AVX2 code selected at run time"
+description: "Why the drafted way to select AVX2 code per function does not work."
+tags: [investigation, history]
+---
+
 # xc1s.16 (CR-H-MV): `-mavx2` → function multiversioning — investigation
 
 **Date:** 2026-07-04 · **Verdict:** drafted approach NOT viable; recommend defer (won't-fix as drafted). **Priority:** P4.

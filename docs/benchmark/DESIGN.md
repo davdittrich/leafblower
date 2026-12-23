@@ -1,3 +1,10 @@
+---
+type: Study Design
+title: "Design of the benchmark study"
+description: "Plan of the study that compares leafblower with other calibration packages in R and Python."
+tags: [benchmark, study]
+---
+
 # Benchmark Study Design — leafblower vs competing R/Python calibration software
 
 **Epic:** leafblower-2ouc · **Status:** design v7 (v6 + user strict-separation constraint: single end-to-end timing axis, WU-0 dropped, benchmark code fully separate from leafblower) · **Date:** 2026-07-08

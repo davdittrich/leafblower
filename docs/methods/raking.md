@@ -1,3 +1,14 @@
+---
+type: Method
+title: "raking"
+description: "Classical raking that trims the weights inside each margin step."
+tags: [method, kl]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: raking
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/raking.cpp
+---
+
 # RAKING — Classical Raking with the Caps inside Each Step
 
 > Enum: `RK_ALG_RAKING = 3`
@@ -77,7 +88,7 @@ flowchart TD
 - **Scheduler**: `"round_robin"` or `"greedy"` (the margin with the largest error first). With `accelerate` the order changes only between two extrapolations.
 - **Budget**: each sweep counts toward `max_iterations`, also a rejected one.
 - **Stop**: the convergence rule runs at sweep 1, at every 10th sweep and at the last one. An accelerated run also tests for success after each sweep. When the best fit is flat since the last check and the factors prove that no masses in the box meet the targets (`proven_out_of_reach`), the run stops with status 5.
-- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights and every sweep, also a rejected one. Each is scored on the weights the exit would return for it.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights and every sweep, also a rejected one (not with the metric `l1_weight`). Each is scored on the weights the exit would return for it.
 - **Finalize**: shared `finalize_weights_buf` (Σw=n, then `bounds_mode`), called by `return_best`.
 
 ## Advantages
@@ -179,7 +190,7 @@ Raking is the dominant weighting method in public opinion research, market resea
 | **Newton–Raphson** | `survey::calibrate` uses global N-R on KKT system; can fail with singular Jacobian | None; only margin steps — no matrix inversion |
 | **Acceleration** | Not offered | SQUAREM on the log factors, on by default; `accelerate = FALSE` switches it off |
 | **Greedy scheduler** | Fixed round-robin in all CRAN implementations | Optional greedy order by the error of each margin |
-| **C++ throughput** | R-level loops in `survey::rake`; `autumn` pure R | C++17 with `-O3`; the steps work on cells of equal rows and allocate nothing per category |
+| **C++ throughput** | R-level loops in `survey::rake`; `autumn` pure R | C++17 (the Python build sets `-O3`; the R build takes the level of the user); the steps work on cells of equal rows and allocate nothing per category |
 
 **Better than common implementations when:**
 - Hard bounds must hold at every iteration, not just at convergence.

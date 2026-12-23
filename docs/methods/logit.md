@@ -1,3 +1,14 @@
+---
+type: Method
+title: "logit"
+description: "Newton calibration with a logistic link that keeps every cell inside its bounds."
+tags: [method, logit]
+generated: { by: claude-code/claude-opus-5-6, at: "2026-12-23T22:50:50+01:00" }
+sources:
+  - id: logit_calib
+    resource: https://github.com/davdittrich/leafblower/blob/master/src/logit_calib.cpp
+---
+
 # LOGIT — Bounded Logit-Link Newton Calibration
 
 > Enum: `RK_ALG_LOGIT = 10`
@@ -50,6 +61,7 @@ solve  (N + |b|/4·I) d = b              (Cholesky)
 ```
 
 - **Damping** `|b|/4` keeps `|d| ≤ 4`, so no `z` moves by more than `4·√K ≤ 32` in one step. It goes to 0 with the residual, so the last steps are fast. It also makes copies of a margin harmless.
+- **Missing rows**: the residual and the matrix are those of the rows `S_j − t_j D`, with `D` the weight of the rows with a value. The damping is `max(1/4, √(2K+1)/33)·|b|`. When every margin has missing rows, one more row fixes the total.
 - **Line search**: the test uses the slope of `F` along the step, not the squared residual. Close to a bound `N` is almost singular and the squared residual is flat far from the solution, but `F` still rises there.
 - **Rounding**: the smaller of `σ` and `1 − σ` comes from `exp(−|z|)`, so nothing cancels close to a bound.
 
@@ -185,7 +197,7 @@ When logit is infeasible:
 Standard CALMAR-style logit calibration (and its `survey`/`sampling` implementations) operates on observation-level g-weights g_k = w_k/d_k with globally shared [L, U]. Leafblower's implementation diverges in several ways:
 
 **Cell-level bounds.**  
-Leafblower applies per-cell bounds `[L_c, U_c]` derived from the `CalibState` (set by the caller per cell). This is strictly more general than a global [L, U]: it subsumes the standard case when all cells share the same bounds but enables heterogeneous per-cell box constraints that CALMAR and `survey::calibrate` do not natively expose (those tools apply bounds multiplicatively to the individual design weight d_k, which is equivalent only if all d_k are equal).
+Leafblower applies per-cell bounds `[L_c, U_c]`, which it derives from the two numbers `min_weight` and `max_weight` and the rows of each cell (`cell_box` in `src/cell_table.hpp`). The caller sets no bounds per cell. CALMAR and `survey::calibrate` apply bounds multiplicatively to the individual design weight d_k, which is equivalent only if all d_k are equal.
 
 **Bounds and link on the weight, not on the ratio to the design weight.**  
 Standard CALMAR applies the logit link to the *ratio* g_k = w_k/d_k and bounds that ratio. Leafblower bounds the weight itself and puts the design mass at the centre of the link: `w_c = L_c + (U_c − L_c)·σ(z₀_c + Σ_k λ_k)`. The two agree when all design weights are equal. With unequal design weights they give different weights that meet the same targets. A version with the exact scale factor of the Deville–Särndal distance per cell was tested. That factor goes to infinity as the design mass nears a bound, and the version needed 2.2 times the steps or failed on 105 of 465 solvable problems.

@@ -1,3 +1,10 @@
+---
+type: Investigation
+title: "Target homotopy for newton_kl"
+description: "Moving the targets in steps made the fit about eight times worse, so it was not merged."
+tags: [investigation, history]
+---
+
 # Newton-KL Target Homotopy — Result
 
 **Date:** 2026-05-01
