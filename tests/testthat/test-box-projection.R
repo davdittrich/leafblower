@@ -85,3 +85,11 @@ test_that("oris exit: exact box projection keeps every cell mass within its cap"
   expect_lte(max(mass / (2 * ncell)), 1 + 1e-10)
   expect_equal(sum(w), n, tolerance = 1e-10)
 })
+
+test_that("the multiplier is the valid one nearest to 1 when every entry lands on a bound (GH1-F122)", {
+  # Every multiplier from 3 / 6 to 3 / 4 gives these weights.
+  sym <- getNativeSymbolInfo("C_kl_box_project_probe", getLoadedDLLs()[["leafblower"]])
+  w <- .Call(sym, c(16, 4, 17, 6), c(3, 3, 3, 0), c(5, 5, 5, 3), 16)
+  expect_equal(as.numeric(w), c(5, 3, 5, 3))
+  expect_equal(attr(w, "mult"), .75)
+})

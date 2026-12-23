@@ -868,6 +868,13 @@ inline int kl_box_project(double* x, int* idx, int m, double S, LoF lo, HiF hi,
             else if (tr < lo(i)) dn += lo(i) - tr;
         }
         if (up == 0.0 && dn == 0.0) {
+            int on = mult ? 0 : nf + 1;  // the free entries that land exactly on a bound
+            while (on < nf && (trial(x[idx[on]]) == lo(idx[on]) || trial(x[idx[on]]) == hi(idx[on]))) ++on;
+            if (on == nf) {
+                for (int t = 0; t < nf; ++t) pin(t, trial(x[idx[t]]));
+                pinned_mult();
+                return n_clamp;
+            }
             for (int t = 0; t < nf; ++t) {
                 const int i = idx[t];
                 x[i] = trial(x[i]);
