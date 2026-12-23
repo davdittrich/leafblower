@@ -92,13 +92,18 @@ test_that("the order of the margins does not change the status, nor the closest 
   }
 })
 
-test_that("a margin whose rows with a value have no weight is not met", {
+test_that("a margin whose rows with a value have almost no weight is met only when its shares fit", {
   # The only weights that meet x put all weight on the missing row of a, up to the tolerance.
   d <- data.frame(a = c("a", "b", NA), x = c("x", "x", "y"))
-  tg <- list(a = c(a = .5, b = .5), x = c(x = 0, y = 1))
-  for (m in .na_methods) for (metric in c("max_err", "chi2", "marginal_kl")) {
+  tg <- list(a = c(a = .3, b = .7), x = c(x = 0, y = 1))
+  miss <- list(max_err = gh1_mxe, marginal_kl = gh1_mkl_solver)
+  for (m in .na_methods) for (metric in c(names(miss), "chi2")) {
     x <- .na_fit(d, tg, m, max_weight = 3, max_iterations = 500L, conv = list(metric = metric, absolute = 1e-6))
-    if (sum(x$w[1:2]) == 0) expect_gt(x$status, 0L, label = paste(m, metric))
+    if (metric != "chi2")
+      # NaN (no weight on the rows with a value) is not met.
+      expect_identical(x$status == 0L, isTRUE(miss[[metric]](x$w, d, tg) <= 1e-6), label = paste(m, metric))
+    else if (sum(x$w[1:2]) == 0)  # chi2 scales a margin by the weight of its rows with a value
+      expect_gt(x$status, 0L, label = paste(m, metric))
   }
 })
 

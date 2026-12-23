@@ -26,6 +26,11 @@ test_that("CXX.1: an argument of the wrong type errors gracefully (no crash)", {
   expect_error(.rk_call_isolated(start_weights = rep(1L, 12)), "start_weights must be numeric")
 })
 
+test_that("a margin without categories is rejected by the core", {
+  expect_error(.rk_call(group_ids = list(rep(-1L, 12)), cat_counts = 0L, targets = list(numeric(0))),
+               "cat_counts[k] must be > 0", fixed = TRUE)
+})
+
 # CR-D10 (j7x8.10): direct .Call bypasses R's match.arg(). An unrecognized
 # method string previously validated as RAKING but executed ORIS (silent
 # contract mismatch). The bridge must now reject it, naming the bad string.

@@ -262,8 +262,12 @@ test_that("F13 invariant: status 0 implies the metric's tolerance on the returne
   for (cap in c(2, 5)) for (cv in list(.f13_pct, .f13_l1)) for (m in c(tracked, untracked)) for (acc in c(FALSE, TRUE)) {
     if (m != "raking" && acc) next
     r <- if (m == "raking") .f13(m, cv, cap, accelerate = acc) else .f13(m, cv, cap)
-    if (r$status != 0L) next
     lab <- sprintf("%s cap %g acc %s", m, cap, acc)
+    if (m == "newton_kl" && cap == 2) {
+      expect_identical(r$status, 5L, label = lab)
+      next
+    }
+    expect_identical(r$status, 0L, label = lab)
     if (m %in% tracked) expect_lt(r$l1_weight_change, 1e-6, label = lab)
     else expect_lt(r$max_error, 1e-6, label = lab)
   }

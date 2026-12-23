@@ -25,8 +25,7 @@ test_that("T2: a zero-target cell beside full cells takes the rest of n; no run 
              b1 = data.frame(m1 = c("zero", "one", "one", "one"), m2 = c("one", "zero", "one", "one")))
   for (f in names(df)) for (mode in .f20_modes) for (m in .f20_methods) {
     lab <- paste(f, m, mode)
-    w <- tryCatch(.f20_run(df[[f]], tg, m, mode), error = function(e) NULL)
-    if (is.null(w)) next
+    w <- .f20_run(df[[f]], tg, m, mode)
     .expect_total_n(w, 4, lab)
     expect_false(.f20_status(w) == 0L, label = lab)
   }

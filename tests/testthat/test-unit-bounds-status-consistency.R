@@ -39,20 +39,13 @@ test_that("oris unit-mode false RK_OK on a fully-pinned cell is BEST_REACHED (kx
   expect_equal(r$status, 6L, label = "best reached, tolerance missed")
 })
 
-test_that("no unit-mode solver returns RK_OK while the returned solution misses tol (kxna.20)", {
+test_that("no method reports status 0 when the returned weights miss the tolerance (kxna.20)", {
   f <- .drift_fixture()
-  for (meth in c("oris", "greenkhorn", "logit")) {
-    res <- tryCatch({
-      w <- suppressWarnings(harvest(f$df, f$tgt, method = meth, bounds_mode = "unit",
-                                    design_weights = f$d, max_weight = 1.5, min_weight = 0,
-                                    max_iterations = 500L, attach_weights = FALSE))
-      attr(w, "result")
-    }, error = function(e) NULL)  # INFEAS harvest stop() also satisfies "no false RK_OK"
-    if (!is.null(res) && is.finite(res$max_error) && res$max_error > 1e-6) {
-      expect_false(res$status == 0L,
-                   label = sprintf("%s unit: max_error=%.3e > tol but status=RK_OK (false OK)",
-                                   meth, res$max_error))
-    }
+  for (m in c("raking", "sinkhorn", "greenkhorn", "chebyshev", "greg", "logit", "newton_kl")) {
+    r <- attr(suppressWarnings(harvest(f$df, f$tgt, method = m, bounds_mode = "unit", design_weights = f$d,
+                                       max_weight = 1.5, min_weight = 0, max_iterations = 500L)), "result")
+    expect_gt(r$max_error, 1e-6, label = m)
+    expect_identical(r$status, 5L, label = m)
   }
 })
 

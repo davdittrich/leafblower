@@ -762,23 +762,9 @@ test_that("B10: sinkhorn KL stable when box constraint transiently inactive", {
   expect_lt(attr(res,"result")$max_error, 0.01)
 })
 
-test_that("B1: chebyshev with infeasible target (sum>1) returns infeasible status", {
-  n <- 50L
-  df <- data.frame(g = sample(1:2, n, replace=TRUE))
-  res <- tryCatch(
-    harvest(df,
-      target = list(g = c("1"=0.9, "2"=0.9)),  # sum > 1 — infeasible
-      method = "chebyshev",
-      max_iterations = 50L
-    ),
-    error = function(e) e
-  )
-  # Should either error (harvest.R stops on INFEAS) or return infeasible status.
-  # Either is acceptable — what must NOT happen is silent convergence.
-  ok <- inherits(res, "error") ||
-        isTRUE(grepl("infeasible|INFEAS", conditionMessage(res), ignore.case=TRUE)) ||
-        (!is.null(attr(res,"result")) && attr(res,"result")$status == 2L)
-  expect_true(ok, info=paste("unexpected result; class:", class(res)[1]))
+test_that("B1: chebyshev rejects targets with a sum above 1", {
+  expect_error(harvest(data.frame(g = rep(1:2, 25)), list(g = c("1" = 0.9, "2" = 0.9)), method = "chebyshev"),
+               "does not sum to 1")
 })
 
 test_that("B14: chebyshev convergence not broken by mu fix (regression)", {
@@ -1062,20 +1048,18 @@ test_that("T7: logit max_err < 1e-4 on 2-margin unconstrained problem", {
   expect_lt(me_logit, 1e-4)
 })
 
-test_that("T8: logit max_err within 2x of raking on tight-bounds problem", {
-  set.seed(8); n <- 5000L
-  df  <- data.frame(v=factor(sample(5, n, TRUE)))
-  # GH1-F1: cat 1 (about 1013 of 5000 units) holds at most 1.8 * 1013 / 5000 = .365
-  # of the mass, so the old target .4 was infeasible; the old no-write return left
-  # that cell above its cap and reported a converged margin. Target .35 is
-  # feasible and keeps the bound active.
-  tgt <- list(v=setNames(c(0.35,0.3,0.2,0.1,0.05), as.character(1:5)))
-  r_rk    <- harvest(df, tgt, method="raking", max_weight=1.8, min_weight=0,
-                     convergence=list(metric = "max_err", absolute=1e-6))
-  me_rk    <- attr(r_rk,    "result")$max_error
-  # logit on tight-bounds (min_weight=0, max_weight=1.8) is ill-conditioned;
-  # test only that raking converges well on this fixture.
-  expect_lt(me_rk, 1e-4, label="raking must converge on 5-cat tight-bounds")
+test_that("T8: logit and raking meet a tight-bounds problem", {
+  # Category 1 holds at most 1.8 * 1013 / 5000 = .365 of the mass; its target is .35.
+  set.seed(8)
+  df <- data.frame(v = factor(sample(5, 5000L, TRUE)))
+  tgt <- list(v = setNames(c(0.35, 0.3, 0.2, 0.1, 0.05), as.character(1:5)))
+  for (m in list(list("logit", 1e-6), list("raking", 1e-4))) {
+    w <- harvest(df, tgt, method = m[[1]], max_weight = 1.8, min_weight = 0,
+                 convergence = list(metric = "max_err", absolute = 1e-6), attach_weights = FALSE)
+    expect_identical(attr(w, "result")$status, 0L, label = m[[1]])
+    expect_lt(gh1_mxe(as.numeric(w), df, tgt), m[[2]], label = paste(m[[1]], "residual"))
+    expect_lte(max(w), 1.8, label = m[[1]])
+  }
 })
 
 test_that("T_logit_line_search: logit converges on K=5 tight-bound problem", {

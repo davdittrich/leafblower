@@ -230,8 +230,7 @@ test_that("chebyshev returns no negative or NaN weight when its iterate drifts p
     fx <- f6_two(a, b, NULL, list(a = stats::setNames(p, 1:3), b = c("1" = q, "2" = 1 - q)),
                  min_weight = 0, max_weight = 2)
     for (bm in F6_BM) {
-      w <- tryCatch(f6_run(fx, "chebyshev", bounds_mode = bm)$w, error = function(e) NULL)  # INFEAS stops
-      if (is.null(w)) next
+      w <- f6_run(fx, "chebyshev", bounds_mode = bm)$w
       runs <- runs + 1L; bad <- bad + !(all(is.finite(w)) && all(w >= 0))
     }
   }
