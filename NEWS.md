@@ -801,8 +801,6 @@
 
 * BREAKING: solver method "ieppa"/"ieppa_soft" renamed to "oris"/"oris_soft" (ORIS — Over-Relaxed Iterative Scaling). No alias; update calls. Algorithm, numeric output, and enum values unchanged.
 
-# leafblower 0.1.0
-
 * `design_effect()` (R) and `design_effect()` (Python) now share a single C++17
   core implementation (`src/design_effect.cpp`). Both 1-argument Kish (1965) and
   4-argument Henry & Valliant (2015) Eq 3.5 calibration design effects produce
@@ -870,10 +868,6 @@
   regression on bounded calibration problems. Uses 2 F-evals/accepted step vs
   SQUAREM's 3. Automatic restart on residual divergence (||R_k||^2 > 4*||R_{k-1}||^2)
   and Tikhonov regularization on the m*m Gram system.
-
----
-
-# leafblower 0.1.0
 
 ## Breaking changes
 
