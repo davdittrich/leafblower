@@ -183,6 +183,24 @@ if (!exists("margin_stats", mode = "function")) {
   list(X = X, X_all = X_all, treat = c(rep(0, n), 1))
 }
 
+# ---- weight bounds ----------------------------------------------------------
+# problem$bounds are bounds on the weight w (.comp_run checks them so), but the
+# packages bound the ratio w / d. One ratio box states them only for a constant d;
+# `on_weights` is for a package that takes bounds on the weight itself.
+.comp_bounds <- function(problem, adapter, on_weights = FALSE) {
+  b <- c(low = problem$bounds$min, upp = problem$bounds$max)
+  if (!all(is.finite(b))) {
+    .comp_bad_arg(sprintf("%s: logit requires finite bounds on both sides", adapter))
+  }
+  if (on_weights) return(b)
+  d <- unique(problem$design_weights)
+  if (length(d) != 1L) {
+    .comp_bad_arg(sprintf("%s: bounds on w / d cannot express bounds on w for unequal design weights",
+                          adapter))
+  }
+  b / d
+}
+
 # ---- family -> native-method dispatch ------------------------------------
 # icarus/laeken/ReGenesees/GECal(entropy)/WeightIt(delegate method) each wrap
 # THREE (or two) distance families behind ONE registry id + a native
@@ -286,7 +304,8 @@ if (!exists("margin_stats", mode = "function")) {
 # =============================================================================
 # survey::calibrate -- raking / linear / logit
 # hyperparams.json: maxit=50, epsilon=1e-7, force=FALSE; bounds required
-# (and problem-supplied) only for calfun="logit".
+# (and problem-supplied) only for calfun="logit", as bounds on the weight
+# (bounds.const=TRUE).
 # =============================================================================
 
 .comp_survey_solve <- function(problem, calfun) {
@@ -299,10 +318,8 @@ if (!exists("margin_stats", mode = "function")) {
   args <- list(design = des, formula = form, population = reg$totals,
                calfun = calfun, maxit = 50, epsilon = 1e-7, force = FALSE)
   if (calfun == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("survey::calibrate calfun='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(problem$bounds$min, problem$bounds$max)
+    args$bounds <- .comp_bounds(problem, "survey::calibrate", on_weights = TRUE)
+    args$bounds.const <- TRUE
   }
 
   warned <- character(0)
@@ -341,12 +358,7 @@ run_survey_calibrate_logit <- function(problem) {
   fd <- .comp_fulldummy(problem)
   args <- list(Xs = fd$X, d = problem$design_weights, total = fd$totals,
                method = method, max_iter = 500)
-  if (method == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("sampling::calib method='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(low = problem$bounds$min, upp = problem$bounds$max)
-  }
+  if (method == "logit") args$bounds <- .comp_bounds(problem, "sampling::calib")
   g <- do.call(sampling::calib, args)
   if (any(is.na(g))) {
     return(list(weights = rep(NA_real_, length(g)), iterations = NA_integer_,
@@ -574,12 +586,7 @@ run_weightit <- function(problem) .comp_run("weightit", problem, .comp_weightit_
   }
   args <- list(design = des, df.population = poptot, calmodel = form, partition = FALSE,
                calfun = calfun, maxit = 50, epsilon = 1e-7, force = TRUE)
-  if (calfun == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("ReGenesees::e.calibrate calfun='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(problem$bounds$min, problem$bounds$max)
-  }
+  if (calfun == "logit") args$bounds <- .comp_bounds(problem, "ReGenesees::e.calibrate")
   cal <- do.call(ReGenesees::e.calibrate, args)
   w <- as.numeric(stats::weights(cal))
   # 0 for each calibration task that converged; force = TRUE returns the weights of the others too.
@@ -616,12 +623,7 @@ run_regenesees <- function(problem) {
   args <- list(data = df, marginMatrix = mm, colWeights = ".comp_w", method = method,
                popTotal = N, pct = TRUE, maxIter = 2500, calibTolerance = 1e-6,
                description = FALSE)
-  if (method == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("icarus::calibration method='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(low = problem$bounds$min, upp = problem$bounds$max)
-  }
+  if (method == "logit") args$bounds <- .comp_bounds(problem, "icarus::calibration")
   w <- as.numeric(do.call(icarus::calibration, args))
   list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
 }
@@ -646,14 +648,7 @@ run_icarus <- function(problem) {
   fd <- .comp_fulldummy(problem)
   args <- list(X = fd$X, d = problem$design_weights, totals = fd$totals, method = method,
                maxit = 500, tol = 1e-6, eps = .Machine$double.eps)
-  if (method == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("laeken::calibWeights method='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(problem$bounds$min, problem$bounds$max)
-  } else {
-    args$bounds <- c(0, 10)
-  }
+  args$bounds <- if (method == "logit") .comp_bounds(problem, "laeken::calibWeights") else c(0, 10)
   g <- do.call(laeken::calibWeights, args)
   if (any(is.na(g))) {
     return(list(weights = rep(NA_real_, length(g)), iterations = NA_integer_,

@@ -105,8 +105,9 @@ test_that("survey_calibrate_linear/logit home-turf golden: pkg:survey::apistrat/
 
   # logit calfun requires finite bounds -- apistrat spec ships max=null/Inf,
   # so build a bounded variant inline (bad_arg is exercised separately below).
+  # Bounds are on the weight: the design weights of apistrat are 15.1 to 44.2.
   bounded <- APISTRAT
-  bounded$bounds <- list(min = 0, max = 5)
+  bounded$bounds <- list(min = 0, max = 50)
   res_logit <- run_survey_calibrate_logit(bounded)
   expect_true(res_logit$converged)
 })
@@ -231,6 +232,36 @@ test_that("a run that did not converge is not converged", {
   expect_equal(status(run_minimax, CONFLICT), "infeasible")
   # GECal gives NA weights when its solver fails: no usable weights, so a hard failure.
   expect_equal(status(run_gecal, CONFLICT), "error")
+})
+
+# ---- bounds are on the weight, not on w / d -------------------------------------
+
+LOGIT_ADAPTERS <- list(survey = run_survey_calibrate_logit, sampling = run_sampling_calib_logit,
+                       regenesees = run_regenesees, icarus = run_icarus, laeken = run_laeken)
+# The ratios w / d of the unbounded solution are at most 2.6, so `max` as a bound on them never binds.
+.boxed <- function(d, max) {
+  p <- EASY
+  p$design_weights <- d
+  p$bounds <- list(min = 0, max = max)
+  p$objective_families <- "logit"
+  p
+}
+expect_in_box <- function(res, p) {
+  expect_equal(res$status, "converged")
+  w <- arrow::read_parquet(res$weights_ref)$weight
+  expect_true(all(w >= p$bounds$min & w <= p$bounds$max))
+  expect_lt(margin_stats(w, .comp_groups(p), p$targets)$margin_linf, 1e-5)
+}
+
+test_that("every logit adapter keeps the weights in the bounds when d is 2", {
+  p <- .boxed(rep(2, 400), 4.6)
+  for (fn in LOGIT_ADAPTERS) expect_in_box(fn(p), p)
+})
+
+test_that("unequal design weights: survey keeps the bounds, the other packages cannot express them", {
+  p <- .boxed(rep(c(1, 3), 200), 6)
+  expect_in_box(run_survey_calibrate_logit(p), p)
+  for (fn in LOGIT_ADAPTERS[-1]) expect_equal(fn(p)$status, "bad_arg")
 })
 
 cat("\nAll test_competitors.R suites completed.\n")
