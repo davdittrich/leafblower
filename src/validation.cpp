@@ -60,7 +60,7 @@ int validate_calibrate_inputs(int n, int K,
 
     // GH #1 G1: accelerate has no meaning for the other algorithms; reject, never drop.
     // Reads p->algorithm (the caller's request, so AUTO is rejected), not the resolved alg.
-    if (p->accelerate && !accelerate_supported(p->algorithm))
+    if (p->accelerate > 0 && !accelerate_supported(p->algorithm))
         return err("accelerate=TRUE is only supported for method='raking' or 'greenkhorn'");
 
     // GH1-F52: the greedy margin order is an option of raking; reject, never drop. AUTO as above.

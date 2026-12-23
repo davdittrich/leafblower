@@ -59,8 +59,9 @@ def test_f38_factors_move_while_the_cells_sit_at_the_cap(method, e):
 def test_f38_slow_growth_needs_its_budget(method):
     for e in (1e-300, 1e-310):
         _solves(_run(method, RS, RS_T, [e, e, 3, 1], 20, 3000), [2, .5, 1, .5])
-    # Within 500 sweeps only the refinement of oris meets the tolerance.
-    assert _run(method, RS, RS_T, [1e-300, 1e-300, 3, 1], 20)[1]["status"] == (0 if method == "oris" else 4)
+    # Within 500 plain sweeps only the refinement of oris meets the tolerance.
+    r = _run(method, RS, RS_T, [1e-300, 1e-300, 3, 1], 20, accelerate=False)[1]
+    assert r["status"] == (0 if method == "oris" else 4)
 
 
 def test_f38_sinkhorn_skips_a_category_only_at_mass_0():

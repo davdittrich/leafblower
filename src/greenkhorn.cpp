@@ -229,7 +229,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     // accelerate: SRAA on lam. F(lam) = K greedy steps from lam. Without a solution the factors
     // grow, and an unbounded extrapolation takes them to 1e15, where rounding hides a step. So an
     // extrapolated factor stays within the range of Z.
-    bool accel = st.accelerate;
+    bool accel = st.accelerate > 0;
     lbw::SRAAState sraa;
     std::vector<double> lam_lo, lam_hi;
     if (accel) {
@@ -260,7 +260,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         if (accel) {
             sraa.F_cur = lam;
             steps += lbw::sraa_step(f_eval, lam, lam_lo, lam_hi, sraa,
-                                    st.inner_max_iter - steps).f_evals;
+                                    st.inner_max_iter - steps);
         } else {
             greenkhorn_step();
             ++steps;

@@ -120,17 +120,6 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.rule = params_dict["rule"].cast<int>();
             if (params_dict.contains("stop_when"))
                 p.stop_when = params_dict["stop_when"].cast<int>();
-            // SOR config (WU-F)
-            if (params_dict.contains("sor_enabled"))
-                p.sor_enabled = params_dict["sor_enabled"].cast<int>();
-            if (params_dict.contains("sor_auto"))
-                p.sor_auto = params_dict["sor_auto"].cast<int>();
-            if (params_dict.contains("sor_omega_init"))
-                p.sor_omega_init = params_dict["sor_omega_init"].cast<double>();
-            if (params_dict.contains("sor_omega_min"))
-                p.sor_omega_min = params_dict["sor_omega_min"].cast<double>();
-            if (params_dict.contains("sor_omega_fixed"))
-                p.sor_omega_fixed = params_dict["sor_omega_fixed"].cast<double>();
             // Scheduler (PY-1)
             if (params_dict.contains("scheduler"))
                 p.scheduler = (rk_scheduler_t)params_dict["scheduler"].cast<int>();

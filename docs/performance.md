@@ -61,7 +61,7 @@ them here because none was measured.
 | arm | wall_s | max_error | max_w | min_w | n_eff |
 |---|---|---|---|---|---|
 | `leafblower_oris` | 2.2474 | 6.995e-04 | 3.0000 | ~0 | 182726.8 |
-| `leafblower_raking_accelerated` | 5.1758 | 1.472e-03 | 3.0000 | 0.0000 | 182634.7 |
+| `leafblower_raking_accelerated` | 4.9957 | 1.481e-03 | 3.0000 | 0.0000 | 182668.5 |
 
 See *Known limit* below — this class is documented as unachievable against
 the retired `<30s AND <1e-6` target, not as a headline figure.
@@ -78,7 +78,7 @@ without its accuracy/bound/n_eff siblings on the same row.
 
 | arm | wall_s | max_error | max_w | min_w | n_eff |
 |---|---|---|---|---|---|
-| `leafblower_raking` | 0.0095 | 3.453e-11 | 3.0000 | 0.1289 | 67522.8 |
+| `leafblower_raking` | 0.0064 | 1.019e-08 | 3.0000 | 0.1289 | 67522.8 |
 | `leafblower_newton_kl` | 0.0101 | 3.501e-07 | 3.0000 | 0.1298 | 67478.4 |
 | `leafblower_greg` | 0.0098 | 2.776e-16 | 3.0000 | 0.0000 | 69704.3 |
 | `survey_calibrate_linear` (greg competitor) | 0.1133 | 5.551e-17 | 3.0000 | 0.0000 | 69704.3 |
@@ -87,7 +87,9 @@ without its accuracy/bound/n_eff siblings on the same row.
 | `leafblower_chebyshev` | 0.0155 | 2.751e-13 | 3.0000 | 0.1298 | 67478.2 |
 | `optweight_linf` (chebyshev competitor) | 682.6395 | 2.006e-12 | 1.8113 | 0.1887 | 60307.8 |
 
-`raking` and `newton_kl` have the same competitors as `oris`.
+`raking` and `newton_kl` have the same competitors as `oris`. The two `raking` rows on this page
+(`leafblower_raking` and `leafblower_raking_accelerated`) were measured again after the change to
+SQUAREM, without the other arms. Before it, the same machine needed 0.0065s and 5.1167s.
 `optweight_linf` has no `max.w` argument
 (`ok=NA`, confirmed against the CRAN manual fetched 2026-08-15) — see the
 *Competitors* table
@@ -218,9 +220,8 @@ per-iteration advantage depends on yields nothing at this shape.
 
 Measured on this class: `leafblower_oris` reaches `max_error = 6.995e-04`
 in 2.25s under a bounded 500-iteration budget; `leafblower_raking_accelerated`
-(`accelerate = TRUE` — the acceleration scheme is described only by this
-argument, not named, since this phase did not verify which scheme it
-selects) reaches `max_error = 1.472e-03` in 5.18s. Neither clears the retired
+(`accelerate = TRUE`, the default of `raking`: SQUAREM) reaches
+`max_error = 1.481e-03` in 5.00s. Neither clears the retired
 `1e-6` target. On this class `oris` is faster than accelerated raking and has
 the smaller error.
 

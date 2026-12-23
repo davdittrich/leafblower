@@ -18,7 +18,6 @@ _STOP_WHEN_MAP = {"any": 0, "all": 1}
 _KNOWN_CONVERGENCE_KEYS = frozenset({
     "metric", "rule", "tol", "pct", "absolute", "improvement", "stop_when",
 })
-_KNOWN_SOR_KEYS = ("auto", "omega_min", "omega", "omega_init")
 # Reverse-lookup arrays mirror CalibMetric/CalibRule enum order in leafblower.h
 _METRIC_NAMES = ["max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl"]
 _RULE_NAMES   = ["threshold", "improvement", "plateau"]
@@ -152,18 +151,6 @@ def _parse_convergence(conv):
     return pct_tol, absolute_tol, _METRIC_MAP[metric_str], _RULE_MAP[rule_str], _STOP_WHEN_MAP[stop_when_str]
 
 
-def _parse_sor(sor):
-    """Mirror R parse_sor(): returns (enabled, auto, omega_init, omega_min, omega_fixed). None, {} and
-    False switch sor off."""
-    if not sor:
-        return 0, 0, 1.0, 0.3, -1.0
-    unknown = [k for k in sor if k not in _KNOWN_SOR_KEYS]
-    if unknown:
-        raise ValueError(f"Unknown sor key(s): {', '.join(unknown)}. Valid keys: {', '.join(_KNOWN_SOR_KEYS)}")
-    return (1, int(bool(sor.get("auto", True))), float(sor.get("omega_init", 1.0)),
-            float(sor.get("omega_min", 0.3)), float(sor.get("omega", -1.0)))
-
-
 def _parse_target(target, target_map=None):
     """Mirror R parse_target(): convert DataFrame target to dict. No normalization."""
     if not isinstance(target, pd.DataFrame):
@@ -209,10 +196,9 @@ def harvest(
     attach_weights: bool = True,
     weight_column: str = "weights",
     convergence: Optional[Dict] = None,
-    sor: Optional[Dict] = None,
     bounds_mode: str = "cell",
     scheduler: str = "round_robin",
-    accelerate: bool = False,
+    accelerate: Optional[bool] = None,
     add_na_proportion: bool = False,
     auto_collapse: bool = False,
     collapse_vars=None,
@@ -250,8 +236,8 @@ def harvest(
     convergence : dict controlling the stopping criterion. Keys:
         "metric" (str) — one of "max_err", "mean_err", "kl", "chi2",
             "grake_norm", "l1_weight", "marginal_kl". The default depends on the method:
-            "marginal_kl" for "oris", "newton_kl", "sinkhorn" and "greenkhorn", "kl" for
-            "raking", "chi2" for "greg", "max_err" for "chebyshev" and "logit". "l1_weight" is the weight
+            "marginal_kl" for "oris", "raking", "newton_kl", "sinkhorn" and "greenkhorn",
+            "chi2" for "greg", "max_err" for "chebyshev" and "logit". "l1_weight" is the weight
             change of the solver from one step to the next; status 0 needs it below the
             tolerance. greg, chebyshev, greenkhorn and logit do not measure it, so
             "l1_weight" and "pct" raise ValueError for them.
@@ -273,12 +259,6 @@ def harvest(
         selects which of its candidates it returns; the default is "max_err". With another
         metric this is often the "oris" warm start. The warm start takes up to 50 iterations,
         so a run with max_iterations of 50 or less returns the best weights of the warm start.
-    sor : dict for the relaxation factor of "raking", which applies it when a weight bound is active.
-        None, {} and False switch it off. "oris" and "auto" raise ValueError when it is given: "oris"
-        chooses its own longer steps. Keys:
-        "auto" (bool, default True) adapts the factor of each margin,
-        "omega_init" (float, default 1.0), "omega_min" (float, default 0.3),
-        "omega" (float) for a fixed factor.
     bounds_mode : str, "cell" (default) or "unit". "cell": per-cell aggregate bounds —
                   the mean weight of every cell stays within [min_weight, max_weight]
                   and sum(weights) = n (a cell outside its bounds moves to the bound and
@@ -299,12 +279,16 @@ def harvest(
         design weights, and the targets are met among the other rows. A margin with no row with
         a value raises ValueError. A level with the name "NA" is an ordinary level.
     scheduler : order of the margins in a sweep of "raking": "round_robin" (default) or "greedy"
-        (largest error first). accelerate=True always uses "round_robin". "greedy" with any other
-        method raises ValueError.
-    accelerate : bool, default False. Enable SRAA-m Anderson acceleration for
-        method "raking" or "greenkhorn" (there on the log factors). True with any other method (including
-        "oris", which has no accelerated path) raises ValueError
-        naming the supported methods.
+        (largest error first). With accelerate the order changes only between two extrapolations.
+        "greedy" with any other method raises ValueError.
+    accelerate : True, False or None (default: True for "raking", False for "greenkhorn").
+        "raking": after two sweeps SQUAREM (Varadhan & Roland 2008) extrapolates the factors of the
+        categories. The next sweep starts from there and counts only when it does not raise the margin
+        KL. Each sweep uses one of max_iterations, also a sweep that does not count.
+        False gives classical raking. It often needs two to three times as many sweeps when weights
+        within the bounds meet the targets. When none do, it often stops sooner, but its margin KL is
+        often slightly higher. The weights of the two forms can differ slightly. "greenkhorn": Anderson acceleration
+        of the log factors. True with any other method raises ValueError.
     Returns
     -------
     pd.DataFrame (if attach_weights=True, diagnostics in .attrs) or a dict with
@@ -351,9 +335,8 @@ def harvest(
         else:
             start_weights = design_weights
 
-    # Parse convergence and SOR
+    # Parse convergence
     pct_tol, absolute_tol, metric, rule, stop_when = _parse_convergence(convergence)
-    sor_enabled, sor_auto, sor_omega_init, sor_omega_min, sor_omega_fixed = _parse_sor(sor)
 
     # Convert dict data to DataFrame; validate input type.
     if isinstance(data, dict):
@@ -374,7 +357,7 @@ def harvest(
     if not any(k in _conv for k in ("metric", "improvement", "pct", "absolute")):
         _method_metric = {
             "oris": "marginal_kl",
-            "raking": "kl", "greenkhorn": "marginal_kl",
+            "raking": "marginal_kl", "greenkhorn": "marginal_kl",
             "sinkhorn": "marginal_kl", "newton_kl": "marginal_kl",
             "greg": "chi2",
             # chebyshev: omitted — max_err is its natural objective (L-inf)
@@ -391,8 +374,6 @@ def harvest(
     if method_lc not in alg_map:
         raise ValueError(f"method must be one of {sorted(alg_map)}; 'auto' is R-only and not supported in Python")
     alg_int = alg_map[method_lc]
-    if sor_enabled and method_lc == "oris":
-        raise ValueError('sor is not an option of method "oris"; only "raking" uses it')
 
     if bounds_mode not in ("cell", "unit"):
         raise ValueError(f"bounds_mode must be 'cell' or 'unit', got {bounds_mode!r}")
@@ -486,16 +467,10 @@ def harvest(
         "metric":         metric,    # replaces criterion
         "rule":           rule,      # new
         "stop_when":      stop_when,
-        # SOR config (WU-F)
-        "sor_enabled":    sor_enabled,
-        "sor_auto":       sor_auto,
-        "sor_omega_init": sor_omega_init,
-        "sor_omega_min":  sor_omega_min,
-        "sor_omega_fixed": sor_omega_fixed,
         # Scheduler (PY-1)
         "scheduler":             _scheduler_int,
         # SRAA (PY-2)
-        "accelerate":            int(accelerate),
+        "accelerate":            -1 if accelerate is None else int(accelerate),
         "ridge_lambda":          ridge_lambda,
     }
     log_fn = print if verbose > 0 else None

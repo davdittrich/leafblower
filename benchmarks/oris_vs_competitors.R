@@ -732,11 +732,9 @@ cat(sprintf("  %-22s wall=%7.4fs status=%d max_err=%.3e max_w=%.3f n_eff=%.1f\n"
 # D-04 fallback: raking-with-acceleration is the documented path for
 # zero-compression-benefit inputs -- this arm is the measurement backing
 # that statement. Standing rule: raking's own canonical convergence
-# (metric="kl", rule="improvement") is used untouched, no override; only
-# `accelerate` and the shared iteration budget are set. Label by what the
-# code does (accelerate=TRUE), not by an algorithm name ("SQUAREM" /
-# "SRAA-m") the code does not itself assert -- resolving which acceleration
-# scheme the flag selects is out of this phase's scope.
+# (metric="marginal_kl", rule="improvement") is used untouched, no override; only
+# `accelerate` and the shared iteration budget are set. The flag selects SQUAREM, the
+# default of raking (docs/methods/raking.md).
 cat("  leafblower_raking_accelerated solving...\n")
 kk_raking_call <- function() {
   harvest(df_kk, tgt_kk, method = "raking", accelerate = TRUE, bounds_mode = "unit",
@@ -750,7 +748,7 @@ w_kk_raking_n <- as.numeric(w_kk_raking)
 max_error_kk_raking <- margin_max_error(w_kk_raking_n, df_kk, tgt_kk)
 ok_kk_raking <- isTRUE(res_kk_raking$status %in% c(0L, 5L))
 note_kk_raking <- sprintf(
-  "accelerate=TRUE (D-04 raking fallback path for zero-compression-benefit inputs); raking's own canonical metric='kl',rule='improvement' default, no convergence override (standing rule); max_iterations=%d budget; status=%d, iterations=%d",
+  "accelerate=TRUE (the default of raking: SQUAREM); raking's own canonical metric='marginal_kl',rule='improvement' default, no convergence override (standing rule); max_iterations=%d budget; status=%d, iterations=%d",
   kk_iter_budget, res_kk_raking$status, res_kk_raking$iterations)
 row_kk_raking <- arm_row("known_limit_k20_uniform", n_kk, K_kk, cats_kk, m_cell_kk, 3,
                           "leafblower_raking_accelerated", as.numeric(bm_kk_raking$median),

@@ -40,19 +40,6 @@ struct CalibConvergenceCfg {
     CalibStopWhen stop_when    = CalibStopWhen::ANY;
 };
 
-// Relaxation factor of raking's margin steps; no other solver reads it.
-struct CalibSorCfg {
-    bool   enabled       = true;
-    bool   auto_adapt    = true;
-    double omega_init    = 1.0;
-    double omega_min     = 0.3;
-    double omega_fixed   = -1.0;  // sentinel: use auto
-
-    // GH1-F71: the one precedence rule. A given omega is fixed and disables auto.
-    bool   adaptive()    const { return auto_adapt && !(omega_fixed > 0.0); }
-    double start_omega() const { return omega_fixed > 0.0 ? omega_fixed : omega_init; }
-};
-
 // ── CalibResult: shared base fields present in every solver result struct ────
 // Solver structs embed CalibResult and add solver-specific extras (message,
 // n_factorizations, ORIS internals, etc.).
@@ -95,8 +82,7 @@ struct CalibState {
     // ── Overlay config ──
     SchedulerMode        scheduler = SchedulerMode::ROUND_ROBIN;  // margin order of raking
     CalibConvergenceCfg  convergence_cfg;
-    CalibSorCfg          sor_cfg;
-    bool                 accelerate = false;  // SQUAREM outer loop for raking
+    int                  accelerate = -1;  // 1 on, 0 off, below 0 the default of the method: raking on, greenkhorn off
     double               ridge_lambda      = 0.0;   // Tikhonov ridge on dual λ: newton_kl only, H[k,k]+=; 0=off
     // ── End overlay config ──
     void (*log_fn)(const char* msg, void* ctx);

@@ -377,15 +377,6 @@ def test_f13_sraa_best_error_pairs_with_kept_weights():
     assert _mean_resid(w, df, tg) < 1e-12
 
 
-def test_f13_sraa_adaptive_sor_adapts_from_kept_sweeps_only():
-    _, r, _, _ = _f13_8(_T1C, 13, sor={"auto": True})
-    assert r["status"] == 4 and r["iterations"] == 13
-    _change_at_most(r, 0.002163383735)
-    _, r, _, _ = _f13_8(_T2C, 71, sor={"auto": True})
-    assert r["status"] == 4 and r["iterations"] == 71
-    _change_at_most(r, 0.001669160874)
-
-
 # GH #1 F18: the preentry capacity check reads max_weight.
 def _f18_data(n=300):
     rng = np.random.default_rng(5)

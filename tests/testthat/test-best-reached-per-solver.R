@@ -56,7 +56,8 @@ test_that("Test 3: l1_weight returns the smallest change of one sweep", {
   # the ONE sweep before the winner, recomputed from two runs that end there and one sweep earlier.
   f <- .crd5(); f$d$cell <- interaction(f$d$a, f$d$b, f$d$cc, drop = TRUE)
   for (m in c("raking", "sinkhorn")) {
-    x <- lapply(4:5, function(b) .br_run(f$d, f$tg, m, b, max_weight = 50, min_weight = 0,
+    # accelerate = FALSE: an accelerated sweep of raking does not start where the run one sweep earlier ends.
+    x <- lapply(4:5, function(b) .br_run(f$d, f$tg, m, b, max_weight = 50, min_weight = 0, accelerate = FALSE,
                                          convergence = .br_thr("l1_weight")))
     expect_identical(c(x[[1]]$r$best_iter, x[[2]]$r$best_iter), 4:5, label = m)
     cells <- vapply(x, function(o) tapply(o$w, f$d$cell, sum), numeric(nlevels(f$d$cell)))
@@ -86,8 +87,8 @@ test_that("Test 5: scoring a candidate does not change when a loop stops", {
   # status and iterations at cfa7e81, before BestExit (sinkhorn max_err: 40 since GH1-F17, which
   # empties the zero-target categories, so the plateau comes sooner). The "max_err" rows name no metric
   # there: they pin the run of metric "kl", named here since GH1-F83 changed sinkhorn's and
-  # greenkhorn's default.
-  for (x in list(list("raking", "marginal_kl", 5L, 140L), list("raking", "max_err", 5L, 70L),
+  # greenkhorn's default. raking: values of GH1-F45, which stops on a flat fit out of reach.
+  for (x in list(list("raking", "marginal_kl", 5L, 50L), list("raking", "max_err", 5L, 20L),
                  list("sinkhorn", "marginal_kl", 4L, 150L), list("sinkhorn", "max_err", 5L, 40L),
                  list("greenkhorn", "marginal_kl", 4L, 150L), list("greenkhorn", "max_err", 5L, 20L))) {
     r <- .br_run(g$d, g$tg, x[[1]], 150L, max_weight = 4, min_weight = 0,
