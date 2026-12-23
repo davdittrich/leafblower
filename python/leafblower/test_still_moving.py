@@ -112,7 +112,7 @@ def _runs(tmp_path, code):
                                                                     or f == "lbw_config.h"])
     (tmp_path / "src" / "lbw_config.h").write_text("")
     (tmp_path / "proof.cpp").write_text(code)
-    subprocess.run([*cxx.split(), "-std=c++17", "-O1", "-DLBW_NO_R", "-DLBW_HAS_OMP_SIMD=0", "-DLBW_HAS_OMP=0",
+    subprocess.run([*cxx.split(), "-std=c++17", "-O1", "-DLBW_NO_R",
                     "-DLBW_HAS_GLIBC_MVEC=0", f"-I{tmp_path / 'src'}", str(tmp_path / "proof.cpp"),
                     "-o", str(tmp_path / "proof")], check=True)
     return subprocess.run([str(tmp_path / "proof")]).returncode
