@@ -55,3 +55,11 @@ test_that("SPSS missing codes count as missing", {
   d$v <- structure(c(1, 2, 9), class = c("lbw_test_spss", "haven_labelled"))
   expect_identical(.level_ids(d, list(v = c("1" = .5, "2" = .5)))$v, c(0L, 1L, -1L))
 })
+
+test_that("weight_column must be one name", {
+  d <- data.frame(a = c("x", "y")); tg <- list(a = c(x = .5, y = .5))
+  for (bad in list(1, c("u", "v"), NA_character_, "", character(0)))
+    expect_error(harvest(d, tg, weight_column = bad), "weight_column must be one non-empty string", label = deparse(bad))
+  expect_named(suppressWarnings(harvest(d, tg, weight_column = "w")), c("a", "w"))
+  expect_named(suppressWarnings(harvest(d, tg, weight_column = NULL)), c("a", "weights"))
+})

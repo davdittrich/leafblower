@@ -35,3 +35,9 @@ def test_empty_target():
 def test_a_decimal_category_has_15_digits_as_in_r():
     out = harvest(pd.DataFrame({"a": [.1 + .2, 1.0] * 50}), {"a": {"0.3": .4, "1": .6}})
     assert out.attrs["result"]["status"] == 0
+
+
+@pytest.mark.parametrize("bad", [None, 1, "", ["u", "v"]])
+def test_weight_column_must_be_one_name(bad):
+    with pytest.raises(ValueError, match="weight_column must be one non-empty string"):
+        harvest(DF, TARGET, weight_column=bad)

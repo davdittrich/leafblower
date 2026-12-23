@@ -311,6 +311,10 @@ harvest <- function(
   for (s in names(switches)) if (!isTRUE(switches[[s]]) && !isFALSE(switches[[s]]))
     stop(s, " must be TRUE or FALSE; got: ", deparse1(switches[[s]]), call. = FALSE)
 
+  if (is.null(weight_column)) weight_column <- "weights"
+  if (!(is.character(weight_column) && length(weight_column) == 1L && !is.na(weight_column) && nzchar(weight_column)))
+    stop("weight_column must be one non-empty string; got: ", deparse1(weight_column), call. = FALSE)
+
   # --- 81bx: auto_collapse -- merge rare categories into __other__ ---
   # CR-F2 (dtkn.2): explicit collapse_vars ALWAYS takes effect.
   if (auto_collapse || !is.null(collapse_vars)) {
@@ -504,8 +508,7 @@ harvest <- function(
     return(weights)
   }
 
-  col <- if (!is.null(weight_column)) weight_column else "weights"
-  data[[col]] <- weights
+  data[[weight_column]] <- weights
   attr(data, "algorithm") <- alg_used
   attr(data, "result") <- calib_result
   attr(data, "iterations") <- calib_result$iterations

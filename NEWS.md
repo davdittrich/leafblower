@@ -10,6 +10,9 @@
   labelled column of the package `haven` in about an eighth. The codes of a labelled column now match as numbers, so
   the code `100000` matches the target name `"100000"`.
 
+* `weight_column` must be one non-empty string. Before, `weight_column = 1` replaced the first data column in R, and
+  `None` added a column named `nan` in Python.
+
 * A numeric column matches its target by number. Before, R compared the text of the number, so the code `100000` in a
   column of doubles did not match the target name `"100000"` (its text is `1e+05`), and the call stopped.
 

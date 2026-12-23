@@ -464,6 +464,8 @@ def harvest(
                         ("add_na_proportion", add_na_proportion)):
         if not isinstance(value, (bool, np.bool_)):
             raise ValueError(f"{name} must be True or False; got: {value!r}")
+    if not isinstance(weight_column, str) or not weight_column:
+        raise ValueError(f"weight_column must be one non-empty string; got: {weight_column!r}")
     if accelerate is not None and not isinstance(accelerate, (bool, np.bool_)):
         raise ValueError(f"accelerate must be True, False or None; got: {accelerate!r}")
 
