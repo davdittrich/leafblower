@@ -11,8 +11,8 @@
   - With `metric = "l1_weight"` or `pct`, `"auto"` more often ends with status 0 at the weights of `"oris"`, because
     this metric does not measure the fit. The margin KL can then be higher than before, in one of 70 such runs almost
     3 times as high.
-  - With `metric = "max_err"` or `"mean_err"` the fit is better on average, but 3 of 73 problems without a solution
-    got a higher error, at most 1.6 times as high.
+  - With `metric = "max_err"` or `"mean_err"` the fit is better on average. Of 73 problems without a
+    solution, 2 got a higher max error (at most 1.2 times) and 1 a higher mean error (1.6 times).
 
 * Python reads `convergence` as R does. `absolute` sets only the absolute tolerance, `improvement` and `pct` only the
   relative one, and `tol` the one that the rule uses. Before, Python put the value of a shorthand into the tolerance
