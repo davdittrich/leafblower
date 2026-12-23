@@ -3,11 +3,11 @@
 ## Overview
 
 leafblower is **already built**. Eight solvers ship over one C++17 core, exposed to R and
-Python; 1478 beads tickets are closed. This roadmap therefore plans no features — it takes
+Python. This roadmap therefore plans no features — it takes
 the package from "works on the author's machine" to "correct, honest, and installable by a
 stranger from CRAN and PyPI".
 
-The journey is five phases in dependency order. First close the verification gaps so the
+The journey is seven phases in dependency order. First close the verification gaps so the
 gate actually detects the divergence it claims to detect (Phase 1) — this is the safety net
 for everything after it, and the project's standing TDD discipline requires the test before
 the change. Then collapse the two hand-synced dispatch tables and the two divergent build
@@ -22,7 +22,8 @@ CRAN (Phase 7).
 
 **Scope discipline.** Nothing here re-plans shipped work. Nothing here targets `grake`
 (slot 7), `lbfgsb` (slot 2) or Epic-K `cp` (slot 12) — all removed or withdrawn, slots
-permanently reserved. `bd` (beads) remains the authoritative task tracker; phases reference
+permanently reserved. `oris_soft` (slot 8) was removed on 2026-12-23; the details of the
+completed phases below still name it. `bd` (beads) remains the authoritative task tracker; phases reference
 existing ticket IDs and never introduce a competing numbering scheme.
 
 ## Tracked outside this roadmap
@@ -45,7 +46,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: One Engine, Not Two** - R and Python reach the solvers through a single dispatch path, built the same way (completed 2026-08-15)
 - [x] **Phase 3: Honest Performance Gate** - The performance claim is measured against a live solver and restated as an achievable gate (completed 2026-08-15)
 - [x] **Phase 4: Truthful Surface** - Every documented claim matches shipped behaviour; every footgun errors instead of silently misleading (completed 2026-08-15)
-- [x] **Phase 5: r-universe + PyPI Release** - A stranger installs leafblower with `install.packages(repos = r-universe)` and `pip install`; the CRAN tarball stays proven check-clean but unsubmitted (SC1-7 complete; one user-deferred residual — Windows PDF-manual `WARNING`, `leafblower-fxyj` — tracked for Phase 7) (completed 2026-08-18)
+- [x] **Phase 5: r-universe + PyPI Release** - A stranger installs leafblower with `install.packages(repos = r-universe)` and `pip install`; the CRAN tarball stays proven check-clean but unsubmitted (SC1-7 complete; the Windows PDF-manual `WARNING`, `leafblower-fxyj`, was fixed on 2026-12-23) (completed 2026-08-18)
 - [ ] **Phase 6: Vignettes + Performance Comparisons** - Usage vignettes and a documented performance comparison against competing calibration software, the material a CRAN reviewer and a prospective user both expect
 - [ ] **Phase 7: CRAN Submission** - The proven-clean tarball from Phase 5 is actually submitted to CRAN and accepted
 
@@ -282,8 +283,7 @@ constraints bite here: `PKG_CXXFLAGS` must carry **no** `-O` flag or
 hard `find_package(... REQUIRED)` in the Python build with no fallback — a wheel cannot be
 built without it, which constrains what "self-contained" can mean. `tests/testthat/fixtures`
 is `.Rbuildignore`d, so fixture-backed tests must keep their `skip_if(!file.exists(...))`
-guards or the CRAN run errors. There is no CI in this repository, so the 3.9–3.13 matrix is
-either a new CI pipeline or a documented manual matrix — decide before planning.
+guards or the CRAN run errors.
 
 Measured at plan-gate time (05-05, 2026-08-15), superseding this phase's original CI-only
 limitation: SC1 and SC3/SC4 were closed with **real, executed CI evidence**, not local
@@ -299,7 +299,7 @@ this account (a GitHub-side Intel-macOS-runner phase-out, not a package defect);
 macOS wheel coverage remains unproven by CI, a residual honestly recorded rather than
 silently folded into a blanket "macOS: done" claim. SC2 and SC5 were already closed locally
 in 05-01/05-02 and re-confirmed unchanged.
-**Plans:** 10/10 plans complete
+**Plans:** 10/10 plans complete (the first verification
 found SC1 FAILED and SC6 PARTIAL, closed by gap-closure plans 05-08..05-10)
 
 Plans:
@@ -385,5 +385,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 7. CRAN Submission | 0/? | Not planned | — |
 
 ---
-*Roadmap created: 2026-08-15 from `.planning/intel/` + `.planning/codebase/`*
-*Granularity: standard (no `config.json` present) · Phase IDs: sequential*
+*Roadmap created: 2026-08-15 from `.planning/intel/` + `.planning/codebase/` · last updated 2026-12-23*
+*Phase IDs: sequential*

@@ -5,10 +5,10 @@ milestone_name: milestone
 current_phase: 06
 current_phase_name: Vignettes + Performance Comparisons
 status: planning
-stopped_at: Completed 05-05-PLAN.md — Phase 5 (CRAN + PyPI Release) complete, v1.0 roadmap complete
-last_updated: "2026-08-18T09:03:44.698Z"
-last_activity: 2026-08-18
-last_activity_desc: Phase 05 execution resumed (wave continue)
+stopped_at: Phase 5 complete; work since then ran as beads epics; Phase 6 not planned
+last_updated: "2026-12-23T20:00:00.000Z"
+last_activity: 2026-12-23
+last_activity_desc: Audit and improvement epics merged to local master; documentation brought up to date
 progress:
   total_phases: 7
   completed_phases: 5
@@ -20,46 +20,44 @@ progress:
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-08-15)
+See: .planning/PROJECT.md (updated 2026-12-23)
 
 **Core value:** Calibrated weights that are numerically correct, bound-respecting, and
 identical from R and from Python.
-**Current focus:** Phase 05 — cran-pypi-release
+**Current focus:** publish 0.1.2 (`leafblower-v3ux`, waits for the owner), then plan Phase 06
 
 ## Current Position
 
 Phase: 06 — Vignettes + Performance Comparisons
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-08-18 — Phase 5 complete, transitioned to Phase 06
-user-visible surface (harvest() field parity across all 9 solvers + AUTO in R, all 9
-in Python with auto correctly R-only) after a first "approved" claim was rejected for
-coming from the orchestrator's own run rather than the user. SC1-SC5 all have durable
-evidence: SC1 via test_single_dispatch_site.py (RED/GREEN verified), SC5 via the full
-DoD gate (R 0 FAIL/1833 PASS, Python 160 passed/0 failed) and stepstone benchmark
-(byte-identical to the 02-07 baseline). leafblower-rywn (P0 dispatch-unification epic)
-closed with DoD evidence.
+Last activity: 2026-12-23 — documentation brought to the present code
 
-Progress: [██████████] 100% (phase 2)
+Progress: 5 of 7 phases complete (32 of 32 planned plans); Phases 06 and 07 have no plans.
 
-**Brownfield.** The package is at v0.1.0 with eight shipped solvers and 1478 closed beads
-tickets. 0% here measures the *remaining* work in this roadmap, not the product.
+Since Phase 5 the work ran as beads epics, outside this roadmap: the solver contract of GitHub
+issue #1, the fixes of the whole-repo audit (`leafblower-juc1`) and three improvement passes
+(the last is `leafblower-jhcf`). `NEWS.md` lists what changed for users, and
+`.planning/PROJECT.md` holds the owner rulings.
+
+**Brownfield.** Eight solvers and the router `auto` ship in both languages. `DESCRIPTION` and
+`python/pyproject.toml` are at 0.1.2; PyPI still has 0.1.0.
 
 ## Repository Facts
 
-- Branch `master`, local-only, **NO git remote**. Complete = committed locally + gates green.
-- HEAD `2b94e8e` "docs: map existing codebase".
-- `bd` (beads) holds the live task queue: 1495 total, 1478 closed, **13 open** (1 P0, 5 P1,
-  7 P2/P3). Roadmap phases sit ABOVE beads and reference existing ticket IDs.
-
-- Working tree is dirty at bootstrap (`.wolf/` deletions, `.beads/issues.jsonl`,
-  `.mcp.json`). Commit with an explicit pathspec, NEVER `git add -A`.
+- Branch `master`; the remote `origin` is the public repository `davdittrich/leafblower`. Local
+  `master` holds a rewritten history that is not pushed. Until the owner orders the force push:
+  no push, no `git pull`, no tag push (a tag push publishes to PyPI).
+- CI: `.github/workflows/r-check.yml` and `.github/workflows/python-wheels.yml`.
+- `bd` (beads) holds the live task queue: `bd ready`, `bd list --status=open`. Roadmap phases sit
+  ABOVE beads and reference existing ticket IDs.
+- Commit with an explicit pathspec, NEVER `git add -A`.
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 28
+- Total plans completed: 32
 - Average duration: —
 - Total execution time: —
 
@@ -102,6 +100,9 @@ tickets. 0% here measures the *remaining* work in this roadmap, not the product.
 **There is no locked-decision layer** — the 44-doc corpus contains 0 ADRs. See PROJECT.md
 § Key Decisions for the two documents that act as decision records without being ADRs.
 
+Each entry below records its plan at that time. Later work replaced parts of it: `oris_soft`,
+`route_auto` and the size checks of the C structs are gone.
+
 Carried into planning:
 
 - Phase order is TDD-first: verification coverage (Phase 1) precedes the P0 dispatch
@@ -142,15 +143,9 @@ None captured yet.
 
 ### Blockers/Concerns
 
-- **`leafblower-kk1.20.4` is a decision, not just work.** The composite gate
-  "<30 s AND <1e-6" is structurally unachievable on K=20 uniform-random input. Phase 3
-  cannot start planning until the REFRAME option is chosen (three options on the ticket).
-
-- **No CI exists.** KPI-06 (Python 3.9–3.13 matrix) needs a pipeline or a documented manual
-  matrix — decide during Phase 5 planning.
-
-- `.wolf/buglog.json` is deleted in the working tree, so no recurring-bug history was
-  available to the codebase audit.
+- **Release of 0.1.2** waits for the owner: force push of `master` and the tags, then the CI run
+  that settles `leafblower-31nh` (tests run on the wheels) and `leafblower-347v` (Python 3.14 and
+  newer), then `leafblower-v3ux`.
 
 ### Roadmap Evolution
 
@@ -166,7 +161,7 @@ None captured yet.
 
 ## Session Continuity
 
-Last session: 2026-08-15T21:14:48.670Z
-Stopped at: Completed 05-05-PLAN.md — Phase 5 (CRAN + PyPI Release) complete, v1.0 roadmap complete
-Next: Plan Phase 3 (Honest Performance Gate) — reuse leafblower-2ouc's benchmarks/ infrastructure per the carried-forward decision above; leafblower-kk1.20.4's REFRAME decision (30s/<1e-6 gate on kk1204) must be chosen before Phase 3 planning starts.
+Last session: 2026-12-23
+Stopped at: local `master` is complete and not pushed
+Next: the release of 0.1.2 on the owner's word, then plan Phase 6
 Resume file: None
