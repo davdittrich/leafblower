@@ -1,5 +1,24 @@
 # leafblower 0.1.2
 
+* A numeric column matches its target by number. Before, R compared the text of the number, so the code `100000` in a
+  column of doubles did not match the target name `"100000"` (its text is `1e+05`), and the call stopped.
+
+* `anesrake()` is gone. Its argument order was not that of the package `anesrake`: a case ID in third place became the
+  starting weights, without a warning. Use `harvest()`.
+
+* `attach_weights`, `auto_collapse` and `add_na_proportion` accept only `TRUE` and `FALSE` (`True` and `False` in Python).
+  Before, R read `1` as `FALSE` without a message, and Python read `"no"` as `True`.
+
+* `max_iterations` must be a whole number from 1 to 2147483647. R stops at `2.5` now, as Python did. An empty target, a
+  missing `verbose` and a Python argument of the wrong type stop with a message that names the cause.
+
+* `weighted_pct()` accepts numbers that differ only after the 15th digit. They count as one value.
+
+* Python reads a decimal category with 15 digits, as R does: `0.1 + 0.2` matches the target name `"0.3"`.
+
+* A Python build with AVX2 code stops the import with a clear error on a CPU without AVX2. Before, Python crashed. A
+  build from source on such a CPU has no AVX2 code. PyPI has wheels for Python 3.14 and 3.15.
+
 * `max_iterations` now caps the sweeps and the refinement steps of `"oris"` together, and `iterations` counts both.
   Before, each had its own count, so a run could take almost twice as many steps. A run with a small budget can now
   return status 4 where it met the tolerance before.
