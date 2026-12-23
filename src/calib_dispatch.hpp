@@ -531,20 +531,21 @@ inline double kl_bin(double S, double W, double T) noexcept {
 // 0: errRp, mean_err, kl and marginal_kl come from the same single aggregation.
 // A non-finite cell mass, or a W that is not finite and above 0, makes every metric NaN.
 // The test is on entry because a NaN in an NA cell never reaches a bin.
+// A margin whose categories hold no weight has no shares: every metric is then Inf.
 inline CellMetrics compute_cell_metrics(
     const CalibState& st, const CellTable& ct,
     const std::vector<double>& X, double W,
     std::vector<double>& bucket, bool extra = true, MarginGroups* sum_A = nullptr)
 {
     CellMetrics m;
+    const auto no_metrics = [&m](double v) {
+        m.errRp = m.mean_err = m.kl = m.marginal_kl = m.chi2 = m.grake_norm = v;
+        return m;
+    };
     bool finite = std::isfinite(W) && W > 0.0;
     const double* x = X.data();
     for (int c = 0; c < ct.M_cell; c++) finite &= std::isfinite(x[c]);
-    if (!finite) {
-        m.errRp = m.mean_err = m.kl = m.marginal_kl = m.chi2 = m.grake_norm =
-            std::numeric_limits<double>::quiet_NaN();
-        return m;
-    }
+    if (!finite) return no_metrics(std::numeric_limits<double>::quiet_NaN());
     std::size_t n_bins = 0;
     for (int k = 0; k < st.K; k++) n_bins += static_cast<std::size_t>(st.cat_counts[k]);
     if (bucket.size() < n_bins + st.K) bucket.resize(n_bins + st.K);
@@ -554,6 +555,8 @@ inline CellMetrics compute_cell_metrics(
     const double* S = bucket.data();
     for (int k = 0; k < st.K; S += st.cat_counts[k], k++) {
         const int nj = st.cat_counts[k];
+        if (ct.has_na[k] && std::none_of(S, S + nj, [](double s) { return s > 0.0; }))
+            return no_metrics(std::numeric_limits<double>::infinity());
         const double tot = margin_total(ct, k, S, nj, W);
         double max_k = 0.0, kl_k = 0.0;
         for (int j = 0; j < nj; j++) {
@@ -1513,7 +1516,8 @@ struct BestExit {
     /// Keeps the X of the present cm when it wins, and says so.
     bool keep(const std::vector<double>& X, int step) {
         const double v = select_metric(metric, cm);
-        if (!(W > 0.0 && std::isfinite(v) && wins(v))) return false;
+        // errRp: weights without shares in a margin never win, also when the metric is l1_weight.
+        if (!(W > 0.0 && std::isfinite(v) && std::isfinite(cm.errRp) && wins(v))) return false;
         best.best_metric = v;  // no second comparison: a tie can win with a larger v
         best.best_iter    = step;
         best.best_weights = X;
@@ -1560,8 +1564,10 @@ struct FlatFit {
 inline double return_best(CalibState& st, BestExit& be, CalibResult& base,
                           int& n_bounds_violated, int& n_bounds_clamped, bool history = true,
                           std::vector<double>* design_out = nullptr) {
-    // No run returns a worse fit than the design weights. A run that met its tolerance keeps its weights.
-    if (be.design_left && !(be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)))
+    // A run that misses its tolerance returns no worse fit than the design weights. A solver that must not return
+    // them (design_left) does so only when each of its candidates leaves a margin without weight.
+    if ((be.design_left || (!be.l1 && !std::isfinite(be.best.best_metric))) &&
+        !(be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)))
         be.offer(be.D, 0);
     const std::vector<double>& X = be.best.best_weights;
     base.best_error         = be.best.best_metric;

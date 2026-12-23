@@ -182,3 +182,26 @@ def test_values_match_the_text_of_the_level(column, keys, ids):
 def test_two_keys_with_one_text_are_an_error():
     with pytest.raises(ValueError, match="the target of variable 'g' names a level twice"):
         harvest(pd.DataFrame({"g": [1, 2]}), {"g": {1: .5, "1": .5}})
+
+
+@pytest.mark.parametrize("metric", ["chi2", "max_err"])
+@pytest.mark.parametrize("method", METHODS)
+def test_no_method_takes_all_weight_from_the_rows_with_a_value(method, metric):
+    def run(columns, targets, **kw):
+        d = pd.DataFrame({v: [None if x == "-" else x for x in s] for v, s in zip("abc", columns)})
+        tg = {v: {str(j): t for j, t in enumerate(q)} for v, q in zip("abc", targets)}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = harvest(d, tg, method=method, attach_weights=False, max_iterations=300,
+                          convergence={"metric": metric, "absolute": 1e-8}, **kw)
+        return out["weights"], out["result"]
+
+    w, r = run(["011-", "010-"], [(.9, .1), (.1, .9)], design_weights=np.array([.1, 2, 2, 1]), max_weight=4)
+    named = w[:3].sum()
+    assert named > 0
+    err = max(abs(w[0] / named - .9), abs((w[0] + w[2]) / named - .1))
+    np.testing.assert_allclose(r["max_error"], err, rtol=1e-9)
+    # The only rows with a value in a belong to a category of b with target 0.
+    w, r = run(["01----", "001111", "000111"], [(.3, .7), (0, 1), (.5, .5)], max_weight=2)
+    assert w[:2].sum() > 0
+    assert np.isfinite(r["best_error"])

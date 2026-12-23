@@ -18,6 +18,10 @@
   when no weights meet the targets and a category has target 0. One exception stays: `"greg"` keeps the rows of such a
   category at `min_weight`, also when the design weights fit better.
 
+* Weights that leave no weight in the categories of a margin have no fit value, so no method prefers them. Before,
+  `"greg"` could return them in data with missing values when no weights meet the targets. If the rows of a category
+  with target 0 are the only ones with a value in some margin, `"greg"` can return the design weights.
+
 * `"greg"` with `bounds_mode = "unit"` could run without end when design weights differ by many powers of ten. It now ends.
 
 * `"raking"` and `"sinkhorn"` no longer lose a row with an extremely small design weight (near 1e-320) that the targets

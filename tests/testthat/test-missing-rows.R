@@ -288,3 +288,24 @@ test_that("newton_kl meets the targets next to light rows", {
   expect_lte(x$r$max_error, .02)
   expect_equal(sum(x$w), 3, tolerance = 1e-12)
 })
+
+test_that("no method takes all weight from the rows with a value in a margin", {
+  shares <- function(w, d, tg) max(vapply(names(tg), function(v) {
+    s <- tapply(w, factor(d[[v]], names(tg[[v]])), sum, default = 0); max(abs(s / sum(s) - tg[[v]])) }, 0))
+  d1 <- data.frame(a = c("0", "1", "1", NA), b = c("0", "1", "0", NA))
+  t1 <- list(a = c("0" = .9, "1" = .1), b = c("0" = .1, "1" = .9))
+  # The only rows with a value in a belong to a category of b with target 0.
+  d2 <- data.frame(a = c("0", "1", NA, NA, NA, NA), b = c("0", "0", "1", "1", "1", "1"),
+                   c = c("0", "0", "0", "1", "1", "1"))
+  t2 <- list(a = c("0" = .3, "1" = .7), b = c("0" = 0, "1" = 1), c = c("0" = .5, "1" = .5))
+  for (m in .na_methods) for (metric in c("chi2", "max_err")) {
+    x <- .na_fit(d1, t1, m, max_weight = 4, design_weights = c(.1, 2, 2, 1), max_iterations = 300L,
+                 conv = list(metric = metric, absolute = 1e-8))
+    expect_gt(sum(x$w[1:3]), 0, label = paste(m, metric))
+    expect_equal(x$r$max_error, shares(x$w, d1, t1), tolerance = 1e-9, label = paste(m, metric))
+    expect_equal(x$r$best_error, x$r[[if (metric == "chi2") "chi2" else "max_error"]], tolerance = 1e-9, label = paste(m, metric))
+    x <- .na_fit(d2, t2, m, max_weight = 2, max_iterations = 300L, conv = list(metric = metric, absolute = 1e-8))
+    expect_gt(sum(x$w[1:2]), 0, label = paste(m, metric, "target 0"))
+    expect_true(is.finite(x$r$best_error), label = paste(m, metric, "target 0"))
+  }
+})
