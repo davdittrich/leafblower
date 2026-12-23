@@ -1,5 +1,13 @@
-import pytest
+import re
+import warnings
+
 import numpy as np
+import pandas as pd
+import pytest
+
+from leafblower import harvest
+from leafblower.test_helpers import METHODS, unmet_r20
+
 
 def test_harvest_returns_copy():
     """weights_out must be a copy, not a view into input."""
@@ -472,12 +480,17 @@ def test_harvest_rejects_nan_bounds():
         harvest(df, tg, min_weight=float("nan"))
 
 
-def test_warnings_advise_no_method():
+@pytest.mark.parametrize("max_iterations", [1, 500])
+@pytest.mark.parametrize("method", METHODS)
+def test_status_warnings_name_no_other_method(method, max_iterations):
     # GH #1 T4b: the status 4, 5 and 6 warnings state facts and name no other method.
     # CR-F3b (dtkn.14): the text once suggested method='oris+accel', which harvest() rejects.
     # Mirror of R dtkn.3 (test-budget-advice.R).
-    import inspect
-    import leafblower._harvest as H
-    src = inspect.getsource(H)
-    assert "oris+accel" not in src
-    assert "Try: method=" not in src
+    df, tg, _ = unmet_r20()
+    with pytest.warns(UserWarning) as caught:
+        r = harvest(df, tg, method=method, max_weight=1.5, max_iterations=max_iterations, attach_weights=False)["result"]
+    text = " ".join(str(c.message) for c in caught)
+    # The warning of the status itself: the sparseness warning also starts with "leafblower".
+    assert {4: "budget exhausted", 5: "stopped without progress", 6: "best reached"}[r["status"]] in text, text
+    others = "|".join(m for m in METHODS if m != method)
+    assert not re.search(rf"\b({others})\b|method ?=|accel", text), text
