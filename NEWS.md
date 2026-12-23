@@ -14,6 +14,8 @@
 * Runs are faster, with the same weights. On 1.6 million rows in 9 factor columns, with one thread, `oris` takes .06
   seconds in place of .11 in R, `logit` .35 in place of .51, and the other methods 25% to 48% less time.
 
+* The help page of `harvest()` and the README say when the threads of the BLAS library help and how to limit them.
+
 * Error messages name the cause in the words of the call. A target that no row can fill gives the variable and the level,
   in place of `margin 0, category 2`. Bounds that cannot hold name `max_weight` or `min_weight` and the sum they allow. A
   target without names, a target that does not sum to 1 and a weight vector of the wrong length say so.

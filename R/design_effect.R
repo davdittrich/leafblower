@@ -14,7 +14,8 @@
 #' That span contains the constant, so \eqn{deff_H \le deff_K(w)}. This bound comes from
 #' the fit, not from Eq 3.5. Returns \code{deff_K(w)} when \code{target} is empty or the
 #' outcome is constant on the rows with positive weight. Collinear and nested margins need
-#' no special treatment.
+#' no special treatment. The fit calls LAPACK, whose threads can make it slower: see the section Threads of
+#' \code{\link{harvest}}.
 #'
 #' All numerical computation is performed in C++17 via \code{.Call(C_rk_design_effect, ...)};
 #' R + Python wrappers produce byte-identical output by construction.

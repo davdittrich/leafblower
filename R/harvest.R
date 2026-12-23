@@ -229,6 +229,12 @@
 #'     \item{\code{algorithm}}{Character name of the solver used.}
 #'     \item{\code{iterations}}{Convenience alias for \code{result$iterations}.}
 #'   }
+#' @section Threads:
+#' leafblower starts no threads. The methods greg, logit, newton_kl and chebyshev call BLAS and LAPACK, and some BLAS libraries
+#' (OpenBLAS, MKL) use every core by default. A few threads can help with hundreds of categories. On a
+#' computer with many cores they can make a run slower. To limit them, set the environment variables
+#' \code{OMP_NUM_THREADS}, \code{OPENBLAS_NUM_THREADS} and \code{MKL_NUM_THREADS} before you start R.
+#' For many runs, such as bootstrap weights, start one process per core with a limit of 1 thread each.
 #' @details
 #' \strong{Greenkhorn}: \code{method="greenkhorn"} implements the
 #' Altschuler-Weed-Rigollet (2017) greedy coordinate-descent Sinkhorn variant.

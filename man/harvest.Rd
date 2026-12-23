@@ -307,6 +307,15 @@ not, because \code{min_weight} and \code{max_weight} limit the weight, not its r
 the design weight. With a large \code{max_weight} the result approaches raking. A
 logistic link holds the bounds without clamping. Most runs need 5 to 35 Newton steps.
 }
+\section{Threads}{
+
+leafblower starts no threads. The methods greg, logit, newton_kl and chebyshev call BLAS and LAPACK, and some BLAS libraries
+(OpenBLAS, MKL) use every core by default. A few threads can help with hundreds of categories. On a
+computer with many cores they can make a run slower. To limit them, set the environment variables
+\code{OMP_NUM_THREADS}, \code{OPENBLAS_NUM_THREADS} and \code{MKL_NUM_THREADS} before you start R.
+For many runs, such as bootstrap weights, start one process per core with a limit of 1 thread each.
+}
+
 \examples{
 # 500 people: 60 \% women, and a third in each age group
 df <- data.frame(sex = rep(c("F", "F", "F", "M", "M"), 100),

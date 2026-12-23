@@ -77,6 +77,16 @@ Measured on `medium_100k_5margins` (100,000 rows, 5 margins),
 [performance](https://github.com/davdittrich/leafblower/blob/master/docs/performance.md)
 for the method, the machine and the command that repeats it.
 
+## Threads
+
+`leafblower` starts no threads. The methods `greg`, `logit`, `newton_kl` and `chebyshev` and the function
+`design_effect` call BLAS and LAPACK, and some BLAS libraries (OpenBLAS, MKL) use every core by default. A few threads
+can help with hundreds of categories. Many threads can make a run slower, as the matrices are small.
+
+* One run on a computer with many cores: compare the time with a limit of 1 and of 4 threads. Set
+  `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` before you start R or Python.
+* Many runs, such as bootstrap weights: start one process per core, each with a limit of 1 thread.
+
 ## Documentation
 
 [One page for each method](https://github.com/davdittrich/leafblower/tree/master/docs/methods).
