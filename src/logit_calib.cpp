@@ -53,9 +53,8 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     const bool any_na = std::count(ct.has_na.begin(), ct.has_na.end(), 1) > 0;
     const bool total_row = std::count(ct.has_na.begin(), ct.has_na.end(), 1) == K;
     const int nr = nct + total_row;
-    std::vector<double> mult(nr), e(nr);
-    // cells_per_cat[k][j] = list of cell indices in bucket (k,j)
-    auto cells_per_cat = lbw::build_cells_per_cat(ct, K, st.cat_counts);
+    std::vector<double> mult(nr), e(nct + K), na(K);
+    MarginGroups sum_A(ct, K, st.cat_counts);
 
     // The link w = L + (U - L) s(z), s(z) = 1 / (1 + exp(-z)), z = z0 + sum_k lambda[k, g_k], has the
     // design mass D at lambda = 0: exp(z0) = (D - L) / (U - D). Each slack is at least kEdge D, because
@@ -75,7 +74,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     Point at{std::vector<double>(nr, 0.0), std::vector<double>(M), std::vector<double>(M),
              std::vector<double>(M), std::vector<double>(nr)};
     std::vector<double> N(static_cast<size_t>(nr) * nr);  // normal equations matrix
-    BestExit be(st, ct, X_init);  // the start point and every Newton iterate are candidates
+    BestExit be(st, ct, X_init, nullptr, &sum_A);  // the start point and every Newton iterate are candidates
 
     const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
     const char* failed = nullptr;  // the part of a step that failed numerically
@@ -83,12 +82,9 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     auto evaluate = [&](Point& p) {
         mult = p.lambda;
         row_multipliers(st, ct, cat_offset.data(), mult.data());
+        sum_A.spread(total_row ? mult[nct] : 0.0, mult.data(), p.z.data());
         for (int c = 0; c < M; c++) {
-            double z = z0[c] + (total_row ? mult[nct] : 0.0);
-            for (int k = 0; k < K; k++) {
-                const int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k]) z += mult[cat_offset[k] + g];
-            }
+            const double z = z0[c] + p.z[c];
             // The smaller of s and 1 - s comes from exp(-|z|), not from a difference.
             const double e = std::exp(-std::fabs(z)), hi = 1.0 / (1.0 + e), lo = e * hi;
             const double range = U_cell[c] - L_cell[c];
@@ -96,12 +92,9 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             p.w[c]  = L_cell[c] + range * (z < 0.0 ? lo : hi);
             p.dw[c] = range * lo * hi;
         }
+        sum_A.sums(p.w.data(), p.b.data(), na.data());
         for (int k = 0; k < K; k++) {
             double* S = p.b.data() + cat_offset[k];
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                S[j] = 0.0;
-                for (int c : cells_per_cat[k][j]) S[j] += p.w[c];
-            }
             const double tot = margin_total(ct, k, S, st.cat_counts[k], static_cast<double>(st.n));
             for (int j = 0; j < st.cat_counts[k]; j++) S[j] = st.targets[k][j] * tot - S[j];
         }
@@ -132,13 +125,11 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // (1) The step d from (N + eps I) d = b. eps = |b| / 4 keeps |d| <= 4, so no z moves by more
         // than 4 sqrt(K) <= 32, and eps goes to 0 with b. Without it, a run on targets out of reach
         // follows one ray and ends with a poor fit.
-        if (compute_normal_equations(ct, at.dw.data(), N.data(), cat_offset.data(), K,
-                                     static_cast<size_t>(nr)) != RK_OK) {
+        if (sum_A.normal_equations(at.dw.data(), N.data(), static_cast<size_t>(nr), e.data()) != RK_OK) {
             failed = "normal equations";
             break;
         }
         if (any_na) {
-            for (int a = 0; a < nct; a++) e[a] = N[static_cast<size_t>(a) * nr + a];
             normal_rows(st, ct, cat_offset.data(), N.data(), nr, e.data(), nullptr, 0.0);
             if (total_row) {
                 for (int a = 0; a < nct; a++) N[static_cast<size_t>(a) * nr + nct] = N[static_cast<size_t>(nct) * nr + a] = e[a];

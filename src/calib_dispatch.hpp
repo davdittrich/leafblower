@@ -28,6 +28,7 @@
 #include <type_traits>
 #include "cell_table.hpp"
 #include "calib_validate.hpp"
+#include "calib_linalg.hpp"
 #include <vector>
 #include <algorithm>
 #include <cassert>
@@ -494,14 +495,13 @@ inline void aggregate_to_margin(
 /// addition. Raw pointers: -D_GLIBCXX_ASSERTIONS checks every vector index.
 inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
                                   const double* X, double* bucket, double* na) noexcept {
-    constexpr int B = 8;
     const int M = ct.M_cell;
     std::fill(na, na + st.K, 0.0);
-    for (int k0 = 0; k0 < st.K; k0 += B) {
-        const int m = std::min(B, st.K - k0);
-        const int* g[B];
-        unsigned nj[B];
-        double* b[B];
+    for (int k0 = 0; k0 < st.K; k0 += kPass) {
+        const int m = std::min(kPass, st.K - k0);
+        const int* g[kPass];
+        unsigned nj[kPass];
+        double* b[kPass];
         for (int t = 0; t < m; t++) {
             g[t]  = ct.g_per_cell[k0 + t].data();
             nj[t] = static_cast<unsigned>(st.cat_counts[k0 + t]);
@@ -509,7 +509,7 @@ inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
             std::fill(bucket, bucket + nj[t], 0.0);
             bucket += nj[t];
         }
-        auto pass = [&](auto width) {  // a constant width: the compiler unrolls the inner loop
+        with_width(m, [&](auto width) {
             for (int c = 0; c < M; c++) {
                 const double x = X[c];
                 for (int t = 0; t < width; t++) {
@@ -517,17 +517,7 @@ inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
                     *(j < nj[t] ? b[t] + j : na + k0 + t) += x;  // no branch: missing rows are hard to predict
                 }
             }
-        };
-        switch (m) {
-            case 1: pass(std::integral_constant<int, 1>{}); break;
-            case 2: pass(std::integral_constant<int, 2>{}); break;
-            case 3: pass(std::integral_constant<int, 3>{}); break;
-            case 4: pass(std::integral_constant<int, 4>{}); break;
-            case 5: pass(std::integral_constant<int, 5>{}); break;
-            case 6: pass(std::integral_constant<int, 6>{}); break;
-            case 7: pass(std::integral_constant<int, 7>{}); break;
-            default: pass(std::integral_constant<int, B>{});
-        }
+        });
     }
 }
 
@@ -573,6 +563,7 @@ inline double kl_bin(double S, double W, double T) noexcept {
 // W = sum(X) — passed in to avoid recomputation.
 // bucket: scratch, grown here to the total number of categories + K on the first call.
 // kl and marginal_kl sum kl_bin over the bins of a margin. Every share is one of margin_total.
+// sum_A (optional): the groups of ct, for faster sums.
 // extra=false skips chi2 and grake_norm and leaves them
 // 0: errRp, mean_err, kl and marginal_kl come from the same single aggregation.
 // A non-finite cell mass, or a W that is not finite and above 0, makes every metric NaN.
@@ -580,7 +571,7 @@ inline double kl_bin(double S, double W, double T) noexcept {
 inline CellMetrics compute_cell_metrics(
     const CalibState& st, const CellTable& ct,
     const std::vector<double>& X, double W,
-    std::vector<double>& bucket, bool extra = true)
+    std::vector<double>& bucket, bool extra = true, MarginGroups* sum_A = nullptr)
 {
     CellMetrics m;
     bool finite = std::isfinite(W) && W > 0.0;
@@ -594,7 +585,8 @@ inline CellMetrics compute_cell_metrics(
     std::size_t n_bins = 0;
     for (int k = 0; k < st.K; k++) n_bins += static_cast<std::size_t>(st.cat_counts[k]);
     if (bucket.size() < n_bins + st.K) bucket.resize(n_bins + st.K);
-    aggregate_all_margins(st, ct, x, bucket.data(), bucket.data() + n_bins);
+    if (sum_A) sum_A->sums(x, bucket.data(), bucket.data() + n_bins);
+    else aggregate_all_margins(st, ct, x, bucket.data(), bucket.data() + n_bins);
     double mean_sum = 0.0;
     const double* S = bucket.data();
     for (int k = 0; k < st.K; S += st.cat_counts[k], k++) {
@@ -1493,10 +1485,10 @@ struct BestExit {
     double v_min = std::numeric_limits<double>::infinity(), v_win = v_min, kl_win = v_min;
 
     BestExit(const CalibState& st, const CellTable& ct_, const std::vector<double>& D_,
-             const std::vector<double>* start = nullptr)
+             const std::vector<double>* start = nullptr, MarginGroups* sum_A = nullptr)
         : ct(ct_), D(D_), metric(st.convergence_cfg.metric), l1(metric == CalibMetric::L1_WEIGHT),
           extra(metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM),
-          st_(st), Y_(ct_.M_cell), idx_(ct_.M_cell) {
+          st_(st), sum_A_(sum_A), Y_(ct_.M_cell), idx_(ct_.M_cell) {
         compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
         const std::vector<double>& X = start ? *start : D;
         score(X);
@@ -1520,7 +1512,7 @@ struct BestExit {
 #pragma omp simd reduction(+:s)
         for (int c = 0; c < M; c++) s += y[c];
         W = scaled ? s : 0.0;
-        cm = compute_cell_metrics(st_, ct, Y_, W, bucket, extra);
+        cm = compute_cell_metrics(st_, ct, Y_, W, bucket, extra, sum_A_);
         return scaled;
     }
 
@@ -1561,6 +1553,7 @@ struct BestExit {
 
 private:
     const CalibState& st_;
+    MarginGroups* sum_A_;  // the groups of ct when the solver has them
     std::vector<double> Y_;
     std::vector<int> idx_;
     double g_ = 1.0;  // multiplier of the last score, the start of the next (kl_box_project_all)

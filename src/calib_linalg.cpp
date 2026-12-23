@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <vector>
 
@@ -33,39 +34,125 @@ extern "C" {
 
 namespace lbw {
 
-int compute_normal_equations(const CellTable& ct,
-                              const double* D,
-                              double* N,
-                              const int* cat_offset,
-                              int K,
-                              size_t n_cats_total)
+MarginGroups::MarginGroups(const CellTable& ct, int K, const int* cat_counts) : ct_(&ct), K_(K), off_(K + 1, 0)
 {
-    if (n_cats_total > static_cast<size_t>(kNCatsTotalMax) + 1) return RK_ERR_BADARG;
-    std::fill(N, N + n_cats_total * n_cats_total, 0.0);
-    for (int c = 0; c < ct.M_cell; c++) {
-        if (D[c] <= 0.0) continue;
-        for (int k1 = 0; k1 < K; k1++) {
-            int j1 = ct.g_per_cell[k1][c];
-            if (j1 < 0) continue;
-            size_t row = static_cast<size_t>(cat_offset[k1]) +
-                         static_cast<size_t>(j1);
-            // Full symmetric fill (X'DX). dpotrf/dpotrs read uplo='L' = column-major
-            // lower = the row-major UPPER of this buffer, so a half (lower-only) fill
-            // would zero the off-diagonals LAPACK actually reads and degenerate the
-            // solve to diag(N)^-1 b (Jacobi). Symmetric ⇒ A_rowmajor == A_colmajor,
-            // so the full fill is correct for either uplo. (Restores pre-61da14b.)
-            for (int k2 = k1; k2 < K; k2++) {
-                int j2 = ct.g_per_cell[k2][c];
-                if (j2 < 0) continue;
-                size_t col = static_cast<size_t>(cat_offset[k2]) +
-                             static_cast<size_t>(j2);
-                N[row * n_cats_total + col] += D[c];
+    constexpr int kBin = 20;  // work per bin besides its row of table_, in entries of such a row (measured)
+    const int M = ct.M_cell;
+    // A margin joins the group while the work for the joint bins is small next to a pass over the cells.
+    auto joins = [&](int k, int bins) {
+        return k < K && int64_t{bins} * (cat_counts[k] + ct.has_na[k]) * (n_cats_ - off_[k + 1] + K - k + kBin) <= 2 * int64_t{M};
+    };
+    for (int k = 0; k < K; k++) off_[k + 1] = off_[k] + cat_counts[k];
+    n_cats_ = off_[K];
+    for (int k = 0; k < K;) {
+        Group g{k, k, 1, n_bins_, std::vector<int>(M, 0), {}};
+        do {
+            const int na = ct.has_na[k], *cat = ct.g_per_cell[k].data();
+            for (int c = 0; c < M; c++) g.code[c] += g.bins * (cat[c] + na);
+            g.bins *= cat_counts[k] + na;
+            k++;
+        } while (joins(k, g.bins));
+        g.last = k;
+        for (int u = 0; u < g.bins; u++) for (int i = g.first, rest = u; i < g.last; i++) {
+            const int na = ct.has_na[i], size = cat_counts[i] + na, j = rest % size - na;
+            g.row.push_back(j < 0 ? n_cats_ + i : off_[i] + j);
+            rest /= size;
+        }
+        n_bins_ += g.bins;
+        groups_.push_back(std::move(g));
+    }
+}
+
+void MarginGroups::sums(const double* x, double* S, double* na)
+{
+    constexpr int kLanes = 8;  // neighbour cells are often in the same bin: each addition would wait for the last one
+    const int M = ct_->M_cell;
+    bins_.assign(static_cast<size_t>(kLanes) * n_bins_, 0.0);
+    std::fill(S, S + n_cats_, 0.0);
+    std::fill(na, na + K_, 0.0);
+    for (const Group& g : groups_) {
+        double* b = bins_.data() + kLanes * static_cast<size_t>(g.start);
+        const int* code = g.code.data();
+        int c = 0;
+        for (; c + kLanes <= M; c += kLanes) for (int l = 0; l < kLanes; l++) b[kLanes * code[c + l] + l] += x[c + l];
+        for (; c < M; c++) b[kLanes * code[c]] += x[c];
+        const int* row = g.row.data();
+        for (int u = 0; u < g.bins; u++) {
+            const double v = std::accumulate(b + kLanes * u, b + kLanes * (u + 1), 0.0);
+            for (int i = g.first; i < g.last; i++, row++) *(*row < n_cats_ ? S + *row : na + (*row - n_cats_)) += v;
+        }
+    }
+}
+
+void MarginGroups::spread(double c0, const double* a, double* v)
+{
+    constexpr int kBlock = 1024;  // a block of v stays in the L1 cache
+    const int M = ct_->M_cell;
+    bins_.assign(n_bins_, 0.0);
+    for (const Group& g : groups_) {
+        const int* row = g.row.data();
+        for (int u = 0; u < g.bins; u++)
+            for (int i = g.first; i < g.last; i++, row++) bins_[g.start + u] += *row < n_cats_ ? a[*row] : 0.0;
+    }
+    std::fill(v, v + M, c0);
+    for (int first = 0; first < M; first += kBlock) for (const Group& g : groups_) {
+        const double* b = bins_.data() + g.start;
+        const int* code = g.code.data();
+        for (int c = first, end = std::min(M, first + kBlock); c < end; c++) v[c] += b[code[c]];
+    }
+}
+
+int MarginGroups::normal_equations(const double* D, double* N, size_t nn, double* e)
+{
+    if (nn > static_cast<size_t>(kNCatsTotalMax) + 1) return RK_ERR_BADARG;
+    std::fill(N, N + nn * nn, 0.0);
+    std::fill(e, e + n_cats_ + K_, 0.0);
+    use_.resize(ct_->M_cell);  // without a branch: which cells are left out is hard to predict
+    int used = 0;
+    for (int c = 0; c < ct_->M_cell; c++) { use_[used] = c; used += !(D[c] <= 0.0); }
+    for (const Group& g : groups_) {
+        // Row u of table_: the sums of D over the cells of bin u in each category of each later margin, after a place
+        // for its missing rows (category -1). The last group has only the sum over the bin.
+        const int later = K_ - g.last, width = std::max(1, n_cats_ - off_[g.last] + later);
+        table_.assign(static_cast<size_t>(g.bins) * width, 0.0);
+        const int *use = use_.data(), *code = g.code.data();
+        auto place = [&](int k) { return 1 + off_[k] - off_[g.last] + k - g.last; };
+        for (int k0 = g.last; k0 < K_; k0 += kPass) {
+            const int m = std::min(kPass, K_ - k0);
+            const int* cat[kPass];
+            double* t[kPass];
+            for (int i = 0; i < m; i++) { cat[i] = ct_->g_per_cell[k0 + i].data(); t[i] = table_.data() + place(k0 + i); }
+            with_width(m, [&](auto n) {
+                for (int z = 0; z < used; z++) {
+                    const int c = use[z];
+                    const double d = D[c];
+                    const size_t u = static_cast<size_t>(code[c]) * width;
+                    for (int i = 0; i < n; i++) t[i][u + cat[i][c]] += d;
+                }
+            });
+        }
+        if (later == 0) for (int z = 0; z < used; z++) table_[code[use[z]]] += D[use[z]];
+        const int size = g.last - g.first, first = later ? off_[g.last + 1] - off_[g.last] + 1 : 1;
+        for (int u = 0; u < g.bins; u++) {
+            const double* t = table_.data() + static_cast<size_t>(u) * width;
+            const int* row = g.row.data() + static_cast<size_t>(u) * size;
+            const double all = std::accumulate(t, t + first, 0.0);
+            for (int i = 0; i < size; i++) {
+                e[row[i]] += all;
+                if (row[i] >= n_cats_) continue;
+                double* Ni = N + row[i] * nn;
+                for (int j = i; j < size; j++) if (row[j] < n_cats_) Ni[row[j]] += all;
+                for (int k = g.last; k < K_; k++) {
+                    const double* tk = t + place(k) - off_[k];
+                    for (int b = off_[k]; b < off_[k + 1]; b++) Ni[b] += tk[b];
+                }
             }
         }
     }
-    // Every pair of categories was added one time, in the row-major upper triangle.
-    for (size_t i = 0; i < n_cats_total; i++)
-        for (size_t j = i + 1; j < n_cats_total; j++) N[j * n_cats_total + i] = N[i * n_cats_total + j];
+    // Every pair of categories was added one time, in the row-major upper triangle. dpotrf and dpotrs read one
+    // triangle, so callers may use either.
+    for (size_t i = 0; i < nn; i++)
+        for (size_t j = i + 1; j < nn; j++) N[j * nn + i] = N[i * nn + j];
     return RK_OK;
 }
 
@@ -75,7 +162,7 @@ int compute_normal_equations(const CellTable& ct,
 // Replaces the prior O(n^3) scalar LDLT with BLAS-3 dpotrf/dpotrs.
 //
 // Storage convention:
-//   The matrix A is symmetric and is written full by compute_normal_equations.
+//   The matrix A is symmetric and is written full by MarginGroups::normal_equations.
 //   The buffer is row-major in C++; LAPACK reads it as column-major. Because A
 //   is symmetric, A_rowmajor == A_colmajor, so the factorization is correct
 //   regardless. We use uplo='L' for both factor and solve so dpotrs reads the

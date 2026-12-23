@@ -97,7 +97,7 @@ The exit is the one of all methods: `BestExit` keeps the best weights by the sel
 |-----------|------|-------------|
 | Point | `src/newton_calib.cpp` | `project`, `kl_box_project_all`, `bulk_exp_clipped` |
 | Tangent bound | `src/newton_calib.cpp` | `gap`, `kGap` |
-| Hessian | `src/newton_calib.cpp` | `compute_normal_equations`, `sc`, `mu`, `cholesky_factor_upper` |
+| Hessian | `src/newton_calib.cpp` | `MarginGroups::normal_equations`, `sc`, `mu`, `cholesky_factor_upper` |
 | Line search | `src/newton_calib.cpp` | `B`, `kMove` |
 | Exit | `src/calib_dispatch.hpp` | `BestExit`, `return_best`, `regate_on_selected_metric` |
 

@@ -104,12 +104,20 @@
   where the first part ended at another point in the last digits and a tiny change of the error moves the KL a lot. On
   the stepstone data at `max_weight = 5`, the margin KL goes from .047 to .0052, with the same `max_err`.
 
-  - The price is run time on problems without a solution: 4% to 10% on the stepstone data, and up to 82% on
-    100,000 rows with 10 margins of 4 categories and `max_weight = 1.5`. Problems with a solution take the same time.
+  - The further steps cost run time on problems without a solution. Together with the faster passes of the next item,
+    a call takes up to 7% longer than before on the stepstone data. On 6 generated problems with 100,000 rows, where
+    the further steps cost most, it takes 5% to 52% less.
   - The choice is made at the `max_err` that was found, and a slightly larger one can allow a much lower KL. With
     missing values the result is only a local minimum. There is no choice by KL when the tolerance is met, when
     `max_iterations` ends the first part, or with another metric. For the lowest margin KL at any `max_err`, use
     `convergence = list(metric = "marginal_kl")`.
+
+* `"logit"`, `"newton_kl"`, `"greg"` and `"chebyshev"` need less time on large data, because neighbouring margins now
+  share one pass over the data. On 100,000 rows with 6 or 10 margins, `"logit"` takes 31% to 43% of the time of before,
+  `"newton_kl"` 63%, and `"greg"` 57% to 72%. On the stepstone data, where most of a call is spent before the method
+  starts, they take 89% to 94%. Small problems take the same time. Weights change only by rounding. With
+  `"chebyshev"`, rounding moved the margin KL by more than 1% in 12 of 586 random runs, up in 6 and down in 6. In
+  `"oris"`, the scores of the sweeps use the same passes, and their rounding can end a run at another sweep.
 
 * `"oris"` can now give weight to rows of a category with target 0 when no weights within the caps meet the
   targets and this lowers `marginal_kl`. Before, it held these rows at `min_weight`. On 779 random problems

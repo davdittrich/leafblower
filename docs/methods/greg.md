@@ -104,7 +104,7 @@ flowchart TD
 |-----------|------|-------------|
 | Step loop | `src/greg.cpp` | `evaluate`, `accept`, `eps`, `ray` |
 | Stop bound | `src/greg.cpp` | `bound`, `exact`, `flat` |
-| Normal equations | `src/calib_linalg.cpp` | `compute_normal_equations`, `cholesky_factor_upper` |
+| Normal equations | `src/calib_linalg.cpp` | `MarginGroups::normal_equations`, `cholesky_factor_upper` |
 
 ---
 

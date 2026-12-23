@@ -2,23 +2,43 @@
 #include "calib_validate.hpp"   // provides kNCatsTotalMax — DO NOT redefine
 #include "cell_table.hpp"
 #include <cstddef>
+#include <vector>
 
 namespace lbw {
 
 /**
- * Compute N = A × diag(D) × Aᵀ where A is the (n_cats_total × M_cell)
- * marginal incidence matrix.
- * N is n_cats_total × n_cats_total, stored row-major.
- * K: number of margins (ct has no K field; caller must supply it).
- * Returns RK_OK or RK_ERR_BADARG (if n_cats_total > kNCatsTotalMax + 1: the limit of the
- * categories, and one row for the total).
+ * Products with A, the (n_cats x M_cell) incidence matrix of the categories: A x, A' a and A diag(D) A'.
+ * Neighbouring margins share one joint index per cell (a group), so a pass over the cells handles a few groups
+ * in place of K margins. The sums over the joint bins are then split into the margins, at a cost that does not
+ * depend on the number of cells. A missing category (-1) has no row in A.
+ * Keeps a pointer to ct. Not for use by two threads at the same time.
  */
-int compute_normal_equations(const CellTable& ct,
-                              const double* D,
-                              double* N,
-                              const int* cat_offset,
-                              int K,
-                              size_t n_cats_total);
+class MarginGroups {
+public:
+    MarginGroups(const CellTable& ct, int K, const int* cat_counts);
+    /// S = A x, the margins one after the other; na[k] = the sum of x over the cells without a category in margin k.
+    void sums(const double* x, double* S, double* na);
+    /// v = c0 + A' a
+    void spread(double c0, const double* a, double* v);
+    /// N = A diag(D) A', full, row-major with nn >= n_cats rows (the rest is 0). Cells with D <= 0 are left out.
+    /// e [n_cats + K]: the diagonal of N, then the sum of D over the cells without a category in margin k.
+    /// RK_ERR_BADARG if nn > kNCatsTotalMax + 1: the limit of the categories, and one row for the total.
+    int normal_equations(const double* D, double* N, size_t nn, double* e);
+
+private:
+    struct Group {
+        int first, last;        // its margins are first ... last - 1
+        int bins, start;        // number of joint bins, and where they start in bins_
+        std::vector<int> code;  // [M_cell] joint bin
+        std::vector<int> row;   // [bins][last - first] row of A, or n_cats + k for "missing in margin k"
+    };
+    const CellTable* ct_;
+    int K_, n_cats_, n_bins_ = 0;
+    std::vector<int> off_;      // [K + 1] first row of each margin
+    std::vector<Group> groups_;
+    std::vector<int> use_;      // the cells with D > 0
+    std::vector<double> bins_, table_;
+};
 
 /**
  * In-place Cholesky (LL^T) factorization of a symmetric positive semidefinite n×n matrix.
