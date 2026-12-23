@@ -8,26 +8,26 @@ below was read from the log of the named run.
 
 ## Test environments for 0.1.2
 
-* **Local**, commit `cab82434`: Arch Linux, x86_64, R 4.6.2, g++ 16.2.1,
+* **Local**, commit `d16dc35d`: Arch Linux, x86_64, R 4.6.2, g++ 16.2.1,
   `R CMD check --as-cran`: **0 errors, 0 warnings, 3 NOTEs**.
-* **GitHub Actions**, commit `718abb33`,
-  [run 51347032925](https://github.com/davdittrich/leafblower/actions/runs/51347032925),
+* **GitHub Actions**, commit `765e7bd6`,
+  [run 51455299820](https://github.com/davdittrich/leafblower/actions/runs/51455299820),
   R 4.6.2, `R CMD check --as-cran`:
   * Ubuntu 26.04, x86_64, g++ 15.2.0: **0 errors, 0 warnings, 2 NOTEs**.
   * Windows Server, x86_64: **0 errors, 0 warnings, 1 NOTE**.
-* **r-universe**, commit `718abb33`
+  * Ubuntu 24.04: the 1441 Python tests pass, with those that compare R and Python.
+* **r-universe**, commit `718abb33`, which is older than the release
   (https://davdittrich.r-universe.dev/api/packages/leafblower): each of the
   15 jobs reports `OK`. They cover the source package, Linux (devel, release;
   arm64, x86_64), macOS (release, oldrel; arm64, x86_64), Windows (devel and
   release on arm64 and x86_64, oldrel on x86_64) and WebAssembly.
-* **Python wheels**, commit `718abb33`,
-  [run 51347033248](https://github.com/davdittrich/leafblower/actions/runs/51347033248):
-  the wheels build on `ubuntu-latest` and `macos-15` (arm64). The Linux wheels
-  pass the install check on Python 3.9 to 3.13. No CI job builds a wheel for
-  macOS on x86_64.
+* **Python wheels**, commit `765e7bd6`,
+  [run 51455299837](https://github.com/davdittrich/leafblower/actions/runs/51455299837):
+  the wheels for Python 3.9 to 3.15 build on Ubuntu (x86_64) and `macos-15`
+  (arm64), and each passes the Python tests. No CI job builds a wheel for macOS
+  on x86_64.
 
-The present code is newer than both commits. Repeat the CI and r-universe checks on the
-release commit and update this section before the release.
+Commit `765e7bd6` differs from `d16dc35d` only in a workflow file.
 
 ## R CMD check results
 
@@ -36,12 +36,12 @@ checks (PracTools 1.8, survey 4.5, arrow 26.0.1.1), and no setting lowers the
 requirement for them. The test results are:
 
 ```
-Local:            [ FAIL 0 | WARN 86 | SKIP 19 | PASS 11218 ]
-Ubuntu, Windows:  [ FAIL 0 | WARN 94 | SKIP 18 | PASS 11407 ]
+Local:            [ FAIL 0 | WARN 83 | SKIP 21 | PASS 9618 ]
+Ubuntu, Windows:  [ FAIL 0 | WARN 83 | SKIP 18 | PASS 9685 ]
 ```
 
 The skipped tests need files that the package does not contain or an opt-in
-benchmark setting. The local run also skips 7 tests that are off on CRAN. None is skipped because a package is missing.
+benchmark setting. The local run also skips 9 tests that are off on CRAN. None is skipped because a package is missing.
 
 * NOTE (CRAN incoming feasibility, local only): `New submission`. The package
   is not on CRAN. The GitHub Actions check does not run this step.
