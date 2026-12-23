@@ -1,5 +1,31 @@
 # leafblower 0.1.2
 
+* `harvest()` returns the columns of your data unchanged, also with `auto_collapse`. Before, it wrote `__other__` into
+  the column, and `diagnose_weights()` then stopped on that data. The weights do not change.
+
+* Python matches the levels of a target as R does. The keys `1`, `"1"` and `1.0` all name the code 1, also in a column
+  that pandas stores as floats because values are missing. A target that names one level twice is an error.
+
+* `diagnose_weights()`, `get_current_miss()` and `weighted_pct()` need finite weights. Before, `NaN` gave a share of 0
+  in Python, and `Inf` gave a share of `NaN` in R. `diagnose_weights()` in Python takes 20% to 85% less time on a
+  million rows.
+
+* `design_effect()` accepts a target with more levels than the data has rows, and a target with one level, as
+  `harvest()` does.
+
+* R and Python give the same status and the same text for each run. Before, about 35 of 48 compared texts differed, and
+  a target for a level without rows was an invalid argument in R but an infeasible problem in Python. In R, an
+  infeasible problem now stops with a condition of class `leafblower_infeasible`.
+
+* R no longer warns about a "PCT convergence stall". That warning came only when the run had met your tolerance.
+
+* A convergence tolerance or a `ridge_lambda` that is negative or not finite is an error. Before, Python accepted a
+  negative tolerance or `NaN` with status 0, and a negative `ridge_lambda` ended `"newton_kl"` with uncalibrated weights.
+
+* C API: `rk_design_effect()` takes `group_ids` as one array per margin, as `rk_calibrate()` does, and no longer one
+  interleaved array. `rk_calibrate()` writes a text into `message` for every status. Compile C code against the new
+  header.
+
 * Python collapses the rare categories of the variables in `collapse_vars`, also without `auto_collapse = True`, as R
   does. Before, `collapse_vars` alone did nothing. A name that is no target variable now gives a warning.
 
@@ -446,8 +472,7 @@
   a missing category with target .1 gives 1.977502121774 for 1.977502119713.
 
   A tolerance below the rounding level of the KL, `K * g^2 / 2` with `g = 8 (n + 4) 2^-53` (`K`
-  is 1 for `kl`), ends the run at that level. The status is then 5 (6 for `"oris"` and
-  `"oris_soft"`), not 0. Before, noise could return 0 for such a tolerance: `"newton_kl"` did
+  is 1 for `kl`), ends the run at that level. The status is then 5 (6 for `"oris"`), not 0. Before, noise could return 0 for such a tolerance: `"newton_kl"` did
   at `tol = 1e-300` with a KL of 4e-16.
   Under `rule = "plateau"`, a KL of 1e-15 or less has stopped improving, as under
   `rule = "improvement"`. On a synthetic set of 100,000 rows and 6 margins some runs get
@@ -465,22 +490,17 @@
 * `"newton_kl"` prints nothing. Before, a degenerate spectrum printed a line even at
   `verbose = 0`.
 
-* `"oris"` and `"oris_soft"` now return the best weights they reached, not the last ones. They
-  score the start weights and every sweep on the weights they would return, by the metric that
+* `"oris"` now returns the best weights it reached, not the last ones. It
+  scores the start weights and every sweep on the weights it would return, by the metric that
   the run selects (`marginal_kl` by default). A larger `max_iterations` never returns a worse
   value of that metric. Before, a run on infeasible caps could drift: `marginal_kl` .0176 after
   1,000 sweeps and .0182 after 2,000. `best_weights` now equals the returned weights, and
   `best_iter` 0 means the start weights.
 
-  All homotopy levels and the restart in log space share one `max_iterations`. The early levels
-  keep the sweeps they get at the default 500, and the last level gets the rest. Before, five
-  levels ran 5 sweeps at `max_iterations = 1`, and a restart set the counter back.
-
   Status 6 is new, `"best_reached"`: the run stopped before `max_iterations`, and the best
-  weights miss the tolerance. `"oris"` and `"oris_soft"` return it where they returned 5.
+  weights miss the tolerance. `"oris"` returns it where it returned 5.
   Status 0 needs the metric under its tolerance and the `convergence` rule. A run that meets
-  only an `absolute` tolerance under `stop_when = "all"` now returns 0, before 4. A log-space
-  overflow returns the best weights reached before it with status 1, and the warning names it.
+  only an `absolute` tolerance under `stop_when = "all"` now returns 0, before 4.
 
   With `metric = "l1_weight"`, a run is scored on the weight change of each single sweep and
   returns the weights with the smallest one. Before, one check could add up to nine sweeps.
@@ -632,7 +652,7 @@
   dropped the row). `design_effect()` and `effective_sample_size()` also error on a
   negative weight when the sum is positive: `design_effect(c(-1, 2))` returned 10 and
   now fails (Python raises `ValueError`). `diagnose_weights()`, `get_current_miss()` and
-  `weighted_pct()` (Python: `diagnose_weights()`) stop with "weights must be non-negative".
+  `weighted_pct()` (Python: `diagnose_weights()`) stop with "weights must be finite and non-negative".
   A weight of 0 or -0 stays valid.
 
 * `bounds_mode = "unit"` now builds the cell box from the rows that can reach the cap.
@@ -676,24 +696,13 @@
   one row can still leave the limits when design weights differ inside its cell. Rows
   that share one weight within a cell end exactly inside the limits. If
   `min_weight > 1` or `max_weight < 1`, the limits win over sum n. Results that already
-  meet the limits stay byte for byte the same. The `"oris"` and `"oris_soft"` checks
+  meet the limits stay byte for byte the same. The `"oris"` checks
   now score the limited weights, so their stop point and best iterate can change where
   a limit binds.
 
-* `"oris_soft"` now meets the margins when a capped solution exists, as `"oris"`
-  does. Its augmented-Lagrangian step limited each cell's dual to
-  `10 * capacity_penalty * max_weight` (.2 to .8 on the GH #1 data). A cell held at the cap
-  needs the dual `1 - cap mass / raked mass`, which is larger when the raked mass is
-  well above the cap, so the run stopped off the margins with status 4. On the GH #1
-  synthetic data at `max_weight = 4` and a `max_err` threshold of 1e-12 it ended at
-  `max_error` 1.0e-5 (n = 200,000) and 1.7e-5 (n = 400,000) after 2000 iterations; it
-  now returns status 0 after 860 and 1830 iterations with `max_error` below 1e-12.
-  The dual step moves toward that value and stays below 1, so it needs no limit.
-  `alm_max_dual_norm` can now exceed the old limit. `"oris"` results are unchanged.
-
 * `marginal_kl` now has one definition. Per margin bin with target `T > 0` and achieved
   share `S` the term is `(S - T) - t * log((S + 1e-10) / t)` with `t = T + 1e-10`; a bin
-  with `T = 0` adds `S`. The terms are summed over bins and margins. The `"oris"` and `"oris_soft"` convergence check, the cell metrics of every
+  with `T = 0` adds `S`. The terms are summed over bins and margins. The `"oris"` convergence check, the cell metrics of every
   other solver and `result$margin_kl` all use it. Before, the ORIS check dropped bins
   with `S <= 1e-300` (start weights `(1e-100, 4/3, 4/3, 4/3)`, targets `.1/.9`: first
   check 22.83 against 1.9775 here; a zero bin could even give a negative KL), and
@@ -703,7 +712,7 @@
 
 * Every method now returns `status = 0` only when the run's selected convergence metric
   (`convergence$metric`), computed on the returned weights, meets its tolerance. Otherwise
-  the status is 5 (`STALL`, weights valid), or 6 for `"oris"` and `"oris_soft"`. The tolerance is the one the
+  the status is 5 (`STALL`, weights valid), or 6 for `"oris"`. The tolerance is the one the
   stop test uses (`absolute`, or `pct` under `rule = "threshold"`, else `tol_abs`); a
   relative-change rule has no absolute part and is judged on `tol_abs`. Before, only
   `greenkhorn`, `logit` and `oris` (unit mode) re-checked, so `raking`, `sinkhorn`,

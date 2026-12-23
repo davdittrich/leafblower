@@ -191,9 +191,10 @@ double unexplained(const int32_t* const* ids, const int* counts, int K, const st
             if (l == r) { for (int i = 0; i < m; ++i) a[i] = t[order[c0 + i]]; break; }
             const double* q = &Q[static_cast<std::size_t>(l) * p];
             const double inv = 1.0 / root[order[at[l]]];
-            for (int i = static_cast<int>(std::min<std::size_t>(std::max(at[l], c0) - c0, m)); i < m; ++i) {
+            int i = static_cast<int>(std::min<std::size_t>(std::max(at[l], c0) - c0, m));
+            for (const int* col = cc.data() + static_cast<std::size_t>(i) * K; i < m; ++i, col += K) {
                 double s = 0.0;
-                for (int k = 0; k < K; ++k) s += q[cc[static_cast<std::size_t>(i) * K + k]];
+                for (int k = 0; k < K; ++k) s += q[col[k]];
                 a[i] = s * (root[order[c0 + i]] * inv);
             }
         }

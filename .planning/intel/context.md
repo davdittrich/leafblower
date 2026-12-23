@@ -9,33 +9,15 @@ rather than silently reconciled here.
 ---
 
 ## Solver inventory and enum map
-- source: docs/methods/00-overview.md
-- Eight solvers ship. `RK_ALG_AUTO = 0` is a dispatcher, not a method; slot 2 is removed
-  (was LBFGSB). Live enum: ORIS 1, RAKING 3, SINKHORN 4, CHEBYSHEV 5, GREG 6,
-  ORIS_SOFT 8, GREENKHORN 9, LOGIT 10, NEWTON_KL 11. Slot 7 is absent from the listing.
-- Slot 7's absence is explained by `docs/superpowers/specs/2026-08-14-removed-solver-slots-supersession.md`
-  (SPEC, higher precedence): `RK_ALG_GRAKE = 7` was removed pre-release in commit
-  `9a67891` and the slot is permanently reserved, as is slot 2. The live `grake_norm`
-  convergence metric is a different thing and is unaffected.
-- The names in the codebase are described as "mostly faithful", with the mathematical
-  identity read from the ACTUAL update rules rather than the labels.
+- current text: [docs/methods/00-overview.md](../../docs/methods/00-overview.md)
+- Slots 2 (LBFGSB), 7 (GRAKE) and 8 (ORIS_SOFT) are removed and stay reserved. The `grake_norm` convergence metric
+  is a different thing and remains.
 
 ## What all solvers share
-- source: docs/methods/00-overview.md
-- Same input (design masses `X_init`, margin incidence `A`, targets `T_kj`, optional
-  per-cell box), same exit contract (`finalize_weights` enforces Σw = n FIRST then
-  `bounds_mode` dispatch; renormalising after water-fill is forbidden), and shared
-  infrastructure (greedy/round-robin scheduler, optional SRAA-m, optional homotopy
-  cascade over `max_weight`, `CellMetrics`, `BestIterTracker`).
-- ORIS, Raking, Sinkhorn, Greenkhorn and Newton-KL all converge to the SAME maximum-entropy
-  (KL) solution when feasible — they are different algorithms for one optimum. GREG (χ²),
-  Logit (logit distance) and Chebyshev (minimax) target DIFFERENT optima.
+- current text: [docs/methods/00-overview.md](../../docs/methods/00-overview.md)
 
 ## Bounds-enforcement taxonomy
-- source: docs/methods/00-overview.md
-- The sharpest design axis, ordered: finalize-only (ORIS, Newton-KL) → inline projection
-  (Raking water-fill, Sinkhorn Dykstra, Greenkhorn clamp) → active set (GREG) →
-  parametrised away (Logit logistic link) → LP constraint (Chebyshev).
+- current text: [docs/methods/00-overview.md](../../docs/methods/00-overview.md)
 
 ## Selection guidance published to users
 - source: docs/methods/00-overview.md
@@ -115,16 +97,7 @@ rather than silently reconciled here.
   variance estimation — out of scope by design.
 
 ## Raking identity
-- source: docs/methods/raking.md
-- Classical cyclic IPF with hard per-cell box constraints enforced INSIDE each margin step
-  by `water_fill_cat`, a single-scaling projection solving
-  `Σ_c clamp(X_orig[c]·m, L_c, U_c) = T_kj` by fixing bound-hitting cells and rescaling
-  the free remainder until the active set stabilises. The per-margin sweep `F_eval` is
-  STATELESS (no correction vectors carried), which is exactly what permits the SRAA-m
-  wrapper. `inner_max_iter` is the budget; `outer_max_iter` is unused.
-- Deviation from `autumn`: autumn's redistribution can push weights slightly ABOVE the cap
-  (post-redistribution overflow); leafblower's free-pool rescale only touches unclamped
-  cells, so clamped cells stay exactly at the bound.
+- current text: [docs/methods/raking.md](../../docs/methods/raking.md)
 
 ## Sinkhorn identity
 - source: docs/methods/sinkhorn.md
@@ -166,23 +139,13 @@ rather than silently reconciled here.
   certified infeasible.
 
 ## GREG identity
-- source: docs/methods/greg.md
-- The Deville–Särndal linear (χ²) calibration estimator solved by active-set Newton, giving
-  `X_new[c] = X_init[c]·(1 + Σ_k λ[k, g_k(c)])`. Refactor only on active-set change (R1
-  cache); convergence is "no active-set change in one sweep" = KKT optimum. Optional
-  Tikhonov ridge `st.ridge_lambda`.
-- χ² weights can go negative or explode without bounds, so the box plus active set are
-  essential; tight boxes cause many refactors. No anti-cycling guard — cycling is
-  theoretically possible for degenerate QPs. Where active-set loses to standard NR on the
-  dual: NR is O(K³) per iteration independent of M, which is cheaper when M ≫ K.
+- current text: [docs/methods/greg.md](../../docs/methods/greg.md)
 
 ## Logit identity
 - source: docs/methods/logit.md
 - Bounds satisfied by construction through the logistic link, with Newton on the normal
-  equations plus Armijo. Guard machinery is substantial and load-bearing: `D_eff` floor at
-  `1e-6·range` (the inverse-scaling alternative was tested and REJECTED), an Armijo norm
-  guard capping any `z` shift at ~2, and a Layer-2 warm start rejected if any component exceeds
-  10.
+  equations of the dual and a line search. Each slack is at least .01 of the design mass. Status 5
+  needs a flat step and a proof that no weights within the bounds meet the targets.
 - Deviation from CALMAR-style implementations: leafblower applies the logistic link to the
   ABSOLUTE cell weight, not to the g-weight ratio `w_k/d_k`. The two parametrisations agree
   when `d_k = 1` or when design-weight information is absorbed into `L_c`/`U_c`, but differ
@@ -190,18 +153,7 @@ rather than silently reconciled here.
   it makes the bound exact in the weight scale.
 
 ## Newton-KL identity
-- source: docs/methods/newton_kl.md
-- Second-order attack on the smooth dual `g(λ) = log Z(λ) − T·λ` with log-sum-exp
-  stabilisation, TSVD regularisation of the eigendecomposed Hessian, Levenberg–Marquardt
-  damping and a Steihaug–CG trust region. Best-iterate is tracked in DUAL space
-  (`lam_best`, `best_gap`) separately from the weight-space tracker. Confined by design to
-  the zero-compression, non-saturating regime; hard bounds are left to finalize.
-- Stated as having NO published precedent in the survey-calibration literature: no prior
-  trust-region Newton dual implementation exists in the field. It applies a standard
-  optimisation technique to a domain where the well-conditioned case does not need it but
-  the ill-conditioned case benefits — framed explicitly as an engineering deviation, not a
-  methodological one. Known TSVD caveat: hard spectral thresholding discards whole
-  components and introduces bias in small-but-nonzero singular directions.
+- current text: [docs/methods/newton_kl.md](../../docs/methods/newton_kl.md)
 
 ## Bounded-raking survey (research report)
 - source: docs/raking.md

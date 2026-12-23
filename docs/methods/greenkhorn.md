@@ -23,7 +23,7 @@ With row bounds inside a cell, `R(Z_c)` (`00-overview.md`) takes the place of th
 ### Update rule (`greenkhorn.cpp`)
 
 ```
-k* = argmax_k KL_k(X)                              (kl_bin, NA mass included)
+k* = argmax_k KL_k(X)                              (kl_bin; missing rows left out)
 for each category j in k* with T_{k*,j} > 0:
     find m with  Σ_{c in j} clamp( m Z_c, L_c, U_c ) = T_{k*,j} n
     Z_c ← m Z_c,   λ[k*, j] += log m
@@ -54,7 +54,7 @@ flowchart TD
 
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, steps 1 to 10 and every 10th step (scoring every step costs about 20% more time); with `accelerate`, every evaluation. Each is scored on the weights the exit would return for it.
 - **Stop**: every 10 steps the solver tests for success. When the best fit is flat since the last test, it also tries to prove with `λ` that no masses in the box meet the targets (`proven_out_of_reach`, shared with logit). Flat and proven gives status 5. Flat alone does not stop the run. With `accelerate = TRUE` the proof alone is enough.
-- **`accelerate`**: Anderson acceleration works on `λ`; its safeguard compares the selected metric. The tests run every 5 accelerated steps. A run that ends without a fit adds the first 10 plain steps as candidates.
+- **`accelerate`**: Anderson acceleration works on `λ`; its safeguard keeps a trial only when the dual rises. The tests run every 5 accelerated steps. An accelerated run that stops without a fit goes on with plain steps from the start weights: 10 steps after a proof, else until the stop rule ends it.
 
 ## Advantages
 
