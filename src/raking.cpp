@@ -99,7 +99,7 @@ struct Raker {
             rows.project(z.data(), v.data(), m, t, y.data(), g);
             for (int i = 0; i < m; i++) x[v[i]] = y[i];
             if (&x == &X) for (int i = 0; i < m; i++)
-                if (z[i] > 0.0) Z[v[i]] = std::min(std::max(g * z[i], rows.low(v[i])), rows.high(v[i]));
+                if (z[i] > 0.0) Z[v[i]] = std::min(std::max({g * z[i], rows.low(v[i]), g > 0.0 ? DBL_TRUE_MIN : 0.0}), rows.high(v[i]));
             return g;
         }
         std::copy(v.begin(), v.end(), idx.begin());
@@ -116,8 +116,9 @@ struct Raker {
         NamedMass m{};
         if (!named_mass(t, S.data(), nj, S[nj], n, m)) return false;
         const auto at = [&](double u) {
-            for (int j = 0; j < nj; j++) T[j] = t[j] * (n * odds_share(u));
-            T[nj] = n * odds_share(-u);
+            // A group with mass keeps some (kl_box_project).
+            for (int j = 0; j < nj; j++) T[j] = std::max(t[j] * (n * odds_share(u)), std::min(t[j], DBL_TRUE_MIN));
+            T[nj] = std::max(n * odds_share(-u), std::min(S[nj], DBL_TRUE_MIN));
         };
         if (!range[k].empty()) {
             const auto odds = [&](double c) { return std::log(c) - std::log(n - c); };

@@ -254,3 +254,24 @@ test_that("harvest() warns with the core's text when weights are not finite", {
                "they are not valid calibration weights")),
     "leafblower: non-finite weights: 0 of 400 returned weights and 3 of 400 best_weights", fixed = TRUE)
 })
+
+# The first row has the design weight 2^-1074 and a missing value. Without it no weights meet the targets.
+f6_fx$NAS <- list(df = data.frame(a = c("1", "0", "0", "0", "1", "0", "0"), b = c(NA, "2", "2", "2", "1", "1", "0"),
+                                  c = c("1", "0", "1", "0", "0", "0", "1")),
+                  d = c(U0, c(1, 2, 2, .01, 2, 1) * 7 / 8.01),
+                  tg = list(a = c("0" = 0, "1" = 1), b = c("0" = 0, "1" = 1, "2" = 0), c = c("0" = .8199, "1" = .1801)),
+                  args = list(max_weight = 7, max_iterations = 300))
+f6_fx$NAR <- list(df = data.frame(a = c(NA, "2", "1", "0", "0", "1", "2"), b = c("1", "0", "1", "0", "0", "1", "0"),
+                                  c = c("2", "0", "0", "2", "0", "1", "1")),
+                  d = c(U0, 1.1667, 2.3333, .5833, 1.1667, 1.1667, .5833),
+                  tg = list(a = c("0" = .2593, "1" = .3059, "2" = .4348), b = c("0" = .6724, "1" = .3276),
+                            c = c("0" = .6732, "1" = .2591, "2" = .0677)),
+                  args = list(max_weight = 5, max_iterations = 300))
+
+test_that("a mass that rounds to 0 in a step grows again, in a margin with missing rows (NAS, NAR)", {
+  for (bm in F6_BM) for (f in c("NAS", "NAR")) {
+    r <- f6_run(f6_fx[[f]], c(NAS = "sinkhorn", NAR = "raking")[[f]], bounds_mode = bm)
+    expect_identical(r$status, 0L, label = paste(f, bm))
+    expect_gt(r$w[1], .1, label = paste(f, bm))
+  }
+})
