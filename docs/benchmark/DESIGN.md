@@ -180,7 +180,7 @@ benchmarks/study/            # ISOLATED — no deps leak into DESCRIPTION/pyproj
 ```
 
 **Adapter contract:** `run(problem) -> {weights_ref, iterations|NA, status, converged, error_message, wall_time, peak_rss}`.
-- `status`: **harmonized enum** (stored as string category) {converged, no_conv, infeasible, bound_violation, bad_arg, budget, stall, error} with a **per-adapter mapping table** (leafblower RK_ERR_* → enum; each competitor's native codes/exceptions → enum). `bound_violation` = returned weights breach `[L_c,U_c]` beyond tol (the unbounded-competitor-on-bounded-problem case). `error_message` captures `conditionMessage(e)`/exception text (as `allmethod_bench.R:57-68` already does).
+- `status`: **harmonized enum** (stored as string category) {converged, no_conv, infeasible, bound_violation, bad_arg, budget, stall, error} with a **per-adapter mapping table** (leafblower RK_ERR_* → enum; each competitor's native codes/exceptions → enum). `bound_violation` = returned weights breach `[L_c,U_c]` beyond tol (the unbounded-competitor-on-bounded-problem case). `error_message` captures `conditionMessage(e)`/exception text.
 - `converged`: **harness-recomputed** — a **uniform margin-L∞ threshold at the spec `tol`** applied to ALL solvers (so `converged=FALSE` reflects achieved accuracy, not each solver's native tol-semantics), never the solver's self-report.
 - `weights_ref` = the `(solver,problem,thread)` key resolving to one `weights/` file; the ≤10 reps of a given `(solver,problem,thread)` all share it (weights deterministic across reps). `wall_time`/`peak_rss` stored as **seconds float64 / bytes int64**; `iterations` as typed-null-able int.
 - Field name **`iterations`** (matches `src/types.hpp:89` `CalibResult`, `_harvest.py`), not `n_iter`.
