@@ -98,7 +98,7 @@ struct RowBounds {
         for (int c = 0; c < M; c++) {
             const int nc = ct.n_per_cell[c], m = ct.n_supported_per_cell[c];
             double *s = w.data() + end[c] - nc, *tail = sum.data() + end[c] - nc, D = 0.0;
-            std::sort(s, s + nc, std::greater<double>());
+            if (!std::is_sorted(s, s + nc, std::greater<double>())) std::sort(s, s + nc, std::greater<double>());
             for (int i = m; i-- > 0;) D += s[i];
             for (int i = 0; i < m; i++) s[i] = std::max(s[i] / D, light);
             piece_at(-HUGE_VAL, L[c], 0.0);
