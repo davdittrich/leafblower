@@ -234,9 +234,9 @@ LogitCalibResult logit_calibrate(CalibState& st) {
 
     if (rows && !best_z.empty()) {  // the exit then keeps the shares that the link gives the rows of a cell
         link(best_z);
-        std::copy(y.begin(), y.end(), st.weights);
         std::fill(X_init.begin(), X_init.end(), 0.0);
-        for (int i = 0; i < m; i++) X_init[ct.cell_of[i]] += y[i];
+        for (int i = 0; i < m; i++)  // a row with design weight 0 stays 0 here: the exit then holds it at min_weight
+            X_init[ct.cell_of[i]] += st.weights[i] = row_has_support(design[i]) ? y[i] : 0.0;
     }
     const double returned = lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
 

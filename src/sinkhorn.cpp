@@ -47,7 +47,6 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     // GH1-F23: the candidates are sweeps 1 to 10 and every 10th sweep. shortcut: a better sweep
     // between two multiples of 10 is not seen; scoring each sweep costs up to 11% more run time.
     BestExit be(st, ct, X_init);
-    be.rows = &rows;
 
     std::vector<double> bucket(max_cats);
     std::vector<double> scale(max_cats + 1);

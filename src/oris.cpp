@@ -99,7 +99,6 @@ ORISResult oris_solve(CalibState& st) {
         for (int c = 0; c < ct.M_cell; c++)
             if (s.hold[c]) X_start[c] = s.L[c];
     BestExit be(st, ct, X_init, &X_start);
-    be.rows = &s.rows;
 
     // GH1-F64: at `mark`, kl_refine starts from the best masses. That is the regular check where the best
     // margin KL b misses the tolerance and either fell by less than 0.1% since the last check or the stop

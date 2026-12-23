@@ -1485,7 +1485,6 @@ struct BestExit {
     const CalibMetric metric;
     const bool l1, extra;
     std::vector<double> L, U;    // the exit box
-    const RowBounds* rows = nullptr;  // of a solver that has them: return_best then knows whether they act
     std::vector<double> X_prev;  // l1_weight only: X one sweep before the next kept candidate
     std::vector<double> bucket;  // scratch of compute_cell_metrics
     CellMetrics cm;              // of the last score; NaN when it could not be scaled to n
@@ -1602,8 +1601,8 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     base.best_weights.assign(st.weights, st.weights + st.n);
     std::vector<double> mass;
     const double v = report_returned_metrics(st, be.ct, st.weights, base, &mass);
-    // Without a row on a bound inside a cell, all rows of a cell share one factor, and the sum over the cells is enough.
-    const bool rows = unit && (be.rows ? be.rows->act(mass) : rows_differ(be.ct, st.n, design.data(), st.bounds_mode));
+    // When the exit moved no row to a bound, all rows of a cell share one factor, and the sum over the cells is enough.
+    const bool rows = unit && n_bounds_clamped > 0;
     base.convergence_solver_objective =
         rows ? compute_weight_kl(base.best_weights, design, st.n) : compute_weight_kl(mass, be.D, st.n);
     const CalibConvergenceCfg& cfg = st.convergence_cfg;

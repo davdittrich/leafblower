@@ -4,9 +4,10 @@
   cell (one combination of the margin categories). Before, the solvers applied the cap to the mean of a cell, and
   the caps of the single rows only at the end. The weights kept the caps and the targets, but were too far from the
   design weights: in the median by 4% (`"oris"`, `"sinkhorn"`, `"greenkhorn"`), 7% (`"greg"`) and 26% (`"logit"`).
-  `"raking"` now trims at the caps of the rows in each step. Such calls take 4% to 40% more time. Cell mode and
-  calls with equal design weights inside the cells keep their weights. A row with less than 1e-13 (`"greg"`,
-  `"sinkhorn"`) or 1e-20 (`"oris"`) of the design weight of its cell can still miss its closest weight.
+  `"raking"` now trims at the caps of the rows in each step. Such calls take 4% to 40% more time, `"logit"` up to
+  twice the time. Cell mode and calls with equal design weights inside the cells keep their weights. A row with
+  less than 1e-13 (`"greg"`, `"sinkhorn"`) or 1e-20 (`"oris"`) of the design weight of its cell can still miss its
+  closest weight.
 
 * The weight KL is accurate near its minimum and never negative, in `convergence_used$solver_objective` (Python:
   `objective`) of `"oris"`, `"raking"`, `"sinkhorn"`, `"greenkhorn"` and `"newton_kl"`, and in `weight_kl` (R).

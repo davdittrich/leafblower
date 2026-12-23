@@ -79,25 +79,25 @@ struct RowBounds {
     std::vector<double> in0, in1;            // R(Z) = Z on [in0, in1]
 
     /// light: a row with a smaller share of its cell counts as this heavy. The default keeps the mass that brings
-    /// such a row to its bound inside the range of a double.
+    /// such a row to its bound inside the range of a double. The rounding of the shares can make R fall by about
+    /// 2e-14 of its value at an event, which is of the size of the other rounding errors.
     void build(const CellTable& ct, int n, const double* d, double lo, double hi, rk_bounds_mode_t mode,
                const std::vector<double>& L, const std::vector<double>& U, double light = 1e-290) {
         on = (lo > 0.0 || hi < n) && rows_differ(ct, n, d, mode);
         if (!on) return;
         const int M = ct.M_cell;
-        std::vector<int> row(M + 1, 0);
-        for (int c = 0; c < M; c++) row[c + 1] = row[c] + ct.n_per_cell[c];
+        std::vector<int> end(M, 0);  // of the rows of a cell in w, once it is full
+        for (int c = 1; c < M; c++) end[c] = end[c - 1] + ct.n_per_cell[c - 1];
         std::vector<double> w(n), sum(n);
-        std::vector<int> put(row.begin(), row.end() - 1);
-        for (int i = 0; i < n; i++) w[put[ct.cell_of[i]]++] = d[i];
+        for (int i = 0; i < n; i++) w[end[ct.cell_of[i]]++] = d[i];
         start.assign(1, 0);
         for (auto* v : {&from, &fixed, &slope}) v->reserve(n + 2 * static_cast<std::size_t>(M));
         in0.assign(M, HUGE_VAL);
         in1.assign(M, -HUGE_VAL);
         const auto piece_at = [&](double z, double f, double k) { from.push_back(z); fixed.push_back(f); slope.push_back(k); };
         for (int c = 0; c < M; c++) {
-            double *s = w.data() + row[c], *tail = sum.data() + row[c], D = 0.0;
             const int nc = ct.n_per_cell[c], m = ct.n_supported_per_cell[c];
+            double *s = w.data() + end[c] - nc, *tail = sum.data() + end[c] - nc, D = 0.0;
             std::sort(s, s + nc, std::greater<double>());
             for (int i = m; i-- > 0;) D += s[i];
             for (int i = 0; i < m; i++) s[i] = std::max(s[i] / D, light);
@@ -140,28 +140,23 @@ struct RowBounds {
         const int p = piece(c, Z = std::min(Z, DBL_MAX));
         return fixed[p] + slope[p] * Z;
     }
-    /// False when no row bound acts inside a cell with the masses X.
-    inline bool act(const std::vector<double>& X) const noexcept {
-        for (std::size_t c = 0; on && c < X.size(); c++) if (!(X[c] >= in0[c] && X[c] <= in1[c])) return true;
-        return false;
-    }
     /// R is constant below low(c) and above high(c).
     inline double low(int c) const noexcept { return start[c] + 1 < start[c + 1] ? from[start[c] + 1] : 0.0; }
     inline double high(int c) const noexcept {
         const int p = start[c + 1] - 1;
         return p > start[c] && slope[p] == 0.0 ? from[p] : DBL_MAX;
     }
-    /// Calls f(p, a, b, len) for each piece p on the way from z (in piece p) to z + dz (in piece q): from a to b,
-    /// len = b - a without the rounding of z + dz.
+    /// Calls f(p, a, b, len) for each piece p on the way from z (in piece p) to z1 = z + dz (in piece q): from a to
+    /// b, len = b - a. The last len comes from the smaller of dz and z1, so its rounding error is that of the smaller.
     template <class F>
-    inline void walk(int p, int q, double z, double dz, F&& f) const {
+    inline void walk(int p, int q, double z, double z1, double dz, F&& f) const {
         double a = z;
         for (; p != q; p += q > p ? 1 : -1) {
             const double b = from[p + (q > p)];
             f(p, a, b, b - a);
             a = b;
         }
-        f(p, a, z + dz, dz + (z - a));
+        f(p, a, z1, std::fabs(dz) < std::fabs(z1) ? dz + (z - a) : z1 - a);
     }
     /// X[c] = R(Z[c]) for the cells c0 .. c0 + m.
     inline void masses(const double* Z, double* X, int c0, int m) noexcept {
@@ -177,6 +172,13 @@ struct RowBounds {
     void project(const double* z, const int* cells, int m, double S, double* x, double& g) noexcept {
         double gl = 0.0, gh = HUGE_VAL;
         if (!(g > 0.0 && g <= DBL_MAX)) g = 1.0;
+        // True when a cell moves with g next to its present value, on the side of 1.
+        const auto moves = [&] {
+            const double h = g * (g > 1.0 ? 1.0 - 8.0 * DBL_EPSILON : 1.0 + 8.0 * DBL_EPSILON);
+            for (int t = 0; t < m; t++)
+                if (z[t] > 0.0 && slope[piece(cells ? cells[t] : t, std::min(h * z[t], DBL_MAX))] > 0.0) return true;
+            return false;
+        };
         for (;;) {
             double C = 0.0, sv = 0.0, tot = 0.0;
             for (int t = 0; t < m; t++) {
@@ -190,11 +192,12 @@ struct RowBounds {
                 tot += x[t];
             }
             const double f = S - tot;
-            const bool met = std::fabs(f) <= 4.0 * DBL_EPSILON * S;
-            if (!(std::fabs(f) <= DBL_MAX) || (met && sv > 0.0)) return;
-            (f > 0.0 ? gl : gh) = g;
             double next = (S - C) / sv;
-            if (!(sv > 0.0)) {  // every cell is on a flat piece, which holds from g0 to g1
+            // Also met when g is the root of the pieces of this pass, up to the rounding of the sums.
+            const bool met = std::fabs(f) <= 4.0 * DBL_EPSILON * S || (sv > 0.0 && std::fabs(next - g) <= DBL_EPSILON * g);
+            if (!(std::fabs(f) <= DBL_MAX) || (met && sv > 0.0 && (g == 1.0 || moves()))) return;
+            (f > 0.0 ? gl : gh) = g;
+            if (met || !(sv > 0.0)) {  // every cell is on a flat piece, which holds from g0 to g1
                 double g0 = 0.0, g1 = HUGE_VAL;
                 for (int t = 0; t < m; t++) {
                     const int c = cells ? cells[t] : t, p = at[c];
@@ -208,8 +211,6 @@ struct RowBounds {
                 std::fill(x, x + m, 0.0);
                 g = 0.0;
                 return;
-            } else if (std::fabs(next - g) <= DBL_EPSILON * g) {
-                return;  // the pieces of the last pass: g is their root, up to the rounding of the sums
             }
             if (!(next > gl && next < gh))
                 next = gh > DBL_MAX ? 8.0 * gl : gl > 0.0 ? std::sqrt(gl) * std::sqrt(gh) : 0.125 * gh;

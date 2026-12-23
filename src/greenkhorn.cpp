@@ -67,7 +67,6 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     // 10 and every 10th step; with accelerate, every evaluation. shortcut: a better step between
     // two multiples of 10 is not seen; scoring each step costs about 20% more run time.
     BestExit be(st, ct, X_init);
-    be.rows = &rows;
 
     // The margin KL of X per margin, for the greedy pick.
     double W = 0.0;
@@ -317,7 +316,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             if (std::min(z0, z1) >= rows.in0[c] && std::max(z0, z1) <= rows.in1[c]) continue;
             const int p = rows.piece(c, z0);
             double rise = 0.0;
-            rows.walk(p, rows.piece(c, z1), z0, z1 - z0, [&](int i, double a, double b, double len) {
+            rows.walk(p, rows.piece(c, z1), z0, z1, z1 - z0, [&](int i, double a, double b, double len) {
                 const double v = lbw::log_ratio(b, a);
                 const double bend = std::fabs(v) < 0.5 ? lbw::exp_series2(v) * v * v : std::expm1(v) - v;
                 gain += rise * v + rows.slope[i] * a * bend;

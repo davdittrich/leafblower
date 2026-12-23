@@ -209,7 +209,7 @@ struct Raker {
                     if (!(x > 0.0)) continue;
                     const double y = x * z[c], w = std::min(std::max({y, rows.low(b + c), DBL_MIN}), rows.high(b + c));
                     const int p = rows.piece(b + c, x);  // the integral of R over log Z, from x to w
-                    rows.walk(p, rows.piece(b + c, w), x, w - x, [&](int i, double u, double v, double len) {
+                    rows.walk(p, rows.piece(b + c, w), x, w, w - x, [&](int i, double u, double v, double len) {
                         if (rows.fixed[i] > 0.0) gain -= rows.fixed[i] * log_ratio(v, u);
                         gain -= rows.slope[i] * len;
                     });
@@ -254,7 +254,6 @@ RakingResult raking_solve(CalibState& st) {
 
     Raker s(st, ct, D, L, U);
     BestExit be(st, ct, D);
-    be.rows = &s.rows;
     const bool greedy = st.scheduler == SchedulerMode::GREEDY, accel = st.accelerate != 0;
     std::vector<double> err(st.K, 0.0);
     std::vector<int> order(st.K);

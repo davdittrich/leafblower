@@ -156,3 +156,23 @@ test_that("a light row and a target of 0 keep the caps and the targets", {
     if (m != "logit") expect_equal(r$w, c(1.5, .9, 1.5, 1.4, .7, 0), tolerance = 1e-8, label = m)
   }
 })
+
+test_that("a row with design weight 0 stays at min_weight in every method", {
+  d <- data.frame(a = c("x", "x", "y", "y", "y"))
+  x <- .29563929272807699
+  p <- list(d = d, tg = list(a = c(x = x, y = 1 - x)), dw = c(1, 0, 3.8, .2, 0), lo = .25, hi = 2.5)
+  want <- c(5 * x - .25, .25, 2.5, 5 * (1 - x) - 2.75, .25)
+  for (m in c(.f87_kl_methods, "greg", "logit")) {
+    r <- .f87_run(p, m)
+    expect_identical(r$status, 0L, label = m)
+    expect_equal(r$w, want, tolerance = 1e-8, label = m)
+  }
+})
+
+test_that("the reported distance counts a very light row on its floor", {
+  p <- list(d = data.frame(a = c("x", "x", "y")), tg = list(a = c(x = 2 / 3, y = 1 / 3)), dw = c(2, 1e-23, 1),
+            lo = 1e-21, hi = 5)
+  # The light row alone moves: w log(w / d) - w + d.
+  want <- (1e-21 * log(100) - 1e-21 + 1e-23) / 3
+  for (m in .f87_kl_methods) expect_equal(.f87_run(p, m)$dist / want, 1, tolerance = 1e-8, label = m)
+})

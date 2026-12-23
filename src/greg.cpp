@@ -346,8 +346,9 @@ GregResult greg_solve(CalibState& st) {
                 m0 += free1[c];
                 m1 += free1[c] * du[c];
                 if (rb.on) {
+                    const double dv = w[c] * (s * du[c] + nu);
                     moved = 0.0;
-                    rb.walk(at0[c], rb.at[c], v[c], w[c] * (s * du[c] + nu),
+                    rb.walk(at0[c], rb.at[c], v[c], v[c] + dv, dv,
                             [&](int p, double, double, double len) { moved += rb.slope[p] * len; });
                 } else if (side1[c] == 0) {  // from the distance to the bound, not from two rounded masses
                     moved = w[c] * (s * du[c] + nu) + (side[c] == 0 ? 0.0 : v[c] - X[c]);

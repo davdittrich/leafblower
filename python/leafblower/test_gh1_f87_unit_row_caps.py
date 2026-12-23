@@ -37,3 +37,14 @@ def test_unit_mode_gives_the_closest_weights_under_the_row_caps(method):
     w, res = run(method)
     assert res["status"] == 0
     np.testing.assert_allclose(w, WANT.get(method, [0.5327609, 1.5, 1.4672391, 0.9672391, 0.5327609]), atol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["oris", "sinkhorn", "greenkhorn", "raking", "newton_kl", "greg", "logit"])
+def test_a_row_with_design_weight_0_stays_at_min_weight(method):
+    x = 0.29563929272807699
+    out = harvest(pd.DataFrame({"a": list("xxyyy")}), {"a": {"x": x, "y": 1 - x}}, method=method,
+                  design_weights=np.array([1.0, 0.0, 3.8, 0.2, 0.0]), min_weight=0.25, max_weight=2.5, bounds_mode="unit",
+                  convergence={"metric": "max_err", "absolute": 1e-10})
+    want = [5 * x - 0.25, 0.25, 2.5, 5 * (1 - x) - 2.75, 0.25]
+    assert out.attrs["result"]["status"] == 0
+    np.testing.assert_allclose(out["weights"], want, atol=1e-7)
