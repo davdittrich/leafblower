@@ -28,6 +28,7 @@ from metrics import (  # noqa: E402
     agreement,
     compute_metrics,
     margin_stats,
+    weight_kl,
 )
 
 fail_count = 0
@@ -66,36 +67,8 @@ groups = {"A": groupA, "B": groupB}
 targets = {"A": TA, "B": TB}
 
 
-# ---- Legacy reference impl (verbatim, cited; NOT modified in situ) --------
-
-def legacy_compute_metrics(weights, groupA, groupB, TA, TB):
-    """Verbatim algorithm from benchmarks/python_ipf_benchmark.py:31-58
-    (compute_metrics), adapted only to take (weights, groupA, groupB, TA, TB)
-    instead of (weights, df_pd, tgt) -- same per-category loop and formulas.
-    """
-    weights = np.asarray(weights, dtype=float)
-    W = float(weights.sum())
-    n = len(weights)
-    max_err = L1 = chi2 = marg_kl = 0.0
-    for group, tgt in ((groupA, TA), (groupB, TB)):
-        for cat, t in tgt.items():
-            S = float(weights[group == cat].sum()) / W
-            e = abs(S - t)
-            if e > max_err:
-                max_err = e
-            L1 += e
-            exp = t * W
-            if exp > 0:
-                chi2 += ((S * W - exp) ** 2) / exp
-            if t > 0 and S > 0:
-                marg_kl += t * np.log(t / S)
-    pos = weights > 0
-    weight_kl = float(np.sum(weights[pos] * np.log(weights[pos])) / n)  # BUG: hardcodes d_i=1
-    return dict(max_err=max_err, L1=L1, chi2=chi2, marg_kl=marg_kl, weight_kl=weight_kl)
-
-
 # -----------------------------------------------------------------------------
-# Case 0: baseline (uniform w, d_i=1) -- sanity + legacy agreement on marg_kl
+# Case 0: baseline (uniform w, d_i=1) -- sanity
 # -----------------------------------------------------------------------------
 print("== Case 0: baseline uniform toy ==")
 w0 = np.array([1.0, 1, 1, 1, 1, 1])
@@ -113,13 +86,9 @@ check_true("g_weighted FALSE when d all 1", not m0["g_weighted"])
 total_kl_base = 0.009712313322886162 + 0.05889151782819174
 check("new impl total (marg_kl_mean*2) matches independent total (base)",
       m0["marg_kl_mean"] * 2, total_kl_base)
-lg0 = legacy_compute_metrics(w0, groupA, groupB, TA, TB)
-check("legacy python_ipf_benchmark marg_kl matches independent total (base, non-divergent)",
-      lg0["marg_kl"], total_kl_base)
 
 # -----------------------------------------------------------------------------
-# Case (a): starved category -- assert marg_kl -> +inf, divergent=True, and
-# that the legacy `t>0 and S>0` gate SILENTLY DROPS the divergent term (bug).
+# Case (a): starved category -- assert marg_kl -> +inf, divergent=True.
 # -----------------------------------------------------------------------------
 print("\n== Case (a): starved category (b4 starved to w=0) ==")
 w_starved = np.array([1.0, 1, 1, 0, 1, 2])  # sum(w)=6=n; b4's sole member (obs4) starved
@@ -137,13 +106,9 @@ check_true("margin A stays finite (only B starved)", math.isfinite(ms_starved["p
 check("margin A KL value (starved case, still finite)",
       ms_starved["per_margin"]["A"]["kl"], 0.05547042424760395)
 
-lg_starved = legacy_compute_metrics(w_starved, groupA, groupB, TA, TB)
-check_true("BUG REPRODUCED: legacy python_ipf_benchmark marg_kl is finite (silently drops divergent term)",
-           math.isfinite(lg_starved["marg_kl"]))
-
 # -----------------------------------------------------------------------------
-# Case (b): d_i != 1 -- assert g-weight DEFF != Kish DEFF, and that legacy
-# weight_kl (hardcoded d_i=1) diverges from the new d-aware weight_kl (bug).
+# Case (b): d_i != 1 -- assert g-weight DEFF != Kish DEFF, and weight_kl
+# against the real d_i, free of the scale of w.
 # -----------------------------------------------------------------------------
 print("\n== Case (b): non-uniform design weights d_i != 1 ==")
 w_b = np.array([1.0, 1, 1, 1, 2, 2])
@@ -155,13 +120,15 @@ check("DEFF_kish (case b, raw w)", m_b["DEFF_kish"], 1.125)
 check("DEFF_g (case b, g=w/d)", m_b["DEFF_g"], 1.38)
 check_true("g-weight DEFF != Kish DEFF (Gap D)", abs(m_b["DEFF_g"] - m_b["DEFF_kish"]) > 1e-6)
 check_true("g_weighted True when d_i != 1", m_b["g_weighted"])
-check("weight_kl (case b, real d_i)", m_b["weight_kl"], 0.5753641449035616)
-
-lg_b = legacy_compute_metrics(w_b, groupA, groupB, TA, TB)
-check("BUG REPRODUCED: legacy python_ipf_benchmark weight_kl (wrongly assumes d_i=1)",
-      lg_b["weight_kl"], 0.46209812037329684)
-check_true("legacy weight_kl (d_i=1 assumed) != correct d-aware weight_kl",
-           abs(lg_b["weight_kl"] - m_b["weight_kl"]) > 1e-3)
+# sum(w)=8, sum(d)=10, so u = 1.25 w = (1.25, 1.25, 1.25, 1.25, 2.5, 2.5):
+# sum u log(u/d) = 2.5 log(1.25) + 2.5 log(1.25/3) + 5 log(2.5).
+check("weight_kl (case b, real d_i)", m_b["weight_kl"], 2.95064069427155)
+check("weight_kl(2w) == weight_kl(w)", weight_kl(2 * w_b, d_b)["weight_kl"], m_b["weight_kl"], tol=1e-14)
+check("weight_kl(d/10, d) == 0", weight_kl(d_b / 10, d_b)["weight_kl"], 0.0)
+# w = d (1 + e), e = +-1e-7 with sum(d e) = 0: sum d e^2 / 2 = 5e-14 to first order in e.
+e_b = 1e-7 * np.array([1.0, -1, 1, -1, 1, -1])
+kl_near = weight_kl(d_b * (1 + e_b), d_b)["weight_kl"]
+check("weight_kl near d keeps its digits", kl_near / 5e-14, 1.0, tol=1e-6)
 
 bv = compute_metrics(w_b, groups, targets, d=d_b, bounds={"L": 0.0, "U": 1.5}, family="kl")
 check("bound_viol_count", bv["bound_viol_count"], 2)

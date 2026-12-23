@@ -8,8 +8,8 @@ diff --git a/python/CMakeLists.txt b/python/CMakeLists.txt
 +# TEMPORARY (WU-8b, benchmarks/study/python/portable_build.patch): opt level /
 +# tuning toggle for the benchmark run matrix. NOT for permanent HEAD residence
 +# -- applied transiently by benchmarks/study/python/build_lbw_variant.sh and
-+# reverted immediately after each variant build. Default OFF reproduces the
-+# unpatched behavior exactly (plain -O3, no -march=native).
++# reverted immediately after each variant build. Default OFF builds with
++# -O3 -march=native; the unpatched build has only -O3.
 +option(LBW_PORTABLE "Portable -O2, generically-tuned build (vs -O3 -march=native)" OFF)
 +
  find_package(pybind11 2.11 REQUIRED)

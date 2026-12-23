@@ -6,14 +6,6 @@
 # for exact cases; log() as an arithmetic oracle for KL terms, applied to
 # hand-derived exact p/T vectors) -- not by re-invoking the code under test.
 #
-# Also validates the THREE legacy metric impls (verbatim function bodies,
-# copied for reference -- the source files are NOT modified) against the same
-# toy: the base (non-divergent) case must agree with the new impl on
-# marg_kl/max_err/L1 (undisputed formulas); the starved-category and d_i!=1
-# cases are expected to REPRODUCE the known bugs (silently dropped divergent
-# term; hardcoded d_i=1) -- this is the golden actively demonstrating why the
-# refactor is required, per DESIGN.md Section 6.
-#
 # Run: Rscript benchmarks/study/common/test_metrics.R
 
 .args <- commandArgs(trailingOnly = FALSE)
@@ -47,55 +39,8 @@ TB <- c(b1 = 0.25, b2 = 0.25, b3 = 0.25, b4 = 0.25)
 groups  <- list(A = groupA, B = groupB)
 targets <- list(A = TA, B = TB)
 
-## ---- Legacy reference impls (verbatim copies, cited; NOT modified in situ) -
-
-# Verbatim from benchmarks/stepstone_all_methods.R:22-42 (fit_metrics), adapted
-# only to take (w, groupA, groupB, TA, TB) instead of a data.frame + tgt list
-# (same algorithm; toy has 2 margins named A/B instead of arbitrary df cols).
-legacy_fit_metrics <- function(w, groupA, groupB, TA, TB) {
-  W <- sum(w); n <- length(w)
-  max_err <- 0; L1 <- 0; chi2 <- 0; marg_kl <- 0
-  for (grp_tgt in list(list(groupA, TA), list(groupB, TB))) {
-    grp <- grp_tgt[[1]]; tgt <- grp_tgt[[2]]
-    lv  <- names(tgt)
-    S   <- tapply(w, grp, sum, default = 0)[lv]; S[is.na(S)] <- 0
-    tk  <- unname(tgt); Sr <- S / W
-    max_err <- max(max_err, max(abs(Sr - tk)))
-    L1      <- L1 + sum(abs(Sr - tk))
-    exp_    <- tk * W
-    chi2    <- chi2 + sum(ifelse(exp_ > 0, (S - exp_)^2 / exp_, 0))
-    safe    <- tk > 0 & Sr > 0
-    marg_kl <- marg_kl + sum(ifelse(safe, tk * log(tk / pmax(Sr, 1e-300)), 0))
-  }
-  pos <- w > 0
-  weight_kl <- sum(w[pos] * log(w[pos])) / n   # BUG: hardcodes d_i=1
-  list(max_err = max_err, L1 = L1, chi2 = chi2, marg_kl = marg_kl, weight_kl = weight_kl)
-}
-
-# Verbatim from benchmarks/allmethod_bench.R:30-50 (compute_metrics), adapted
-# only to take (w, groupA, groupB, TA, TB) instead of a data.frame + tgt list.
-legacy_allmethod_metrics <- function(w, groupA, groupB, TA, TB) {
-  W <- sum(w); n <- length(w)
-  max_err <- 0; mkl <- 0; wkl <- 0; chi2 <- 0
-  for (grp_tgt in list(list(groupA, TA), list(groupB, TB))) {
-    grp <- grp_tgt[[1]]; tgt <- grp_tgt[[2]]
-    S <- tapply(w, grp, sum); S <- S / W
-    T <- tgt[names(S)]
-    T[is.na(T)] <- 0
-    err <- abs(S - T)
-    max_err <- max(max_err, max(err, na.rm = TRUE))
-    pos <- T > 0 & S > 0
-    mkl <- mkl + sum(T[pos] * log(T[pos] / S[pos]))
-    chi2 <- chi2 + sum((S - T)^2 / pmax(T, 1e-12))
-  }
-  wm <- W / n
-  pos <- w > 0
-  wkl <- sum(w[pos] * log(w[pos] / wm)) / W    # BUG: hardcodes d_i=1 (via wm, not real d)
-  c(max_err = max_err, marginal_kl = mkl, kl = wkl, chi2 = chi2)
-}
-
 ## ---------------------------------------------------------------------------
-## Case 0: baseline (uniform w, d_i=1) -- sanity + legacy agreement on marg_kl
+## Case 0: baseline (uniform w, d_i=1) -- sanity
 ## ---------------------------------------------------------------------------
 cat("== Case 0: baseline uniform toy ==\n")
 w0 <- c(1, 1, 1, 1, 1, 1)
@@ -110,22 +55,13 @@ check("DEFF_kish (base, uniform)", m0$DEFF_kish, 1)
 check("weight_kl (base, d=1, uniform)", m0$weight_kl, 0)
 check_true("g_weighted FALSE when d all 1", !m0$g_weighted)
 
-# Legacy impls report Sum_k(KL_k) (not mean/max per margin); new impl's
-# marg_kl_mean*2 == Sum_k(KL_k) for 2 margins -- both must equal the
-# independently-derived total (klA_base + klB_base) on this non-divergent case.
+# The mean over 2 margins, doubled, is the independently derived total.
 total_kl_base <- 0.009712313322886162 + 0.05889151782819174
 check("new impl total (marg_kl_mean*2) matches independent total (base)",
       m0$marg_kl_mean * 2, total_kl_base)
-lg0 <- legacy_fit_metrics(w0, groupA, groupB, TA, TB)
-check("legacy fit_metrics marg_kl matches independent total (base, non-divergent)",
-      lg0$marg_kl, total_kl_base)
-la0 <- legacy_allmethod_metrics(w0, groupA, groupB, TA, TB)
-check("legacy allmethod_bench marginal_kl matches independent total (base, non-divergent)",
-      unname(la0["marginal_kl"]), total_kl_base)
 
 ## ---------------------------------------------------------------------------
-## Case (a): starved category -- assert marg_kl -> +Inf, divergent=TRUE, and
-## that the legacy `t>0 & S>0` gate SILENTLY DROPS the divergent term (bug).
+## Case (a): starved category -- assert marg_kl -> +Inf, divergent=TRUE.
 ## ---------------------------------------------------------------------------
 cat("\n== Case (a): starved category (b4 starved to w=0) ==\n")
 w_starved <- c(1, 1, 1, 0, 1, 2)   # Sum(w)=6=n; b4's sole member (obs4) starved
@@ -141,19 +77,9 @@ ms_starved <- margin_stats(w_starved, groups, targets)
 check_true("margin A stays finite (only B starved)", is.finite(ms_starved$per_margin$A$kl))
 check("margin A KL value (starved case, still finite)", ms_starved$per_margin$A$kl, 0.05547042424760395)
 
-# Confirm the LEGACY gate silently drops the divergent term (bug reproduction,
-# not a golden failure of the new impl): legacy marg_kl must be FINITE here,
-# proving DESIGN.md's "t>0 & S>0 gate flatters catastrophic failures" claim.
-lg_starved <- legacy_fit_metrics(w_starved, groupA, groupB, TA, TB)
-check_true("BUG REPRODUCED: legacy fit_metrics marg_kl is finite (silently drops divergent term)",
-           is.finite(lg_starved$marg_kl))
-la_starved <- legacy_allmethod_metrics(w_starved, groupA, groupB, TA, TB)
-check_true("BUG REPRODUCED: legacy allmethod_bench marginal_kl is finite (silently drops divergent term)",
-           is.finite(unname(la_starved["marginal_kl"])))
-
 ## ---------------------------------------------------------------------------
-## Case (b): d_i != 1 -- assert g-weight DEFF != Kish DEFF, and that legacy
-## weight_kl (hardcoded d_i=1) diverges from the new d-aware weight_kl (bug).
+## Case (b): d_i != 1 -- assert g-weight DEFF != Kish DEFF, and weight_kl
+## against the real d_i, free of the scale of w.
 ## ---------------------------------------------------------------------------
 cat("\n== Case (b): non-uniform design weights d_i != 1 ==\n")
 w_b <- c(1, 1, 1, 1, 2, 2)
@@ -165,15 +91,15 @@ check("DEFF_kish (case b, raw w)", m_b$DEFF_kish, 1.125)
 check("DEFF_g (case b, g=w/d)", m_b$DEFF_g, 1.38)
 check_true("g-weight DEFF != Kish DEFF (Gap D)", abs(m_b$DEFF_g - m_b$DEFF_kish) > 1e-6)
 check_true("g_weighted TRUE when d_i != 1", m_b$g_weighted)
-check("weight_kl (case b, real d_i)", m_b$weight_kl, 0.5753641449035616)
-
-# Legacy impls hardcode d_i=1 -- their weight_kl on case-b's w must differ from
-# the correct d-aware value (bug reproduction).
-lg_b <- legacy_fit_metrics(w_b, groupA, groupB, TA, TB)
-check("BUG REPRODUCED: legacy fit_metrics weight_kl (wrongly assumes d_i=1)",
-      lg_b$weight_kl, 0.46209812037329684)
-check_true("legacy weight_kl (d_i=1 assumed) != correct d-aware weight_kl",
-           abs(lg_b$weight_kl - m_b$weight_kl) > 1e-3)
+# Sum(w)=8, Sum(d)=10, so u = 1.25 w = (1.25, 1.25, 1.25, 1.25, 2.5, 2.5):
+# Sum u log(u/d) = 2.5 log(1.25) + 2.5 log(1.25/3) + 5 log(2.5).
+check("weight_kl (case b, real d_i)", m_b$weight_kl, 2.95064069427155)
+check("weight_kl(2w) == weight_kl(w)", weight_kl(2 * w_b, d_b)$weight_kl, m_b$weight_kl, tol = 1e-14)
+check("weight_kl(d/10, d) == 0", weight_kl(d_b / 10, d_b)$weight_kl, 0)
+# w = d (1 + e), e = +-1e-7 with Sum(d e) = 0: Sum d e^2 / 2 = 5e-14 to first order in e.
+e_b <- 1e-7 * c(1, -1, 1, -1, 1, -1)
+kl_near <- weight_kl(d_b * (1 + e_b), d_b)$weight_kl
+check("weight_kl near d keeps its digits", kl_near / 5e-14, 1, tol = 1e-6)
 
 ## bound violation on case-b weights, L=0, U=1.5
 bv <- compute_metrics(w_b, groups, targets, d = d_b, bounds = list(L = 0, U = 1.5), family = "kl")
@@ -206,6 +132,11 @@ check_true("minimax agree FALSE when objective values differ beyond tol", !ag_di
 ag_kl <- agreement(w_b, c(1.1, 0.9, 1.0, 1.0, 2.05, 1.95), family = "kl")
 check_true("kl-family agreement mode == 'weight_vector'", identical(ag_kl$mode, "weight_vector"))
 check_true("kl-family agreement has pearson field", !is.null(ag_kl$pearson))
+
+## ---- peak RSS above 2^31 - 1 bytes ----
+f <- study_peak_rss_bytes
+environment(f) <- list2env(list(readLines = function(...) "VmHWM:\t 3000000 kB"), parent = environment(f))
+check("peak RSS of 3000000 kB", f(), 3072000000)
 
 ## ---------------------------------------------------------------------------
 cat(sprintf("\n%s: %d assertion(s) failed.\n", if (fail_count == 0) "GOLDEN PASS" else "GOLDEN FAIL", fail_count))
