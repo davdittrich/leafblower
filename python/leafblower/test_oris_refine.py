@@ -76,8 +76,24 @@ def test_lower_margin_kl_with_missing_rows():
     assert _run(*_fixture_s(miss=True), 1.5)[2] <= .0041226  # .0043735 from the sweeps alone
 
 
-def test_zero_target_category_stays_at_its_minimum():
+def test_zero_target_rows_stay_empty_without_a_gain():
     d, tg = _fixture_s(a={"a1": .6, "a2": 0., "a3": .4})
     w, _, kl = _run(d, tg, 2)
     assert kl <= .222622
-    assert (w[(d["a"] == "a2").to_numpy()] == 0).all()
+    assert w[(d["a"] == "a2").to_numpy()].sum() < 1e-9
+
+
+def test_zero_target_rows_get_weight_when_the_targets_cannot_be_met():
+    d = pd.DataFrame({"a": np.repeat(["a1", "a2", "a3"], [35, 45, 20]),
+                      "b": np.repeat(["b1", "b2", "b1", "b2", "b1", "b2"], [10, 25, 40, 5, 10, 10])})
+    w, _, kl = _run(d, {"a": {"a1": .5, "a2": 0., "a3": .5}, "b": {"b1": .9, "b2": .1}}, 2.5)
+    assert kl <= .32976  # .36806 with these rows empty
+    assert w[(d["a"] == "a2").to_numpy()].sum() > 13
+    assert w.max() <= 2.5
+
+
+def test_weights_exist_when_every_row_has_a_zero_target():
+    d = pd.DataFrame({"a": ["a0", "a1"], "b": ["b0", "b1"]})
+    w, result, _ = _run(d, {"a": {"a0": 0., "a1": 1.}, "b": {"b0": 1., "b1": 0.}}, 2)
+    np.testing.assert_allclose(w, [1., 1.], rtol=1e-12)
+    assert result["status"] in (4, 6)

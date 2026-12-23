@@ -50,7 +50,7 @@ A run does not stop at the first step that meets the tolerance. It continues to 
 
 ### Targets of 0
 
-Rows of a category with target 0 stay at their lower bound. They hold more only when all other rows are at the upper bound.
+Rows of a category with target 0 stay at their lower bound. They hold more only when all other rows are at the upper bound. This also holds when no weights meet the targets: the term `(S − t)² / t` has no finite value for `t = 0` and `S > 0`. The reported `chi2` leaves such a category out, so it would not show weight there.
 
 ### Limits
 

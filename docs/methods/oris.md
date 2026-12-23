@@ -73,12 +73,12 @@ Each step is an entropic mirror-descent step on the margin KL itself:
 X ← project( X · exp(−η·s) )        s[c] = Σ_k ∂KL_k/∂X[c] · n
 ```
 
-`project` is the exit projection: total `n`, every cell in its box. A step is kept only when the margin KL falls, so the refinement never returns a worse fit than its start. `η` is a Barzilai–Borwein step size, times .3 after a rejected step. An empty cell restarts at `DBL_EPSILON · n`. Below that, its growth changes no digit of the KL, and the step would be rejected.
+`project` is the exit projection: total `n`, every cell in its box. A step is kept only when the margin KL falls, so the refinement never returns a worse fit than its start. `η` is a Barzilai–Borwein step size, times .3 after a rejected step. In the first trial an empty cell starts at its design mass. Later it restarts at `DBL_EPSILON · n`: below that, its growth changes no digit of the KL, and the step would be rejected.
 
 **Proof.** The margin KL is convex when no row has a missing value. Its tangent then gives a lower bound for all weights in the box. When the gap to that bound is at most .1% of the margin KL, the refinement stops. If the bound still lies at or above the tolerance, no weights within the caps meet the targets, and the sweeps stop too (status 6). Else the sweeps continue.
 
 - *Missing rows:* the margin KL is not convex. The tangent of a convex form of it (`D(y)/D · KL_k(y)`) proves that the targets cannot be met, but not that the returned margin KL is the lowest one.
-- *Zero targets:* a cell of a category with target 0 that lies at `min_weight` stays there, as in the sweeps. The bound covers the weights that do the same. A lower margin KL that gives weight to such a category can exist; ORIS does not return it.
+- *Zero targets:* the refinement can give weight to rows of a category with target 0 when that lowers the margin KL. The bound covers such weights too. In a margin without missing rows, the share of these rows is one term of the margin KL. The other terms are not negative, so the share is at most the margin KL. Refined weights that meet the tolerance thus leave less than the tolerance there. With another metric than `marginal_kl` there is no refinement, and these rows stay at `min_weight` unless all other rows are full. When every row lies in such a category, ORIS starts from the design weights.
 - *Sweeps win:* when the sweeps meet the tolerance, their weights are returned, because they are the closest to the design weights. So the sweeps go on after the refined weights meet the tolerance, as long as they still move cells. The refined weights are the fallback.
 - *Status:* refined weights that meet the tolerance give status 0 only when the convergence rule accepts them. With `improvement` or `plateau` as the only criterion, the rule must have fired in or after the check in which the refinement started. With `stop_when = "all"`, the sweeps themselves must meet the tolerance.
 - *Budget:* the sweeps and the refinement each count from the sweep where the refinement starts; `iterations` is the larger count. If no proof ends the sweeps, both can use the rest of `max_iterations`.
@@ -169,7 +169,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 - **Simple, cheap iterations**: each sweep is O(non-zero cell incidences); no linear solve.
 - **Robust default**: converges on severely skewed dual landscapes where interior-point/Newton methods stall (see comment in `c_api.cpp`).
 - **Range**: masses that become very small or very large are computed from the log factors again, so no sweep has to restart.
-- **Zero targets** never become a factor. The cells of such a category sit at the lower bound (exactly 0 when `min_weight` is 0), and the other margins count that mass.
+- **Zero targets** never become a factor. In the sweeps, the cells of such a category sit at the lower bound (exactly 0 when `min_weight` is 0), and the other margins count that mass.
 - **The over-relaxed step** needs a fifth of the sweeps of the plain iteration on a mixed test set, and it needs no option.
 
 ## Drawbacks
@@ -186,7 +186,7 @@ In the pure 2-marginal case Sinkhorn and cyclic IPF coincide; with `K > 2` margi
 | Without caps, converges to the unique KL projection when a solution with positive masses exists | **Strong** | Classical Sinkhorn–Knopp / IPF convergence (Csiszár 1975; Sinkhorn–Knopp 1967); the margin step is exactly IPF, and the guard never lowers the dual |
 | Bounded-KL (margins ∩ box) convergence | **Strong** | Csiszár (1975) / Csiszár–Tusnády (1984) cyclic I-projection, linear under Slater (spec §9) |
 | Geometric (linear) convergence rate | **Moderate** | Holds for IPF under positivity; rate depends on the contraction modulus of the margin coupling. Not re-derived in-repo |
-| Refinement ends within .1% of the lowest margin KL in the box (no missing rows, zero-target cells held) when it reports the proof | **Strong** | Tangent bound of a convex function over the box at total `n`; the returned point and the bound are both evaluated, not assumed |
+| Refinement ends within .1% of the lowest margin KL in the box (no missing rows) when it reports the proof | **Strong** | Tangent bound of a convex function over the box at total `n`; the returned point and the bound are both evaluated, not assumed |
 | No step lowers the dual `h`, with caps and missing rows | **Strong** | Margin step: the bounded sum ends between its old value and the target. Longer step: the slope at its far end, with a rounding bound; `h` is concave |
 | The stop proof is never wrong: no weights within the caps meet the targets | **Strong** | An equation that all solutions satisfy, against its largest value over the box; the test leaves room for the rounding error |
 | Fewer sweeps than the plain iteration | **Measured** | 4,500 random problems, a third of them without a solution: a fifth of the sweeps of the version before. Not proven for each problem |

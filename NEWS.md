@@ -41,6 +41,18 @@
   their margin KL was about 1% higher on average, and on some data much higher. For a low margin KL, use
   `convergence = list(metric = "marginal_kl")`.
 
+* `"oris"` can now give weight to rows of a category with target 0 when no weights within the caps meet the
+  targets and this lowers `marginal_kl`. Before, it held these rows at `min_weight`. On 779 random problems
+  of this kind, `marginal_kl` fell by more than 1% in 322 and rose by more than .1% in one (by .2%).
+  Problems with a solution keep their weights.
+
+* `"oris"` is faster when no weights within the caps meet the targets. A call took 4 to 14% less time in the
+  median of 8 sets of timed problems. The fit stays the same, but weights can differ in problems where many
+  weights have about the same `marginal_kl`.
+
+* `"oris"` no longer fails with "the returned weights sum to 0" when every row lies in a category with
+  target 0.
+
 * The C result and the Python result now have `margin_kl`, the sum of the margin KLs of the returned
   weights, as the R result does. It uses a reserved slot of `rk_result_t`, so the size does not change.
 
@@ -140,8 +152,7 @@
 * `"oris"` now finds a better fit when no weights within the caps meet the targets. When its sweeps
   stall above the tolerance, a refinement lowers `marginal_kl` within the caps. When it proves that
   the targets cannot be met, the run ends with status 6. Without missing values, the returned
-  `marginal_kl` is then at most .1% above the lowest one, if categories with target 0 stay at
-  `min_weight`. Runs whose sweeps meet the tolerance, and runs with another metric, return the same
+  `marginal_kl` is then at most .1% above the lowest one within the caps. Runs whose sweeps meet the tolerance, and runs with another metric, return the same
   weights as before. A larger `max_iterations` can now return a `marginal_kl` up to about .1%
   higher, because the run stops at the proof. `"auto"` uses `"oris"` for some problems and gets the
   better fit too.
@@ -163,7 +174,7 @@
 
   A value in the data without a target is now an error in `harvest()`, `diagnose_weights()` and
   `get_current_miss()`. Before, `harvest()` gave a warning and the other two gave none. Give a
-  level a target of 0 if it must get no weight. Targets must sum to 1 within 1e-6 and are then
+  level a target of 0 if it should get no weight. Targets must sum to 1 within 1e-6 and are then
   divided by their sum. `margin_kl` is now the value that the solver uses.
 
 * `"greg"` now returns the calibrated weights when the targets can be met within the bounds. Before,

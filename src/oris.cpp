@@ -97,8 +97,9 @@ ORISResult oris_solve(CalibState& st) {
     // GH #1 S2b, T4b: every sweep is a candidate, scored on the weights the exit would return
     // for the live X. In the start, zero-target cells sit at their lower bound, as in every sweep.
     std::vector<double> X_start = X_init;
-    for (int c = 0; c < ct.M_cell; c++)
-        if (s.hold[c]) X_start[c] = s.L[c];
+    if (s.n_live > 0)  // else every row has a target of 0, and the start keeps the design masses
+        for (int c = 0; c < ct.M_cell; c++)
+            if (s.hold[c]) X_start[c] = s.L[c];
     BestExit be(st, ct, X_init, &X_start);
 
     bool absolute_tol_fired = false;  // set when absolute_tol triggers convergence
