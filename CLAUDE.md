@@ -41,7 +41,7 @@ bd close <id>         # Complete work
 7. **Hand off** - Provide context for next session
 
 **CRITICAL RULES:**
-- Complete = committed locally + quality gates green. Push only when the owner asks.
+- Complete = committed locally + quality gates green. Push only when the owner asks. A tag push publishes to PyPI. `benchmarks/stepstone_fulldata_bench_data.parquet` holds survey respondents and must never be public.
 - Commit with explicit pathspec, NEVER `git add -A` (a bd/graphify hook re-stages `.beads/issues.jsonl` into the index; pathspec commits only the named paths).
 - When two tickets touch one file, split-commit (reverse one ticket's edits to a backup, commit the other, restore, commit the first).
 <!-- END BEADS INTEGRATION -->
@@ -63,10 +63,10 @@ cd python && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bi
 - Single C++17 core (`src/`). C API in `leafblower.h`. R bridge in `r_bridge.cpp`. Python via scikit-build + CMake.
 - `calib_dispatch.hpp` = canonical home for shared solver helpers. Do NOT add shared logic to individual solver files. CellTable-specific helpers → `cell_table.hpp`. Both use `lbw` namespace.
 - `CalibResult` fields live at `res.base.*` (not `res.*`) since ztid.4 — direct field access breaks silently.
-- Algorithm slots 2 and 7 are reserved (LBFGSB and GRAKE removed, respectively). Do not reuse in `rk_algorithm_t` enum.
+- Algorithm slots 2, 7 and 8 are reserved (LBFGSB, GRAKE and oris_soft removed). Do not reuse them in the `rk_algorithm_t` enum.
 - **R build sets no `-O` optimization level** of its own (`configure` and `Makevars.in` both note this intentionally): R supplies the user/site `-O` via `$(CXXFLAGS)` in `$(ALL_CXXFLAGS)`. CRAN portability check (`tools:::.check_make_vars`) rejects `-O` flags in `PKG_CXXFLAGS`, so a user wanting `-O3` sets it in `~/.R/Makevars`. The Python build has no such constraint and hard-sets `-O3` unconditionally (`python/CMakeLists.txt:99`) — this asymmetry is deliberate and documented, not equalized (phase-02 SC2, `leafblower-qzto`); R↔Python parity tests (`python/leafblower/test_solver_parity.py`) treat their tolerances as the bound on how much it may move a result.
 - **Two build sites for `src/*.cpp`:** R auto-globs `src/*.cpp` (the `PKG_SOURCES` list in `Makevars.in` is decorative — R ignores it). The Python build does NOT glob: `python/CMakeLists.txt` has an explicit `CORE_SOURCES` list. A new `src/*.cpp` MUST be added to `CORE_SOURCES` or the pybind11 link fails with undefined symbols.
-- **No LTO** (`-flto` absent from `configure`/`Makevars`). A TU split only stays perf-neutral if HOT code (per-iteration loops, `static inline` kernels) stays co-located with its caller — cross-TU calls don't inline. Move only COLD (once-per-solve) code to new TUs. `oris.cpp` is split this way (`oris_finalize.cpp`, `oris_trajectory.cpp`, `oris_internal.hpp`); the hot `oris_solve` stays in `oris.cpp`.
+- **No LTO** (`-flto` absent from `configure`/`Makevars`). A TU split only stays perf-neutral if HOT code (per-iteration loops, `static inline` kernels) stays co-located with its caller — cross-TU calls don't inline. Move only COLD (once-per-solve) code to new TUs. `oris.cpp` is split this way (`oris_finalize.cpp`, `oris_trajectory.cpp`, `oris_internal.hpp`); the hot `oris_solve` stays in `oris.cpp`; its per-sweep kernels are inline in `src/dual_sweep.hpp`.
 
 ## Conventions & Footguns
 
@@ -81,12 +81,12 @@ cd python && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bi
 8. Benchmark fixture for stepstone regression gate
 
 - **Version sync:** bump `DESCRIPTION` AND `python/pyproject.toml` manually — no automation.
-- **Output weights:** Σw=n enforced at exit via `lbw::finalize_weights[_buf]` (calib_dispatch.hpp): a single pre-bounds scale to n, THEN `bounds_mode` dispatch (cell = `bound_cell_mass`: KL box projection of the cell masses onto [L_c, U_c], then one factor per cell; unit = per-cell water-fill). The sanctioned order is normalize→bounds. FORBIDDEN: renormalizing AFTER water-fill — that silently breaks the `bounds_mode="unit"` clamps. Degenerate `total_w < kMinSafeTotalWeight` (1e-100) is left unscaled (avoids subnormal-overflow).
-- **`bounds_mode`:** `"cell"` = cell-aggregate (default). `"unit"` = strict per-obs via ORIS water-fill.
-- `homotopy_levels_used` returns `1` for `n_levels=1` (single-pass), not `0`. Struct comment is wrong.
-- SRAA best-iterate: use `select_metric(sraa_cfg.metric, cm)` at `kErrCheckInterval` — NOT `errRp` fast proxy. Bug has been re-introduced twice.
-- Do NOT "fix" two solver formulas (both verified correct, guarded by code comments): the chebyshev Mehrotra corrector's linear `y·Δs_aff` term (it's the `−Δs_aff·Δy_aff` cross-term, not a stray residual), and the oris ALM Newton step `X̃(1−λ+μz)/(1+ρ)` (correct for the un-normalized-KL generator — no missing `−ρ`). Reviewer claims to add/drop terms came from the wrong divergence/derivation; verify against the actual generator before touching solver math.
-- Lambda `[&]` in `raking.cpp`: declare bool guards BEFORE `auto F_eval = [&]` definition — `[&]` captures only vars in scope at definition site, not at call site.
+- **Output weights:** `lbw::return_best` is the exit of every solver. One scale to n, THEN `bound_cell_mass` in both bounds modes, THEN `expand_obs` (cell) or the fill per cell (unit). `dispatch_solver` checks the total within `sum_n_slack`; otherwise status 2. FORBIDDEN: a scale after the bounds step. A total below `kMinSafeTotalWeight` stays unscaled and stops with status 2. Non-finite weights end with status 1 (`check_returned_weights`).
+- **Missing rows:** a target is a share of the non-missing weight of its margin. Only `margin_total`, `named_mass`, `row_multipliers`, `normal_rows` and `targets_over_sum` (`calib_dispatch.hpp`) apply this rule; no solver computes `S_j / W` or `t_j n` itself.
+- **`bounds_mode`:** `"cell"` = cell-aggregate (default). `"unit"` = a strict cap per row, applied inside the loop of every solver.
+- SRAA best-iterate (`greenkhorn`): use `select_metric(cfg.metric, cm)`, NOT the `errRp` fast proxy. Bug has been re-introduced twice. `raking` has no SRAA; its candidates are in `BestExit`.
+- `oris` returns the best sweep by the selected metric. Status 6 = best reached; it never returns 5.
+- Do NOT "fix" these formulas. chebyshev corrector: the target of each pair is `sigma mu - ds_aff dy_aff`, and both corrector terms are scaled by `min(ap, ad)` of the first step. oris: the guard in `dual_move` tests the slope of the dual at the far end; a difference of two dual values cancels. Verify a claim against the generator before touching solver math.
 - **`design_weights=`** is the `harvest()` argument for per-observation design weights (the `d_i` in `Z=Σ d_i exp(u_i)`); there is NO `weights=` argument — it silently lands in `...` and is ignored.
 - **Deterministic tests/parity require single-thread BLAS:** export `OMP_NUM_THREADS`/`OPENBLAS_NUM_THREADS`/`MKL_NUM_THREADS`=1 TOGETHER (in Python, before `import numpy`), else R↔Python parity and benchmarks drift.
 - **No cancellations (project philosophy):** compute variances/covariances cancellation-free — e.g. the diagonal `p(1-p)` as `p*(1-p)`, NOT `p - p*p`. Exclude zero-design-weight rows from LSE sums (a `0*inf` on a divergent shift).
