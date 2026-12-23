@@ -641,7 +641,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     return out;
 }
 
-// test-only: kl_box_project of x onto sum S within [lo, hi]
+// test-only: kl_box_project of x onto sum S within [lo, hi]; the attribute "mult" is its multiplier
 extern "C" SEXP C_kl_box_project_probe(SEXP x, SEXP lo, SEXP hi, SEXP S) {
     const int m = Rf_length(x);
     if (TYPEOF(x) != REALSXP || TYPEOF(lo) != REALSXP || TYPEOF(hi) != REALSXP ||
@@ -651,9 +651,11 @@ extern "C" SEXP C_kl_box_project_probe(SEXP x, SEXP lo, SEXP hi, SEXP S) {
     int* idx = (int*) R_alloc(m, sizeof(int));
     for (int i = 0; i < m; i++) idx[i] = i;
     const double *l = REAL(lo), *h = REAL(hi);
+    double mult = 1.0;
     lbw::kl_box_project(REAL(out), idx, m, REAL(S)[0], [=](int i) { return l[i]; },
-                        [=](int i) { return h[i]; });
-    UNPROTECT(1);
+                        [=](int i) { return h[i]; }, nullptr, &mult);
+    Rf_setAttrib(out, Rf_install("mult"), PROTECT(Rf_ScalarReal(mult)));
+    UNPROTECT(2);
     return out;
 }
 

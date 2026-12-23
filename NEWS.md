@@ -1,10 +1,20 @@
 # leafblower 0.1.2
 
+* `bounds_mode = "unit"` now gives the closest weights within the caps, also when design weights differ inside a
+  cell (one combination of the margin categories). Before, the solvers applied the cap to the mean of a cell, and
+  the caps of the single rows only at the end. The weights kept the caps and the targets, but were too far from the
+  design weights: in the median by 4% (`"oris"`, `"sinkhorn"`, `"greenkhorn"`), 7% (`"greg"`) and 26% (`"logit"`).
+  `"raking"` now trims at the caps of the rows in each step. Such calls take 4% to 40% more time, `"logit"` up to
+  twice the time. Cell mode and calls with equal design weights inside the cells keep their weights. A row with
+  less than 1e-13 (`"greg"`, `"sinkhorn"`) or 1e-20 (`"oris"`) of the design weight of its cell can still miss its
+  closest weight.
+
 * The weight KL is accurate near its minimum and never negative, in `convergence_used$solver_objective` (Python:
   `objective`) of `"oris"`, `"raking"`, `"sinkhorn"`, `"greenkhorn"` and `"newton_kl"`, and in `weight_kl` (R).
   Before, terms of both signs cancelled: at weights 1e-9 from the design weights the value was 111 times too high.
 
-  - `solver_objective` now describes the returned weights, not the cell totals before the last scaling and capping.
+  - `solver_objective` now describes the returned weights, not the cell totals before the last scaling and capping, also
+    for `"greg"` and `"logit"`. With `bounds_mode = "unit"` it was too low, in the median by 25% to 41%.
   - Rows with design weight 0 add nothing to it. If they get a positive weight (`bounds_mode = "unit"` with a
     positive `min_weight`), the value is now higher than before, because the other rows then have a lower total.
   - No weight and no status changes.
@@ -105,17 +115,17 @@
   the stepstone data at `max_weight = 5`, the margin KL goes from .047 to .0052, with the same `max_err`.
 
   - The further steps cost run time on problems without a solution. Together with the faster passes of the next item,
-    a call takes up to 7% longer than before on the stepstone data. On 6 generated problems with 100,000 rows, where
-    the further steps cost most, it takes 5% to 52% less.
+    a call takes up to 10% longer than before on the stepstone data. On 6 generated problems with 100,000 rows, where
+    the further steps cost most, it takes 5% to 52% less time.
   - The choice is made at the `max_err` that was found, and a slightly larger one can allow a much lower KL. With
     missing values the result is only a local minimum. There is no choice by KL when the tolerance is met, when
     `max_iterations` ends the first part, or with another metric. For the lowest margin KL at any `max_err`, use
     `convergence = list(metric = "marginal_kl")`.
 
 * `"logit"`, `"newton_kl"`, `"greg"` and `"chebyshev"` need less time on large data, because neighbouring margins now
-  share one pass over the data. On 100,000 rows with 6 or 10 margins, `"logit"` takes 31% to 43% of the time of before,
-  `"newton_kl"` 63%, and `"greg"` 57% to 72%. On the stepstone data, where most of a call is spent before the method
-  starts, they take 89% to 94%. Small problems take the same time. Weights change only by rounding. With
+  share one pass over the data. On 100,000 rows with 6 or 10 margins, `"logit"` takes 32% to 44% of the time of before,
+  `"newton_kl"` 63% to 71%, and `"greg"` 78% to 87%. On the stepstone data, where most of a call is spent before the method
+  starts, they take 96% to 100%. Small problems take the same time. Weights change only by rounding. With
   `"chebyshev"`, rounding moved the margin KL by more than 1% in 12 of 586 random runs, up in 6 and down in 6. In
   `"oris"`, the scores of the sweeps use the same passes, and their rounding can end a run at another sweep.
 

@@ -22,6 +22,7 @@ a₀ = (U − L)·a/(a + b),   a = max(D − L, .01·D)
 b₀ = (U − L)·b/(a + b),   b = max(U − D, .01·D)
 ```
 
+- With `bounds_mode = "unit"` and design weights that differ inside a cell, the same holds for rows instead of cells: `w`, `D`, `L` and `U` are those of a row, and the sum is over the rows.
 - When `D` is inside the bounds by at least 1% of `D`, then `a₀ = D − L` and `b₀ = U − D`: the two slacks of the design mass.
 - A design mass at or outside a bound has no finite distance in that form. The edge `.01·D` moves its centre to a point just inside the bound.
 - The distance is the Kullback–Leibler (KL) distance of the pair of slacks `(w − L, U − w)` to `(a₀, b₀)`. It is never negative, and 0 only at the centre.

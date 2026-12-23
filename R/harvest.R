@@ -111,8 +111,11 @@
 #'   bounds moves to the bound and the other cells take up the difference. The weights
 #'   in a cell keep their ratios, so a single weight can fall outside the bounds when
 #'   design weights differ within its cell. \code{"unit"} keeps every single weight
-#'   within the bounds and \code{sum(weights) = n}. Bounds whose cell box cannot hold a
-#'   total of n stop at entry with an infeasible status. In unit mode a row with design
+#'   within the bounds and \code{sum(weights) = n}. Methods that return the
+#'   weights closest to the design weights (all but \code{"raking"} and \code{"chebyshev"})
+#'   then return the closest ones under these bounds. They are farther from the design
+#'   weights than those of cell mode, where single weights can pass the cap.
+#'   Bounds whose cell box cannot hold a total of n stop at entry with an infeasible status. In unit mode a row with design
 #'   weight 0 stays at \code{min_weight}, so only rows with design weight above 0 count
 #'   at \code{max_weight} in the cell box. In unit mode a problem stops with an
 #'   infeasible status at entry when the weights the box can reach sum to less than n.

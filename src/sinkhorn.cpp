@@ -28,6 +28,8 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     if (lbw::solver_setup_ct(st, ct, X_init, hi_eff, L_cell, U_cell,
                               cat_offset, n_cats_total, res) != RK_OK)
         return res;
+    RowBounds rows;  // shortcut: q holds at most kQmax, so a row lighter than 1 / kQmax of its cell counts as that heavy
+    rows.build(ct, st.n, st.weights, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell, 1.0 / kQmax);
     std::vector<double> X(X_init);  // working copy; X_init kept for obs-expansion
 
     // Dykstra correction of the capacity box: 1 on a free cell, above 1 at a cap, below 1 at a floor.
@@ -99,9 +101,17 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
         if (!q_is_one)
             for (int c = 0; c < ct.M_cell; c++) X_q[c] = X[c] * q[c];
         const double* in = q_is_one ? X.data() : X_q.data();
-        lbw::kl_box_project_all(in, 1.0, X_proj.data(), idx.data(), ct.M_cell,
-                                static_cast<double>(st.n), L_cell.data(), U_cell.data(), g,
-                                X.data());
+        double left = 0.0;
+        if (rows.on) {
+            rows.project(in, nullptr, ct.M_cell, static_cast<double>(st.n), X_proj.data(), g);
+            left = st.n;
+            for (int c = 0; c < ct.M_cell; c++) left -= X_proj[c];
+        }
+        // left > 0: every other row is on its cap. Zero-target cells then need only their box: they have no factor.
+        if (!rows.on || left > 1e-9 * st.n)
+            lbw::kl_box_project_all(in, 1.0, X_proj.data(), idx.data(), ct.M_cell,
+                                    static_cast<double>(st.n), L_cell.data(), U_cell.data(), g,
+                                    X.data());
         // Dykstra: the next projection starts from the point before this one, so q = input / output.
         // The factor g only sets the scale (it cancels in the projection) and gives q = 1 on a
         // free cell. A cell without input keeps its q.

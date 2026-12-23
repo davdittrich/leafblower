@@ -18,7 +18,7 @@ Z_c = D_c · exp( λ_total + Σ_k λ[k, g_k(c)] )       (uncapped mass)
 X_c = clamp( Z_c, L_c, U_c )
 ```
 
-Every iterate has this form, so when X meets the targets it is the closest vector. The order of the steps does not matter.
+With row bounds inside a cell, `R(Z_c)` (`00-overview.md`) takes the place of the clamp. Every iterate has this form, so when X meets the targets it is the closest vector. The order of the steps does not matter.
 
 ### Update rule (`greenkhorn.cpp`)
 
@@ -146,7 +146,7 @@ Leafblower applies Greenkhorn to the survey calibration / raking problem — **n
 | Variables | Transport matrix P ∈ ℝ^{n×n} | Cell weight vector X ∈ ℝ^M, M = product of category counts |
 | Marginals | Two (row r, col c) | K ≥ 1 arbitrary margins |
 | Regulariser | Entropic (λ·H(P)) | None — pure IPF / raking |
-| Hard bounds | Typically unconstrained | Per-cell box `[L_cell, U_cell]` from `bounds_mode` |
+| Hard bounds | Typically unconstrained | Per-cell box `[L_cell, U_cell]` from `bounds_mode`, or the bounds of the rows in unit mode |
 | Argmax | KL projection divergence of one row or column | KL divergence of one margin (all its categories) |
 | Convergence criterion | Transport polytope distance | the configured metric |
 

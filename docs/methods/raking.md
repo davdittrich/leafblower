@@ -11,6 +11,8 @@ Raking meets the targets within the caps. When a cap binds, its weights are not 
 
 Between the sweeps SQUAREM [varadhanroland2008] extrapolates the factors of the categories. It is on by default; `accelerate = FALSE` gives the plain sweeps.
 
+With `bounds_mode = "unit"` and design weights that differ inside a cell, a step trims at the caps of the rows (`R(Z)` in `00-overview.md`). The rows of a cell share one factor, so the state is one mass `Z` per cell. A cell forgets its factor only when all its rows are trimmed.
+
 ## Mathematical formulation
 
 ### Problem
@@ -52,7 +54,7 @@ X' = clamp(X · exp(2(a − 1)·r + (a² − 1)·v), L, U),   a = min(|r| / |v|,
 
 The norms weight each category by its target. Without `|r| > |v|` there is no jump. The next ordinary sweep starts from `X'`. Two guards control a jump:
 
-1. **No solution moves farther away.** For a solution `Y` let `D(Y, X) = Σ Y log(Y/X) − Y + X`. Before the sweep, the solver computes a lower bound of `D(Y, X) − D(Y, X')` that holds for every solution `Y`. It is `n Σ_k Σ_j t_kj d_kj − Σ (X' − X)` for the log factors `d` of the jump, less the most that a clamped cell can cost. The solver knows the totals `Y` has in every category, so it needs no solution. If the bound is negative, the solver moves `a` halfway to 1 and tries again, at most three times. Then it drops the jump. This costs no sweep.
+1. **No solution moves farther away.** For a solution `Y` let `D(Y, X) = Σ Y log(Y/X) − Y + X`. Before the sweep, the solver computes a lower bound of `D(Y, X) − D(Y, X')` that holds for every solution `Y`. It is `n Σ_k Σ_j t_kj d_kj − Σ (X' − X)` for the log factors `d` of the jump, less the most that a clamped cell can cost. With row bounds inside a cell, the integral of `R` over `log Z` takes the place of `X' − X`. The solver knows the totals `Y` has in every category, so it needs no solution. If the bound is negative, the solver moves `a` halfway to 1 and tries again, at most three times. Then it drops the jump. This costs no sweep.
 2. **The fit does not get worse.** The sweep after the jump counts only when its margin KL is not above that of the last sweep that counted. Otherwise the solver goes back to that sweep.
 
 The second guard alone does not suffice. The margin KL hardly sees a cell with a tiny mass, so it can fall while a jump takes from such a cell what many sweeps gave it. A target that needs the cell is then out of reach for thousands of sweeps.

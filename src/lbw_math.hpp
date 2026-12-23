@@ -91,6 +91,20 @@ inline void bulk_exp_clipped(const double* __restrict__ in,
         if (in[i] < -700.0) out[i] = std::exp(in[i]);
 }
 
+/// log(T / S) without cancellation near 1 and without overflow.
+inline double log_ratio(double T, double S) noexcept {
+    const double r = T / S;
+    return std::fabs(r - 1.0) < 0.5 ? std::log1p((T - S) / S)
+         : r > 0.0 && r <= DBL_MAX  ? std::log(r) : std::log(T) - std::log(S);
+}
+
+/// (exp(v) - 1 - v) / v^2 by its series, for |v| < 0.5, where the subtractions cancel.
+inline double exp_series2(double v) noexcept {
+    double q = 0.0;
+    for (int i = 15; i >= 2; i--) q = (1.0 + q * v) / i;
+    return q;
+}
+
 // Compensated sum; the error of each addition is exact for terms of any sign or size.
 struct NeumaierSum {
     double s = 0.0, c = 0.0;

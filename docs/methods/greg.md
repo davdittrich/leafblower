@@ -55,7 +55,7 @@ Rows of a category with target 0 stay at their lower bound. They hold more only 
 ### Limits
 
 - Cells with less than 1e-13 of the total design weight share a target equally, not in the ratio of their design weights. Margins, bounds and total stay exact. A limit of 1e-14 was measured on 15,000 small problems with light cells: 13 instead of 3 miss the smallest chi², with 60% more steps.
-- In `bounds_mode = "unit"` the loop uses the bounds of the cells. The row bounds come after the loop.
+- A row with less than 1e-13 of the design weight of its cell counts as that heavy in `bounds_mode = "unit"`, for the same reason. The row bounds act inside the loop (`R(Z)` in `00-overview.md`, with `Z = D (1 + multipliers)`): the slope of a cell is the share of its free rows.
 
 ## Architecture
 

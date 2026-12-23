@@ -26,7 +26,8 @@ test_that("the weights of the rows with a missing value are the closest ones", {
     expect_lte(abs(sum(x$w[miss]) - .f8_mass(m, 48.135318, 55.131653, 50.776518)), 1e-5, label = paste(m, mode))
     x <- .na_fit(f$d, f$tg, m, bounds_mode = mode, design_weights = f$dw)
     expect_identical(x$status, 0L, label = paste(m, mode, "design weights"))
-    expect_lte(abs(sum(x$w[miss]) - .f8_mass(m, 47.467651, 54.868421, 50.067073)), 1e-5,
+    # The logit link has the bounds in it: in unit mode those of the rows, not of the cell means.
+    expect_lte(abs(sum(x$w[miss]) - .f8_mass(m, 47.467651, 54.868421, if (mode == "cell") 50.067073 else 50.420430)), 1e-5,
                label = paste(m, mode, "design weights"))
   }
 })

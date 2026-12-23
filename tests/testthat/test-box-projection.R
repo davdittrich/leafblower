@@ -63,7 +63,8 @@ test_that("tiny unit next to a large one: finite exact fill, no overflow", {
       harvest(df, tg, method = m, design_weights = c(1, 1e-320, 1, 1),
               min_weight = 0, max_weight = 1.5, bounds_mode = "unit"))
     expect_true(all(is.finite(res$weights)), label = m)
-    expect_equal(res$weights, c(1.5, .5, 1, 1), tolerance = 1e-10, label = m)
+    # oris raises the light row step by step and stops within its default tolerance.
+    expect_equal(res$weights, c(1.5, .5, 1, 1), tolerance = if (m == "oris") 1e-6 else 1e-10, label = m)
   }
 })
 
@@ -83,4 +84,12 @@ test_that("oris exit: exact box projection keeps every cell mass within its cap"
   mass <- tapply(w, cell, sum); ncell <- tapply(w, cell, length)
   expect_lte(max(mass / (2 * ncell)), 1 + 1e-10)
   expect_equal(sum(w), n, tolerance = 1e-10)
+})
+
+test_that("the multiplier is the valid one nearest to 1 when every entry lands on a bound (GH1-F122)", {
+  # Every multiplier from 3 / 6 to 3 / 4 gives these weights.
+  sym <- getNativeSymbolInfo("C_kl_box_project_probe", getLoadedDLLs()[["leafblower"]])
+  w <- .Call(sym, c(16, 4, 17, 6), c(3, 3, 3, 0), c(5, 5, 5, 3), 16)
+  expect_equal(as.numeric(w), c(5, 3, 5, 3))
+  expect_equal(attr(w, "mult"), .75)
 })
