@@ -316,3 +316,43 @@ def test_matrix_of_margins_with_missing_rows_has_no_cancellation(tmp_path):
     if code == 77:
         pytest.skip("needs __float128")
     assert code == 0
+
+
+_EXIT = """
+#include "calib_dispatch.hpp"
+#include "chebyshev.hpp"
+#include "greg.hpp"
+#include "logit_calib.hpp"
+#include "newton_calib.hpp"
+using namespace lbw;
+void MarginGroups::sums(const double*, double*, double*) {}  // for the linker: this program has no groups
+// Two rows with equal design weights and the targets (.5, .5) of a fit or (.9, .1) of a miss.
+template <class Result> int exit_status(const char* failed, double t0) {
+    const double t[2] = {t0, 1.0 - t0}, *targets[1] = {t};
+    const int counts[1] = {2};
+    double w[2] = {1.0, 1.0};
+    CalibState st{};
+    st.n = 2; st.K = 1; st.weights = w; st.cat_counts = counts; st.targets = targets; st.max_weight = 2.0;
+    st.tol_abs = 1e-6; st.inner_max_iter = 500; st.convergence_cfg.absolute_tol = 1e-6;
+    CellTable ct{};
+    ct.M_cell = 2; ct.cell_of = {0, 1}; ct.g_per_cell = {{0, 1}}; ct.n_per_cell = {1, 1};
+    ct.n_supported_per_cell = {1, 1}; ct.W_input = 2.0; ct.has_na = {0};
+    const std::vector<double> D(w, w + 2);
+    BestExit be(st, ct, D);
+    Result res;
+    res.base.failed = failed;
+    newton_exit(st, be, res, 7);
+    return res.base.iterations == 7 ? res.base.status : -1;
+}
+template <class Result> bool right() {
+    return exit_status<Result>("part", .9) == RK_ERR_NOCONV && exit_status<Result>(nullptr, .9) == RK_ERR_STALL &&
+           exit_status<Result>("part", .5) == RK_OK;
+}
+int main() {
+    return right<ChebyshevResult>() && right<GregResult>() && right<LogitCalibResult>() && right<NewtonCalibResult>() ? 0 : 1;
+}
+"""
+
+
+def test_newton_type_methods_end_with_status_1_after_a_numerical_failure_without_a_fit(tmp_path):
+    assert _runs(tmp_path, _EXIT) == 0

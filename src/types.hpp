@@ -88,6 +88,7 @@ struct CalibResult {
     int    best_iter           = 0;
     std::vector<double> best_weights;
     double convergence_solver_objective = std::numeric_limits<double>::infinity();
+    const char* failed         = nullptr;  // the part of a step that failed numerically; dispatch_solver writes the text
 };
 // ── End CalibResult ───────────────────────────────────────────────────────────
 

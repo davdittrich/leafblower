@@ -45,8 +45,7 @@ GregResult greg_solve(CalibState& st) {
     static constexpr double kInf     = std::numeric_limits<double>::infinity();
     GregResult res;
     res.base.status = RK_ERR_NOCONV;
-    res.base.convergence_rule = 0;
-    res.base.convergence_tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
+    const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
     CellTable ct;
     std::vector<double> d, L, U;
     double hi_eff;
@@ -213,7 +212,6 @@ GregResult greg_solve(CalibState& st) {
     // steps, with the factor of Polak and Ribiere.
     std::vector<double> prev(nn, 0.0), g_prev(nn, 0.0);  // the last direction and its residual
     double dn_prev = 0.0, plain = 0.0;  // its nu, and its slope before the conjugate part; 0: start again
-    const char* failed = nullptr;
     double nu_round = 0.0, dn = 0.0, schur = 0.0, last_gap = kInf, last_bound = kInf;
     bool factor = true, keep = false;
     int step = 0;
@@ -263,7 +261,7 @@ GregResult greg_solve(CalibState& st) {
                 bound = std::min(bound, tight + std::fabs(at * (n - sum)));
             }
             const bool exact = bound <= kRound * n;                   // no more digits in the margins
-            const bool met   = be.best.best_metric < res.base.convergence_tol;
+            const bool met   = be.best.best_metric < tol;
             // bound is the most that e'(z - X) reaches, and a z that meets t needs e'(z - X) = gap: bound < gap
             // proves that none exists (.7: room for rounding; .9 was no faster). A late switch costs
             // time: the rounds before it aim at another point, and a small eps makes them slow. A margin
@@ -306,7 +304,7 @@ GregResult greg_solve(CalibState& st) {
                 for (size_t j = i + 1; j < nn; j++) N[i * nn + j] *= J[i] * J[j];
                 N[i * nn + i] = 1.0;
             }
-            if (cholesky_factor_shifted(N.data(), nn) != RK_OK) { failed = "Cholesky factorization"; break; }
+            if (cholesky_factor_shifted(N.data(), nn) != RK_OK) { res.base.failed = "Cholesky factorization"; break; }
             // nu moves with a so that the total stays: z = -N^-1 A D 1, r = 1 + A'z, and the Schur
             // complement as a sum of squares.
             for (size_t i = 0; i < nn; i++) z[i] *= -J[i];
@@ -396,14 +394,11 @@ GregResult greg_solve(CalibState& st) {
         }
     }
 
-    res.base.iterations = step;
-    res.base.convergence_iter = be.best.best_iter;
-    res.base.status = RK_OK;  // the gate below sets 4 or 5 when the returned weights miss the tolerance
-    if (failed) std::snprintf(res.message, sizeof(res.message), "greg: %s failed at step %d", failed, step);
     const bool unit = st.bounds_mode == RK_BOUNDS_UNIT;
-    const std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
-    const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
-    regate_on_selected_metric(res.base, st, sel, step);
+    std::vector<double> design;
+    newton_exit(st, be, res, step, &design);
+    // The run goes on after a fit, to the point nearest to the design: the winner says when the fit was reached.
+    if (res.base.status == RK_OK) res.base.convergence_iter = res.base.best_iter;
     double dist = 0.0;  // greg's own objective: the design distance of the returned weights
     if (!unit) be.score(be.best.best_weights);  // cell mode: the cell masses of the exit
     const double* wt = unit ? st.weights : be.exit_cells().data();

@@ -125,7 +125,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     BestExit be(st, ct, X_init, nullptr, &sum_A);  // the start point and every Newton iterate are candidates
 
     const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
-    const char* failed = nullptr;  // the part of a step that failed numerically
 
     auto evaluate = [&](Point& p) {
         mult = p.lambda;
@@ -168,7 +167,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // than 4 sqrt(K) <= 32, and eps goes to 0 with b. Without it, a run on targets out of reach
         // follows one ray and ends with a poor fit.
         if (sum_A.normal_equations(at.dw.data(), N.data(), static_cast<size_t>(nr), e.data()) != RK_OK) {
-            failed = "normal equations";
+            res.base.failed = "normal equations";
             break;
         }
         if (any_na) {
@@ -193,7 +192,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             d[a] = at.b[a] * J[a];
         }
         if (cholesky_factor_shifted(N.data(), static_cast<size_t>(nr)) != RK_OK) {
-            failed = "Cholesky factorization";
+            res.base.failed = "Cholesky factorization";
             break;
         }
         cholesky_solve(N.data(), static_cast<size_t>(nr), d.data());
@@ -211,7 +210,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         }
         const double trial_sq = std::inner_product(trial.b.begin(), trial.b.end(), trial.b.begin(), 0.0);
         if (!std::isfinite(trial_sq)) {
-            failed = "line search";
+            res.base.failed = "line search";
             break;
         }
         if (trial.z == at.z) break;  // the step is below the rounding of every z
@@ -228,15 +227,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         if (flat && proven_out_of_reach(st, ct, cat_offset, at.b, L_cell, U_cell)) break;
     }
 
-    if (be.best.best_metric < tol) {
-        mark_converged(res, res.base.iterations);
-    } else if (failed) {
-        std::snprintf(res.message, sizeof(res.message), "logit: numerical failure, %s at step %d", failed,
-                      res.base.iterations);
-    } else {
-        res.base.status = unmet_status(res.base.iterations, st);
-    }
-
     if (rows && !best_z.empty()) {  // the exit then keeps the shares that the link gives the rows of a cell
         std::vector<double> y(m);
         link(best_z, [&](int i, double v, double) { y[i] = v; });
@@ -246,7 +236,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             X_init[cell[u]] += st.weights[i] = row_has_support(D[u]) ? y[u] / size[u] : 0.0;
         }
     }
-    const double returned = lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
+    newton_exit(st, be, res, res.base.iterations);
 
     std::vector<double> w_ret(m, 0.0);  // the returned weights of the units
     for (int i = 0; i < st.n; i++) w_ret[rows ? unit[i] : ct.cell_of[i]] += st.weights[i];
@@ -275,8 +265,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     for (int i = 0; i < st.n; i++)
         l1_wc += std::fabs(st.weights[i] - design[i]);
     res.base.l1_weight_change = l1_wc / static_cast<double>(st.n);
-
-    regate_on_selected_metric(res.base, st, returned, res.base.iterations);
     return res;
 }
 

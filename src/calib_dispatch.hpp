@@ -1555,16 +1555,17 @@ struct FlatFit {
 /// mode (that distorts the margins). Returns the run's selected metric on the returned weights
 /// (report_returned_metrics), the value for regate_on_selected_metric. On every exit it reports the rule of the run
 /// and one tolerance: the one that ended the run, or the one it misses. history = false: the solver tests the
-/// absolute tolerance only.
+/// absolute tolerance only. design_out receives the design weights of the rows (empty in cell mode).
 inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
-                          int& n_bounds_violated, int& n_bounds_clamped, bool history = true) {
+                          int& n_bounds_violated, int& n_bounds_clamped, bool history = true,
+                          std::vector<double>* design_out = nullptr) {
     const std::vector<double>& X = be.best.best_weights;
     base.best_error         = be.best.best_metric;
     base.best_iter          = be.best.best_iter;
     base.convergence_metric = static_cast<int>(be.metric);  // best_error is on this scale
     if (be.l1) base.l1_weight_change = be.best.best_metric;
     const bool unit = st.bounds_mode == RK_BOUNDS_UNIT;
-    const std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
+    std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
     finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
                          n_bounds_violated, n_bounds_clamped);
     base.best_weights.assign(st.weights, st.weights + st.n);
@@ -1574,6 +1575,7 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     const bool rows = unit && n_bounds_clamped > 0;
     base.convergence_solver_objective =
         rows ? compute_weight_kl(base.best_weights, design, st.n) : compute_weight_kl(mass, be.D, st.n);
+    if (design_out) design_out->swap(design);
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
     // The relative tolerance of a history rule: alone, with "any" when the absolute one is missed, with "all" when
     // only the rule has not fired (status 0 on entry: the criterion fired).
@@ -1583,6 +1585,17 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     base.convergence_rule = static_cast<int>(history ? cfg.rule : CalibRule::THRESHOLD);
     base.convergence_tol  = relative ? cfg.pct_tol : convergence_abs_tol(cfg, st.tol_abs);
     return v;
+}
+
+/// The exit of the Newton-type methods after `step` steps, which test the absolute tolerance only: status 0 when a
+/// candidate meets it, 1 after a numerical failure (base.failed), else 4 or 5. design: see return_best.
+template <typename ResT>
+inline void newton_exit(CalibState& st, const BestExit& be, ResT& res, int step, std::vector<double>* design = nullptr) {
+    CalibResult& base = res.base;
+    base.iterations = step;
+    if (be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)) mark_converged(res, step);
+    else base.status = base.failed ? RK_ERR_NOCONV : unmet_status(step, st);
+    regate_on_selected_metric(base, st, return_best(st, be, base, res.n_bounds_violated, res.n_bounds_clamped, false, design), step);
 }
 
 // ── Shared solver dispatch ─────────────────────────────────────────────────
@@ -1724,6 +1737,9 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
         }
         default: break;  // unreachable: both bridges reject a number that names no method
     }
+    if (out.failed && out.status == RK_ERR_NOCONV)
+        std::snprintf(out.solver_message, sizeof(out.solver_message), "%s: numerical failure, %s at step %d",
+                      kAlgNames[alg], out.failed, out.iterations);
     // every exit of a solver, the early ones too, reports the metric of this run
     out.convergence_metric = static_cast<int>(st.convergence_cfg.metric);
     check_returned_weights(st, out);
