@@ -295,6 +295,9 @@ def harvest(
     max_iterations : int, largest number of steps of every method: sweeps, Newton steps or
         interior-point steps; the "oris" warm start of "chebyshev" counts toward it. A run
         that spends it without meeting its tolerance returns status 4 (default 500).
+        A sweep is one pass over all margins. "raking" also counts the sweeps that accelerate
+        rejects. "greenkhorn" counts single margin steps, and with accelerate=True evaluations of as
+        many steps as there are margins.
         "oris" with the metric "marginal_kl" lowers the margin KL further when its sweeps
         stall. Sweeps and refinement steps count together.
     start_weights : optional 1D float64 array of initial weights (any positive
@@ -340,7 +343,8 @@ def harvest(
         Its interior-point steps ignore "rule"; its "oris" warm start uses "rule" and "stop_when". "metric"
         selects which of its candidates it returns; the default is "max_err". With another
         metric this is often the "oris" warm start. The warm start takes up to 50 iterations,
-        so a run with max_iterations of 50 or less returns the best weights of the warm start.
+        and the interior-point steps get the rest of max_iterations. A warm start that spends the
+        whole budget returns its best weights.
     bounds_mode : str, "cell" (default) or "unit". "cell": per-cell aggregate bounds —
                   the mean weight of every cell stays within [min_weight, max_weight]
                   and sum(weights) = n (a cell outside its bounds moves to the bound and

@@ -20,9 +20,9 @@ typedef enum { RK_SCHED_ROUND_ROBIN = 0, RK_SCHED_GREEDY = 1 } rk_scheduler_t;
 /* ── End overlay enums ── */
 
 /* ── Return codes ── */
-#define RK_OK           0  /* Converged: improvement criterion satisfied */
+#define RK_OK           0  /* Converged: the returned weights meet the selected criterion */
 #define RK_ERR_NOCONV   1  /* Numerical failure or a rejected result; never a spent budget */
-#define RK_ERR_INFEAS   2  /* Infeasible: empty cell with positive target */
+#define RK_ERR_INFEAS   2  /* Infeasible: a positive target without mass, bounds that cannot hold n, or a total that is not n */
 #define RK_ERR_BADARG   3  /* Invalid argument */
 #define RK_ERR_BUDGET   4  /* max_iterations spent before the convergence criterion was met */
 #define RK_ERR_STALL    5  /* stopped early without progress; the selected metric misses its tolerance */
@@ -42,7 +42,7 @@ typedef enum {
     /* 8 = removed (was RK_ALG_ORIS_SOFT) */
     RK_ALG_GREENKHORN = 9,   /* greedy coordinate-descent IPF (autumn::harvest style) */
     RK_ALG_LOGIT      = 10,  /* logit-link Newton calibration: two-sided KL distance to the design weights inside the bounds */
-    RK_ALG_NEWTON_KL  = 11   /* Newton-KL smooth dual calibration (zero-compression regime) */
+    RK_ALG_NEWTON_KL  = 11   /* damped Newton on the dual of the bounded KL problem */
 } rk_algorithm_t;
 
 /* ── Calibration parameters ── */
@@ -53,7 +53,7 @@ typedef struct {
                                        * chebyshev and the refinement steps of oris included;
                                        * >= 1, default 500 */
     double          tol_abs;         /* convergence tolerance, default 1e-6.
-                                       * ORIS: max absolute primal error max_k max_j |S_kj/W - tau_kj|. */
+                                       * Limit of the selected metric when the convergence rule names none. */
     rk_algorithm_t  algorithm;       /* default RK_ALG_AUTO */
     int             verbose;         /* 0=silent, 1=progress, 2=debug */
     void            (*log_fn)(const char* msg, void* ctx);

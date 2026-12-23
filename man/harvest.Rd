@@ -66,7 +66,7 @@ closest to the design weights by the Kullback-Leibler divergence).}
 \item{max_iterations}{Largest number of steps of every method: sweeps, Newton steps or
 interior-point steps. The \code{"oris"} warm start of \code{"chebyshev"} counts toward
 it. A run that spends it without meeting its tolerance returns status 4. Default 500.
-The unit is one sweep over all margins. \code{"raking"} also counts the sweeps that
+A sweep is one pass over all margins. \code{"raking"} also counts the sweeps that
 \code{accelerate} rejects. \code{"greenkhorn"} counts single margin steps, and with
 \code{accelerate = TRUE} evaluations of as many steps as there are margins.
 \code{"oris"} with the metric \code{marginal_kl} lowers the margin KL further when its
@@ -138,8 +138,8 @@ the core scales them to sum n.}
   interior-point steps ignore \code{rule}; its \code{"oris"} warm start uses \code{rule} and
   \code{stop_when}. \code{metric} selects which of its candidates it returns; the default is
   \code{max_err}. With another metric this is often the \code{"oris"} warm start. The warm start
-  takes up to 50 iterations: with \code{max_iterations} of 50 or less the run ends inside it and
-  returns the best weights of the warm start.}
+  takes up to 50 iterations, and the interior-point steps get the rest of \code{max_iterations}. A warm
+  start that spends the whole budget returns its best weights.}
 
 \item{bounds_mode}{One of "cell" (default) or "unit". Controls per-observation
 vs cell-aggregate bound enforcement. A cell is one combination of the margin
@@ -198,13 +198,13 @@ those variables are merged into \code{"__other__"}), independent of
 
 \item{design_weights}{Optional design weights vector. When non-NULL and
 \code{start_weights} is NULL, used as starting weights. Any positive
-scale: the core scales them to sum n. Length must equal \code{nrow(data)}.}
+scale: the core scales them to sum n. Length must be \code{nrow(data)}, or 1.}
 
 \item{ridge_lambda}{Tikhonov ridge penalty on the dual lambda (default 0.0 = off).
 Only \code{"newton_kl"} reads it: it adds \code{ridge_lambda} to the diagonal of
 the Hessian before factorization. All other methods ignore it.}
 
-\item{...}{Additional arguments ignored.}
+\item{...}{Unknown arguments are ignored with a warning. \code{weights=} stops with an error.}
 }
 \value{
 data frame with weights column if \code{attach_weights=TRUE}, else a numeric
@@ -224,6 +224,7 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           6=best reached, \code{"oris"} only
           (RK_ERR_BEST_REACHED): the run stopped before \code{max_iterations}, and
           the best weights it reached miss the tolerance.
+          Status 2 and 3 stop with an error, so no result carries them.
         \item \code{iterations}: number of outer iterations completed.
         \item \code{max_error}: maximum marginal error at the returned weights,
           recomputed from them at exit in both \code{bounds_mode}s, for every method:
@@ -265,7 +266,8 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           no weights within the caps meet the targets, and can then return a margin KL up to
           about .1% higher. Its sweeps also win over weights with a lower margin KL once they meet the tolerance.
           \code{"sinkhorn"} and
-          \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
+          \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that
+          (\code{"greenkhorn"} with \code{accelerate = TRUE}: every evaluation), the
           other methods every iteration. For \code{"l1_weight"} it is the smallest weight
           change of one sweep, not a property of the returned weights.
           Surfaced verbatim in the warning for status 4, 5 and 6.
