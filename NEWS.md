@@ -14,6 +14,10 @@
   a share error of .2. Their values rise in data with missing values, and other data give the same values as before.
   `"greg"` minimizes the new `chi2` when no weights meet the targets.
 
+* No method returns weights that fit worse than the design weights by the selected metric. Before, `"oris"` could do so
+  when no weights meet the targets and a category has target 0. One exception stays: `"greg"` keeps the rows of such a
+  category at `min_weight`, also when the design weights fit better.
+
 * `"greg"` with `bounds_mode = "unit"` could run without end when design weights differ by many powers of ten. It now ends.
 
 * `"raking"` and `"sinkhorn"` no longer lose a row with an extremely small design weight (near 1e-320) that the targets

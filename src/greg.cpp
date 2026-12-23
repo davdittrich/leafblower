@@ -66,13 +66,14 @@ GregResult greg_solve(CalibState& st) {
     // Target 0 (the rule of sinkhorn): its cells stay at L; they hold more only when the others are full.
     std::vector<char> zero(M, 0);
     double room = 0.0;
+    bool design_fits = true;  // the design keeps the rule of target 0
     for (int k = 0; k < K; k++)
         for (int c = 0; c < M; c++) zero[c] |= ct.g_per_cell[k][c] >= 0 && t[off[k] + ct.g_per_cell[k][c]] == 0.0;
     for (int c = 0; c < M; c++) room += zero[c] ? L[c] : std::min(U[c], n);
     for (int c = 0; c < M; c++) {
         U[c] = std::max(L[c], std::min(U[c], n));
-        if (zero[c] && room >= n) U[c] = L[c];
-        if (!zero[c] && room < n) L[c] = U[c];
+        if (zero[c] && room >= n) { design_fits &= d[c] <= L[c]; U[c] = L[c]; }
+        if (!zero[c] && room < n) { design_fits &= d[c] >= U[c]; L[c] = U[c]; }
         // A lighter cell is lost in the rounding of its margins; its multiplier would not be resolved.
         // shortcut: such cells share a target equally, use extended-range multipliers if that matters.
         w[c] = d[c] > 0.0 ? std::max(d[c], kRound * n) : 0.0;
@@ -205,6 +206,7 @@ GregResult greg_solve(CalibState& st) {
     evaluate(0.0);
     accept(0.0);
     BestExit be(st, ct, d, &X, &sum_A);  // every Newton iterate is a candidate
+    be.design_left &= design_fits;
 
     double eps = kTry, eps_min = 0.1 * kRound;  // a smaller eps is lost in the rounding of N
     // N loses the light cells in the rounding of the heavy ones, so its solve is only a preconditioner.

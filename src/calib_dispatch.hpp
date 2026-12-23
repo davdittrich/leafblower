@@ -1456,11 +1456,12 @@ struct BestExit {
     double W = 0.0;              // total of the last score; 0 when it could not be scaled to n
     BestIterTracker best;
     double v_min = std::numeric_limits<double>::infinity(), v_win = v_min, kl_win = v_min;
+    bool design_left;            // return_best still has to offer D; a solver that must not return D clears it
 
     BestExit(const CalibState& st, const CellTable& ct_, const std::vector<double>& D_,
              const std::vector<double>* start = nullptr, MarginGroups* sum_A = nullptr)
         : ct(ct_), D(D_), metric(st.convergence_cfg.metric), l1(metric == CalibMetric::L1_WEIGHT),
-          extra(metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM),
+          extra(metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM), design_left(start && !l1),
           st_(st), sum_A_(sum_A), Y_(ct_.M_cell), idx_(ct_.M_cell) {
         compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
         const std::vector<double>& X = start ? *start : D;
@@ -1557,9 +1558,12 @@ struct FlatFit {
 /// (report_returned_metrics), the value for regate_on_selected_metric. On every exit it reports the rule of the run
 /// and one tolerance: the one that ended the run, or the one it misses. history = false: the solver tests the
 /// absolute tolerance only. design_out receives the design weights of the rows (empty in cell mode).
-inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
+inline double return_best(CalibState& st, BestExit& be, CalibResult& base,
                           int& n_bounds_violated, int& n_bounds_clamped, bool history = true,
                           std::vector<double>* design_out = nullptr) {
+    // No run returns a worse fit than the design weights. A run that met its tolerance keeps its weights.
+    if (be.design_left && !(be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)))
+        be.offer(be.D, 0);
     const std::vector<double>& X = be.best.best_weights;
     base.best_error         = be.best.best_metric;
     base.best_iter          = be.best.best_iter;
@@ -1591,7 +1595,7 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
 /// The exit of the Newton-type methods after `step` steps, which test the absolute tolerance only: status 0 when a
 /// candidate meets it, 1 after a numerical failure (base.failed), else 4 or 5. design: see return_best.
 template <typename ResT>
-inline void newton_exit(CalibState& st, const BestExit& be, ResT& res, int step, std::vector<double>* design = nullptr) {
+inline void newton_exit(CalibState& st, BestExit& be, ResT& res, int step, std::vector<double>* design = nullptr) {
     CalibResult& base = res.base;
     base.iterations = step;
     if (be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)) mark_converged(res, step);
