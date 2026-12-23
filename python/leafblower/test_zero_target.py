@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
-from leafblower.test_helpers import METHODS
+from leafblower.test_helpers import METHODS, max_err
 
 pytestmark = pytest.mark.parametrize("mode", ["cell", "unit"])
 
@@ -27,13 +27,42 @@ def _run(cols, tg, mode, method="sinkhorn", levels=None, **kw):
     return np.asarray(out["weights"], dtype=np.float64), out["result"]["status"]
 
 
+_AB = {"a": ["x"] * 150 + ["y"] * 90 + ["z"] * 60, "b": ["s", "t"] * 150}
+_AB_T = {"a": {"x": .6, "y": .4, "z": 0.}, "b": {"s": .5, "t": .5}}
+
+
+@pytest.mark.parametrize("margins", ["a", "ab"])
 @pytest.mark.parametrize("method", METHODS)
-def test_zero_target_category_goes_to_zero(method, mode):
-    a = ["x"] * 150 + ["y"] * 90 + ["z"] * 60
-    w, status = _run({"a": a, "b": ["s", "t"] * 150},
-                     {"a": {"x": .6, "y": .4, "z": 0.}, "b": {"s": .5, "t": .5}}, mode, method)
+def test_zero_target_category_goes_to_zero(method, margins, mode):
+    w, status = _run({v: _AB[v] for v in margins}, {v: _AB_T[v] for v in margins}, mode, method)
     assert status == 0
     assert w[240:].sum() / 300 <= 1e-6
+
+
+@pytest.mark.parametrize("method", ["oris", "raking", "sinkhorn", "greenkhorn", "greg", "chebyshev"])
+def test_zero_target_category_is_exactly_zero(method, mode):
+    w, status = _run(_AB, _AB_T, mode, method, convergence={"metric": "max_err", "absolute": 1e-9})
+    assert status == 0
+    assert (w[240:] == 0).all()
+
+
+@pytest.mark.parametrize("row,cap", [(0, 200.), (299, 5.)])
+@pytest.mark.parametrize("method", METHODS)
+def test_nearly_all_design_weight_on_one_row(method, row, cap, mode):
+    # Row 0 has a positive target, row 299 a zero target.
+    d = np.ones(300)
+    d[row] = 1e12
+    w, status = _run(_AB, _AB_T, mode, method, design_weights=d, max_weight=cap)
+    assert status == 0
+    assert max_err(w, pd.DataFrame(_AB), _AB_T) <= 1e-6  # both margins, from the weights
+    np.testing.assert_allclose(w.sum(), 300., rtol=1e-12)
+
+
+@pytest.mark.parametrize("tg,msg", [({"x": .5, "y": .25, "z": .25}, "target=0.25 but 0 observations"),
+                                    ({"x": .5, "y": .5 - 1e-13, "z": 1e-13}, "structural zero")])
+def test_a_positive_target_without_rows_is_rejected(tg, msg, mode):
+    with pytest.raises(RuntimeError, match=msg):
+        _run({"a": ["x", "y"]}, {"a": tg}, mode, levels=["x", "y", "z"])
 
 
 def test_best_capped_weights_when_the_zero_target_cannot_be_met(mode):
@@ -41,10 +70,11 @@ def test_best_capped_weights_when_the_zero_target_cannot_be_met(mode):
                      min_weight=.2, max_weight=np.inf)
     np.testing.assert_allclose(w, [1.8, .2], rtol=1e-12)
     assert status == 5
-    w, status = _run({"a": ["x", "z", "z"], "b": ["s", "t", "t"]},
-                     {"a": {"x": 1., "z": 0.}, "b": {"s": .5, "t": .5}}, mode, max_weight=2.)
-    np.testing.assert_allclose(w, [2., .5, .5], rtol=1e-12)
-    assert status == 5
+    cols, tg = {"a": ["x", "z", "z"], "b": ["s", "t", "t"]}, {"a": {"x": 1., "z": 0.}, "b": {"s": .5, "t": .5}}
+    for margins in ("a", "ab"):
+        w, status = _run({v: cols[v] for v in margins}, {v: tg[v] for v in margins}, mode, max_weight=2.)
+        np.testing.assert_allclose(w, [2., .5, .5], rtol=1e-12)
+        assert status == 5
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -68,7 +98,8 @@ def test_capacity_that_ends_within_rounding_of_n(mode):
 
 
 def test_total_stays_n_when_every_sweep_loses_mass(mode):
-    w, _ = _run({"a": ["x", "z"], "b": ["t", "s"]},
+    w, status = _run({"a": ["x", "z"], "b": ["t", "s"]},
                 {"a": {"x": 1., "z": 0.}, "b": {"s": .5, "t": .5}}, mode,
                 convergence={"metric": "max_err", "absolute": 1e-9})
-    np.testing.assert_allclose(w.sum(), 2., rtol=1e-12)
+    np.testing.assert_allclose(w, [1., 1.], rtol=1e-12)
+    assert status == 5

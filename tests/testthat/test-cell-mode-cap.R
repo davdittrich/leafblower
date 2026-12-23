@@ -2,8 +2,6 @@
 # finalize_weights_buf returns cell means within [min_weight, max_weight] and sum n.
 # Every fixture has one design weight per cell, so the cell mean is each weight of the
 # cell and the bound check is per weight, with no tolerance.
-# logit rejects targets outside its reachable range before it
-# solves, so it runs only on the fixture whose targets are reachable.
 
 cap_fixtures <- function() {
   small <- data.frame(g = factor(c("x", "x", rep("y", 8))))
@@ -30,12 +28,13 @@ cap_fixtures <- function() {
 }
 
 cap_methods <- c("raking", "greg", "sinkhorn", "oris", "chebyshev", "greenkhorn",
-                 "newton_kl")
+                 "newton_kl", "logit")
 
 test_that("cell mode returns weights within the bounds and sum n for every solver", {
-  for (nm in names(cap_fixtures())) {
-    f <- cap_fixtures()[[nm]]
-    for (m in c(cap_methods, if (nm == "capped22") "logit")) {
+  fx <- cap_fixtures()
+  for (nm in names(fx)) {
+    f <- fx[[nm]]
+    for (m in cap_methods) {
       r <- suppressWarnings(harvest(f$d, f$tg, method = m, min_weight = f$lo,
                                     max_weight = f$hi, max_iterations = 2000))
       w <- r$weights
@@ -67,7 +66,7 @@ test_that("in-bounds weights leave the cell bounds step byte for byte (cell = un
   d <- data.frame(a = factor(sample(c("x", "y", "z"), n, TRUE)),
                   b = factor(sample(c("p", "q"), n, TRUE)))
   tg <- list(a = c(x = 1/3, y = 1/3, z = 1/3), b = c(p = .5, q = .5))
-  for (m in c(cap_methods, "logit")) {
+  for (m in cap_methods) {
     w <- lapply(c("cell", "unit"), function(b)
       suppressWarnings(harvest(d, tg, method = m, bounds_mode = b, max_iterations = 500))$weights)
     expect_identical(w[[1]], w[[2]], label = m)
