@@ -819,8 +819,8 @@ inline int kl_box_project(double* x, int* idx, int m, double S, LoF lo, HiF hi,
         }
         const bool scaled = (vs != 1.0);
         auto trial = [&](double v) { return scaled ? mp * (v / vs) : mp * v; };
-        // A free mass stays above 0: one that rounds to 0 would never come back.
-        auto kept = [&](double v) { return std::max(trial(v), DBL_TRUE_MIN); };
+        // A free mass stays above 0, unless its cap is 0: one that rounds to 0 would never come back.
+        auto kept = [&](int i) { return std::min(std::max(trial(x[i]), DBL_TRUE_MIN), hi(i)); };
         double up = 0.0, dn = 0.0;
         for (int t = 0; t < nf; ++t) {
             const int i = idx[t];
@@ -830,16 +830,13 @@ inline int kl_box_project(double* x, int* idx, int m, double S, LoF lo, HiF hi,
         }
         if (up == 0.0 && dn == 0.0) {
             int on = mult ? 0 : nf + 1;  // the free entries that land exactly on a bound
-            while (on < nf && (kept(x[idx[on]]) == lo(idx[on]) || kept(x[idx[on]]) == hi(idx[on]))) ++on;
+            while (on < nf && (kept(idx[on]) == lo(idx[on]) || kept(idx[on]) == hi(idx[on]))) ++on;
             if (on == nf) {
-                for (int t = 0; t < nf; ++t) pin(t, kept(x[idx[t]]));
+                for (int t = 0; t < nf; ++t) pin(t, kept(idx[t]));
                 pinned_mult();
                 return n_clamp;
             }
-            for (int t = 0; t < nf; ++t) {
-                const int i = idx[t];
-                x[i] = kept(x[i]);
-            }
+            for (int t = 0; t < nf; ++t) x[idx[t]] = kept(idx[t]);
             // Rounding can leave no mass for the free entries: the smallest multiplier that keeps the
             // others on hi, not 0, whose log is not finite.
             if (mult) *mult = mp / vs >= DBL_MIN ? mp / vs : std::max(g_lo, DBL_MIN);
