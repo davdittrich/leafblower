@@ -179,6 +179,29 @@ def test_values_match_the_text_of_the_level(column, keys, ids):
     assert _level_ids(pd.DataFrame({"g": column}), {"g": dict.fromkeys(keys, .5)})["g"].tolist() == ids
 
 
+@pytest.mark.parametrize("dtype, pool", [
+    (object, [1, True, "1", 1.0, 2.5, None, np.nan, pd.NA, pd.NaT, "a", ""]),
+    (object, ["a", "b", "", None]), ("str", ["a", "b", "", None]), ("string", ["a", "b", "", None]),
+    ("category", ["a", "b", "", None]),
+])
+def test_shared_objects_give_the_ids_of_unshared_ones(dtype, pool):
+    from leafblower._harvest import _distinct_objects, _level_ids, _text
+    pick = np.random.default_rng(1).integers(0, len(pool), 400)
+    levels = list(dict.fromkeys(_text(x) for x in pool if not pd.isna(x)))[::-1]
+    want = [-1 if pd.isna(pool[i]) else levels.index(_text(pool[i])) for i in pick]
+    shared = pd.Series([pool[i] for i in pick], index=np.arange(400) % 7, dtype=dtype)
+    own = pd.Series(["".join([x, "~"])[:-1] if isinstance(x, str) else x for x in shared], index=shared.index, dtype=dtype)
+    wide = pd.DataFrame({"g": shared, "h": shared[::-1].to_numpy()})  # one block: a column can have a stride
+    for d in (pd.DataFrame({"g": shared}), pd.DataFrame({"g": own}), wide, wide.iloc[::-1].iloc[::-1]):
+        assert _level_ids(d, {"g": dict.fromkeys(levels, 1 / len(levels))})["g"].tolist() == want
+    with pytest.raises(ValueError, match=f"{want.count(0)} row.s. have a value without a target: '{levels[0]}'"):
+        _level_ids(wide, {"g": dict.fromkeys(levels[1:], 1.)})
+    if dtype == object:
+        codes, first = _distinct_objects(np.array([1, "x", 2, "y", 3, "x"] * 9, dtype=object)[1::2])
+        assert codes.tolist() == [0, 1, 0] * 9 and first.tolist() == [0, 1]
+        assert _distinct_objects(np.array([object() for _ in range(9)])) is None
+
+
 def test_two_keys_with_one_text_are_an_error():
     with pytest.raises(ValueError, match="the target of variable 'g' names a level twice"):
         harvest(pd.DataFrame({"g": [1, 2]}), {"g": {1: .5, "1": .5}})

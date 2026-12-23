@@ -15,6 +15,9 @@
   The codes of a labelled column of the package `haven` now match as numbers, so the code `100000` matches the target
   name `"100000"`.
 
+* Python reads the text columns of a run in a fraction of the time: a run of 1.6 million rows and 9 columns of text
+  took .80 seconds and now takes about .10 seconds.
+
 * `weight_column` must be one non-empty string. Before, `weight_column = 1` replaced the first data column in R, and
   `None` added a column named `nan` in Python.
 

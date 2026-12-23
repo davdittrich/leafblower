@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from typing import Dict, Optional
 
-from ._leafblower import calibrate
+from ._leafblower import _distinct_objects, calibrate
 
 _TARGET_SUM_TOL = 1e-6  # the tolerance of the core for targets summing to 1
 
@@ -40,6 +40,11 @@ def _level_ids(df, targets):
         if len(index) < len(tgt):
             raise ValueError(f"leafblower: the target of variable '{v}' names a level twice")
         col = df[v]
+        rows = None
+        if col.dtype == object or getattr(col.dtype, "storage", None) == "python":
+            rows = _distinct_objects(np.asarray(col, dtype=object))
+            if rows is not None:  # the rows share their objects: one row per object is enough
+                col = col.iloc[rows[1]]
         if col.dtype == object and pd.api.types.infer_dtype(col, skipna=True) != "string":
             # factorize would merge values that compare equal, such as 1 and True
             col = pd.Series([None if na else _text(x) for x, na in zip(col, pd.isna(col))], dtype=object)
@@ -47,8 +52,10 @@ def _level_ids(df, targets):
         values = pd.Series(values)
         text = [_text(x) if isinstance(x, (float, np.floating)) else s for x, s in zip(values, values.astype(str))]
         slot = np.array([index.get(x, -1) for x in text] + [-1], dtype=np.int32)
+        if rows is not None:
+            codes = codes[rows[0]]
         ids = slot[codes]
-        bad = int(((ids < 0) & (codes >= 0)).sum())
+        bad = int(((ids < 0) & (codes >= 0)).sum()) if (slot[:-1] < 0).any() else 0
         if bad:
             raise ValueError(f"leafblower: variable '{v}': {bad} row(s) have a value without a target: "
                              + ", ".join([f"'{x}'" for x, j in zip(text, slot) if j < 0][:5]))

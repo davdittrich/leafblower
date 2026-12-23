@@ -197,6 +197,25 @@ PYBIND11_MODULE(_leafblower, m) {
         "Calibrate survey weights in-place. Returns (status, weights_copy, result_dict)."
     );
 
+    m.def("_distinct_objects",
+        [](py::array objects) -> py::object {
+            if (objects.ndim() != 1 || objects.dtype().kind() != 'O')
+                throw py::value_error("objects must be a 1-D array of dtype object");
+            const int n = static_cast<int>(objects.shape(0));
+            py::array_t<int> codes(n);
+            int* code = codes.mutable_data();
+            const int size = lbw::number_distinct(objects.data(), sizeof(PyObject*), objects.strides(0), n, 0, n / 4, code);
+            if (size < 0) throw std::bad_alloc();
+            if (size > n / 4) return py::none();
+            py::array_t<int> first(size);
+            int* row = first.mutable_data();
+            for (int i = 0, k = 0; k < size; ++i) if (code[i] == k) row[k++] = i;
+            return py::make_tuple(codes, first);
+        },
+        py::arg("objects"),
+        "(codes, first): objects[first][codes] is objects. None when more than a quarter of the rows have their own object."
+    );
+
     m.def("_design_effect",
         [](py::array_t<double, py::array::c_style | py::array::forcecast> weights,
            py::object outcome_obj,
