@@ -44,7 +44,7 @@ private:
  * In-place Cholesky (LL^T) factorization of a symmetric positive semidefinite n×n matrix.
  * Before the factorization it adds sqrt(DBL_EPSILON) (gamma + beta2) to each diagonal entry (gamma the
  * largest |diagonal| entry, beta2 >= gamma the Gill-Murray-Wright bound).
- * Returns RK_OK or RK_ERR_BADARG if n > kNCatsTotalMax + 1.
+ * Returns RK_OK, or RK_ERR_BADARG if n > kNCatsTotalMax + 1 or the factorization fails.
  */
 int cholesky_factor_inplace(double* A, size_t n);
 

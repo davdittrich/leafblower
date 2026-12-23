@@ -87,7 +87,7 @@ typedef struct {
     double mean_error;       /* L1-over-margins */
     double kl;               /* max KL across margins */
     double chi2;             /* total chi-square */
-    double l1_weight_change;   /* L1 normalized weight change Σ|Δw|/n (renamed from pct_change) */
+    double l1_weight_change;   /* sum|dX|/n of the last sweep, of the returned one with the metric l1_weight; logit: from the design */
     double grake_norm;         /* survey::grake normalized residual max_k|misfit|/(1+|pop|) */
     int    convergence_metric; /* CalibMetric at exit (0=MAX_ERR...) */
     int    convergence_rule;   /* CalibRule at exit (0=THRESHOLD...) */

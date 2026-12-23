@@ -295,7 +295,8 @@ def harvest(
             Every method returns the best candidate of this metric, so a
             larger max_iterations never returns a worse value. Exception: "oris" stops when
             it proves that no weights within the caps meet the targets, and can then return a
-            margin KL up to about .1% higher.
+            margin KL up to about .1% higher. Its sweeps also win over weights with a lower
+            margin KL once they meet the tolerance.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
             "improvement" and "plateau" do not end a run that misses its tolerance while its
             factors still move the weights toward the targets. They also end a run whose fit

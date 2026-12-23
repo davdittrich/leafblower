@@ -1,7 +1,6 @@
-// Cold post-loop finalization for ORIS, split out of oris.cpp (uu8r.2).
-// Called once per oris_solve() after the sweep loop exits: obs
-// expansion, bounds enforcement, the one status classification,
-// and final diagnostics. Not on the hot path.
+// Cold code of ORIS, split out of oris.cpp (uu8r.2).
+// oris_finalize runs once after the sweep loop: obs expansion, bounds enforcement
+// and the one status classification. kl_refine runs at most once, inside the loop.
 
 #include "oris_internal.hpp"
 #include "leafblower.h"

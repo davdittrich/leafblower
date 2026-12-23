@@ -700,7 +700,7 @@ inline double resolve_hi(const CalibState& st) noexcept {
 /// Exact KL box projection: x_i <- clamp(g * v_i, lo_i, hi_i) with sum x = S,
 /// where v_i = x_i on entry. The ONE owner of every "fixed total under box
 /// bounds" projection (cell-mass bound (bound_cell_mass), unit-mode finalize, raking
-/// category fill, sinkhorn capacity step, Chebyshev warm start). Variable fixing (Bitran-Hax
+/// category fill, sinkhorn capacity step). Variable fixing (Bitran-Hax
 /// 1981; Kiwiel 2008, JOTA 136): per pass the trial is t_i = g * v_i with g = (S - C) / sum v (multiply
 /// only); only when sum v or g is not finite, or |g| < DBL_MIN, the free set is scaled
 /// by its max v, t_i = g' * (v_i / vmax), g' = (S - C) / sum(v_i / vmax). The
@@ -1045,9 +1045,8 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
 
 /// GH #1 S2c: report the cell-metric fields (max_error, mean_error, kl, chi2,
 /// grake_norm) from the RETURNED obs weights `w` (aggregated to cell masses, W = sum w),
-/// so a solver whose iterate differs from what finalize_weights_buf returns (unit
-/// water-fill, cell-mode pre-bounds scale, best-iterate expansion) never reports the
-/// iterate. This is the proportion-space residual of compute_cell_metrics, for every
+/// so a solver whose iterate differs from what finalize_weights_buf returns (scale,
+/// bounds, expansion) never reports the iterate. This is the proportion-space residual of compute_cell_metrics, for every
 /// solver. Zero returned mass: every
 /// achieved proportion is 0, so the honest max_error is the largest target (the other
 /// fields are left unchanged). Non-finite returned mass: every field and the return

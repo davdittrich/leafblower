@@ -183,10 +183,8 @@
 #'           scaled to mean 1.
 #'         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
 #'           With \code{metric = "l1_weight"} it is the change of the returned sweep and
-#'           equals \code{best_error}. With another metric it is measured over the last
-#'           convergence-check interval: sum|dX|/W_input (total input weight) for
-#'           \code{oris}, and sum|dw|/n for \code{sinkhorn}. For \code{raking} it is the
-#'           change sum|dw|/n of the last sweep that counts.
+#'           equals \code{best_error}. With another metric it is the change of the last sweep of
+#'           \code{oris} and \code{sinkhorn}, and of the last one that counts of \code{raking}.
 #'           Computed start-to-final (calibrated minus input,
 #'           sum|dw|/n) for \code{logit}. Reported as \code{0} for \code{greg},
 #'           \code{chebyshev}, \code{newton_kl}, and \code{greenkhorn} (not tracked
@@ -208,10 +206,11 @@
 #'           (\code{convergence_used$metric}) for the returned weights. Every method
 #'           scores the start weights and its iterates on the weights it
 #'           would return at that point (\code{sum(w)=n}, then the bounds step) and returns
-#'           the best one. \code{best_iter} is its iteration (0 = the start weights), and a
+#'           the best one. \code{best_iter} is its iteration (0 = the start or design weights), and a
 #'           larger \code{max_iterations} never returns a worse value. Exception: \code{"oris"} stops when it proves that
 #'           no weights within the caps meet the targets, and can then return a margin KL up to
-#'           about .1% higher. \code{"sinkhorn"} and
+#'           about .1% higher. Its sweeps also win over weights with a lower margin KL once they meet the tolerance.
+#'           \code{"sinkhorn"} and
 #'           \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
 #'           other methods every iteration. For \code{"l1_weight"} it is the smallest weight
 #'           change of one sweep, not a property of \code{best_weights}.

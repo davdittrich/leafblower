@@ -71,7 +71,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         for (int i = 0; i < m; i++) Y[ct.cell_of[i]] += y[i];
     };
 
-    // rest_a = the sum of the other entries of the margin of a, missing part (v[nc + k]) included.
+    // rest[a] = the sum of the other entries of the margin of a, missing part (v[nc + k]) included.
     auto outside = [&](const std::vector<double>& v, std::vector<double>& rest) {
         for (int k = 0; k < K; k++) {
             double r = v[nc + k];

@@ -198,7 +198,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         cholesky_solve(N.data(), static_cast<size_t>(nr), d.data());
         for (int a = 0; a < nr; a++) d[a] *= J[a];
 
-        // (2) Halve the step while the slope of F at its end, b_trial'd, is below -0.1 times the slope
+        // (2) Halve the step while the slope of F at its end, trial.b'd, is below -0.1 times the slope
         // at its start. dw/dz changes by at most the factor exp(|dz|) along the step, and a step that
         // passes raises F when no z moves by more than 33. The squared residual is no merit function:
         // near a bound N is almost singular and |b|^2 is flat far from the solution, where F still rises.
