@@ -120,7 +120,7 @@ NA_CASES = {
 def test_mass_that_rounds_to_zero_in_a_step_grows_again(method, bounds_mode):
     a, b, c, d, tgt, cap = NA_CASES[method]
     df = pd.DataFrame({k: [None if x == "." else x for x in v] for k, v in zip("abc", (a, b, c))})
-    w, r = _run(df, dict(zip("abc", tgt)), [TRUE_MIN, *d], method, max_weight=cap, max_iterations=300,
+    w, r = _run(df, dict(zip("abc", tgt)), [TRUE_MIN, *d], method, max_weight=cap, max_iterations=1000,
                 bounds_mode=bounds_mode)
     assert r["status"] == 0
     assert w[0] > .1

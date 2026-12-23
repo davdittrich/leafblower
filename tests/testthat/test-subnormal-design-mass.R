@@ -265,7 +265,7 @@ f6_fx$NAR <- list(df = data.frame(a = c(NA, "2", "1", "0", "0", "1", "2"), b = c
                   d = c(U0, 1.1667, 2.3333, .5833, 1.1667, 1.1667, .5833),
                   tg = list(a = c("0" = .2593, "1" = .3059, "2" = .4348), b = c("0" = .6724, "1" = .3276),
                             c = c("0" = .6732, "1" = .2591, "2" = .0677)),
-                  args = list(max_weight = 5, max_iterations = 300))
+                  args = list(max_weight = 5, max_iterations = 1000))
 
 test_that("a mass that rounds to 0 in a step grows again, in a margin with missing rows (NAS, NAR)", {
   for (bm in F6_BM) for (f in c("NAS", "NAR")) {

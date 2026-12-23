@@ -257,7 +257,7 @@ RakingResult raking_solve(CalibState& st) {
     const auto moving = [&] { return !s.out_of_box && still_moving(st, ct, s.off, s.lf, 1.0, L, U); };
 
     // SQUAREM: two sweeps from one state give the log factors r and r + v, and
-    // the next state is the present one times exp(2 (a - 1) r + (a^2 - 1) v), a = |r| / |v|.
+    // the next state is the present one times exp(2 (a - 1) r + (a^2 - 1) v), a = |r| / |v|, at most kMaxStep (also at v = 0).
     int in_cycle = 0;                     // sweeps of the present cycle
     std::vector<double> r, r2, d, X_kept, Z_kept, err_kept;  // r2, X_kept, err_kept: the state before the extrapolation
     CellMetrics kept;                     // the metrics of the last sweep that counted
@@ -270,7 +270,7 @@ RakingResult raking_solve(CalibState& st) {
                 rr += st.targets[k][j] * r[i] * r[i];
                 vv += st.targets[k][j] * v * v;
             }
-        if (!(rr > vv && vv > 0.0)) return false;
+        if (!(rr > vv)) return false;
         double a = std::min(std::sqrt(rr / vv), kMaxStep);
         d.resize(r.size());
         X_kept   = s.X;
