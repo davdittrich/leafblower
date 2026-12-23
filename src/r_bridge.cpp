@@ -853,7 +853,7 @@ extern "C" SEXP C_lbw_metric_probe(SEXP group_ids, SEXP targets, SEXP w, SEXP W,
     return ret;
 }
 
-// test-only: lbw::compute_weight_kl on given cell masses.
+// lbw::compute_weight_kl on given masses; result$weight_kl calls it for the rows.
 extern "C" SEXP C_lbw_weight_kl(SEXP X, SEXP X_init, SEXP n) {
     const int M = Rf_length(X);
     hook_check_real(X, M, "X");
@@ -862,8 +862,7 @@ extern "C" SEXP C_lbw_weight_kl(SEXP X, SEXP X_init, SEXP n) {
     double kl;
     {
         const std::vector<double> x(REAL(X), REAL(X) + M), x0(REAL(X_init), REAL(X_init) + M);
-        std::vector<double> ratio(M), weight(M);
-        kl = lbw::compute_weight_kl(x, x0, M, n_i, ratio.data(), weight.data());
+        kl = lbw::compute_weight_kl(x, x0, n_i);
     }
     return Rf_ScalarReal(kl);
 }

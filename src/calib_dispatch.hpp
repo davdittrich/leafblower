@@ -1091,10 +1091,11 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
 /// (select_metric(cfg.metric)); in the degenerate case the largest target. For
 /// l1_weight the value is the solver's last iterate change (base.l1_weight_change),
 /// because that metric is not a function of the returned weights. Feed it to
-/// regate_on_selected_metric.
-inline double report_returned_metrics(const CalibState& st, const CellTable& ct,
-                                      const double* w, CalibResult& base) {
-    std::vector<double> X_ret(ct.M_cell, 0.0);
+/// regate_on_selected_metric. `mass`, when given, gets the returned cell masses.
+inline double report_returned_metrics(const CalibState& st, const CellTable& ct, const double* w,
+                                      CalibResult& base, std::vector<double>* mass = nullptr) {
+    std::vector<double> own, &X_ret = mass ? *mass : own;
+    X_ret.assign(ct.M_cell, 0.0);
     for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += w[i];
     double W_ret = 0.0;
     for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
@@ -1454,37 +1455,17 @@ inline int solver_setup_ct_base(
     return RK_OK;
 }
 
-/// Weight-space KL: Σ_c X[c]*log(X[c]/X_init[c]) / n.
-/// ratio_buf and weight_buf are caller-owned scratch of size >= M_cell.
-/// A zero mass contributes 0. A non-finite mass gives NaN, never a masked 0.
-inline double compute_weight_kl(
-    const std::vector<double>& X,
-    const std::vector<double>& X_init,
-    int M_cell, int n,
-    double* ratio_buf,
-    double* weight_buf) noexcept
-{
-    const double inv_n = 1.0 / static_cast<double>(n);
-    int valid = 0;
-    double tail = 0.0;
-    for (int c = 0; c < M_cell; c++) {
-        if (!std::isfinite(X[c]) || !std::isfinite(X_init[c]))
-            return std::numeric_limits<double>::quiet_NaN();
-        if (X_init[c] > 0.0 && X[c] > 0.0) {
-            const double r = X[c] / X_init[c];
-            if (std::isnormal(r)) {
-                ratio_buf[valid]  = r;
-                weight_buf[valid] = X[c];
-                valid++;
-            } else {  // |log r| > 708: the difference of the logs does not cancel
-                tail += X[c] * (std::log(X[c]) - std::log(X_init[c])) * inv_n;
-            }
-        }
-    }
-    lbw::bulk_log(ratio_buf, ratio_buf, valid);
+/// Weight KL: the sum of weight_kl_term over the cells or rows with design mass, over n. It is the sum of
+/// X log(X / X_init) / n when both totals are equal; else it adds (total X_init - total X) / n, so it is >= 0 for
+/// every total. A row without design mass adds nothing: its term is infinite, and in unit mode it stays at
+/// min_weight in every solution. A non-finite mass gives NaN.
+inline double compute_weight_kl(const std::vector<double>& X, const std::vector<double>& X_init, int n) noexcept {
     double wkl = 0.0;
-    for (int i = 0; i < valid; i++) wkl += weight_buf[i] * ratio_buf[i] * inv_n;
-    return wkl + tail;
+    for (std::size_t c = 0; c < X.size(); c++) {
+        if (!std::isfinite(X[c]) || !std::isfinite(X_init[c])) return std::numeric_limits<double>::quiet_NaN();
+        if (X_init[c] > 0.0) wkl += weight_kl_term(X[c], X_init[c], X_init[c] - X[c]);
+    }
+    return wkl / static_cast<double>(n);
 }
 
 /// GH1-F23: the ONE best rule and exit of the solvers. A candidate is
@@ -1612,13 +1593,15 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     base.best_iter          = be.best.best_iter;
     base.convergence_metric = static_cast<int>(be.metric);  // best_error is on this scale
     if (be.l1) base.l1_weight_change = be.best.best_metric;
-    std::vector<double> ratio(be.ct.M_cell), mass(be.ct.M_cell);
-    base.convergence_solver_objective =
-        compute_weight_kl(X, be.D, be.ct.M_cell, st.n, ratio.data(), mass.data());
+    const bool rows = st.bounds_mode == RK_BOUNDS_UNIT;  // cell mode: all rows of a cell share one factor
+    const std::vector<double> design(st.weights, st.weights + (rows ? st.n : 0));
     finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
                          n_bounds_violated, n_bounds_clamped);
     base.best_weights.assign(st.weights, st.weights + st.n);
-    const double v = report_returned_metrics(st, be.ct, st.weights, base);
+    std::vector<double> mass;
+    const double v = report_returned_metrics(st, be.ct, st.weights, base, &mass);
+    base.convergence_solver_objective =
+        rows ? compute_weight_kl(base.best_weights, design, st.n) : compute_weight_kl(mass, be.D, st.n);
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
     // The relative tolerance of a history rule: alone, with "any" when the absolute one is missed, with "all" when
     // only the rule has not fired (status 0 on entry: the criterion fired).

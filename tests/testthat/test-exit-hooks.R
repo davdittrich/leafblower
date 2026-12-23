@@ -106,7 +106,7 @@ test_that("compute_weight_kl keeps the mass of tiny cells and never hides a non-
   expect_true(is.nan(kl(c(NaN, 1), c(0, 1), 2)))
   expect_true(is.nan(kl(c(Inf, 1), c(1, 1), 2)))
   expect_equal(kl(c(0, 2), c(1, 1), 2), log(2), tolerance = 1e-14)
-  expect_equal(kl(100, 2e-318, 1), tail_kl, tolerance = 1e-14)
+  expect_equal(kl(100, 2e-318, 1), tail_kl - 100, tolerance = 1e-14)
   expect_equal(kl(c(100, 100), c(2e-318, 200), 4), (tail_kl + 100 * log(.5)) / 4, tolerance = 1e-14)
 })
 
