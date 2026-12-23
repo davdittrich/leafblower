@@ -9,9 +9,8 @@ import pytest
 from leafblower import harvest
 from leafblower._harvest import _METRIC_NAMES
 from leafblower._leafblower import calibrate
+from leafblower.test_helpers import ALG
 
-ALG = {"auto": 0, "oris": 1, "raking": 3, "sinkhorn": 4, "chebyshev": 5, "greg": 6,
-       "greenkhorn": 9, "logit": 10, "newton_kl": 11}
 WANT = {**dict.fromkeys(ALG, "marginal_kl"), "greg": "chi2", "chebyshev": "max_err", "logit": "max_err"}
 DF = pd.DataFrame({"a": ["x", "x", "y", "z"] * 100, "b": ["p", "q", "p", "p", "q"] * 80})
 TG = {"a": {"x": .4, "y": .35, "z": .25}, "b": {"p": .5, "q": .5}}

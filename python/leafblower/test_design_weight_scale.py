@@ -17,11 +17,10 @@ import pytest
 
 from leafblower import diagnose_weights, harvest
 from leafblower._leafblower import _design_effect, calibrate
+from leafblower.test_helpers import ALG
 
 TINY = 2.0 ** -1074
 BIG = np.finfo(float).max
-ALG = {"auto": 0, "oris": 1, "raking": 3, "sinkhorn": 4, "chebyshev": 5, "greg": 6,
-       "greenkhorn": 9, "logit": 10, "newton_kl": 11}
 
 _rng = np.random.default_rng(1)
 N = 300

@@ -5,122 +5,43 @@ library(leafblower)
 # targets shorter than K (or a target vector shorter than its cat_count)
 # previously OOB-read. The bridge must now raise a graceful R error.
 
-# Build the exact 20-arg C_rk_calibrate payload for a small valid problem,
-# then return the arg list so individual tests can corrupt one slot.
-make_call_args <- function() {
-  cats <- c("a", "b", "c")
-  K <- 3L; n <- 12L
-  # 0-indexed group ids per margin (deterministic, all levels present)
-  g <- lapply(seq_len(K), function(k) as.integer(((seq_len(n) - 1L) + k) %% 3L))
-  cat_counts_r <- rep(3L, K)
-  targets_r <- replicate(K, rep(1 / 3, 3L), simplify = FALSE)
-  list(
-    "C_rk_calibrate",
-    g,                       # 1: group_ids  -> K = length(g)
-    cat_counts_r,            # 2: cat_counts
-    targets_r,               # 3: targets
-    as.integer(n),           # 4: n_obs
-    as.double(0),            # 5: min_weight
-    as.double(100),          # 6: max_weight
-    as.character("raking"),  # 7: method
-    as.integer(0L),          # 8: verbose
-    as.integer(50L),         # 9: max_iterations
-    as.double(rep(1, n)),    # 10: start_weights
-    as.double(1e-6),         # 11: tol_abs
-    0L,                      # 12: bounds_mode
-    as.character("none"),    # 13: scheduler
-    as.double(0.01),         # 14: pct_tol
-    as.double(1e-6),         # 15: absolute_tol
-    1L, 1L, 1L,              # 16-18: metric, rule, stop_when
-    0L,                      # 19: accelerate
-    as.double(0.0)           # 20: ridge_lambda
-  )
-}
-
-do_call_bridge <- function(args) {
-  do.call(.Call, c(args, list(PACKAGE = "leafblower")))
-}
-
 test_that("CXX.1: baseline .Call payload calibrates without error (sanity)", {
-  args <- make_call_args()
-  expect_no_error(do_call_bridge(args))
+  expect_no_error(.rk_call())
 })
 
-test_that("CXX.1: cat_counts shorter than K errors gracefully (no OOB)", {
-  args <- make_call_args()
-  args[[3]] <- rep(3L, 2L)  # slot 2 (arg index 3): cat_counts length 2 < K=3
-  expect_error(do_call_bridge(args), "cat_counts length")
-})
-
-test_that("CXX.1: targets list shorter than K errors gracefully (no OOB)", {
-  args <- make_call_args()
-  args[[4]] <- replicate(2L, rep(1 / 3, 3L), simplify = FALSE)  # length 2 < K=3
-  expect_error(do_call_bridge(args), "targets must be a list")
-})
-
-test_that("CXX.1: target vector shorter than cat_counts[k] errors gracefully (no OOB)", {
-  args <- make_call_args()
-  tg <- args[[4]]
-  tg[[2]] <- c(0.5, 0.5)  # length 2 != cat_counts[2] == 3
-  args[[4]] <- tg
-  expect_error(do_call_bridge(args), "length != cat_counts")
+test_that("CXX.1: a length that does not fit K errors gracefully (no OOB)", {
+  expect_error(.rk_call(cat_counts = rep(3L, 2)), "cat_counts length")
+  third <- rep(1 / 3, 3)
+  expect_error(.rk_call(targets = list(third, third)), "targets must be a list")
+  expect_error(.rk_call(targets = list(third, c(.5, .5), third)), "length != cat_counts")
 })
 
 # eb79.4: TYPEOF guards on group_ids/method/start_weights. Pre-fix, a wrong
 # TYPEOF here (e.g. LENGTH()/VECTOR_ELT() on a non-VECSXP, or REAL() on an
 # INTSXP) can segfault the R process rather than raise a graceful error, so
-# the check runs in a callr subprocess: a crash there surfaces as a callr
-# error in this process instead of aborting the whole testthat suite.
-run_wrong_typeof <- function(args) {
-  library(leafblower)
-  do.call(.Call, c(args, list(PACKAGE = "leafblower")))
-}
-
-expect_error_isolated <- function(args, regexp) {
-  if (requireNamespace("callr", quietly = TRUE)) {
-    expect_error(
-      callr::r(run_wrong_typeof, args = list(args = args)),
-      regexp
-    )
-  } else {
-    expect_error(run_wrong_typeof(args), regexp)
-  }
-}
-
-test_that("CXX.1: group_ids as non-list (atomic vector) errors gracefully (no crash)", {
-  args <- make_call_args()
-  args[[2]] <- as.integer(rep(0L, 12))  # wrong TYPEOF: INTSXP vector, not VECSXP list
-  expect_error_isolated(args, "group_ids must be a list")
+# the check runs in a subprocess.
+test_that("CXX.1: an argument of the wrong type errors gracefully (no crash)", {
+  expect_error(.rk_call_isolated(group_ids = rep(0L, 12)), "group_ids must be a list")
+  expect_error(.rk_call_isolated(method = 1L), "method must be a length-1 character string")
+  expect_error(.rk_call_isolated(start_weights = rep(1L, 12)), "start_weights must be numeric")
 })
 
-test_that("CXX.1: method as non-character (integer) errors gracefully (no crash)", {
-  args <- make_call_args()
-  args[[8]] <- 1L  # wrong TYPEOF: INTSXP, not STRSXP
-  expect_error_isolated(args, "method must be a length-1 character string")
-})
-
-test_that("CXX.1: start_weights as non-numeric (integer vector) errors gracefully (no crash)", {
-  args <- make_call_args()
-  args[[11]] <- as.integer(rep(1L, 12))  # wrong TYPEOF: INTSXP, not REALSXP
-  expect_error_isolated(args, "start_weights must be numeric")
+test_that("a margin without categories is rejected by the core", {
+  expect_error(.rk_call(group_ids = list(rep(-1L, 12)), cat_counts = 0L, targets = list(numeric(0))),
+               "cat_counts[k] must be > 0", fixed = TRUE)
 })
 
 # CR-D10 (j7x8.10): direct .Call bypasses R's match.arg(). An unrecognized
 # method string previously validated as RAKING but executed ORIS (silent
 # contract mismatch). The bridge must now reject it, naming the bad string.
 test_that("CR-D10: unrecognized method string errors gracefully naming it", {
-  args <- make_call_args()
-  args[[8]] <- "grg"  # slot 7: method, not in kAlgMap
-  expect_error(do_call_bridge(args), "unrecognized algorithm.*grg")
+  expect_error(.rk_call(method = "grg"), "unrecognized algorithm.*grg")
 })
 
 test_that("CR-D10: recognized method strings still calibrate (regression)", {
   for (m in c("auto", "oris", "raking", "sinkhorn", "greg",
-              "greenkhorn", "logit", "newton_kl", "chebyshev")) {
-    args <- make_call_args()
-    args[[8]] <- m
-    expect_no_error(do_call_bridge(args))
-  }
+              "greenkhorn", "logit", "newton_kl", "chebyshev"))
+    expect_no_error(.rk_call(method = m))
 })
 
 # CR-D9 (j7x8.9): bad scalar args (wrong type / length) now route through the
@@ -129,15 +50,7 @@ test_that("CR-D10: recognized method strings still calibrate (regression)", {
 # Rf_error directly mid-parse (which longjmp-leaked live std::vectors). Verify
 # the graceful error still fires and names the offending parameter.
 test_that("CR-D9: bad scalar arg errors gracefully via deferred throw", {
-  args <- make_call_args()
-  args[[6]] <- "x"  # slot 5: min_weight as character (not REALSXP)
-  expect_error(do_call_bridge(args), "min_weight.*must be a length-1 numeric")
-
-  args <- make_call_args()
-  args[[7]] <- c(1.0, 2.0)  # slot 6: max_weight length 2 (not length-1)
-  expect_error(do_call_bridge(args), "max_weight.*must be a length-1 numeric")
-
-  args <- make_call_args()
-  args[[9]] <- as.double(50)  # slot 8: verbose (scalar_int) given a double
-  expect_error(do_call_bridge(args), "verbose.*must be a length-1 integer")
+  expect_error(.rk_call(min_weight = "x"), "min_weight.*must be a length-1 numeric")
+  expect_error(.rk_call(max_weight = c(1, 2)), "max_weight.*must be a length-1 numeric")
+  expect_error(.rk_call(verbose = 50), "verbose.*must be a length-1 integer")
 })

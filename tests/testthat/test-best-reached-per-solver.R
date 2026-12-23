@@ -38,11 +38,11 @@ test_that("Tests 1 and 2: a larger budget is never worse, best_error is the retu
 
 test_that("Tests 1 and 2 on survey-like margins", {
   skip_on_cran()
-  .brs_check(gh1_gen_small(), "gen", 4, .brs_methods)
+  .brs_check(gh1_gen(), "gen", 4, .brs_methods)
 })
 
 test_that("Test 3: l1_weight returns the smallest change of one sweep", {
-  g <- gh1_gen_small(); eps <- gh1_slack(nrow(g$d), length(g$tg))
+  g <- gh1_gen(); eps <- gh1_slack(nrow(g$d), length(g$tg))
   for (m in list(list("raking", FALSE), list("raking", TRUE), list("sinkhorn", FALSE))) {
     v <- vapply(c(1L, 2L, 5L, 10L, 20L, 40L, 80L), function(b) {
       x <- .br_run(g$d, g$tg, m[[1]], b, max_weight = 4, min_weight = 0, accelerate = m[[2]],
@@ -83,7 +83,7 @@ test_that("Test 4: the chebyshev warm start does not depend on the budget", {
 })
 
 test_that("Test 5: scoring a candidate does not change when a loop stops", {
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   # status and iterations at cfa7e81, before BestExit (sinkhorn max_err: 40 since GH1-F17, which
   # empties the zero-target categories, so the plateau comes sooner). The "max_err" rows name no metric
   # there: they pin the run of metric "kl", named here since GH1-F83 changed sinkhorn's and

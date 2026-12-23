@@ -22,10 +22,22 @@ test_that("every method drives a zero-target category to zero", {
     # The interior-point and dual methods approach zero from above; 1e-6 is their loosest fit.
     expect_lte(sum(r$w[z]) / 300, 1e-6, label = paste(lab, "z share"))
   }
-  for (mode in .f17_modes) for (m in c("sinkhorn", "raking", "greenkhorn")) {
+  for (mode in .f17_modes) for (m in c("sinkhorn", "raking", "greenkhorn", "oris", "greg", "chebyshev")) {
     r <- .f17(f$d, f$tg, m, mode, convergence = list(metric = "max_err", absolute = 1e-9))
     expect_identical(r$status, 0L, label = paste(m, mode))
     expect_true(all(r$w[z] == 0), label = paste(m, mode, "z weights exactly 0"))
+  }
+})
+
+test_that("nearly all design weight on one row leaves the targets met", {
+  f <- .f17_ab()
+  # Row 1 has a positive target, row 300 a zero target.
+  for (mode in .f17_modes) for (m in .f17_methods) for (i in list(c(1, 200), c(300, 5))) {
+    r <- .f17(f$d, f$tg, m, mode, design_weights = replace(rep(1, 300), i[1], 1e12), max_weight = i[2])
+    lab <- paste(m, mode, "row", i[1])
+    expect_identical(r$status, 0L, label = lab)
+    expect_lte(gh1_mxe(r$w, f$d, f$tg), 1e-6, label = lab)  # both margins, from the weights
+    expect_equal(sum(r$w), 300, tolerance = 1e-12, label = lab)
   }
 })
 
@@ -59,7 +71,7 @@ test_that("a zero-target level without rows is valid for every method", {
 })
 
 test_that("sinkhorn meets solvable capped targets with zero-target cells", {
-  g <- gh1_gen(2)
+  g <- gh1_gen(200000, 24, 1002)
   r <- .f17(g$d, gh1_targets_capped(g, 4), max_weight = 4, max_iterations = 2000,
             convergence = list(metric = "max_err", absolute = 1e-9))
   expect_identical(r$status, 0L)
@@ -91,8 +103,8 @@ test_that("sinkhorn keeps total n when zero targets take mass from other margins
     r <- .f17(data.frame(a = factor(c("x", "z")), b = factor(c("t", "s"))),
               list(a = c(x = 1, z = 0), b = c(s = .5, t = .5)), mode = mode,
               convergence = list(metric = "max_err", absolute = 1e-9))
-    expect_equal(sum(r$w), 2, tolerance = 1e-12)
-    expect_true(r$status %in% 4:5)
+    expect_equal(r$w, c(1, 1), tolerance = 1e-12)
+    expect_identical(r$status, 5L)
   }
 })
 

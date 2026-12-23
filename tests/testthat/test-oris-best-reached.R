@@ -3,7 +3,7 @@
 # on the returned weights sets the status (0 met, 4 budget spent, 6 best reached).
 
 test_that("Test 1: a larger budget never returns a worse selected metric", {
-  g <- gh1_gen_small(); eps <- gh1_slack(nrow(g$d), length(g$tg)); m <- "oris"
+  g <- gh1_gen(); eps <- gh1_slack(nrow(g$d), length(g$tg)); m <- "oris"
   for (metric in c("marginal_kl", "max_err")) for (mode in c("cell", "unit")) {
       lab <- paste(metric, m, mode)
       s <- vapply(c(10L, 35L, 150L, 300L, 1000L, 2000L), function(b) {
@@ -37,7 +37,7 @@ test_that("Test 2a: the start is a candidate at every budget", {
 })
 
 test_that("Test 4: a rule that stops early above the tolerance returns status 6", {
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   x <- .br_run(g$d, g$tg, "oris", 2000L, max_weight = 4, min_weight = 0, verbose = 1L)
   expect_identical(x$status, 6L)
   expect_lt(x$iter, 2000L)
@@ -77,7 +77,7 @@ test_that("Test 7: auto keeps the newton_kl retry only when it is usable and bet
   expect_identical(a$alg, "newton_kl"); expect_lte(max(a$w), 130 + 1e-8)
   expect_lt(gh1_mkl_solver(a$w, k$d, k$tg), gh1_mkl_solver(o$w, k$d, k$tg))
   # (d) GH1-F116: status 6 with marginal_kl is the best fit within .1%, so no second run follows.
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   o <- .br_run(g$d, g$tg, "oris", 2000L, max_weight = 4, min_weight = 0)
   a <- .br_run(g$d, g$tg, "auto", 2000L, max_weight = 4, min_weight = 0, verbose = 1L)
   expect_identical(o$status, 6L)

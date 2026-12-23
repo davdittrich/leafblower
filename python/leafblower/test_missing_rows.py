@@ -16,8 +16,8 @@ import pandas as pd
 import pytest
 
 from leafblower import diagnose_weights, harvest
+from leafblower.test_helpers import METHODS
 
-METHODS = ["oris", "raking", "sinkhorn", "greenkhorn", "newton_kl", "logit", "chebyshev", "greg"]
 
 
 def _fit(df, tg, method="oris", tol=1e-8, **kw):

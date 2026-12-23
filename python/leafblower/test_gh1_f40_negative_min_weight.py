@@ -13,12 +13,10 @@ import pytest
 
 from leafblower import harvest
 from leafblower._leafblower import calibrate
+from leafblower.test_helpers import ALG, METHODS
 
 RK_BADARG = 3
 N = 100
-ALGORITHMS = [0, 1, 3, 4, 5, 6, 9, 10, 11]
-METHODS = ["raking", "oris", "sinkhorn", "chebyshev", "greg",
-           "greenkhorn", "logit", "newton_kl"]
 MSG = "min_weight must be >= 0; got -1"
 
 
@@ -30,7 +28,7 @@ def _raw(alg, min_weight, bounds_mode):
 
 
 @pytest.mark.parametrize("bounds_mode", [0, 1])
-@pytest.mark.parametrize("alg", ALGORITHMS)
+@pytest.mark.parametrize("alg", ALG.values())
 def test_solve_rejects_negative_min_weight(alg, bounds_mode):
     status, _w, res = _raw(alg, -1.0, bounds_mode)
     assert status == RK_BADARG, (alg, status, res["message"])

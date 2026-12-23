@@ -2,41 +2,17 @@
 # Owners: validate_calibrate_inputs (src/validation.cpp), design_effect_compute
 # (src/design_effect.cpp); standalone aggregators get one R helper.
 
-# 20-arg C_rk_calibrate call (mirrors test-cr-wave10-call-guards.R) resized to n = 20.
-.f19_call <- function(method, w) {
-  callr::r(function(method, w) {
-    library(leafblower)
-    n <- 20L
-    args <- list(
-      list(as.integer(rep(c(0L, 1L), length.out = n))), 2L, list(c(0.5, 0.5)), n,
-      0.0, 5.0, method, 0L, 10L, w,
-      1e-6, 0L,
-      "round_robin",
-      0.001, 0.0, 0L, 1L, 0L,
-      0L, 0.0)
-    tryCatch({
-      do.call(function(...) .Call("C_rk_calibrate", ..., PACKAGE = "leafblower"), args)
-      "OK"
-    }, error = function(e) paste0("ERR:", conditionMessage(e)))
-  }, args = list(method = method, w = w))
-}
-
 methods <- c("raking", "oris", "sinkhorn", "chebyshev", "greg",
              "greenkhorn", "logit", "newton_kl", "auto")
 
 test_that("every solver rejects a negative design weight at the .Call boundary", {
-  skip_if_not_installed("callr")
-  for (m in methods) {
-    res <- .f19_call(m, c(-0.1, rep(1, 19)))
-    expect_true(startsWith(res, "ERR:"), info = paste(m, res))
-    expect_match(res, "weights[0] = -0.1 is negative", fixed = TRUE, info = m)
-  }
+  for (m in methods)
+    expect_error(.rk_call(method = m, start_weights = c(-0.1, rep(1, 11))), "weights[0] = -0.1 is negative",
+                 fixed = TRUE, info = m)
 })
 
 test_that("zero and negative zero design weights stay valid", {
-  skip_if_not_installed("callr")
-  expect_equal(.f19_call("raking", c(0, rep(1, 19))), "OK")
-  expect_equal(.f19_call("raking", c(-0, rep(1, 19))), "OK")
+  for (z in c(0, -0)) expect_no_error(.rk_call(start_weights = c(z, rep(1, 11))))
 })
 
 test_that("design_effect owner rejects a negative weight even when the sum is positive", {

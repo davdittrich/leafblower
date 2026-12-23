@@ -17,7 +17,7 @@ def test_unknown_algorithm_is_an_error(number):
 
 
 def test_removed_oris_soft_and_its_penalties_are_rejected():
-    """GH1-F64: method oris_soft and its two penalties are gone, without an alias."""
+    """Method oris_soft and its two penalties are gone, without an alias."""
     df = pd.DataFrame({"g": ["x", "x", "x", "y"]})
     tg = {"g": {"x": .5, "y": .5}}
     with pytest.raises(ValueError, match="method must be one of"):

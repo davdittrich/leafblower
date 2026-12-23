@@ -60,3 +60,13 @@ test_that("collapse_vars naming no target margin warns loudly (dtkn.2)", {
     "no target margin named"
   ))
 })
+
+test_that("the sparseness table lists a level below the target share or the row count", {
+  # v is at both limits, y is below the share .01, z is below 30 rows.
+  d <- data.frame(a = factor(rep(c("v", "w", "y", "z"), c(30, 500, 441, 29))))
+  r <- .muffle_sparse_category_diag(
+    harvest(d, list(a = c(v = .01, w = .6, y = .0099, z = .3801)), max_weight = 50, attach_weights = FALSE))
+  expect_identical(attr(r, "result")$diagnostics$sparseness$sparse_categories,
+                   list(a = list(list(level = "y", T_kj = .0099, n_kj = 441L),
+                                 list(level = "z", T_kj = .3801, n_kj = 29L))))
+})

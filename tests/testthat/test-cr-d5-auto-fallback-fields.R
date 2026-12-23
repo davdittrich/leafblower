@@ -9,14 +9,14 @@ test_that("AUTO keeps the ORIS result and its diagnostics when the retry fits wo
 
   # A plain ORIS run at this budget misses its criterion (the retry trigger).
   oris_primary <- attr(suppressWarnings(
-    harvest(df, tgt, method = "oris", max_iter = 50, max_weight = 10, convergence = conv)), "result")
+    harvest(df, tgt, method = "oris", max_iterations = 50, max_weight = 10, convergence = conv)), "result")
   expect_true(oris_primary$status %in% c(1L, 4L))    # NOCONV/BUDGET: retry trigger
 
   # The primary route and the retry are asserted separately from the verbose log lines.
   L <- NULL
   msgs <- capture.output(type = "output",
     L <- attr(suppressWarnings(
-      harvest(df, tgt, method = "auto", max_iter = 50, max_weight = 10, convergence = conv, verbose = 1L)), "result"))
+      harvest(df, tgt, method = "auto", max_iterations = 50, max_weight = 10, convergence = conv, verbose = 1L)), "result"))
   expect_true(any(grepl("ORIS iter 1:", msgs)))               # primary route = ORIS
   expect_true(any(grepl("retrying with newton_kl", msgs)))    # retry fired
   expect_true(any(grepl("newton_kl retry not kept", msgs)))

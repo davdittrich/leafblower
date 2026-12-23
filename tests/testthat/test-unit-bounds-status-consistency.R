@@ -1,14 +1,5 @@
-# kxna.20 / CR-C7c: in bounds_mode="unit" the per-obs water-fill (finalize_weights_buf)
-# runs AFTER the solver sets status on the pre-finalize cell iterate. A fully-pinned cell
-# (feasible mass > M_cell*max_weight, forced here by heavily-skewed within-cell design
-# weights) exits the water-fill clamp-only, so the RETURNED weights miss margins while the
-# cell-level solve reported RK_OK. regate_on_selected_metric() demotes that false RK_OK to STALL(5)
-# when the returned proportion max_error exceeds st.tol_abs. The bug manifests in oris (its
-# marginal_kl convergence rule declares RK_OK on a near-pinned cell); logit (structural
-# INFEAS pre-check) and greenkhorn (greedy convergence) reach non-OK by their own guards on
-# such fixtures, so the re-gate is the active demote for oris + defense-in-depth for the
-# other two. The invariant "returned max_error > tol_abs => status != RK_OK" is asserted for
-# all three.
+# kxna.20: in bounds_mode = "unit" the caps hold per row, so skewed design weights in a cell can keep it below
+# its target. The status comes from the returned weights: status 0 needs their error within the tolerance.
 
 # A unit-mode cell that cannot honour its target within per-obs [min,max] once the skewed
 # design weights are enforced: only 15% of obs are in level "B" but its target is 0.45, and
@@ -48,20 +39,13 @@ test_that("oris unit-mode false RK_OK on a fully-pinned cell is BEST_REACHED (kx
   expect_equal(r$status, 6L, label = "best reached, tolerance missed")
 })
 
-test_that("no unit-mode solver returns RK_OK while the returned solution misses tol (kxna.20)", {
+test_that("no method reports status 0 when the returned weights miss the tolerance (kxna.20)", {
   f <- .drift_fixture()
-  for (meth in c("oris", "greenkhorn", "logit")) {
-    res <- tryCatch({
-      w <- suppressWarnings(harvest(f$df, f$tgt, method = meth, bounds_mode = "unit",
-                                    design_weights = f$d, max_weight = 1.5, min_weight = 0,
-                                    max_iterations = 500L, attach_weights = FALSE))
-      attr(w, "result")
-    }, error = function(e) NULL)  # INFEAS harvest stop() also satisfies "no false RK_OK"
-    if (!is.null(res) && is.finite(res$max_error) && res$max_error > 1e-6) {
-      expect_false(res$status == 0L,
-                   label = sprintf("%s unit: max_error=%.3e > tol but status=RK_OK (false OK)",
-                                   meth, res$max_error))
-    }
+  for (m in c("raking", "sinkhorn", "greenkhorn", "chebyshev", "greg", "logit", "newton_kl")) {
+    r <- attr(suppressWarnings(harvest(f$df, f$tgt, method = m, bounds_mode = "unit", design_weights = f$d,
+                                       max_weight = 1.5, min_weight = 0, max_iterations = 500L)), "result")
+    expect_gt(r$max_error, 1e-6, label = m)
+    expect_identical(r$status, 5L, label = m)
   }
 })
 

@@ -589,7 +589,7 @@
 * In `bounds_mode = "cell"`, a cell whose rows all have design weight 0 now counts at
   `min_weight`, not `max_weight`, in the capacity check at entry. No solver can lift such
   a cell, because weights stay multiples of the design weights. An input whose reachable
-  capacity is below n now stops with `sum(U_c)=... < n=...` in all nine methods. Example:
+  capacity is below n now stops with `sum(U_c)=... < n=...` in every method. Example:
   a 2x2 table with one row per cell, design weights `c(1, 1, 1, 0)`, targets 0.5 / 0.5,
   `min_weight = 0` and `max_weight = 1.2`. Before, `"raking"`, `"chebyshev"`, `"logit"`,
   `"greg"`, `"oris"` and `"oris_soft"` returned status 5 and `sum(w)` 3.6. `"greenkhorn"`
@@ -625,7 +625,7 @@
   binary margins, `max_iterations = 80`): status 0 after 12 iterations with a last
   change of 0.0034 before; status 5 after 13 iterations with 0.0018 now.
 
-* A negative design weight is now an error, never silently used. All nine methods and
+* A negative design weight is now an error, never silently used. Every method and
   `"auto"` return status 3 (R: error) that names the first bad row, for example
   `weights[0] = -0.1 is negative; design weights must be >= 0`. Before, a solve with
   one design weight of `-0.1` returned status 0 with a negative output weight (`"newton_kl"`
@@ -646,7 +646,7 @@
   above 0 return the same weights bit for bit.
 
   One verdict changes in unit mode. A problem whose reachable capacity is below n
-  now stops at entry with an infeasible status, for all nine methods. Design weights
+  now stops at entry with an infeasible status, for every method. Design weights
   `(1, 0, 1, 0)` on margin `x x y y`, `max_weight = 1.5`: `"raking"` returned
   `(1.5, 0, 1.5, 0)` with status 0 and sum 3; now `sum(U_c)=3 < n=4`. This includes
   `"newton_kl"`, which had no such check. With one category, design weights

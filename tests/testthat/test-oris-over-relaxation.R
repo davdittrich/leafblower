@@ -45,7 +45,7 @@ test_that("a larger budget never gives oris a worse fit", {
     p <- withr::with_seed(s, {
       n <- sample(60:400, 1); K <- sample(2:4, 1); z <- rnorm(n); cap <- c(1.5, 2, 3, 1e6)[s %% 4 + 1]
       d <- as.data.frame(lapply(seq_len(K), function(k)
-        factor(as.integer(cut(rank(z * runif(1, 0, 2) + rnorm(n), ties = "first"), sample(2:6, 1))))))
+        factor(as.integer(cut(rank(z * runif(1, 0, 2) + rnorm(n), ties.method = "first"), sample(2:6, 1))))))
       names(d) <- paste0("m", seq_len(K))
       w <- exp(rowSums(sapply(d, function(f) rnorm(nlevels(f), 0, .7)[f])))
       for (i in 1:300) w <- pmin(w / mean(w), cap)

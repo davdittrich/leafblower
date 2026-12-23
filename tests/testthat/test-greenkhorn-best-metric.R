@@ -25,7 +25,7 @@ feasible_targets <- function() {
        b = c(x = 0.5, y = 0.5))
 }
 
-test_that("CXX.2: greenkhorn default-metric feasible problem converges (no regression)", {
+test_that("CXX.2: greenkhorn and sinkhorn meet a feasible problem at the default metric", {
   # The default convergence metric of greenkhorn and sinkhorn is "marginal_kl"; on a
   # feasible problem it goes to 0, so best_error/max_error collapse to ~0.
   for (method in c("greenkhorn", "sinkhorn")) {
@@ -59,38 +59,6 @@ test_that("CXX.2: greenkhorn metric=kl reports best_error on the KL scale", {
   expect_equal(r$convergence_used$metric, "kl")
 })
 
-# Recompute the internal KL metric (compute_cell_metrics in calib_dispatch.hpp)
-# EXACTLY: m.kl = max_k of the smoothed KL of margin k (gh1_kl),
-# S_p_kj = (Σ weights in bucket k,j) / Σ weights. This is the scale select_metric
-# returns for metric="kl"; the returned greenkhorn weights are the best-iterate
-# snapshot, so recomputing on them must reproduce r$best_error.
-internal_kl_max <- function(weights, df, tgt) {
-  W <- sum(weights)
-  kl_max <- 0
-  for (nm in names(tgt)) {
-    lv <- names(tgt[[nm]])
-    S <- tapply(weights, df[[nm]], sum)[lv]
-    S[is.na(S)] <- 0
-    tk <- unname(tgt[[nm]])
-    Sr <- as.numeric(S / W)
-    kl_max <- max(kl_max, gh1_kl(tk, Sr))
-  }
-  kl_max
-}
-errRp_max <- function(weights, df, tgt) {
-  W <- sum(weights)
-  e <- 0
-  for (nm in names(tgt)) {
-    lv <- names(tgt[[nm]])
-    S <- tapply(weights, df[[nm]], sum)[lv]
-    S[is.na(S)] <- 0
-    tk <- unname(tgt[[nm]])
-    Sr <- as.numeric(S / W)
-    e <- max(e, max(abs(Sr - tk)))
-  }
-  e
-}
-
 test_that("CXX.2: NON-converging metric=kl reports best_error on KL scale, not errRp proxy", {
   # Skewed targets + tiny iteration budget => greenkhorn cannot converge (status
   # != 0). This is where the scale-mix bug manifested: pre-fix, best.best_metric
@@ -115,8 +83,8 @@ test_that("CXX.2: NON-converging metric=kl reports best_error on KL scale, not e
   # Did NOT converge — the regime where the bug is observable.
   expect_false(identical(r$status, 0L))
 
-  kl_ref    <- internal_kl_max(ww, df, tgt)
-  errRp_ref <- errRp_max(ww, df, tgt)
+  kl_ref    <- gh1_kl_max(ww, df, tgt)
+  errRp_ref <- gh1_mxe(ww, df, tgt)
 
   # The two scales must be genuinely DIFFERENT here, otherwise the assertion
   # below could not distinguish the fix from the bug (degenerate guard).
