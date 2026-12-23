@@ -145,7 +145,7 @@ def _make_correlated_fixture(tmp_path, n=5000, K=9, n_levels=5, n_clusters=50, s
 
 
 # ---------------------------------------------------------------------------
-# T5 (2apm): chebyshev parity of the oris warm start
+# T5: chebyshev parity of the oris warm start
 # ---------------------------------------------------------------------------
 
 _CHEBYSHEV_R_HELPER = REPO_ROOT / "tests" / "parity" / "run_chebyshev_r.R"
