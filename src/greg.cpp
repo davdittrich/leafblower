@@ -2,167 +2,401 @@
 #include "calib_linalg.hpp"
 #include "calib_dispatch.hpp"
 #include "leafblower.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
-#include <algorithm>
-#include <numeric>
 #include <limits>
 
 namespace lbw {
 
+// min 1/2 sum (x - d)^2 / d  s.t.  A x = t,  1'x = n,  L <= x <= U   (Deville and Sarndal 1992, linear case).
+// When no x in the box meets t: the x with the smallest Pearson chi2 sum (A x - t)^2 / t, and among
+// those the one nearest to d. The augmented Lagrangian method gives both without a switch (Chiche
+// and Gilbert, J. Convex Anal. 23, 2016). A round solves for the change a of the multipliers with
+// the penalty eps/2 sum t a^2, by Newton steps with an exact line search (Li and Swetits, SIAM J.
+// Optim. 7, 1997).
+//   x = clamp(v, L, U),  v = d (1 + A'a_total + nu),  nu: the one multiplier with 1'x = n.
+// nu is solved inside every evaluation, so every x has the total n. Each x is the point nearest to d
+// for its own margins, so only the margins must converge.
 GregResult greg_solve(CalibState& st) {
+    static constexpr double kRound   = 1e-13;  // rounding level of a margin sum, relative to n (about 1000 ulp)
+    static constexpr double kTry     = 1e-6;   // eps of the first step: one step solves a problem without active bounds
+    static constexpr double kPenalty = 1e-1;   // first eps when bounds are active
+    static constexpr double kShrink  = 1e-2;   // eps of the next round, while a round gains less than a factor of 10
+    static constexpr double kNear    = 0.15;   // the same once curved: that quadratic holds only near its point
+    static constexpr double kSolved  = 1e-16;  // a round is solved: squared residual relative to the squared shift
+    static constexpr double kSearch  = 1e-6;   // line search: part of the first slope that may be left
+    static constexpr double kKeep    = 0.1;    // a shorter step hit a bound at once: the matrix keeps the old free cells
+    static constexpr double kCert    = 1e-9;   // proved relative distance to the smallest chi2 at the exit
+    static constexpr double kProof   = 1e-3;   // the same when the fit stops: any value below 1 proves that no x meets t
+    static constexpr double kInf     = std::numeric_limits<double>::infinity();
     GregResult res;
-    // GREG defaults differ from CalibResult — override here to preserve existing behavior.
-    res.base.status                       = RK_ERR_NOCONV;
-    res.base.convergence_metric           = static_cast<int>(CalibMetric::CHI2);
-    res.base.convergence_rule             = 0;
-    res.base.convergence_tol             = 0.0;
-    res.base.convergence_iter             = 1;
-    res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::CHI2);
-    res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
-    res.base.best_iter                    = 1;
-
+    res.base.status = RK_ERR_NOCONV;
+    res.base.convergence_rule = 0;
+    res.base.convergence_tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
     CellTable ct;
-    std::vector<double> X_init;
+    std::vector<double> d, L, U;
     double hi_eff;
-    std::vector<double> L_cell, U_cell;
-    std::vector<int> cat_offset;
-    int n_cats_total;
-    if (lbw::solver_setup_ct(st, ct, X_init, hi_eff, L_cell, U_cell,
-                              cat_offset, n_cats_total, res) != RK_OK)
-        return res;
-    res.M_cell = ct.M_cell;
-    const double hi = hi_eff;
+    std::vector<int> off;
+    int nct;
+    if (solver_setup_ct(st, ct, d, hi_eff, L, U, off, nct, res) != RK_OK) return res;
+    const int M = ct.M_cell, K = st.K;
+    const size_t nn = static_cast<size_t>(nct);
+    const double n = st.n;
 
-    std::vector<bool> fixed_lo(ct.M_cell, false), fixed_hi(ct.M_cell, false);
-    std::vector<double> X(X_init);
+    // t: target masses; p: their Pearson weights; w: design masses; r: change of 1 + A'a per unit of nu.
+    std::vector<double> t(nn), p(nn), na(K), S(nn), a(nn, 0.0), g(nn), y(nn), z(nn), da(nn), J(nn), N(nn * nn),
+                        w(M), D(M), v(M), du(M, 0.0), r(M), X(M), X1(M);
+    std::vector<signed char> side(M, 0), side1(M);  // -1 at L, 1 at U, 0 inside
+    for (int k = 0; k < K; k++)
+        for (int j = 0; j < st.cat_counts[k]; j++) t[off[k] + j] = st.targets[k][j] * n;
+    for (size_t i = 0; i < nn; i++) p[i] = t[i] > 0.0 ? std::max(t[i], kMetricEps) : 0.0;
+    // Target 0 (the rule of sinkhorn): its cells stay at L; they hold more only when the others are full.
+    std::vector<char> zero(M, 0);
+    double room = 0.0;
+    for (int k = 0; k < K; k++)
+        for (int c = 0; c < M; c++) zero[c] |= ct.g_per_cell[k][c] >= 0 && t[off[k] + ct.g_per_cell[k][c]] == 0.0;
+    for (int c = 0; c < M; c++) room += zero[c] ? L[c] : std::min(U[c], n);
+    for (int c = 0; c < M; c++) {
+        U[c] = std::max(L[c], std::min(U[c], n));
+        if (zero[c] && room >= n) U[c] = L[c];
+        if (!zero[c] && room < n) L[c] = U[c];
+        // A lighter cell is lost in the rounding of its margins; its multiplier would not be resolved.
+        // shortcut: such cells share a target equally, use extended-range multipliers if that matters.
+        w[c] = d[c] > 0.0 ? std::max(d[c], kRound * n) : 0.0;
+    }
 
-    const int max_cats = lbw::max_cats_count(st.K, st.cat_counts);
-    // Hoist per-iteration work vectors to avoid heap churn (D_eff/N/b reused each Newton step)
-    std::vector<double> bucket_b(max_cats);
-    std::vector<double> D_eff(ct.M_cell);
-    // G3: compute normal equations directly into N_factored; eliminate the N copy.
-    std::vector<double> N_factored(static_cast<size_t>(n_cats_total) * static_cast<size_t>(n_cats_total));
-    std::vector<double> b(static_cast<size_t>(n_cats_total));
-    const double n_total = static_cast<double>(st.n);
-
-    static constexpr int kMaxNewtonIters = 50;
-    static constexpr double kEps = 1e-10;
-
-    bool need_refactor = true; // R1: refactor only when active set changes
-    bool kkt_dirty = false;
-
-    for (int newton_iter = 0; newton_iter < kMaxNewtonIters; newton_iter++) {
-        kkt_dirty = false;
-        res.base.iterations = newton_iter + 1;
-
-        if (need_refactor) {
-            std::fill(D_eff.begin(), D_eff.end(), 0.0);
-            for (int c = 0; c < ct.M_cell; c++)
-                if (!fixed_lo[c] && !fixed_hi[c] && X_init[c] > kEps)
-                    D_eff[c] = X_init[c];
-
-            if (compute_normal_equations(ct, D_eff.data(), N_factored.data(),
-                                         cat_offset.data(), st.K,
-                                         static_cast<size_t>(n_cats_total)) != RK_OK) {
-                res.base.status = RK_ERR_BADARG; return res;
-            }
-            // Tikhonov ridge: add τI to normal-equations matrix before Cholesky.
-            if (st.ridge_lambda > 0.0) {
-                for (size_t j = 0; j < static_cast<size_t>(n_cats_total); j++)
-                    N_factored[j * static_cast<size_t>(n_cats_total) + j] += st.ridge_lambda;
-            }
-            if (cholesky_factor_inplace(N_factored.data(), static_cast<size_t>(n_cats_total), 1e-10) != RK_OK) {
-                res.base.status = RK_ERR_BADARG; return res;
-            }
-        }
-
-        // b[k][j] = T_kj * n - sum_{c in (k,j)} X[c]  (marginal defect; b changes with X every iter)
-        for (int k = 0; k < st.K; k++) {
-            lbw::aggregate_to_margin(ct, X, k, st.cat_counts[k], bucket_b.data());
-            for (int j = 0; j < st.cat_counts[k]; j++)
-                b[static_cast<size_t>(cat_offset[k]) + static_cast<size_t>(j)] =
-                    st.targets[k][j] * n_total - bucket_b[j];
-        }
-
-        // LDLT solve using cached factored matrix (recomputed only on active-set change)
-        cholesky_solve(N_factored.data(), static_cast<size_t>(n_cats_total), b.data());
-        const std::vector<double>& lambda = b;
-
-        // Newton update: X_new[c] = X_init[c] * (1 + sum_k lambda[k, g_k[c]])
-        bool any_clamped = false;
-        for (int c = 0; c < ct.M_cell; c++) {
-            if (fixed_lo[c]) { X[c] = L_cell[c]; continue; }
-            if (fixed_hi[c]) { X[c] = U_cell[c]; continue; }
-            if (X_init[c] <= kEps) continue;
-            double sum_lam = 0.0;
-            for (int k = 0; k < st.K; k++) {
-                int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k])
-                    sum_lam += lambda[static_cast<size_t>(cat_offset[k]) + static_cast<size_t>(g)];
-            }
-            double X_new = X_init[c] * (1.0 + sum_lam);
-            const double cell_tol = 1e-10 * std::max(1.0, X_init[c]);
-            if (X_new < L_cell[c] - cell_tol) {
-                X[c] = L_cell[c]; fixed_lo[c] = true; any_clamped = true; kkt_dirty = true;
-            } else if (X_new > U_cell[c] + cell_tol) {
-                X[c] = U_cell[c]; fixed_hi[c] = true; any_clamped = true; kkt_dirty = true;
-            } else {
-                X[c] = std::clamp(X_new, L_cell[c], U_cell[c]);
+    // A margin with missing rows: t follows the weight D of its categories (row S_j - t_j D). Its chi2
+    // sum (S_j - t_j D)^2 / (t_j D) is convex, but not quadratic: D also stands below. The first rounds
+    // divide by t_j n; that is enough when a solution exists. Once the targets are proved out of reach
+    // (curved), each round minimizes the quadratic that has the value and the slope of the chi2 at the
+    // last point (S0, D0): rows S_j - t_j D - (m_j - t_j) (D - D0), m_j = (t_j + S0_j / D0) / 2, divided
+    // by t_j D0.
+    const bool any_na = std::count(ct.has_na.begin(), ct.has_na.end(), 1) > 0;
+    bool curved = false;
+    std::vector<double> m(nn), D0(K, 0.0);
+    std::vector<const double*> rows(K);
+    for (int k = 0; k < K; k++) {
+        rows[k] = m.data() + off[k];
+        std::copy(st.targets[k], st.targets[k] + st.cat_counts[k], m.begin() + off[k]);
+    }
+    CalibState model = st;
+    model.targets = rows.data();
+    auto set_targets = [&] {
+        for (int k = 0; k < K; k++) {
+            if (!ct.has_na[k]) continue;
+            const double tot = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], n);
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                const double tj = st.targets[k][j];
+                t[off[k] + j] = tj * tot + (m[off[k] + j] - tj) * (tot - D0[k]);
             }
         }
-
-        // R1: invalidate factorization cache only when active set changed
-        need_refactor = kkt_dirty;
-
-        // C6: KKT release pass — drop constraints whose multiplier has wrong sign
-        for (int c = 0; c < ct.M_cell; ++c) {
-            if (X_init[c] <= 1e-10) continue;
-            double grad_c = (X[c] - X_init[c]) / X_init[c];
-            if (fixed_lo[c] && grad_c < -1e-8) {
-                fixed_lo[c] = false; need_refactor = true; kkt_dirty = true; any_clamped = true;
-            }
-            if (fixed_hi[c] && grad_c > 1e-8) {
-                fixed_hi[c] = false; need_refactor = true; kkt_dirty = true; any_clamped = true;
+    };
+    auto set_model = [&] {  // at the margins S; the chi2 leaves out the same categories (compute_cell_metrics)
+        for (int k = 0; k < K; k++) {
+            D0[k] = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], n);
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                const size_t i = off[k] + j;
+                t[i] = st.targets[k][j] * D0[k];
+                p[i] = t[i] > kMetricEps ? t[i] : 0.0;
+                if (ct.has_na[k]) m[i] = 0.5 * (st.targets[k][j] + S[i] / D0[k]);
             }
         }
+    };
+    auto all_weighted = [&] {
+        for (int k = 0; k < K; k++) {
+            const auto Sk = S.begin() + off[k];
+            if (std::none_of(Sk, Sk + st.cat_counts[k], [](double x) { return x > 0.0; })) return false;
+        }
+        return true;
+    };
+    // With row bounds a cell has the pieces of its rows: X = R(v), and only the part free1 of w moves.
+    // shortcut: a row lighter than kRound of its cell counts as that heavy, as a light cell does (w above).
+    RowBounds rb;
+    rb.build(ct, st.n, st.weights, st.min_weight, hi_eff, st.bounds_mode, L, U, kRound);
+    std::vector<double> free_w(M), free1(M);
+    std::vector<int> at0(rb.at);  // the pieces of v
+    double nu = 0.0;
+    // X1 = clamp(v + w (s du + nu), L, U) with total n: Newton on a piecewise linear function, in a bracket.
+    auto evaluate = [&](double s) {
+        double lo = -kInf, hi = kInf;
+        for (;;) {
+            double f = n, h = 0.0;
+            for (int c = 0; c < M; c++) {
+                const double x = v[c] + w[c] * (s * du[c] + nu);
+                side1[c] = !(x > L[c]) ? -1 : !(x < U[c]) ? 1 : 0;
+                X1[c] = side1[c] < 0 ? L[c] : side1[c] > 0 ? U[c] : x;
+                free1[c] = side1[c] == 0 ? w[c] : 0.0;
+                if (rb.on) {
+                    const int p = rb.piece(c, x);
+                    X1[c] = rb.fixed[p] + rb.slope[p] * x;
+                    free1[c] = w[c] * rb.slope[p];
+                    side1[c] = rb.slope[p] > 0.0 ? 0 : p == rb.start[c] ? -1 : 1;
+                }
+                f -= X1[c];
+                h += free1[c];
+            }
+            if (std::fabs(f) <= 0x1p-52 * M * n) return;
+            (f > 0.0 ? lo : hi) = nu;
+            double next = nu + f / h;
+            if (!(h > 0.0)) {  // every cell is on a bound: go to the first cell that leaves it
+                next = f > 0.0 ? kInf : -kInf;
+                double wc = kInf;
+                for (int c = 0; c < M; c++) {
+                    double edge = f > 0.0 ? L[c] : U[c];
+                    if (rb.on) {  // the first row that leaves its bound
+                        const int p = rb.at[c] + (f > 0.0);
+                        if (p == rb.start[c] || p == rb.start[c + 1]) continue;
+                        edge = rb.from[p];
+                    } else if (!(w[c] > 0.0 && L[c] < U[c]) || side1[c] != (f > 0.0 ? -1 : 1)) continue;
+                    const double at = (edge - v[c]) / w[c] - s * du[c];
+                    if (f > 0.0 ? at < next : at > next) { next = at; wc = w[c]; }
+                }
+                next += f / wc;
+            }
+            if (!(next > lo && next < hi)) next = lo + 0.5 * (hi - lo);
+            if (!(next > lo && next < hi)) {  // no double lies between: the free cells take the rest
+                for (int c = 0; c < M; c++) {
+                    if (side1[c] != 0) continue;
+                    const double x0 = X1[c];
+                    X1[c] = std::clamp(x0 + f, L[c], U[c]);
+                    f -= X1[c] - x0;
+                }
+                return;
+            }
+            nu = next;
+        }
+    };
+    auto accept = [&](double s) {  // true when a cell changed its piece
+        bool changed = false;
+        for (int c = 0; c < M; c++) {
+            v[c] += w[c] * (s * du[c] + nu);
+            changed |= side[c] != side1[c];
+        }
+        changed |= at0 != rb.at;
+        at0 = rb.at;
+        X.swap(X1);
+        free_w.swap(free1);
+        side.swap(side1);
+        return changed;
+    };
+    MarginGroups sum_A(ct, K, st.cat_counts);
+    std::vector<double> mult(nn), e(nn + K);
+    auto spread = [&](double c0, const std::vector<double>& m_in, std::vector<double>& out) {  // c0 + A'm
+        mult = m_in;
+        row_multipliers(model, ct, off.data(), mult.data());
+        sum_A.spread(c0, mult.data(), out.data());
+    };
+    v = w;
+    evaluate(0.0);
+    accept(0.0);
+    BestExit be(st, ct, d, &X, &sum_A);  // every Newton iterate is a candidate
+    be.X_prev = X;
 
-        if (!any_clamped) {
-            res.base.status = RK_OK;
-            res.base.convergence_iter = newton_iter + 1;
-            break;
+    double eps = kTry, eps_min = 0.1 * kRound;  // a smaller eps is lost in the rounding of N
+    // N loses the light cells in the rounding of the heavy ones, so its solve is only a preconditioner.
+    // The margins S see every cell: while the cells keep their pieces the steps are conjugate gradient
+    // steps, with the factor of Polak and Ribiere.
+    std::vector<double> prev(nn, 0.0), g_prev(nn, 0.0);  // the last direction and its residual
+    double dn_prev = 0.0, plain = 0.0;  // its nu, and its slope before the conjugate part; 0: start again
+    const char* failed = nullptr;
+    double nu_round = 0.0, dn = 0.0, schur = 0.0, last_gap = kInf, last_bound = kInf;
+    bool factor = true, keep = false;
+    int step = 0;
+    while (step < st.inner_max_iter) {
+        bool ray = false;  // this step follows the multiplier change of the last round
+        sum_A.sums(X.data(), S.data(), na.data());
+        double gap = 0.0, rest = 0.0;  // Pearson chi2; squared residual of the round
+        set_targets();
+        for (size_t i = 0; i < nn; i++) {
+            g[i] = 0.0;
+            if (!(p[i] > 0.0)) continue;
+            g[i] = t[i] - S[i];
+            gap += g[i] * g[i] / p[i];
+            g[i] -= eps * p[i] * a[i];
+            rest += g[i] * g[i] / p[i];
+        }
+        if (step > 0 && rest <= std::max(kSolved * gap, kRound * kRound * n)) {  // the round is solved
+            if (curved) {
+                set_model();
+                factor = true;
+                gap = 0.0;
+                for (size_t i = 0; i < nn; i++) if (p[i] > 0.0) gap += (t[i] - S[i]) * (t[i] - S[i]) / p[i];
+            }
+            // Upper bound of chi2/2 - min chi2/2: the linear program max e'(z - X), L <= z <= U, 1'z = n,
+            // with e = A'(t - S)/p + eps nu (Frank-Wolfe gap). It is 0 at the closest fit.
+            for (size_t i = 0; i < nn; i++) y[i] = p[i] > 0.0 ? (t[i] - S[i]) / p[i] : 0.0;
+            spread(eps * nu_round, y, r);
+            double down = 0.0, up = 0.0, ex = 0.0, top = 0.0, at = -kInf;  // at: the largest r of a free cell
+            for (int c = 0; c < M; c++) {
+                if (!(w[c] > 0.0)) continue;
+                if (side[c] == 0) at = std::max(at, r[c]);
+                if (r[c] < 0.0) { down += r[c] * (L[c] - X[c]); continue; }
+                up += r[c] * (U[c] - X[c]);
+                ex += r[c] * X[c];
+                top = std::max(top, r[c]);
+            }
+            double bound = down + std::min(up, n * top - ex);
+            const bool flat  = gap >= (1.0 - kCert) * last_gap && eps <= eps_min;  // no better fit, last eps
+            if (bound > (flat ? kProof : kCert) * gap && std::isfinite(at)) {
+                // sum (z - X) = 0, so r - at in place of r gives a bound too. The free cells then have no
+                // term with U, so rounding of their r does not grow with the cap.
+                double tight = 0.0, sum = 0.0;
+                for (int c = 0; c < M; c++) {
+                    sum += X[c];
+                    if (w[c] > 0.0) tight += (r[c] - at) * (r[c] > at ? U[c] - X[c] : L[c] - X[c]);
+                }
+                bound = std::min(bound, tight + std::fabs(at * (n - sum)));
+            }
+            const bool exact = bound <= kRound * n;                   // no more digits in the margins
+            const bool met   = be.best.best_metric < res.base.convergence_tol;
+            // bound is the most that e'(z - X) reaches, and a z that meets t needs e'(z - X) = gap: bound < gap
+            // proves that none exists (.7: room for rounding; .9 was no faster). A late switch costs
+            // time: the rounds before it aim at another point, and a small eps makes them slow. A margin
+            // without weight in its categories has no D, so the bound says nothing about it.
+            if (any_na && !curved && !met && gap > kRound * n && bound < 0.7 * gap && all_weighted()) {
+                curved = true;
+                last_gap = last_bound = kInf;
+                continue;
+            }
+            // Curved: the chi2 is proved within kProof of the smallest one, or a round at the last eps gained
+            // nothing (flat). The second is a stall exit for runs that rounding holds, not a proof.
+            if (curved ? flat || 2.0 * bound <= kProof * (gap - 2.0 * bound) : bound <= (flat ? kProof : kCert) * gap) break;
+            if (exact && (met || flat)) break;
+            if ((eps > kTry && !curved) || bound > 0.1 * last_bound) {
+                // At the last eps a round moves the multiplier of a light cell by too little, always in the
+                // same direction: go on in that direction without a penalty.
+                ray = flat;
+                if (ray) { da = a; dn = nu_round; }
+                factor |= eps > eps_min;
+                eps = std::max((curved ? kNear : kShrink) * eps, eps_min);
+            }
+            last_gap = gap;
+            last_bound = bound;
+            for (size_t i = 0; i < nn; i++) g[i] = p[i] > 0.0 ? t[i] - S[i] : 0.0;
+            std::fill(a.begin(), a.end(), 0.0);
+            nu_round = 0.0;
+            plain = 0.0;
+        }
+        step++;
+        if (factor || ray) plain = 0.0;
+        if (factor && !ray) {  // N = A D A' + eps P, scaled to a unit diagonal
+            for (int c = 0; c < M; c++) D[c] = std::max(free_w[c], keep ? D[c] : 0.0);
+            sum_A.normal_equations(D.data(), N.data(), nn, e.data());
+            normal_rows(model, ct, off.data(), N.data(), nn, e.data(), nullptr, 0.0);
+            for (size_t i = 0; i < nn; i++) {
+                z[i] = e[i];
+                J[i] = p[i] > 0.0 ? 1.0 / std::sqrt(N[i * nn + i] + eps * p[i]) : 0.0;
+            }
+            for (size_t i = 0; i < nn; i++) {
+                for (size_t j = i + 1; j < nn; j++) N[i * nn + j] *= J[i] * J[j];
+                N[i * nn + i] = 1.0;
+            }
+            if (cholesky_factor_shifted(N.data(), nn) != RK_OK) { failed = "Cholesky factorization"; break; }
+            // nu moves with a so that the total stays: z = -N^-1 A D 1, r = 1 + A'z, and the Schur
+            // complement as a sum of squares.
+            for (size_t i = 0; i < nn; i++) z[i] *= -J[i];
+            cholesky_solve(N.data(), nn, z.data());
+            schur = 0.0;
+            for (size_t i = 0; i < nn; i++) { z[i] *= J[i]; schur += eps * p[i] * z[i] * z[i]; }
+            spread(1.0, z, r);
+            for (int c = 0; c < M; c++) schur += r[c] * D[c] * r[c];
+        }
+        if (!ray) {
+            dn = 0.0;
+            for (size_t i = 0; i < nn; i++) { y[i] = g[i] * J[i]; dn += z[i] * g[i]; }
+            dn = schur > 0.0 ? dn / schur : 0.0;
+            cholesky_solve(N.data(), nn, y.data());
+            double change = 0.0, now = 0.0, ahead = 0.0;
+            for (size_t i = 0; i < nn; i++) {
+                da[i] = y[i] * J[i] + dn * z[i];
+                change += da[i] * (g[i] - g_prev[i]);
+                now += da[i] * g[i];
+            }
+            const double b = change > 0.0 && plain > 0.0 ? change / plain : 0.0;
+            for (size_t i = 0; i < nn; i++) ahead += (da[i] + b * prev[i]) * g[i];
+            if (b > 0.0 && ahead > 0.0 && std::isfinite(ahead)) {  // else the plain direction
+                for (size_t i = 0; i < nn; i++) da[i] += b * prev[i];
+                dn += b * dn_prev;
+            }
+            prev = da; dn_prev = dn; g_prev = g; plain = now;
+        }
+        double slope = 0.0, q = 0.0, most = kInf;
+        for (size_t i = 0; i < nn; i++) {
+            slope += da[i] * g[i];
+            if (!ray) q += eps * p[i] * da[i] * da[i];
+        }
+        spread(dn, da, du);
+        if (ray)  // a change of 1 / kRound moves the lightest cell by n
+            for (int c = 0; c < M; c++) most = std::min(most, 1.0 / (kRound * std::fabs(du[c])));
+
+        // Root of f(s) = slope - s q - sum du (x(s) - x(0)), decreasing and piecewise linear: Newton in a bracket.
+        double s = 1.0, lo = 0.0, hi = kInf;
+        nu = 0.0;
+        for (;;) {
+            evaluate(s);
+            double f = slope - s * q, m0 = 0.0, m1 = 0.0, h = q;
+            for (int c = 0; c < M; c++) {
+                double moved = X1[c] - X[c];
+                m0 += free1[c];
+                m1 += free1[c] * du[c];
+                if (rb.on) {
+                    const double dv = w[c] * (s * du[c] + nu);
+                    moved = 0.0;
+                    rb.walk(at0[c], rb.at[c], v[c], v[c] + dv, dv,
+                            [&](int p, double, double, double len) { moved += rb.slope[p] * len; });
+                } else if (side1[c] == 0) {  // from the distance to the bound, not from two rounded masses
+                    moved = w[c] * (s * du[c] + nu) + (side[c] == 0 ? 0.0 : v[c] - X[c]);
+                }
+                f -= du[c] * moved;
+            }
+            if (std::fabs(f) <= kSearch * std::fabs(slope) || (f > 0.0 && s >= most)) break;
+            (f > 0.0 ? lo : hi) = s;
+            const double mean = m0 > 0.0 ? m1 / m0 : 0.0;
+            for (int c = 0; c < M; c++) h += free1[c] * (du[c] - mean) * (du[c] - mean);
+            double next = s + f / h;
+            if (!(next > lo && next < hi)) next = std::isfinite(hi) ? lo + 0.5 * (hi - lo) : 2.0 * s;
+            if (!(next > lo && next < hi)) break;  // the bracket is one rounding step wide
+            next = std::min(next, std::max(most, s));
+            nu -= mean * (next - s);
+            s = next;
+        }
+        if (!ray) {
+            for (size_t i = 0; i < nn; i++) a[i] += s * da[i];
+            nu_round += s * dn + nu;
+        }
+        const bool kept = keep;
+        keep = s < kKeep;
+        factor = accept(s) || (kept && !keep) || (ray && factor);
+        be.offer(X, step);
+        if (step == 1 && factor) {  // bounds are active: start again with a large penalty, which finds them in few steps
+            eps = kPenalty;
+            nu = 0.0;
+            nu_round = 0.0;
+            keep = false;
+            std::fill(a.begin(), a.end(), 0.0);
+            v = w;
+            evaluate(0.0);
+            accept(0.0);
         }
     }
 
-    if (res.base.status == RK_ERR_NOCONV) {
-        std::snprintf(res.message, sizeof(res.message),
-                      "greg: no convergence after %d Newton steps; active set budget exceeded",
-                      kMaxNewtonIters);
-    }
-
-    // Compute 6 metrics at exit
-    double W = 0.0;
-    for (int c = 0; c < ct.M_cell; c++) W += X[c];
-    {
-        auto m = lbw::compute_cell_metrics(st, ct, X, W, bucket_b);
-        res.base.max_error  = m.errRp;
-        res.base.kl         = m.kl;
-        res.base.chi2       = m.chi2;
-        res.base.mean_error = m.mean_err;
-        res.base.grake_norm = m.grake_norm;
-        res.base.convergence_solver_objective = lbw::select_solver_objective(RK_ALG_GREG, m);
-        res.base.best_error = m.chi2;
-    }
-
-    // CR-D11 (j7x8.11): obs expansion with NO per-obs clamp; finalize_weights
-    // enforces Σw=n + the bounds_mode contract (cell: count-only; unit:
-    // water-fill). Clamping per-obs here distorts marginals (measured 13pp).
-    lbw::expand_obs(ct, X, X_init, st.n, st.weights);
-    lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
-
-    res.base.best_weights.resize(st.n);
-    std::copy(st.weights, st.weights + st.n, res.base.best_weights.begin());
+    res.base.iterations = step;
+    res.base.convergence_iter = be.best.best_iter;
+    res.base.status = RK_OK;  // the gate below sets 4 or 5 when the returned weights miss the tolerance
+    if (failed) std::snprintf(res.message, sizeof(res.message), "greg: %s failed at step %d", failed, step);
+    else std::snprintf(res.message, sizeof(res.message), "greg: %d Newton steps", step);
+    const bool unit = st.bounds_mode == RK_BOUNDS_UNIT;
+    const std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
+    const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
+    regate_on_selected_metric(res.base, st, sel, step);
+    double dist = 0.0;  // greg's own objective: the design distance of the returned weights
+    if (!unit) be.score(be.best.best_weights);  // cell mode: the cell masses of the exit
+    const double* wt = unit ? st.weights : be.exit_cells().data();
+    const double* w0 = unit ? design.data() : d.data();
+    for (int i = 0; i < (unit ? st.n : M); i++)
+        if (w0[i] > 0.0) dist += (wt[i] - w0[i]) / w0[i] * (wt[i] - w0[i]);
+    res.base.convergence_solver_objective = dist;
     return res;
 }
 

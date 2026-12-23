@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # benchmarks/allmethod_bench.py
-# Python/R parity benchmark: all methods + accel/greedy on stepstone fulldata.
+# Python/R parity benchmark: all methods + accel on stepstone fulldata.
 # Uses improvement rule (stall detection) matching allmethod_bench.R.
 # Tier-1 metrics: marginal_kl + wall_time.
 
@@ -29,7 +29,7 @@ WKL  = {"metric": "kl",         "rule": "improvement", "tol": TOL}
 CHI  = {"metric": "chi2",       "rule": "improvement", "tol": TOL}
 
 _STATUS = {0: "converged", 1: "no_conv", 2: "infeasible", 3: "bad_arg",
-           4: "budget",    5: "stall"}
+           4: "budget",    5: "stall", 6: "best_reached"}
 
 print("Loading data...")
 df  = pd.read_parquet(DATA)
@@ -99,15 +99,9 @@ def run(label, conv, **kwargs):
 cfg = [
     # oris family — natural: marginal_kl
     ("oris",                  KL,   {"method": "oris"}),
-    ("oris + accel",          KL,   {"method": "oris",      "accelerate": True}),
-    ("oris + greedy",         KL,   {"method": "oris",      "scheduler": "greedy"}),
-    ("oris + greedy+accel",   KL,   {"method": "oris",      "scheduler": "greedy", "accelerate": True}),
-    ("oris_soft (auto cp)",   KL,   {"method": "oris_soft"}),
-    ("oris_soft + accel",     KL,   {"method": "oris_soft", "accelerate": True}),
     # raking/greenkhorn family — natural: weight-kl (Csiszar-Tusnady monotone)
     ("raking",                 WKL,  {"method": "raking"}),
     ("greenkhorn",             WKL,  {"method": "greenkhorn"}),
-    ("greenkhorn + greedy",    WKL,  {"method": "greenkhorn", "scheduler": "greedy"}),
     ("greenkhorn + accel",     WKL,  {"method": "greenkhorn", "accelerate": True}),
     # KL/dual family
     ("sinkhorn",               WKL,  {"method": "sinkhorn"}),

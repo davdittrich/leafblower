@@ -1,5 +1,5 @@
 # CR-D14 (leafblower-j7x8.14): design_effect uses 64-bit (size_t) index arithmetic
-# and an n*K/n*p overflow guard. Regression lock: the index cast must not corrupt
+# and an n*K overflow guard. Regression lock: the index cast must not corrupt
 # normal indexing (the overflow itself needs n~34M rows, verified by inspection).
 
 test_that("design_effect indexing correct after 64-bit conversion (CR-D14)", {

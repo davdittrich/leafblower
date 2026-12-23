@@ -11,32 +11,12 @@
 
 namespace lbw {
 
-// ── Overlay config structs ──────────────────────────────────────────────────
-struct HomotopyConfigLbw {
-    int    n_levels        = 1;     // 1 = disabled (single level = current behaviour)
-    double start_factor    = 1.0;   // starting max_weight multiplier
-    double end_factor      = 1.0;   // ending max_weight multiplier
-    double budget_split_p  = 0.5;   // Chizat-inspired budget split
-    // enabled is derived: (n_levels > 1) — no separate field to desync
-};
-
-enum class SchedulerMode   : int { ROUND_ROBIN = 0, GREEDY = 1 };
-enum class EtaScheduleMode : int { FIXED = 0, TANG_DYNAMIC = 1 };
-
-struct SchedulerConfigLbw {
-    SchedulerMode mode                     = SchedulerMode::ROUND_ROBIN;
-    double        residual_recheck_fraction = 0.1;  // internal; not exposed to ABI or R
-};
-
-struct EtaScheduleConfigLbw {
-    EtaScheduleMode mode          = EtaScheduleMode::FIXED;
-    double          eta_start     = 1.0;
-    double          eta_end       = 1.0;
-    double          schedule_power = 0.5;
-};
-// ── End overlay config structs ─────────────────────────────────────────────
+// ── Overlay config ──────────────────────────────────────────────────
+enum class SchedulerMode : int { ROUND_ROBIN = 0, GREEDY = 1 };
+// ── End overlay config ─────────────────────────────────────────────
 
 enum class CalibMetric : int {
+    METHOD_DEFAULT = -1,  // not named by the caller; dispatch_solver sets default_metric(alg)
     MAX_ERR    = 0,
     MEAN_ERR   = 1,
     KL         = 2,
@@ -61,28 +41,9 @@ struct CalibConvergenceCfg {
     CalibStopWhen stop_when    = CalibStopWhen::ANY;
 };
 
-struct CalibSorCfg {
-    bool   enabled       = true;
-    bool   auto_adapt    = true;
-    double omega_init    = 1.0;
-    double omega_min     = 0.3;
-    double omega_max     = 1.5;  // recovery ceiling; 1.5 is in the proven (0,2) window (Thibault 2021)
-    double omega_fixed   = -1.0;  // sentinel: use auto
-    int    burnin        = 20;  // iterations before SOR adaptation starts; ORIS only (raking ignores)
-    // omega_mode_id: 0=heuristic (0.7 damp/1.05 grow), 1=fixed (omega_max),
-    //                2=iterate-change (free-coord ||dX_free||^2 estimator, default; e18t.9 SHIP)
-    int    omega_mode_id = 2;
-};
-
-struct ALMConfig {
-    double lambda      = 0.0;  // dual variable for sum(w)=n; only read when mu > 0
-    double mu          = 0.0;  // penalty coefficient; 0.0 = ALM inactive
-    double capacity_mu = 0.0;  // oris_soft ALM penalty (capacity box constraint); 0.0 = inactive
-};
-
 // ── CalibResult: shared base fields present in every solver result struct ────
 // Solver structs embed CalibResult and add solver-specific extras (message,
-// M_cell, n_factorizations, ALM diagnostics, ORIS internals, etc.).
+// n_factorizations, ORIS internals, etc.).
 // Invariant: no ORIS-private diagnostics here.
 struct CalibResult {
     int    status              = RK_ERR_NOCONV;
@@ -90,6 +51,7 @@ struct CalibResult {
     double max_error           = 1.0;   // 1.0 is the dominant existing default
     double mean_error          = 0.0;
     double kl                  = 0.0;
+    double marginal_kl         = 0.0;   // sum over the margins, of the returned weights
     double chi2                = 0.0;
     double l1_weight_change    = 0.0;
     double grake_norm          = 0.0;
@@ -99,17 +61,8 @@ struct CalibResult {
     int    convergence_iter    = -1;
     double best_error          = std::numeric_limits<double>::infinity();
     int    best_iter           = 0;
-    double metric_first_check  = std::numeric_limits<double>::infinity();
-    double metric_prev_check   = std::numeric_limits<double>::infinity();
-    int    prev_check_iter     = -1;
     std::vector<double> best_weights;
     double convergence_solver_objective = std::numeric_limits<double>::infinity();
-    int    convergence_minimized_metric = 0;
-    // stall_kind: 0=no stall, 1=wchange (weight-change plateau, SRAA path),
-    //             2=kl (metric/KL plateau, plain-IPF path).
-    // Set by the solver at the RK_ERR_STALL emission site; read by r_bridge and harvest.
-    // Replaces the accelerate_bool heuristic in harvest.R (leafblower-8eod).
-    int    stall_kind                   = 0;
 };
 // ── End CalibResult ───────────────────────────────────────────────────────────
 
@@ -124,22 +77,14 @@ struct CalibState {
     double max_weight;
     double tol_abs;
     int inner_max_iter;
-    int outer_max_iter;
     int verbose;
-    bool oris_auto_selected   = false;  // true iff AUTO routing selected ORIS; used for verbose prefix
-    bool use_admm_capacity    = false;  // oris_soft: ADMM P1.1; default false = hard clamp
-    ALMConfig alm;  // ALM penalty state: lambda, mu, capacity_mu
+    bool oris_auto_selected   = false;  // set by auto_solve; used for verbose prefix
     rk_bounds_mode_t bounds_mode = RK_BOUNDS_CELL;  /* P3.1: per-obs vs cell-aggregate bounds */
     // ── Overlay config ──
-    HomotopyConfigLbw    homotopy;
-    SchedulerConfigLbw   scheduler;
-    EtaScheduleConfigLbw eta_schedule;
+    SchedulerMode        scheduler = SchedulerMode::ROUND_ROBIN;  // margin order of raking
     CalibConvergenceCfg  convergence_cfg;
-    CalibSorCfg          sor_cfg;
-    bool                 accelerate = false;  // SQUAREM outer loop for raking
-    bool                 jacobi_log = false;  // log path: freeze cell_lf at iter start (Jacobi semantics)
-    double               newton_tsvd_ratio = 1e-8;  // newton_kl: TSVD truncation ratio (Epic-H WH-e); <=0 falls back to 1e-8
-    double               ridge_lambda      = 0.0;   // Tikhonov ridge on dual λ: newton_kl H_pre[k,k]+=, greg N[j,j]+=; 0=off
+    int                  accelerate = -1;  // 1 on, 0 off, below 0 the default of the method: raking on, greenkhorn off
+    double               ridge_lambda      = 0.0;   // Tikhonov ridge on dual λ: newton_kl only, H[k,k]+=; 0=off
     // ── End overlay config ──
     void (*log_fn)(const char* msg, void* ctx);
     void* log_ctx;

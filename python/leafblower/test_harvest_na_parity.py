@@ -5,8 +5,11 @@ import subprocess
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from leafblower import harvest
+
+pytestmark = pytest.mark.usefixtures("current_r_package")
 
 
 def _make_fixture(seed: int = 1, n: int = 500, na_frac: float = 0.20):

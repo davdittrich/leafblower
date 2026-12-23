@@ -1,16 +1,7 @@
 #include "leafblower.h"
 #include "validation.hpp"
 #include "types.hpp"
-#include "oris.hpp"       // ORIS (Over-Relaxed Iterative Scaling)
-#include "raking.hpp"     // renamed hybrid
-#include "sinkhorn.hpp"   // KL Bregman Dykstra
-#include "greg.hpp"       // Newton QP chi2 (GREG, Deville-Sarnal 1992)
-#include "chebyshev.hpp"  // Chebyshev LP-based solver
-#include "cell_table.hpp" // estimate_M_cell for AUTO routing
-#include "calib_dispatch.hpp" // SC1: shared dispatch table (leafblower-rywn)
-#include "greenkhorn.hpp"
-#include "logit_calib.hpp"
-#include "newton_calib.hpp"
+#include "calib_dispatch.hpp"
 #include "design_effect.hpp"
 #include <cstring>
 #include <cstdio>
@@ -20,66 +11,11 @@
 #include <limits>
 #include <algorithm>
 
-static_assert(RK_ALG_ORIS == 1 && RK_ALG_ORIS_SOFT == 8,
-              "ORIS enum values frozen");
+static_assert(RK_ALG_ORIS == 1, "ORIS enum value frozen");  // slot 8 (was oris_soft) stays reserved
 
 #define LBW_NODISCARD [[nodiscard]]
 
-// SC1 (plan 07): the single lbw::kAlgNames table of record
-// (calib_dispatch.hpp) replaces this file's own copy. This file's previous
-// copy used different display spellings ("ORIS"/"ORIS-soft"/"(reserved)"/
-// "(gap)") for the same slots than r_bridge.cpp's lowercase-canonical
-// table; grepped R/Python test suites and R/harvest.R and found nothing
-// depends on that capitalization (it only ever fed rk_result_t's default
-// `message` free text) — converged on the canonical names below (see
-// 02-07-SUMMARY.md's observability finding).
-
-// CR-D11 (j7x8.11): void_t detection for a top-level n_bounds_violated field, so
-// the shared pack template surfaces the bound-violation diagnostic (parity with
-// r_bridge's has_n_bounds) instead of leaving Python/C callers at a stale 0 for
-// raking/greg/sinkhorn under the no-clamp cell contract.
-template <class T, class = void> struct has_n_bounds_c : std::false_type {};
-template <class T>
-struct has_n_bounds_c<T, std::void_t<decltype(std::declval<T&>().n_bounds_violated)>> : std::true_type {};
-
-template <typename R>
-static void pack_solver_result(rk_result_t* dst, const R& src, rk_algorithm_t alg) noexcept {
-    if (!dst) return;
-    dst->status                       = src.base.status;
-    dst->iterations                   = src.base.iterations;
-    dst->max_error                    = src.base.max_error;
-    dst->convergence_metric           = src.base.convergence_metric;
-    dst->convergence_rule             = src.base.convergence_rule;
-    dst->convergence_tol              = src.base.convergence_tol;
-    dst->convergence_iter             = src.base.convergence_iter;
-    dst->convergence_solver_objective        = src.base.convergence_solver_objective;
-    dst->convergence_minimized_metric = src.base.convergence_minimized_metric;
-    dst->best_error                   = src.base.best_error;
-    dst->best_iter                    = src.base.best_iter;
-    dst->mean_error                   = src.base.mean_error;
-    dst->kl                           = src.base.kl;
-    dst->chi2                         = src.base.chi2;
-    dst->grake_norm                   = src.base.grake_norm;
-    dst->l1_weight_change             = src.base.l1_weight_change;
-    dst->algorithm_used               = alg;
-    dst->metric_first_check           = src.base.metric_first_check;
-    dst->metric_prev_check            = src.base.metric_prev_check;
-    dst->prev_check_iter              = src.base.prev_check_iter;
-    std::strncpy(dst->message, src.message, sizeof(dst->message) - 1);
-    dst->message[sizeof(dst->message) - 1] = '\0';  // CXX.4: strncpy may not NUL-terminate
-    // CR-D11 (j7x8.11): surface the bound-violation diagnostic for results that
-    // carry it (raking/greg/sinkhorn now do); oris keeps its manual set below.
-    if constexpr (has_n_bounds_c<R>::value) {
-        dst->n_bounds_violated = src.n_bounds_violated;
-        dst->n_bounds_clamped  = src.n_bounds_clamped;
-    }
-}
-
-// SC1 (leafblower-rywn): narrow the shared, unconstrained lbw::DispatchResult
-// (calib_dispatch.hpp) into the ABI-frozen rk_result_t. The 4 superset-only
-// fields (n_projected_dims, lm_mu_final, sraa_demoted, plus the obs-level
-// best_weights vector) have no rk_result_t counterpart and are deliberately
-// NOT copied here (matches Python's existing, already-accepted behavior).
+// Copies a DispatchResult into the C result. lm_mu_final and best_weights have no field there.
 static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
     if (!dst) return;
     dst->status                       = dres.status;
@@ -88,6 +24,7 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
     dst->algorithm_used               = dres.alg_used;
     dst->mean_error                   = dres.mean_error;
     dst->kl                           = dres.kl;
+    dst->margin_kl                    = dres.marginal_kl;
     dst->chi2                         = dres.chi2;
     dst->l1_weight_change             = dres.l1_weight_change;
     dst->grake_norm                   = dres.grake_norm;
@@ -96,48 +33,12 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
     dst->convergence_tol              = dres.convergence_tol;
     dst->convergence_iter             = dres.convergence_iter;
     dst->convergence_solver_objective = dres.convergence_solver_objective;
-    dst->convergence_minimized_metric = dres.convergence_minimized_metric;
     dst->best_error                   = dres.best_error;
     dst->best_iter                    = dres.best_iter;
-    dst->metric_first_check           = dres.metric_first_check;
-    dst->metric_prev_check            = dres.metric_prev_check;
-    dst->prev_check_iter              = dres.prev_check_iter;
     dst->n_bounds_violated            = dres.n_bounds_violated;
     dst->n_bounds_clamped             = dres.n_bounds_clamped;
     std::strncpy(dst->message, dres.solver_message, sizeof(dst->message) - 1);
     dst->message[sizeof(dst->message) - 1] = '\0';
-}
-
-// Plan 02-05 (leafblower-rywn SC1): oris/oris_soft-only diagnostic fields
-// (sor_*/alm_*/homotopy_*/n_xcur_writes_per_iter_last/min_alpha_seen/
-// final_alpha/greedy_sweeps_taken/eta_final). rk_result_t already carries all
-// of these (pack_oris_result_c wrote them before this migration); the shared
-// pack_dispatch_result_c deliberately does NOT touch them so every OTHER
-// migrated solver keeps rk_result_init's memset/1.0 defaults untouched.
-// Called only from the RK_ALG_ORIS / RK_ALG_ORIS_SOFT dispatch branches,
-// immediately after pack_dispatch_result_c.
-static void pack_dispatch_oris_extras_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
-    if (!dst) return;
-    dst->n_xcur_writes_per_iter_last = dres.n_xcur_writes_per_iter_last;
-    dst->min_alpha_seen        = dres.min_alpha_seen;
-    dst->final_alpha           = dres.final_alpha;
-    dst->homotopy_levels_used  = dres.homotopy_levels_used;
-    dst->homotopy_final_factor = dres.homotopy_final_factor;
-    dst->greedy_sweeps_taken   = dres.greedy_sweeps_taken;
-    dst->eta_final             = dres.eta_final;
-    dst->sor_min_omega     = dres.sor_min_omega;
-    dst->sor_n_damped      = dres.sor_n_damped;
-    dst->sor_omega_mean    = dres.sor_omega_mean;
-    dst->sor_any_latched   = dres.sor_any_latched;
-    dst->sor_n_pinned_fb   = dres.sor_n_pinned_fb;
-    dst->sor_n_warmup_fb   = dres.sor_n_warmup_fb;
-    dst->sor_n_conv_fb     = dres.sor_n_conv_fb;
-    dst->sor_n_resid_grew  = dres.sor_n_resid_grew;
-    dst->sor_n_monotone_cd = dres.sor_n_monotone_cd;
-    dst->alm_capacity_mu_final = dres.alm_capacity_mu_final;
-    dst->alm_n_growth_events   = dres.alm_n_growth_events;
-    dst->alm_max_dual_norm     = dres.alm_max_dual_norm;
-    dst->alm_sum_drift         = dres.alm_sum_drift;
 }
 
 extern "C" {
@@ -147,40 +48,20 @@ void rk_params_init(rk_params_t* p) {
     memset(p, 0, sizeof(*p));
     p->min_weight    = 0.0;
     p->max_weight    = 5.0;
-    p->inner_max_iter = 500;
-    p->outer_max_iter = 50;
+    p->inner_max_iter = lbw::kDefaultMaxIter;
     p->tol_abs       = 1e-6;
     p->algorithm     = RK_ALG_AUTO;
     p->verbose       = 0;
-    p->epsilon       = 0.0;   /* deprecated: not read by any solver; see leafblower.h */
-    p->_reserved_lbfgs_m = 0;
     p->log_fn        = nullptr;
     p->log_ctx       = nullptr;
     p->bounds_mode   = RK_BOUNDS_CELL;  /* explicit for clarity; memset=0 already gives this */
-    p->homotopy.n_levels       = 1;
-    p->homotopy.start_factor   = 1.0;
-    p->homotopy.end_factor     = 1.0;
-    p->homotopy.budget_split_p = 0.5;
     p->scheduler               = RK_SCHED_ROUND_ROBIN;
-    p->eta_mode                = RK_ETA_FIXED;
-    p->eta_start               = 1.0;
-    p->eta_end                 = 1.0;
-    p->eta_schedule_power      = 0.5;
     p->pct_tol                 = 0.001;
     p->absolute_tol            = 0.0;
-    p->metric                  = 0;  /* MAX_ERR */
+    p->metric                  = -1; /* the default of the method */
     p->rule                    = 1;  /* IMPROVEMENT */
     p->stop_when               = 0;  /* ANY */
-    p->sor_enabled             = 1;
-    p->sor_auto                = 1;
-    p->sor_omega_init          = 1.0;
-    p->sor_omega_min           = 0.3;
-    p->sor_omega_fixed         = -1.0;
-    p->sor_omega_max           = 1.5;
-    p->sor_burnin              = 20;
-    p->sor_omega_mode_id       = 2;   /* default: iterate-change ||dX_free||^2 (e18t.9 SHIP) */
-    p->_pad_aa_33kz            = 0;
-    p->newton_tsvd_ratio       = 1e-8;  /* Epic-H WH-e: newton_kl TSVD truncation default */
+    p->accelerate              = -1;   /* the default of the method */
     p->ridge_lambda            = 0.0;   /* Tikhonov ridge on dual λ; 0.0 = off */
 }
 
@@ -189,15 +70,9 @@ void rk_result_init(rk_result_t* r) {
     memset(r, 0, sizeof(*r));
     r->best_error         = std::numeric_limits<double>::infinity();  /* Inf sentinel; R sees Inf not finite 1e308 */
     r->convergence_solver_objective = std::numeric_limits<double>::infinity();  /* Inf sentinel, consistent with best_error */
-    r->sor_min_omega      = 1.0;    /* non-ORIS default */
-    r->sor_omega_mean     = 1.0;    /* non-ORIS default */
     r->convergence_rule                 = 1;      /* IMPROVEMENT */
     r->convergence_tol                  = 0.001;
     r->convergence_iter                 = -1;     /* -1 = did not converge */
-    r->convergence_minimized_metric     = 0;
-    r->metric_first_check  = std::numeric_limits<double>::infinity();  /* Inf sentinel: not yet captured */
-    r->metric_prev_check   = std::numeric_limits<double>::infinity();  /* Inf sentinel: not yet captured */
-    r->prev_check_iter     = -1;                                       /* -1: not yet captured */
 }
 
 static int validate_inputs(int n, int K,
@@ -213,14 +88,16 @@ static int validate_inputs(int n, int K,
 }
 
 
-// Return contract: on RK_OK or RK_ERR_NOCONV, the output weight vector
-// satisfies Σ weights[i] = n (where n = number of observations). Solvers
-// enforce this invariant internally at exit (see src/oris.cpp,
-// src/raking.cpp post-exit normalize blocks).
+// Return contract: on every status except RK_ERR_INFEAS and RK_ERR_BADARG, a finite
+// output weight vector satisfies Σ weights[i] = n (n = number of observations) within
+// lbw::sum_n_slack(n). finalize_weights_buf enforces it and dispatch_solver checks it
+// (check_returned_weights). Non-finite weights give RK_ERR_NOCONV.
 // Third-party callers should NOT apply their own sum/mean normalization —
 // doing so silently invalidates bounds_mode="unit" strict-bounds guarantees,
 // because oris's water-fill clamps would be re-pushed above max_weight.
 // On RK_ERR_INFEAS / RK_ERR_BADARG the output weights are undefined.
+// Input design weights may have any positive scale: dispatch_solver scales them to
+// sum n at entry; a return before the solve leaves the buffer as passed.
 LBW_NODISCARD int rk_calibrate(int n, int K,
                                 double* weights,
                                 const int32_t** group_ids,
@@ -236,346 +113,35 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         rk_result_init(result);
     }
 
-    // Resolve algorithm before validation so the singularity guard knows which
-    // link function will be used. Guard against null cat_counts/group_ids/targets
-    // or invalid K/n — AUTO routing dereferences group_ids (estimate_M_cell) and
-    // targets[k][j] before validate_inputs runs (CR-D1/j7x8.1: direct C-ABI callers
-    // with algorithm=AUTO + NULL pointers segfaulted here; pybind pre-validates but
-    // other FFI callers do not). On a failed guard we fall through to the else and
-    // let validate_inputs reject the NULL/invalid inputs with RK_ERR_BADARG.
-    rk_algorithm_t alg;
-    bool auto_selected = false;
-    bool wh_g_severe_skew_accelerate = false;  // Epic-H WH-g: AUTO target-skew gate
-    int m_cell_est_cache = -1;  // SC1 (plan 07): in/out cache for lbw::route_auto
-    if (cat_counts && group_ids && targets && K > 0 && n > 0) {
-        switch (p->algorithm) {
-            case RK_ALG_RAKING:   alg = RK_ALG_RAKING; break;
-            case RK_ALG_ORIS:      alg = RK_ALG_ORIS;      break;
-            case RK_ALG_ORIS_SOFT: alg = RK_ALG_ORIS_SOFT; break;
-            case RK_ALG_SINKHORN:   alg = RK_ALG_SINKHORN;   break;
-            case RK_ALG_GREG:    alg = RK_ALG_GREG; break;
-            case RK_ALG_CHEBYSHEV:   alg = RK_ALG_CHEBYSHEV;   break;
-            case RK_ALG_GREENKHORN:  alg = RK_ALG_GREENKHORN;  break;
-            case RK_ALG_LOGIT:       alg = RK_ALG_LOGIT;       break;
-            case RK_ALG_NEWTON_KL:   alg = RK_ALG_NEWTON_KL;   break;
-            case RK_ALG_AUTO:
-            default: {
-                // SC1 (leafblower-rywn): the routing DECISION now lives in the
-                // single lbw::route_auto() (calib_dispatch.hpp, plan 07),
-                // shared with r_bridge.cpp's "auto" branch. This switch's job
-                // is now only to apply the decision (alg / auto_selected /
-                // wh_g_severe_skew_accelerate), not to compute it.
-                lbw::AutoRouteResult route = lbw::route_auto(
-                    n, K, group_ids, cat_counts, targets, m_cell_est_cache);
-                alg                          = route.algorithm;
-                auto_selected                = route.auto_selected;
-                wh_g_severe_skew_accelerate  = route.force_accelerate;
-                break;
-            }
-        }
-    } else {
-        alg = p->algorithm;
-    }
-
-    int rc = validate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result, alg);
-    if (rc != RK_OK) return rc;
-
-    // j7x8.21: reject non-finite / non-positive homotopy factors at the c_api boundary
-    // (mirrors the r_bridge .Call check). A NaN/Inf factor flows into the geometric
-    // schedule k_start*pow(k_end/k_start,frac) → NaN current_max_weight; a NaN
-    // start_factor also silently disables the CR-D20 tightest-level guard.
-    if (!std::isfinite(p->homotopy.start_factor) || p->homotopy.start_factor <= 0.0 ||
-        !std::isfinite(p->homotopy.end_factor)   || p->homotopy.end_factor   <= 0.0) {
-        if (result)
+    // GH1-F75: a number that names no method is an error, never a silent AUTO run.
+    const int requested = static_cast<int>(p->algorithm);
+    if (requested != RK_ALG_AUTO &&
+        (requested < 0 || requested >= lbw::kAlgNamesLen || lbw::kAlgNames[requested][0] == '\0')) {
+        if (result) {
+            result->status = RK_ERR_BADARG;
             std::snprintf(result->message, sizeof(result->message),
-                "homotopy start/end factor must be finite and > 0");
+                "algorithm %d names no method", requested);
+        }
         return RK_ERR_BADARG;
     }
+    int rc = validate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result, p->algorithm);
+    if (rc != RK_OK) return rc;
 
-    // Build CalibState
+    std::vector<std::vector<double>> target_store;
+    std::vector<const double*> target_ptrs = lbw::targets_over_sum(K, cat_counts, targets, target_store);
+
     lbw::CalibState st;
-    st.n = n; st.K = K;
-    st.weights = weights;
-    st.group_ids = group_ids;
-    st.cat_counts = cat_counts;
-    st.targets = targets;
-    st.min_weight    = p->min_weight;
-    st.max_weight    = p->max_weight;
-    st.tol_abs       = p->tol_abs;
-    st.inner_max_iter = p->inner_max_iter;
-    st.outer_max_iter = p->outer_max_iter;
-    st.verbose       = p->verbose;
-    // types.hpp: "true iff AUTO routing selected ORIS" — precise per-algorithm
-    // semantics (R's pre-existing, fixture-pinned behavior). Plan 07 found this
-    // site previously set the flag true for ANY AUTO pick (including
-    // newton_kl/raking), a latent divergence from r_bridge.cpp; adopted R's
-    // narrower contract since only oris_solve() reads this (verbose prefix
-    // only, no result-field impact) — see leafblower-* filed alongside this
-    // migration.
-    st.oris_auto_selected = auto_selected && (alg == RK_ALG_ORIS);
-    st.bounds_mode   = p->bounds_mode;
-    st.log_fn        = p->log_fn;
-    st.log_ctx       = p->log_ctx;
-    // Thread overlay config
-    st.homotopy.n_levels        = p->homotopy.n_levels;
-    st.homotopy.start_factor    = p->homotopy.start_factor;
-    st.homotopy.end_factor      = p->homotopy.end_factor;
-    st.homotopy.budget_split_p  = p->homotopy.budget_split_p;
-    st.scheduler.mode           = (p->scheduler == RK_SCHED_GREEDY)
-                                    ? lbw::SchedulerMode::GREEDY
-                                    : lbw::SchedulerMode::ROUND_ROBIN;
-    st.eta_schedule.mode        = (p->eta_mode == RK_ETA_TANG_DYNAMIC)
-                                    ? lbw::EtaScheduleMode::TANG_DYNAMIC
-                                    : lbw::EtaScheduleMode::FIXED;
-    st.eta_schedule.eta_start     = p->eta_start;
-    st.eta_schedule.eta_end       = p->eta_end;
-    st.eta_schedule.schedule_power = p->eta_schedule_power;
-    st.convergence_cfg.pct_tol      = p->pct_tol;
-    st.convergence_cfg.absolute_tol = p->absolute_tol;
-    st.convergence_cfg.metric       = static_cast<lbw::CalibMetric>(p->metric);
-    st.convergence_cfg.rule         = static_cast<lbw::CalibRule>(p->rule);
-    st.convergence_cfg.stop_when    = static_cast<lbw::CalibStopWhen>(p->stop_when);
-    st.sor_cfg.enabled              = (p->sor_enabled != 0);
-    st.sor_cfg.auto_adapt           = (p->sor_auto != 0);
-    st.sor_cfg.omega_init           = p->sor_omega_init;
-    st.sor_cfg.omega_min            = p->sor_omega_min;
-    st.sor_cfg.omega_fixed          = p->sor_omega_fixed;
-    st.sor_cfg.omega_max            = p->sor_omega_max;
-    st.sor_cfg.burnin               = p->sor_burnin;
-    st.sor_cfg.omega_mode_id        = p->sor_omega_mode_id;
-    st.newton_tsvd_ratio            = p->newton_tsvd_ratio;  /* Epic-H WH-e */
-    // CR-D5 (j7x8.5) parity: capture the user's own accelerate request BEFORE
-    // the severe-skew AUTO override below, so a newton_kl fallback can restore
-    // it. Plan 07 found this site previously never restored st.accelerate
-    // after a severe-skew ORIS primary fell back (r_bridge.cpp did) — adopted
-    // R's behavior since its fixtures pin it — see leafblower-* filed
-    // alongside this migration.
-    const bool accel_backup = (p->accelerate != 0);
-    if (wh_g_severe_skew_accelerate) {
-        // Epic-H WH-g: severe-skew K≥5 AUTO routes to oris with SRAA enabled.
-        st.accelerate = true;
-    }
-    if (p->accelerate)                  /* PY-2: explicit opt-in to SRAA */
-        st.accelerate = true;
-    if (p->alm_penalty > 0.0)           /* PY-2: ALM penalty coefficient */
-        st.alm.mu = p->alm_penalty;
-    st.ridge_lambda = p->ridge_lambda;  /* Tikhonov ridge on dual λ */
-    // Only the auto-fallback path needs this; skip O(n) copy for explicit method calls.
-    const std::vector<double> weights_backup = (p->algorithm == RK_ALG_AUTO)
-        ? std::vector<double>(weights, weights + n)
-        : std::vector<double>();
-    int status;
-    int iterations;
-    double max_error;
-    rk_algorithm_t used;
-
-    if (alg == RK_ALG_RAKING) {
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling the raking solver + a manual field copy
-        // directly. sraa_demoted is a superset-only DispatchResult field
-        // with no rk_result_t counterpart (pack_dispatch_result_c) — Python's
-        // result dict is unaffected, exactly as before this migration.
-        lbw::DispatchResult dres_rk;
-        lbw::dispatch_solver(alg, st, dres_rk);
-        pack_dispatch_result_c(result, dres_rk);
-        status = dres_rk.status;
-        iterations = dres_rk.iterations;
-        max_error = dres_rk.max_error;
-        used = RK_ALG_RAKING;
-    } else if (alg == RK_ALG_SINKHORN) {
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::sinkhorn_solve + pack_solver_result directly.
-        lbw::DispatchResult dres;
-        lbw::dispatch_solver(alg, st, dres);
-        pack_dispatch_result_c(result, dres);
-        return dres.status;
-    } else if (alg == RK_ALG_GREG) {
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::greg_solve + pack_solver_result directly.
-        lbw::DispatchResult dres;
-        lbw::dispatch_solver(alg, st, dres);
-        pack_dispatch_result_c(result, dres);
-        return dres.status;
-    } else if (alg == RK_ALG_GREENKHORN) {
-        /* Direct C API callers bypass R-layer validation.
-           Caller must ensure min_weight < max_weight. */
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::greenkhorn_solve + pack_solver_result directly.
-        lbw::DispatchResult dres_gk;
-        lbw::dispatch_solver(alg, st, dres_gk);
-        // Solver stores calibrated weights only in best_weights, not in st.weights.
-        // Copy to caller buffer on all exits (RK_OK, NOCONV, BUDGET); mirrors
-        // r_bridge.cpp's centralized greenkhorn/logit weights copy-back after
-        // the solver dispatch chain.
-        if (!dres_gk.best_weights.empty() &&
-            static_cast<int>(dres_gk.best_weights.size()) == n)
-            std::copy(dres_gk.best_weights.begin(),
-                      dres_gk.best_weights.end(), weights);
-        pack_dispatch_result_c(result, dres_gk);
-        used = RK_ALG_GREENKHORN;
-        status = dres_gk.status;
-        iterations = dres_gk.iterations;
-        max_error = dres_gk.max_error;
-    } else if (alg == RK_ALG_LOGIT) {
-        /* Direct C API callers bypass R-layer validation.
-           Caller must ensure max_weight is finite and > min_weight. */
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::logit_calibrate + pack_solver_result directly.
-        lbw::DispatchResult dres_lg;
-        lbw::dispatch_solver(alg, st, dres_lg);
-        // Solver stores calibrated weights only in best_weights, not in st.weights.
-        // Copy to caller buffer on all exits (RK_OK, NOCONV, BUDGET); mirrors
-        // r_bridge.cpp's centralized greenkhorn/logit weights copy-back after
-        // the solver dispatch chain.
-        if (!dres_lg.best_weights.empty() &&
-            static_cast<int>(dres_lg.best_weights.size()) == n)
-            std::copy(dres_lg.best_weights.begin(),
-                      dres_lg.best_weights.end(), weights);
-        pack_dispatch_result_c(result, dres_lg);
-        used = RK_ALG_LOGIT;
-        status = dres_lg.status;
-        iterations = dres_lg.iterations;
-        max_error = dres_lg.max_error;
-    } else if (alg == RK_ALG_NEWTON_KL) {
-        // SC1 (leafblower-rywn): routed through the shared dispatch table
-        // instead of calling lbw::newton_calibrate + pack_newton_result_c
-        // directly. Reusing pack_dispatch_oris_extras_c here (rather than a near-duplicate
-        // "newton extras" packer) is exact: DispatchResult's default-
-        // constructed ORIS-only-field values (min_alpha_seen=1.0,
-        // final_alpha=1.0, homotopy_final_factor=1.0, all others 0/0.0) are
-        // byte-identical to what pack_newton_result_c hardcoded, and the
-        // new RK_ALG_NEWTON_KL dispatch arm deliberately leaves those fields
-        // untouched — so this reproduces the pre-migration reset exactly.
-        // The AUTO-fallback branch below still calls pack_newton_result_c
-        // directly on a NewtonCalibResult; unchanged (plan 07 owns AUTO).
-        lbw::DispatchResult dres_nk;
-        lbw::dispatch_solver(alg, st, dres_nk);
-        pack_dispatch_result_c(result, dres_nk);
-        pack_dispatch_oris_extras_c(result, dres_nk);
-        for (int i = 0; i < n; i++) weights[i] = st.weights[i];
-        return dres_nk.status;
-    } else {
-        if (alg == RK_ALG_CHEBYSHEV) {
-            // kxna.23: reject inner_max_iter < 1 BEFORE the ~5-iter ORIS warm-start
-            // below (the shared-table solver arm guards this too, but only AFTER
-            // the wasted warm-start solve). Mirror the solver's exact message.
-            if (st.inner_max_iter < 1) {
-                lbw::ChebyshevResult r;
-                r.base.status = RK_ERR_BADARG;
-                std::snprintf(r.message, sizeof(r.message),
-                    "chebyshev: inner_max_iter (%d) must >= 1", st.inner_max_iter);
-                pack_solver_result(result, r, alg);
-                return r.base.status;
-            }
-            // SC1 (leafblower-rywn): routed through the shared dispatch table
-            // instead of running the oris warm-start + solver call +
-            // pack_solver_result inline. best_weights is deliberately NOT copied into the
-            // caller's `weights` buffer here: the solver already mutates
-            // st.weights (aliased to `weights`) in place on every path that
-            // reaches it, matching sinkhorn/greg/raking's in-place contract;
-            // rk_result_t has no best_weights field (pack_dispatch_result_c).
-            lbw::DispatchResult dres_cheb;
-            lbw::dispatch_solver(alg, st, dres_cheb);
-            pack_dispatch_result_c(result, dres_cheb);
-            return dres_cheb.status;
-        } else if (alg == RK_ALG_ORIS_SOFT) {
-            // SC1 (plan 07 Task 3): st.use_admm_capacity now set inside
-            // dispatch_solver's RK_ALG_ORIS_SOFT arm (calib_dispatch.hpp) --
-            // no caller-side assignment needed.
-            /* capacity_penalty for oris_soft: direct C API callers bypass R-layer validation.
-               Contract: p.capacity_penalty <= 0.0 selects auto (M_cell/n from estimate_M_cell);
-               positive value is used directly. Callers must validate range externally. */
-            if (p->capacity_penalty > 0.0) {
-                st.alm.capacity_mu = p->capacity_penalty;
-            } else {
-                // SC1 (plan 07): shares m_cell_est_cache with route_auto above
-                // (lbw::resolve_m_cell_est) -- inert here since AUTO never
-                // resolves to RK_ALG_ORIS_SOFT (this branch only runs for an
-                // explicit p->algorithm==RK_ALG_ORIS_SOFT call), but keeps
-                // both bridges' oris_soft capacity resolution going through
-                // the same single M_cell/n helper.
-                const int M_cell_est = lbw::resolve_m_cell_est(
-                    n, K, group_ids, cat_counts, m_cell_est_cache);
-                st.alm.capacity_mu = (n > 0) ? static_cast<double>(M_cell_est) / n : 1.0;
-            }
-            // SC1 (leafblower-rywn): routed through the shared dispatch
-            // table instead of calling lbw::oris_solve + pack_oris_result_c
-            // directly. capacity_penalty resolution above stays on the
-            // caller side (use_admm_capacity itself now lives in the shared
-            // arm -- see comment there).
-            lbw::DispatchResult dres_os;
-            lbw::dispatch_solver(RK_ALG_ORIS_SOFT, st, dres_os);
-            status = dres_os.status;
-            iterations = dres_os.iterations;
-            max_error = dres_os.max_error;
-            used = RK_ALG_ORIS_SOFT;
-            if (result) {
-                pack_dispatch_result_c(result, dres_os);
-                pack_dispatch_oris_extras_c(result, dres_os);
-            }
-        } else {
-            // Default / ORIS: paper-faithful algBCD at C=0 (src/oris.cpp)
-            // SC1 (leafblower-rywn): routed through the shared dispatch table
-            // instead of calling lbw::oris_solve + pack_oris_result_c
-            // directly.
-            lbw::DispatchResult dres_or;
-            lbw::dispatch_solver(RK_ALG_ORIS, st, dres_or);
-            status = dres_or.status;
-            iterations = dres_or.iterations;
-            max_error = dres_or.max_error;
-            used = RK_ALG_ORIS;
-            if (result) {
-                pack_dispatch_result_c(result, dres_or);
-                pack_dispatch_oris_extras_c(result, dres_or);
-            }
-        }
-    }
-
-    // Auto-fallback: if primary solver NOCONV or BUDGET, retry with newton_kl.
-    // Parity with r_bridge.cpp — both NOCONV and BUDGET indicate "still
-    // improving, ran out of iterations" and should fall back. STALL stays put
-    // (at constrained optimum, fallback won't help).
-    if ((status == RK_ERR_NOCONV || status == RK_ERR_BUDGET)
-        && p->algorithm == RK_ALG_AUTO) {
-        if (p->verbose >= 1)
-            st.log("auto: primary NOCONV; retrying with newton_kl");
-        std::copy(weights_backup.begin(), weights_backup.end(), weights);
-        st.accelerate = accel_backup;  // CR-D5: undo severe-skew ORIS override
-        // SC1 (plan 07): dispatch through the shared table like every other
-        // branch, into a FRESH DispatchResult (not the primary's dres_*) —
-        // its default-constructed ORIS-only fields ARE the documented
-        // non-ORIS reset (1.0/0/1.0/...), so pack_dispatch_oris_extras_c
-        // reproduces pack_newton_result_c's old hardcoded reset with zero
-        // special-case code (same finding plan 02-06 made for the explicit
-        // newton_kl branch). pack_newton_result_c is retired.
-        lbw::DispatchResult dres_fb;
-        lbw::dispatch_solver(RK_ALG_NEWTON_KL, st, dres_fb);
-        status     = dres_fb.status;
-        iterations = dres_fb.iterations;
-        max_error  = dres_fb.max_error;
-        used       = RK_ALG_NEWTON_KL;
-        if (result) {
-            pack_dispatch_result_c(result, dres_fb);
-            pack_dispatch_oris_extras_c(result, dres_fb);
-        }
-        for (int i = 0; i < n; i++) weights[i] = st.weights[i];
-    }
-
-    if (result) {
-        result->status = status;
-        result->iterations = iterations;
-        result->max_error = max_error;
-        result->algorithm_used = used;
-        if (result->message[0] == '\0') {
-            const int idx = static_cast<int>(used);
-            const char* name = (idx >= 0 && idx < lbw::kAlgNamesLen)
-                ? lbw::kAlgNames[idx] : "unknown";
-            snprintf(result->message, sizeof(result->message),  // CXX.4: was literal 256
-                     "%s: %d iters, max_error=%.2e",
-                     name, iterations, max_error);
-        }
-    }
-    return status;
+    lbw::init_calib_state(st, n, K, *p, weights, group_ids, cat_counts, target_ptrs.data());
+    lbw::DispatchResult dres;
+    lbw::dispatch_solver(p->algorithm, st, dres);
+    pack_dispatch_result_c(result, dres);
+    // sinkhorn, greg, chebyshev and newton_kl leave an empty message empty.
+    const bool summary = requested != RK_ALG_SINKHORN && requested != RK_ALG_GREG &&
+                         requested != RK_ALG_CHEBYSHEV && requested != RK_ALG_NEWTON_KL;
+    if (result && summary && result->message[0] == '\0')
+        std::snprintf(result->message, sizeof(result->message), "%s: %d iters, max_error=%.2e",
+                      lbw::kAlgNames[dres.alg_used], dres.iterations, dres.max_error);
+    return dres.status;
 }
 
 int rk_design_effect(

@@ -6,16 +6,15 @@
 test_that("chi2-spec: T=0 bin contributes zero (not delta^2)", {
   set.seed(7)
   n <- 2000L
-  # Variable 'a' has 3 categories; category "3" has T=0 (absent from target).
+  # Variable 'a' has 3 categories; category "3" has T=0, and the floor keeps mass in it.
   data <- data.frame(
     a = factor(sample(c("1", "2", "3"), n, replace = TRUE,
                       prob = c(0.4, 0.4, 0.2)))
   )
-  # Only categories "1" and "2" are in target; "3" is deliberately absent.
-  target <- list(a = c("1" = 0.5, "2" = 0.5))
+  target <- list(a = c("1" = 0.5, "2" = 0.5, "3" = 0))
   w <- leafblower::harvest(data, target, method = "raking",
-                            max_iterations = 500,
-                            convergence = list(absolute = 1e-8),
+                            max_iterations = 500, min_weight = 0.2,
+                            convergence = list(metric = "max_err", absolute = 1e-8),
                             attach_weights = FALSE)
   result <- attr(w, "result")
   chi2_lb <- result$chi2
@@ -24,9 +23,8 @@ test_that("chi2-spec: T=0 bin contributes zero (not delta^2)", {
   # Bins with T=0 contribute 0 by Cochran 1954 expected-count rule.
   W   <- sum(w)
   obs <- tapply(w, data$a, sum)  # bucket aggregates
-  # Only "1" and "2" are in target; sum-to-1 check
   chi2_spec <- 0
-  for (cat in names(target$a)) {
+  for (cat in c("1", "2")) {
     T_j   <- target$a[[cat]]
     pop_j <- T_j * W
     obs_j <- if (cat %in% names(obs)) obs[[cat]] else 0
@@ -59,7 +57,7 @@ test_that("chi2-spec: rare bin (T~1e-4) not distorted by floor", {
   target <- list(b = c("1" = 1 - T_rare, "2" = T_rare))
   w <- leafblower::harvest(data, target, method = "raking",
                             max_iterations = 200,
-                            convergence = list(absolute = 1e-8),
+                            convergence = list(metric = "max_err", absolute = 1e-8),
                             attach_weights = FALSE)
   result <- attr(w, "result")
   chi2_lb <- result$chi2

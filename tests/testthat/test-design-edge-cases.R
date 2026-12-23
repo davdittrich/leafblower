@@ -13,31 +13,18 @@ test_that("design_effect errors when sum(weights) <= 0", {
   expect_error(design_effect(c(0, 0, 0)), regexp = "positive|sum", ignore.case = TRUE)
 })
 
-# RVAL.5: R-level guard fires BEFORE .Call in 1-arg path.
-# Tests are specific to the R-layer message so they distinguish R guard from C++ guard.
+# RVAL.5 / GH1-F16: design_effect_compute (C++) owns the value checks; R keeps the type gate.
 
-test_that("RVAL.5: 1-arg design_effect R-level guard catches NA weights", {
-  expect_error(
-    design_effect(c(1, NA, 3)),
-    regexp = "weights.*NA|NA.*weights",
-    ignore.case = TRUE
-  )
+test_that("RVAL.5: 1-arg design_effect: the core rejects NA weights", {
+  expect_error(design_effect(c(NA, 1, 3)), regexp = "weights\\[0\\] not finite")
 })
 
-test_that("RVAL.5: 1-arg design_effect R-level guard catches Inf weights", {
-  expect_error(
-    design_effect(c(1, Inf, 3)),
-    regexp = "weights.*finite|finite.*weights",
-    ignore.case = TRUE
-  )
+test_that("RVAL.5: 1-arg design_effect: the core rejects Inf weights", {
+  expect_error(design_effect(c(1, Inf, 3)), regexp = "weights\\[1\\] not finite")
 })
 
-test_that("RVAL.5: 1-arg design_effect R-level guard catches zero-sum weights", {
-  expect_error(
-    design_effect(c(-1, 0, 1)),
-    regexp = "sum.*weights.*positive|weights.*sum.*positive",
-    ignore.case = TRUE
-  )
+test_that("RVAL.5: 1-arg design_effect: the core rejects zero-sum weights", {
+  expect_error(design_effect(c(0, 0, 0)), regexp = "sum\\(weights\\) must be positive")
 })
 
 test_that("RVAL.5: 1-arg design_effect R-level guard catches non-numeric weights", {
@@ -95,8 +82,7 @@ test_that("design_effect 4-arg errors on level not in target", {
 })
 
 test_that("design_effect 4-arg collinear margins returns finite deff_H", {
-  # Two perfectly-collinear margins. The C++ core uses Gill-Murray-Wright pre-perturbation
-  # so dpotrf never fails; result is finite (no crash, no warning from rank_def path).
+  # Two perfectly collinear margins span the same space as one of them.
   set.seed(42)
   n <- 20L; w <- rep(1.0, n); y <- rnorm(n)
   data <- data.frame(
@@ -117,7 +103,7 @@ test_that("dtkn.7: 4-arg design_effect enforces the weight contract like 1-arg (
   target <- list(g = c(a = 0.5, b = 0.5))
   good <- rep(1.0, n)
   # 4-arg path (outcome+data+target) previously bypassed these checks -> silent to C.
-  expect_error(design_effect(c(good[-1], NA),   outcome = y, data = data, target = target), "NA")
+  expect_error(design_effect(c(good[-1], NA),   outcome = y, data = data, target = target), "not finite")
   expect_error(design_effect(c(good[-1], Inf),  outcome = y, data = data, target = target), "finite")
   expect_error(design_effect(rep(0, n),         outcome = y, data = data, target = target), "positive")
   expect_error(design_effect(as.character(good), outcome = y, data = data, target = target), "numeric")

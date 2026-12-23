@@ -1,17 +1,7 @@
-# Prefer fulldata if available (main repo); fall back to standard bench data in worktree.
-src_candidates <- c(
-  "benchmarks/stepstone_fulldata_bench_data.parquet",
-  "benchmarks/stepstone_bench_data.parquet"
-)
-src <- Filter(file.exists, src_candidates)[1]
-stopifnot(!is.na(src))
-
-tg_candidates <- c(
-  "benchmarks/stepstone_fulldata_bench_targets.json",
-  "benchmarks/stepstone_bench_targets.json"
-)
-tg_src <- Filter(file.exists, tg_candidates)[1]
-stopifnot(!is.na(tg_src))
+# Simulated data only: git tracks the output, so it must never hold respondent rows.
+src <- "benchmarks/stepstone_bench_data.parquet"
+tg_src <- "benchmarks/stepstone_bench_targets.json"
+stopifnot(file.exists(src), file.exists(tg_src))
 
 data <- arrow::read_parquet(src)
 set.seed(42)

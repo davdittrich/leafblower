@@ -15,7 +15,7 @@ not an R↔Python parity test, so the fixture is generated independently here.
 Formulas mirror compute_cell_metrics (src/calib_dispatch.hpp:239), kMetricEps=1e-10:
   S_p    = Σ_{i∈cat(k,j)} w_i / W        (achieved proportion, W = Σw)
   maxerr = max_{k,j} |S_p − T_kj|                              (errRp, MAX)
-  kl     = max_k Σ_j [T>0] T·log((T+ε)/(S_p+ε))               (reverse-KL, MAX)
+  kl     = max_k Σ_j [T>0] t·h((S_p−T)/t) + [T=0] S_p,  t=T+ε, h(x)=x−log(1+x)  (MAX)
   chi2   = Σ_{k,j: pop>ε} (obs − pop)² / pop,  obs=Σw, pop=T·W (Pearson)
 
 Per-method tolerances match the R gate (see its header for the empirical sweep).
@@ -34,6 +34,7 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
+from leafblower.test_oris_best_reached import _kl
 
 _EPS = 1e-10
 
@@ -47,7 +48,6 @@ _TOL = {
     "chebyshev":  (1e-8, 1e-8, 1e-5),   # CR-A2 landed → GREEN
     "newton_kl":  (1e-8, 1e-8, 1e-5),   # BLAS reassociation
     "oris":       (1e-8, 1e-8, 1e-5),
-    "oris_soft":  (1e-8, 1e-8, 1e-5),
     # "auto" is R-only (R harvest dispatches; Python API rejects it) — omitted.
 }
 
@@ -76,8 +76,7 @@ def _rederive(w, df, target):
         T = np.array([tv[c] for c in cats], dtype=np.float64)
         Sp = obs / W
         maxerr = max(maxerr, float(np.max(np.abs(Sp - T))))
-        kl_k = float(np.sum(np.where(T > 0, T * np.log((T + _EPS) / (Sp + _EPS)), 0.0)))
-        kl = max(kl, kl_k)
+        kl = max(kl, _kl(T, Sp))
         pop = T * W
         chi2 += float(np.sum(np.where(pop > _EPS, (obs - pop) ** 2 / pop, 0.0)))
     return maxerr, kl, chi2
@@ -99,3 +98,37 @@ def test_returned_weights_realize_reported_metrics(method):
     assert abs(maxerr - r["max_error"]) < t[0], f"max_error mismatch for {method}"
     assert abs(kl     - r["kl"])        < t[1], f"kl mismatch for {method}"
     assert abs(chi2   - r["chi2"])      < t[2], f"chi2 mismatch for {method}"
+
+
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("method", list(_TOL.keys()))
+def test_margin_kl_is_the_sum_over_the_margins_of_the_returned_weights(method, missing):
+    """GH #1 F104. Targets beyond the cap keep the sum far from 0 for a bounded method.
+    A margin counts the weight of the rows that have a category."""
+    df, _ = _fixture()
+    target = {"x": {"a": 0.6, "b": 0.3, "c": 0.1}, "y": {"p": 0.7, "q": 0.3}}
+    if missing:
+        df = df.astype(object)
+        df.loc[::7, "x"] = None
+        df.loc[::11, "y"] = None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, target, method=method, max_weight=1.3, attach_weights=False)
+    w = np.asarray(out["weights"], dtype=np.float64)
+    want = 0.0
+    for v, tv in target.items():
+        obs = np.array([w[(df[v] == c).to_numpy()].sum() for c in tv])
+        want += _kl(np.array(list(tv.values())), obs / obs.sum())
+    assert out["result"]["margin_kl"] == pytest.approx(want, rel=1e-8, abs=1e-12)
+
+
+def test_oris_reports_max_error_of_returned_weights():
+    """GH #1 T1: with an absolute stop the reported max_error is the returned one."""
+    df = pd.DataFrame({"g": pd.Categorical(["x", "y", "y", "y"])})
+    target = {"g": {"x": 0.63, "y": 0.37}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = harvest(df, target, method="oris", max_weight=2.5,
+                      convergence={"metric": "max_err", "absolute": 0.001}, attach_weights=False)
+    returned, _, _ = _rederive(np.asarray(out["weights"], dtype=np.float64), df, target)
+    assert out["result"]["max_error"] == pytest.approx(returned, rel=1e-10)

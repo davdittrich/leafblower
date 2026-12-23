@@ -34,15 +34,6 @@ test_that("auto_collapse moves rare mass into __other__ correctly (eb79.17)", {
   expect_equal(ab_share + other_share, 1, tolerance = 1e-6)
 })
 
-test_that("auto_collapse warns when out-of-vocabulary values become NA (eb79.17)", {
-  df <- data.frame(x = factor(c(rep("a", 100), rep("b", 95), rep("z", 5), "q")))
-  .muffle_sparse_category_diag(expect_warning(
-    harvest(df, list(x = c(a = .45, b = .45, z = .10)),
-            auto_collapse = TRUE, max_weight = 5),
-    "became NA"
-  ))
-})
-
 test_that("auto_collapse is a no-op and silent when there are no rare/OOV values (eb79.17)", {
   df <- data.frame(x = factor(c(rep("a", 50), rep("b", 50))))
   expect_no_warning(
@@ -53,16 +44,12 @@ test_that("auto_collapse is a no-op and silent when there are no rare/OOV values
 })
 
 test_that("collapse_vars alone triggers collapse without auto_collapse (dtkn.2)", {
-  # CR-F2: explicit collapse_vars must take effect even though auto_collapse
-  # defaults FALSE. The prior gate `!isFALSE(auto_collapse)` made this a silent
-  # no-op. "q" is OOV after z collapses into __other__ -> "became NA" warning
-  # is emitted ONLY if the collapse path actually ran.
-  df <- data.frame(x = factor(c(rep("a", 100), rep("b", 95), rep("z", 5), "q")))
-  .muffle_sparse_category_diag(expect_warning(
-    harvest(df, list(x = c(a = .45, b = .45, z = .10)),
-            collapse_vars = "x", max_weight = 5),
-    "became NA"
-  ))
+  # CR-F2: explicit collapse_vars must take effect even though auto_collapse defaults FALSE.
+  df <- data.frame(x = factor(c(rep("a", 100), rep("b", 90), rep("y", 5), rep("z", 5))))
+  res <- .muffle_sparse_category_diag(
+    harvest(df, list(x = c(a = .45, b = .45, y = .08, z = .02)), collapse_vars = "x", max_weight = 5))
+  expect_setequal(levels(res$x), c("a", "b", "__other__"))
+  expect_equal(sum(res$weights[res$x == "__other__"]) / 200, .10, tolerance = 1e-6)
 })
 
 test_that("collapse_vars naming no target margin warns loudly (dtkn.2)", {

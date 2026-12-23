@@ -1,7 +1,7 @@
 """benchmarks/study/python/leafblower_adapter.py -- WU-7 (leafblower-2ouc.8).
 
-Uniform-contract Python adapters wrapping leafblower's OWN 9 solver methods
-(oris, oris_soft, raking, sinkhorn, greenkhorn, chebyshev, greg, logit,
+Uniform-contract Python adapters wrapping leafblower's OWN 8 solver methods
+(oris, raking, sinkhorn, greenkhorn, chebyshev, greg, logit,
 newton_kl), timed under TWO build variants (portable / native).
 
 STRICT SEPARATION (user constraint, 2026-07-08): this file calls leafblower
@@ -69,15 +69,16 @@ with open(_STUDY_DIR / "spec" / "status_enum.json") as _f:
     _STATUS_ENUM = set(json.load(_f)["$defs"]["StatusEnum"]["enum"])
 
 LBW_METHODS = [
-    "oris", "oris_soft", "raking", "sinkhorn", "greenkhorn",
+    "oris", "raking", "sinkhorn", "greenkhorn",
     "chebyshev", "greg", "logit", "newton_kl",
 ]
 
 # RK_* status code (leafblower.h) -> harmonized enum. Direct 1:1 map for the
-# codes harvest() RETURNS normally (0,1,4,5). Codes 2 (infeasible) and 3
+# codes harvest() RETURNS normally (0,1,4,5,6). 6 (best reached) is a stall: stopped
+# early, valid weights, tolerance missed. Codes 2 (infeasible) and 3
 # (bad_arg) are ONLY ever raised (RuntimeError / ValueError respectively,
 # python/leafblower/_harvest.py:658-668) -- they never reach this map.
-_LBW_STATUS_MAP = {0: "converged", 1: "no_conv", 4: "budget", 5: "stall"}
+_LBW_STATUS_MAP = {0: "converged", 1: "no_conv", 4: "budget", 5: "stall", 6: "stall"}
 
 
 def _peak_rss_bytes() -> int:
@@ -146,7 +147,7 @@ def run_leafblower(problem: dict, method: str, build: str, thread: Optional[int]
                 min_weight=problem["bounds"]["min"],
                 max_weight=problem["bounds"]["max"],
                 design_weights=problem["design_weights"],
-                convergence={"absolute": problem["tol"]},
+                convergence={"metric": "max_err", "absolute": problem["tol"]},
                 attach_weights=False,
             )
         except RuntimeError as e:

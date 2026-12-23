@@ -29,6 +29,7 @@ sys.path.insert(0, str(_STUDY_DIR / "common"))
 from leafblower_adapter import (  # noqa: E402
     LBW_METHODS,
     LEAFBLOWER_PY_ADAPTERS,
+    _LBW_STATUS_MAP,
     _REPO_ROOT,
     run_leafblower,
 )
@@ -47,6 +48,10 @@ STATUS_ENUM = {
 }
 
 
+def test_status_6_best_reached_maps_to_stall():
+    assert _LBW_STATUS_MAP[6] == "stall"
+
+
 @pytest.fixture(scope="module")
 def toy():
     return load_problem_spec(_STUDY_DIR / "spec" / "toy_inline.json")
@@ -58,7 +63,7 @@ def _read_weights(weights_ref: str):
 
 
 # ---------------------------------------------------------------------------
-# Contract-shape checks (all 9 methods)
+# Contract-shape checks (all 8 methods)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("method", LBW_METHODS)
@@ -75,11 +80,11 @@ def test_contract_shape(toy, method):
 
 
 # ---------------------------------------------------------------------------
-# LEAFBLOWER_PY_ADAPTERS registry: 9 entries, leafblower_<method>_py keys
+# LEAFBLOWER_PY_ADAPTERS registry: 8 entries, leafblower_<method>_py keys
 # ---------------------------------------------------------------------------
 
-def test_registry_has_nine_entries():
-    assert len(LEAFBLOWER_PY_ADAPTERS) == 9
+def test_registry_has_eight_entries():
+    assert len(LEAFBLOWER_PY_ADAPTERS) == 8
     assert set(LEAFBLOWER_PY_ADAPTERS.keys()) == {f"leafblower_{m}_py" for m in LBW_METHODS}
 
 
@@ -104,7 +109,7 @@ def test_registry_entry_is_callable_and_contract_shaped(toy):
 # scale_A = 2 / (1+1) = 1, scale_B = 2 / (2+2) = 0.5, so
 #   w = (1*1, 1*1, 2*0.5, 2*0.5) = (1, 1, 1, 1) EXACTLY.
 # This closed form holds for every solver in KL_NATIVE_FAMILIES
-# (metrics.py): oris, oris_soft, raking, sinkhorn, greenkhorn, newton_kl.
+# (metrics.py): oris, raking, sinkhorn, greenkhorn, newton_kl.
 # logit/chebyshev/greg use a different divergence with no assumed common
 # closed form here, so they get a looser (but still fully derived) check:
 # convergence achieved, Sigma(w)=n, bounds respected.

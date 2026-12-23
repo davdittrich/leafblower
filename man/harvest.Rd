@@ -9,8 +9,6 @@ harvest(
   target,
   min_weight = 0,
   max_weight = 5,
-  capacity_penalty = NULL,
-  alm_penalty = NULL,
   method = "oris",
   verbose = 0,
   max_iterations = 500,
@@ -18,24 +16,14 @@ harvest(
   attach_weights = TRUE,
   weight_column = "weights",
   convergence = list(),
-  sor = NULL,
   bounds_mode = "cell",
-  homotopy_levels = 1L,
-  homotopy_start_factor = 1,
-  homotopy_end_factor = 1,
-  homotopy_budget_p = 0.5,
   scheduler = c("round_robin", "greedy"),
-  eta_schedule = c("fixed", "tang_dynamic"),
-  eta_start = 1,
-  eta_end = 1,
-  eta_schedule_power = 0.5,
-  accelerate = FALSE,
+  accelerate = NULL,
   add_na_proportion = FALSE,
   auto_collapse = FALSE,
   collapse_vars = NULL,
   target_map = NULL,
   design_weights = NULL,
-  newton_tsvd_ratio = 1e-08,
   ridge_lambda = 0,
   ...
 )
@@ -43,54 +31,48 @@ harvest(
 \arguments{
 \item{data}{A data frame containing columns to calibrate.}
 
-\item{target}{A named list of named numeric vectors (variable -> proportions).}
+\item{target}{A named list of named numeric vectors (variable -> proportions). A target is a
+share of the weight of the rows without a missing value in that variable. The proportions of
+a variable must sum to 1 within 1e-6; they are divided by their sum. Every value in the data
+needs a target: a value without one is an error. Use a target of 0 for a level that should
+get no weight. When no weights within the bounds meet the targets, rows of such a level can
+still get weight, because this can fit the other targets better.}
 
-\item{min_weight}{Lower bound on weights. Default 0 (no lower bound).}
+\item{min_weight}{Lower bound on weights. Default 0 (no lower bound). Must be finite
+and at least 0; a negative value stops with an error for every method.}
 
 \item{max_weight}{Upper bound on weights. Default 5.}
 
-\item{capacity_penalty}{Numeric, controls how strongly capacity bounds are
-enforced during ALM optimization in \code{method="oris_soft"}. Use
-\code{NULL} (default) for auto-computed value (\code{estimate\_M\_cell() / n},
-capped at 1.0 for K>8) which gives a balanced blend between unconstrained KL
-minimization and hard-clamp projection.
-Larger values force tighter constraint adherence; smaller values allow more
-temporary bound violation before the final projection enforces exact bounds.
-Tuning: if \code{attr(result, "result")$alm_capacity_mu_final / capacity_penalty >= 1000},
-the adaptive schedule hit its ceiling -- increase \code{capacity_penalty} by 10x.
-Ignored for methods other than \code{"oris_soft"}.}
-
-\item{alm_penalty}{Numeric or \code{NULL} (default, disabled). When supplied it
-must be a positive finite scalar; values above \code{1e15} are rejected and
-values below \code{1e-15} warn that the objective penalty may be ineffective.
-Sets the augmented-Lagrangian penalty weight used by the ALM path.}
-
 \item{method}{Calibration method (ORIS: Over-Relaxed Iterative Scaling). One of
-\code{"auto"} (default: ORIS or raking based on M_cell/n ratio),
-\code{"oris"} (paper-faithful ORIS), \code{"oris_soft"} (ORIS with augmented
-Lagrangian soft capacity enforcement; better than \code{"oris"} on tight-bounds
-problems where cells hit \code{max_weight}),
-\code{"raking"} (IPF + water-filling box projection (KL projection, Csiszar-Tusnady 1984)), \code{"sinkhorn"} (KL Bregman Dykstra),
+\code{"oris"} (default: over-relaxed iterative scaling with hard caps, then a
+margin-KL refinement),
+\code{"auto"} (runs \code{"oris"}. When it misses its tolerance, \code{"newton_kl"} runs too and
+the better fit is returned. No second run follows status 6 with the metric \code{"marginal_kl"}.
+Without missing values, the fit of \code{"oris"} is then proven to be within .1\% of the best one.
+With missing values it is not proven best when the targets cannot be met),
+\code{"raking"} (iterative proportional fitting that trims the weights inside each step), \code{"sinkhorn"} (KL Bregman Dykstra),
 \code{"greg"} (Newton QP, Deville-Sarndal 1992), \code{"chebyshev"}
 (L-infinity LP via IPM), \code{"greenkhorn"} (greedy coordinate-descent IPF -- Altschuler-Weed-Rigollet 2017;
-picks the single hardest margin per step; supports \code{accelerate=TRUE} for
-SQUAREM round-level acceleration. Distinct from \code{scheduler="greedy"} on raking,
+each step takes the margin with the largest KL to its targets within the bounds; supports
+\code{accelerate=TRUE}. Distinct from \code{scheduler="greedy"} on raking,
 which sorts all K margins but still sweeps all per round),
-\code{"logit"} (Deville-Sarndal 1992 logit-distance Newton calibration; bounds
-enforced analytically -- no clamping; typically converges in 10-20 Newton steps;
-equivalent to \code{autumn::calibrate()}).}
+\code{"logit"} (Newton calibration with a logistic link: the bounds hold without
+clamping; see \strong{Logit calibration} for the distance it minimizes).}
 
 \item{verbose}{Integer verbosity: 0=silent, 1=progress, 2=debug.}
 
-\item{max_iterations}{Maximum inner BCD iterations per outer step. Default 500.
-Under \code{accelerate = TRUE} (SRAA) the budget is denominated consistently in
-FUNCTION EVALUATIONS across \code{raking} and \code{greenkhorn} (CR-C19): each
-accelerated step spends ~1-2 f_evals, one f_eval is a full margin sweep, and the
-reported \code{iterations} field counts f_evals for both. The pure
-(non-accelerated) paths report their native unit: \code{greenkhorn} counts single
-greedy margin steps, other solvers count full BCD sweeps.}
+\item{max_iterations}{Largest number of steps of every method: sweeps, Newton steps or
+interior-point steps. The \code{"oris"} warm start of \code{"chebyshev"} counts toward
+it. A run that spends it without meeting its tolerance returns status 4. Default 500.
+The unit is one sweep over all margins. \code{"raking"} also counts the sweeps that
+\code{accelerate} rejects. \code{"greenkhorn"} counts single margin steps, and with
+\code{accelerate = TRUE} evaluations of as many steps as there are margins.
+\code{"oris"} with the metric \code{marginal_kl} lowers the margin KL further when its
+sweeps stall. The sweeps and this refinement each count from the sweep where the refinement
+starts. If no proof ends the sweeps, both can use the rest of \code{max_iterations}.}
 
-\item{start_weights}{Starting weights vector or NULL (uniform).}
+\item{start_weights}{Starting weights vector or NULL (uniform). Any positive scale:
+the core scales them to sum n.}
 
 \item{attach_weights}{If TRUE, return data frame with weights column. Default TRUE.}
 
@@ -98,127 +80,112 @@ greedy margin steps, other solvers count full BCD sweeps.}
 
 \item{convergence}{Named list controlling the stopping criterion. Accepted keys:
   \itemize{
-    \item \code{metric}: quality metric to monitor. One of \code{"max_err"}
-      (default), \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
-      \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}.
+    \item \code{metric}: quality metric to monitor. One of \code{"max_err"},
+      \code{"mean_err"}, \code{"kl"}, \code{"chi2"},
+      \code{"grake_norm"}, \code{"l1_weight"}, \code{"marginal_kl"}. The default depends on
+      the method, see below.
+      \code{"l1_weight"} is the weight change of the solver from one step to the next.
+      Status 0 needs that change below the tolerance. \code{greg}, \code{chebyshev},
+      \code{greenkhorn} and \code{logit} do not measure it, so \code{"l1_weight"} and
+      \code{pct} are an error for them.
     \item \code{rule}: stopping rule. One of \code{"improvement"} (default) --
       stop when metric improves by less than \code{tol} relative; \code{"threshold"} --
       stop when metric falls below \code{tol} absolutely; \code{"plateau"} --
-      stop when metric changes less than \code{tol} over a window.
+      stop when metric changes less than \code{tol} over a window. \code{"improvement"} and
+      \code{"plateau"} do not end a run that misses its tolerance while its factors still
+      move the weights toward the targets. They also end a run whose fit counts as exact: a value of
+      \code{kl}, \code{marginal_kl} or \code{chi2} below 1e-15, or of another metric below 2.2e-8.
+      A lower \code{absolute} replaces this limit.
     \item \code{tol}: tolerance value (default \code{0.001}).
     \item \code{stop_when}: \code{"any"} (default) or \code{"all"}.
   }
-  Shorthand keys (each sets metric+rule+tol simultaneously):
+  Shorthand keys (each sets rule and tol; \code{pct} also sets the metric):
   \itemize{
     \item \code{pct}: sets \code{metric="l1_weight"}, \code{rule="plateau"},
       \code{tol=pct}. Example: \code{list(pct = 0.001)}.
-    \item \code{absolute}: sets \code{metric="max_err"}, \code{rule="threshold"},
+    \item \code{absolute}: sets \code{rule="threshold"},
       \code{tol=absolute}. Example: \code{list(absolute = 1e-4)}.
-    \item \code{improvement}: sets \code{metric="max_err"}, \code{rule="improvement"},
+    \item \code{improvement}: sets \code{rule="improvement"},
       \code{tol=improvement}. Example: \code{list(improvement = 0.001)}.
   }
   Shorthands and explicit keys may be combined; explicit keys override shorthand
-  defaults. \code{convergence = list()} selects a per-method default metric equal
-  to that solver's natural objective (applied only when none of \code{metric},
-  \code{criterion}, \code{improvement}, \code{pct}, or \code{absolute} is set;
-  \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
+  defaults. Without any key, \code{rule="improvement"} and \code{tol = 0.001} apply. When no
+  \code{metric} (or \code{pct}) is named, also with \code{absolute} or \code{improvement}, the
+  metric is that of the method:
   \itemize{
-    \item \code{oris}, \code{oris_soft}, \code{auto}: \code{marginal_kl}
-      (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj)).
-    \item \code{raking}, \code{greenkhorn}, \code{sinkhorn}, \code{newton_kl}: \code{kl}.
+    \item \code{oris}, \code{auto}, \code{raking}, \code{newton_kl}, \code{greenkhorn},
+      \code{sinkhorn}: \code{marginal_kl}
+      (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj), each share plus
+      1e-10; a sum of terms that are never negative, exact also near a perfect fit).
     \item \code{greg}: \code{chi2}.
     \item \code{chebyshev}, \code{logit}: \code{max_err}.
   }
+  \code{marginal_kl} grows with the square of the share errors: below the tolerance
+  \code{tol}, a share can still miss its target by up to \code{sqrt(tol / 2)}, for example
+  .0007 with \code{absolute = 1e-6}. For a limit on the share errors, name the metric:
+  \code{list(metric = "max_err", absolute = 1e-6)}.
+
+  \strong{A tolerance out of reach:} \code{oris} and \code{sinkhorn} stop when the fit is flat and they can
+  prove that no weights within the bounds meet the tolerance. The value of the metric can then be higher than
+  after all of \code{max_iterations}. There is no such proof for \code{l1_weight}.
 
   \strong{chi2 cross-solver note:} chi2 is not directly comparable
   across methods. ORIS uses unnormalized cell mass as \code{W_total};
   raking uses \code{n}. Use chi2 as a convergence criterion
   within one method; do not compare values across methods.
 
-  \strong{chebyshev note:} \code{method="chebyshev"} ignores \code{rule}
-  (and \code{metric}/\code{stop_when}). The interior-point solver stops on its
-  own complementarity-gap criterion, falling back to the \code{pct}/\code{absolute}
-  tolerance on the max marginal error. Other \code{convergence} keys are no-ops
-  for this method.}
-
-\item{sor}{Named list for SOR adaptive under-relaxation (ORIS and raking).
-Default \code{NULL} disables SOR. Keys:
-\itemize{
-  \item \code{auto}: logical, default \code{TRUE}.
-  \item \code{omega_min}: lower bound on relaxation factor, default \code{0.3}.
-  \item \code{omega_max}: upper bound (recovery ceiling) on relaxation factor,
-    default \code{1.5}. Values in (1, 2) enable over-relaxation, which reduces
-    iteration count; global convergence is guaranteed for all omega in (0, 2)
-    (Thibault 2021). ORIS only; ignored for greedy scheduler.
-  \item \code{omega}: fixed relaxation factor (disables auto-adapt).
-  \item \code{burnin}: iterations before adaptation starts, default \code{20}.
-  \item \code{omega_mode_id}: omega adaptation strategy. \code{0} = heuristic
-    (0.7 damp / 1.05 grow), \code{1} = fixed (jump to \code{omega_max}),
-    \code{2} = iterate-change (free-coordinate \eqn{\|\Delta X_{\rm free}\|^2}
-    estimator, \strong{default}; feasibility-agnostic; e18t.9 SHIP -- 240 vs 350
-    iters on T2 unconstrained, 50 vs 140 on bounded stepstone).
-    String aliases \code{"heuristic"}, \code{"fixed"}, \code{"spectral"} are accepted.
-}}
+  \strong{chebyshev note:} \code{method="chebyshev"} minimizes the largest margin error. Many
+  weights can share the smallest such error; it returns those with (nearly) the lowest margin KL. This choice is
+  made at the error that the first part of the run reached: a slightly larger error can allow a much lower KL, and
+  with missing values the choice is only a local minimum. There is no such choice when the tolerance is met, when
+  \code{max_iterations} ends the first part, or with another \code{metric}. Its
+  interior-point steps ignore \code{rule}; its \code{"oris"} warm start uses \code{rule} and
+  \code{stop_when}. \code{metric} selects which of its candidates it returns; the default is
+  \code{max_err}. With another metric this is often the \code{"oris"} warm start. The warm start
+  takes up to 50 iterations: with \code{max_iterations} of 50 or less the run ends inside it and
+  returns the best weights of the warm start.}
 
 \item{bounds_mode}{One of "cell" (default) or "unit". Controls per-observation
-vs cell-aggregate bound enforcement.}
+vs cell-aggregate bound enforcement. A cell is one combination of the margin
+categories. \code{"cell"} keeps the mean weight of every cell within
+\code{[min_weight, max_weight]} and \code{sum(weights) = n}: a cell outside its
+bounds moves to the bound and the other cells take up the difference. The weights
+in a cell keep their ratios, so a single weight can fall outside the bounds when
+design weights differ within its cell. \code{"unit"} keeps every single weight
+within the bounds and \code{sum(weights) = n}. Methods that return the
+weights closest to the design weights (all but \code{"raking"} and \code{"chebyshev"})
+then return the closest ones under these bounds. They are farther from the design
+weights than those of cell mode, where single weights can pass the cap.
+Bounds whose cell box cannot hold a total of n stop at entry with an infeasible status. In unit mode a row with design
+weight 0 stays at \code{min_weight}, so only rows with design weight above 0 count
+at \code{max_weight} in the cell box. In unit mode a problem stops with an
+infeasible status at entry when the weights the box can reach sum to less than n.
+The same stop applies in cell mode, where a cell
+whose rows all have design weight 0 counts at \code{min_weight}, not
+\code{max_weight}. A positive \code{min_weight} on such a cell is infeasible.}
 
-\item{homotopy_levels}{Number of homotopy levels (default 1 = disabled). Values > 1
-progressively tighten max_weight from homotopy_start_factor to homotopy_end_factor
-across n levels.}
+\item{scheduler}{Order of the margins in a sweep of \code{method="raking"}:
+\code{"round_robin"} (default) or \code{"greedy"} (largest error first).
+With \code{accelerate} the order changes only between two extrapolations. \code{"greedy"} with
+any other method stops with an error.}
 
-\item{homotopy_start_factor}{Starting max_weight multiplier (default 1.0 = no change).}
+\item{accelerate}{\code{TRUE}, \code{FALSE} or \code{NULL} (default: \code{TRUE} for
+\code{"raking"}, \code{FALSE} for \code{"greenkhorn"}).
+\code{"raking"}: after two sweeps SQUAREM (Varadhan & Roland 2008) extrapolates the factors of the
+categories. The next sweep starts from there and counts only when it does not raise the margin KL.
+Each sweep uses one of \code{max_iterations}, also a sweep that does not count.
+\code{accelerate = FALSE} gives classical raking. It often needs two to three times as many
+sweeps when weights within the bounds meet the targets. When none do, it often stops sooner, but
+its margin KL is often slightly higher. The weights of the two forms can differ slightly.
+\code{"greenkhorn"}: Anderson acceleration of the log factors.
+\code{TRUE} with any other method, \code{"auto"} included, is an error.}
 
-\item{homotopy_end_factor}{Ending max_weight multiplier (default 1.0 = no change).}
-
-\item{homotopy_budget_p}{Budget split fraction across homotopy levels (default 0.5).}
-
-\item{scheduler}{Margin sweep scheduler: "round_robin" (default) or "greedy"
-(Greenkhorn priority).}
-
-\item{eta_schedule}{ALM penalty schedule: "fixed" (default) or "tang_dynamic".}
-
-\item{eta_start}{Starting ALM penalty multiplier (default 1.0).}
-
-\item{eta_end}{Ending ALM penalty multiplier (default 1.0).}
-
-\item{eta_schedule_power}{Power for Tang-eta schedule interpolation (default 0.5).}
-
-\item{accelerate}{Logical. Enable Safeguarded Regularized Anderson Acceleration
-  (SRAA-m, window m=5) for \code{method="raking"}, \code{"greenkhorn"},
-  \code{"oris"}, and \code{"oris_soft"}. Default \code{FALSE}.
-
-  \strong{For oris and oris_soft}, SRAA-m operates in log-factor space
-  (dimension n_cats_total ~= 50-500, not M_cell), so history matrices are
-  small. Expected benefit: >=30\% fewer outer iterations on tight-bounds
-  problems (K>=6, max_weight<3, or skewed margins).
-
-  \strong{Behavioral changes when accelerate=TRUE for oris/oris_soft:}
-  \itemize{
-    \item \strong{SOR disabled}: adaptive under-relaxation (SOR) is turned
-      off; omega stays fixed at omega_init (default 1.0). Use
-      \code{accelerate=FALSE} if adaptive SOR is required.
-    \item \strong{Greedy scheduler downgraded}: if \code{scheduler="greedy"},
-      it is silently changed to \code{"round_robin"} (logged at
-      \code{verbose >= 1}). AA requires a deterministic sweep map.
-    \item \strong{res$iterations}: reports F-evals consumed, not BCD outer
-      iterations (AA-accepted step = 2 F-evals; plain step = 1).
-    \item \strong{res$aa_accepted_count}: number of AA steps accepted this
-      solve (0 when accelerate=FALSE). Access via
-      \code{attr(result, "result")$aa_accepted_count}.
-    \item SRAA history is reset at each homotopy level boundary and on
-      linear-to-log-path fallback.
-  }}
-
-\item{add_na_proportion}{Logical (default FALSE). When TRUE, NA observations
-in each margin column are encoded as an explicit \code{"NA"} bin: existing
-targets are renormalized by \code{(1 - na_frac)} and an \code{"NA"} target
-equal to \code{na_frac} is injected, so that the NA observations receive
-positive calibration weights rather than being excluded. An error is raised
-if a margin is entirely NA (\code{na_frac == 1}).
-\strong{Known limitation:} a column that simultaneously contains real
-\code{NA} values \emph{and} a literal factor level or character value named
-\code{"NA"} will collide -- both will be mapped to the injected NA bin.}
+\item{add_na_proportion}{What to do with the rows that have a missing value in a margin.
+\code{FALSE} (default): these rows keep a weight, and their total share is free. The
+targets are met among the rows with a value. \code{TRUE}: their share is held at their
+share of the design weights, and the targets are met among the other rows. An error is
+raised if a margin has no row with a value. A level with the name \code{"NA"} is an
+ordinary level.}
 
 \item{auto_collapse}{When \code{TRUE}, automatically merge rare categories
 (target proportion < 0.01 or fewer than 30 observations) into an
@@ -233,18 +200,12 @@ those variables are merged into \code{"__other__"}), independent of
 \item{target_map}{Passed through for data-frame target format handling.}
 
 \item{design_weights}{Optional design weights vector. When non-NULL and
-\code{start_weights} is NULL, used as starting weights (normalized to
-mean=1). Length must equal \code{nrow(data)}.}
-
-\item{newton_tsvd_ratio}{Positive finite scalar (default \code{1e-8}); the
-truncated-SVD singular-value cutoff ratio for the \code{method="newton_kl"}
-Newton solve -- singular values below this fraction of the largest are dropped
-for pseudo-inverse regularization. Ignored by all other methods.}
+\code{start_weights} is NULL, used as starting weights. Any positive
+scale: the core scales them to sum n. Length must equal \code{nrow(data)}.}
 
 \item{ridge_lambda}{Tikhonov ridge penalty on the dual lambda (default 0.0 = off).
-Adds \code{ridge_lambda} to the diagonal of the Hessian (newton_kl) or
-normal-equations matrix (greg) before factorization. Hardens near-singular
-systems from cell-level sparseness. Ignored by all other solvers.}
+Only \code{"newton_kl"} reads it: it adds \code{ridge_lambda} to the diagonal of
+the Hessian before factorization. All other methods ignore it.}
 
 \item{...}{Additional arguments ignored.}
 }
@@ -254,53 +215,73 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
   \describe{
     \item{\code{result}}{Named list of solver diagnostics. Key fields:
       \itemize{
-        \item \code{status}: integer status code. 0=converged (RK_OK);
-          1=did not converge (RK_ERR_NOCONV); 2=infeasible (RK_ERR_INFEAS);
-          3=bad argument (RK_ERR_BADARG); 4=budget exhausted -- loss still
-          decreasing, increase \code{max_iterations} (RK_ERR_BUDGET);
-          5=loss plateau at constrained optimum, weights are valid (RK_ERR_STALL).
+        \item \code{status}: integer status code. 0=converged (RK_OK): the run's
+          selected convergence metric, computed on the returned weights, meets its
+          tolerance, and the \code{convergence} rule is met;
+          1=numerical failure or rejected result (RK_ERR_NOCONV). When a log-space
+          overflow stops \code{"oris"}, the best weights
+          reached before it are returned;
+          2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
+          4=\code{max_iterations} spent before the convergence criterion was met
+          (RK_ERR_BUDGET);
+          5=stopped early without progress, the selected metric misses its tolerance
+          (RK_ERR_STALL, not \code{"oris"});
+          6=best reached, \code{"oris"} only
+          (RK_ERR_BEST_REACHED): the run stopped before \code{max_iterations}, and
+          the best weights it reached miss the tolerance.
         \item \code{iterations}: number of outer iterations completed.
-        \item \code{max_error}: maximum marginal error at the returned weights.
+        \item \code{max_error}: maximum marginal error at the returned weights,
+          recomputed from them at exit in both \code{bounds_mode}s, for every method:
+          \code{max |achieved / D - target|}, with D the weight of the rows without a
+          missing value in the variable.
+        \item \code{margin_kl}: sum over the variables of the Kullback-Leibler divergence of
+          the achieved shares from the targets, at the returned weights.
+        \item \code{weight_kl}: Kullback-Leibler divergence of the returned weights from equal
+          weights, not from the design weights: the mean of \eqn{w \log w}{w log w}, with \eqn{w}
+          scaled to mean 1.
         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
-          Measured over the last convergence-check interval: sum|dX|/W_input
-          (total input weight) for \code{oris}, and sum|dw|/n for \code{raking}
-          and \code{sinkhorn}. Computed start-to-final (calibrated minus input,
+          With \code{metric = "l1_weight"} it is the change of the returned sweep and
+          equals \code{best_error}. With another metric it is measured over the last
+          convergence-check interval: sum|dX|/W_input (total input weight) for
+          \code{oris}, and sum|dw|/n for \code{sinkhorn}. For \code{raking} it is the
+          change sum|dw|/n of the last sweep that counts.
+          Computed start-to-final (calibrated minus input,
           sum|dw|/n) for \code{logit}. Reported as \code{0} for \code{greg},
           \code{chebyshev}, \code{newton_kl}, and \code{greenkhorn} (not tracked
           by those solvers).
         \item \code{grake_norm}: survey-grake normalized residual
           max_k|misfit|/(1+|pop|).
         \item \code{convergence_used}: Named list with \code{metric}, \code{rule},
-          \code{tol}, and \code{fired_at_iter} documenting which criterion fired.
-        \item \code{best_error}: the convergence-metric value (the
-          \code{convergence_used$metric} family) associated with the returned result.
-          For the acceleration / ORIS finalize path this is RECOMPUTED on the
-          finalized, bound-clamped, \code{n}-normalized weights that are actually
-          returned (y2ks.13) -- it reflects the returned solution and is no longer a
-          minimum-across-iterates value, so it need not equal the metric at
-          \code{best_weights}. Surfaced verbatim in the budget/stall warning.
-        \item \code{best_weights}: numeric vector (length \code{n}, sum normalized to
-          \code{n}) at the best iterate the solver tracked, finalized through the same
-          \code{sum(w)=n} + bounds contract. It is a DIFFERENT solution from the returned
-          weights and from the \code{best_error} reference above. It is all-zero when
-          the solver recorded no best iterate (exited before the first convergence
-          check); guard with \code{if (sum(attr(r, "result")$best_weights) > 0)}
-          before use.
+          \code{tol}, and \code{fired_at_iter}. \code{tol} is the tolerance that ended the run, or the one
+          that the run misses. \code{newton_kl}, \code{logit}, \code{chebyshev} and \code{greg} test only
+          the absolute tolerance (1e-6 when none is set).
+        \item \code{convergence_used$solver_objective}: for \code{oris}, \code{raking},
+          \code{sinkhorn}, \code{greenkhorn} and \code{newton_kl} the distance of the returned
+          weights \eqn{w} from the design weights \eqn{d}, both with sum \code{n}: the sum of
+          \eqn{w \log(w/d) - w + d}{w log(w / d) - w + d} over the rows with a design weight above 0,
+          divided by \code{n}. No term is negative. Rows with design weight 0 add nothing: their
+          distance has no finite value, and in unit mode they stay at \code{min_weight} in every
+          solution. If all design weights are above 0, this is the Kullback-Leibler divergence.
+        \item \code{best_error}: the value of the selected metric
+          (\code{convergence_used$metric}) for the returned weights. Every method
+          scores the start weights and its iterates on the weights it
+          would return at that point (\code{sum(w)=n}, then the bounds step) and returns
+          the best one. \code{best_iter} is its iteration (0 = the start weights), and a
+          larger \code{max_iterations} never returns a worse value. Exception: \code{"oris"} stops when it proves that
+          no weights within the caps meet the targets, and can then return a margin KL up to
+          about .1% higher. \code{"sinkhorn"} and
+          \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
+          other methods every iteration. For \code{"l1_weight"} it is the smallest weight
+          change of one sweep, not a property of \code{best_weights}.
+          Surfaced verbatim in the warning for status 4, 5 and 6.
+        \item \code{best_weights}: numeric vector (length \code{n}), equal to the
+          returned weights.
         \item \code{convergence_used$convergence_reason}: Character.
-          Why the solver exited: \code{"criterion"} (improvement criterion satisfied),
-          \code{"budget"} (budget exhausted -- increase max_iterations),
-          \code{"stall_kl"} (weight KL plateau -- at constrained KL minimum),
-          \code{"stall_wchange"} (SRAA-m weight-change plateau -- at constrained optimum),
-          \code{"infeasible"}, \code{"error"}, or \code{"legacy"}.
-        \item \code{alm_capacity_mu_final}: final ALM penalty after adaptive scaling (\code{0} if not \code{oris_soft}).
-        \item \code{alm_n_growth_events}: adaptive penalty growth fire count.
-        \item \code{alm_max_dual_norm}: max absolute Lagrange dual at solver exit.
-        \item \code{alm_sum_drift}: \code{|sum(weights) - n|} after final projection (bounded by \code{1e-6 * n}).
-        \item \code{sraa_demoted}: logical; \code{TRUE} iff SRAA-m
-          acceleration was requested with \code{scheduler="greedy"} and the
-          greedy scheduler was demoted to round-robin (greedy is incompatible
-          with SRAA's fixed-point geometry). \code{FALSE} for non-oris /
-          non-raking solvers and whenever no demotion occurred.
+          Why the solver exited: \code{"criterion"} (convergence criterion met),
+          \code{"failed"} (numerical failure or rejected result, status 1),
+          \code{"budget"} (\code{max_iterations} spent before the criterion was met),
+          \code{"stall"} (stopped early without progress), or
+          \code{"best_reached"} (status 6).
       }
     }
     \item{\code{algorithm}}{Character name of the solver used.}
@@ -311,25 +292,27 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
 Generate calibrated weights (drop-in for autumn::harvest)
 }
 \details{
-\strong{When to use \code{oris_soft} vs \code{oris}}: Use
-\code{method="oris_soft"} when \code{oris} gives \code{max_error > 1e-3}
-and many observations are near \code{max_weight}. \code{oris_soft} is
-roughly 10-30\% slower than \code{oris} but finds a better constrained
-optimum by temporarily relaxing bounds during optimization, then projecting
-to exact feasibility at exit.
-
 \strong{Greenkhorn}: \code{method="greenkhorn"} implements the
 Altschuler-Weed-Rigollet (2017) greedy coordinate-descent Sinkhorn variant.
-At each step \code{greenkhorn} selects the single margin with the largest
-violation and updates only that row/column -- unlike standard raking which
-sweeps all K margins every round. Pass \code{accelerate=TRUE} to enable
-SRAA-m outer-loop acceleration on top of greenkhorn.
+Each step takes the single margin with the largest KL to its targets, exactly and
+within the bounds -- unlike raking, which sweeps all K margins every round. The
+solver keeps one log factor per category, so a solvable problem gives the weights
+closest to the design weights. When the fit is flat (not needed with
+\code{accelerate=TRUE}) and the solver proves that no weights within the bounds
+meet the targets, it stops with status 5 and its best fit.
+\code{accelerate=TRUE} applies SRAA-m to the log factors.
 
-\strong{Logit calibration}: \code{method="logit"} implements Deville-Sarndal
-(1992) logit-distance Newton calibration. Bounds are enforced analytically
-through the logit link -- no post-hoc weight clamping is required. The logit
-method typically converges in 10-20 Newton steps and is equivalent to
-\code{autumn::calibrate()} with a logit distance function.
+\strong{Logit calibration}: \code{method="logit"} returns the weights within the bounds
+that meet the targets and are closest to the design weights. For the summed weight
+\eqn{w}, the design weight \eqn{D} and the bounds \eqn{L} and \eqn{U} of each
+combination of categories, the distance is the sum of
+\eqn{(w-L)\log((w-L)/(D-L)) + (U-w)\log((U-w)/(U-D))}{(w-L) log((w-L)/(D-L)) + (U-w) log((U-w)/(U-D))}.
+The solver uses at least \eqn{.01 D} for \eqn{D-L} and \eqn{U-D}, and then scales both
+to the sum \eqn{U-L}. With equal design weights this is the logit distance of Deville
+and Sarndal (1992), as in \code{autumn::calibrate()}. With unequal design weights it is
+not, because \code{min_weight} and \code{max_weight} limit the weight, not its ratio to
+the design weight. With a large \code{max_weight} the result approaches raking. A
+logistic link holds the bounds without clamping. Most runs need 5 to 35 Newton steps.
 }
 \examples{
 \dontrun{
@@ -339,7 +322,7 @@ tgt <- list(sex = c(M = 0.5, F = 0.5))
 # Greenkhorn (greedy coordinate-descent IPF)
 r_grk <- harvest(df, tgt, method = "greenkhorn")
 
-# Logit-distance Newton calibration (Deville-Sarndal 1992)
+# Newton calibration with a logistic link
 r_logit <- harvest(df, tgt, method = "logit")
 }
 }

@@ -1,4 +1,5 @@
 #include "validation.hpp"
+#include "calib_dispatch.hpp"  // kAlgNames
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -6,6 +7,17 @@
 #include <vector>
 
 namespace lbw {
+
+bool accelerate_supported(rk_algorithm_t alg)
+{
+    return alg == RK_ALG_RAKING || alg == RK_ALG_GREENKHORN;
+}
+
+bool l1_weight_supported(rk_algorithm_t alg)
+{
+    return alg != RK_ALG_GREG && alg != RK_ALG_CHEBYSHEV && alg != RK_ALG_LOGIT &&
+           alg != RK_ALG_GREENKHORN;
+}
 
 int validate_calibrate_inputs(int n, int K,
     const double* weights, const int32_t** group_ids,
@@ -34,31 +46,56 @@ int validate_calibrate_inputs(int n, int K,
     // max_weight is caught by the min>=max check below (finite min >= -Inf).
     if (!std::isfinite(p->min_weight))
         return err("min_weight must be finite");
+    // GH1-F40: the KL solvers cannot reach a negative weight, so -w would be returned as
+    // status 0. Reject for every method (owner ruling 2026-12-21); -0.0 passes.
+    if (p->min_weight < 0.0) {
+        char buf[64];
+        snprintf(buf, sizeof buf, "min_weight must be >= 0; got %.6g", p->min_weight);
+        return err(buf);
+    }
     if (std::isnan(p->max_weight))
         return err("max_weight must not be NaN");
     if (p->min_weight >= p->max_weight)
         return err("min_weight must be strictly less than max_weight");
+
+    // GH #1 G1: accelerate has no meaning for the other algorithms; reject, never drop.
+    // Reads p->algorithm (the caller's request, so AUTO is rejected), not the resolved alg.
+    if (p->accelerate > 0 && !accelerate_supported(p->algorithm))
+        return err("accelerate=TRUE is only supported for method='raking' or 'greenkhorn'");
+
+    // GH1-F52: the greedy margin order is an option of raking; reject, never drop. AUTO as above.
+    if (p->scheduler != RK_SCHED_ROUND_ROBIN && p->algorithm != RK_ALG_RAKING)
+        return err("scheduler='greedy' is only supported for method='raking'");
 
     // cat_counts checks + overflow guard
     size_t total_cats = 0;
     for (int k = 0; k < K; k++) {
         if (cat_counts[k] <= 0)
             return err("cat_counts[k] must be > 0 for all k");
-        if (cat_counts[k] > n)
-            return err("cat_counts[k] > n: more categories than observations");
         total_cats += (size_t)cat_counts[k];
+        // A level without rows is valid at target 0, so n is no bound. The levels plus one NA
+        // code per margin must fit int (cell keys, category offsets).
+        if (total_cats + (size_t)(k + 1) > (size_t)std::numeric_limits<int>::max())
+            return err("too many categories: sum of (cat_counts[k] + 1) exceeds INT_MAX");
     }
     if (total_cats > 0 && (size_t)n > SIZE_MAX / 2 / (size_t)total_cats)
         return err("problem too large for platform size_t");
 
     // Initial weight checks
-    double total_w = 0.0;
+    bool any_positive = false;   // a flag, not a sum: a sum has a scale and can overflow
     for (int i = 0; i < n; i++) {
         if (!std::isfinite(weights[i]))
             return err("NaN or Inf in initial weights[]");
-        total_w += weights[i];
+        // Sign rule on the RAW d_i, before any scaling (-0.0 and 0 stay valid).
+        if (weights[i] < 0.0) {
+            char msg[256];
+            std::snprintf(msg, sizeof(msg),
+                "weights[%d] = %.6g is negative; design weights must be >= 0", i, weights[i]);
+            return err(msg);
+        }
+        any_positive = any_positive || weights[i] > 0.0;
     }
-    if (total_w < 1e-15)
+    if (!any_positive)
         return err("total weight is zero or negative");
 
     // targets checks
@@ -114,10 +151,20 @@ int validate_calibrate_inputs(int n, int K,
 
     if (!std::isfinite(p->tol_abs) || p->tol_abs <= 0.0)
         return err("tol_abs must be finite and positive");
+    if (p->inner_max_iter < 1)
+        return err("inner_max_iter (max_iterations) must be >= 1");
 
     /* Enum range guards: prevent silent UB from out-of-range static_cast */
-    if (p->metric < 0 || p->metric > 6)
-        return err("metric out of range [0,6]: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL");
+    if (p->metric < -1 || p->metric > 6)
+        return err("metric out of range [-1,6]: -1=default of the method 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT 6=MARGINAL_KL");
+    // GH1-F23 (owner ruling 2026-12-22): reject, never replace, a metric the method does not measure.
+    if (p->metric == static_cast<int>(CalibMetric::L1_WEIGHT) && !l1_weight_supported(p->algorithm)) {
+        char msg[256];
+        std::snprintf(msg, sizeof msg,
+            "method '%s' does not measure the weight change of metric 'l1_weight' (shorthand 'pct'); supported metrics: "
+            "max_err, mean_err, kl, chi2, grake_norm, marginal_kl", kAlgNames[p->algorithm]);
+        return err(msg);
+    }
     if (p->rule < 0 || p->rule > 2)
         return err("rule out of range [0,2]: 0=THRESHOLD 1=IMPROVEMENT 2=PLATEAU");
     if (p->stop_when < 0 || p->stop_when > 1)

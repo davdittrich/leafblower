@@ -29,7 +29,7 @@ for (nm in names(tgt)) df[[nm]] <- factor(df[[nm]])
 K_warms <- c(1L, 2L, 4L, 8L, 16L, 32L)
 results <- data.frame(K_warm = integer(0), max_err = numeric(0), iters = integer(0))
 for (K in K_warms) {
-  r <- suppressWarnings(harvest(df, tgt, method = "oris", accelerate = TRUE,
+  r <- suppressWarnings(harvest(df, tgt, method = "oris",
     max_weight = 5, min_weight = 0, max_iterations = as.integer(K),
     attach_weights = FALSE, verbose = 0L))
   res <- attr(r, "result")

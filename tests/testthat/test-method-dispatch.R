@@ -1,6 +1,6 @@
 library(leafblower)
 
-methods_to_test <- c("oris", "oris_soft", "raking", "greg",
+methods_to_test <- c("oris", "raking", "greg",
                      "chebyshev", "sinkhorn", "auto", "greenkhorn", "logit")
 
 for (m in methods_to_test) {
@@ -12,7 +12,7 @@ for (m in methods_to_test) {
       tgt <- list(x = c(a = 0.5, b = 0.5))
       expect_no_error(
         harvest(df, tgt, method = method, max_iterations = 10L,
-                convergence = list(absolute = 0.1))
+                convergence = list(metric = "max_err", absolute = 0.1))
       )
     })
   })
@@ -50,7 +50,16 @@ test_that("unknown method rejected by R layer (C++ kAlgMap fallback not reachabl
   tgt <- list(x = c(a = 0.5, b = 0.5))
   expect_error(
     harvest(df, tgt, method = "nonexistent_method", max_iterations = 10L,
-            convergence = list(absolute = 0.1)),
+            convergence = list(metric = "max_err", absolute = 0.1)),
     regexp = "must be exactly one of"
   )
+})
+
+test_that("the removed oris_soft method and its penalties are not accepted (GH1-F64)", {
+  df  <- data.frame(x = factor(rep(c("a", "b"), 10L)))
+  tgt <- list(x = c(a = 0.5, b = 0.5))
+  expect_error(harvest(df, tgt, method = "oris_soft"), "must be exactly one of")
+  for (p in c("capacity_penalty", "alm_penalty"))
+    expect_warning(do.call(harvest, c(list(df, tgt), stats::setNames(list(0.5), p))),
+                   paste("unknown argument\\(s\\) ignored:", p))
 })

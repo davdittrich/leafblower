@@ -1,0 +1,29 @@
+# GH #1 / T1: metrics come from the returned weights.
+# Fixture: rows x y y y, target x = .63, y = .37, max_weight = 2.5.
+
+.t1_fixture <- function() {
+  list(df  = data.frame(g = c("x", "y", "y", "y")),
+       tgt = list(g = c(x = .63, y = .37)))
+}
+
+.t1_max_margin_err <- function(w, df) {
+  p <- tapply(w, df$g, sum) / sum(w)
+  max(abs(p - c(x = .63, y = .37)))
+}
+
+test_that("oris reports the max_error of its returned weights", {
+  f <- .t1_fixture()
+  r <- suppressWarnings(harvest(f$df, f$tgt, method = "oris", max_weight = 2.5,
+                                convergence = list(metric = "max_err", absolute = .001)))
+  reported <- attr(r, "result")$max_error
+  returned <- .t1_max_margin_err(r$weights, f$df)
+  .expect_resid(reported, returned)
+})
+
+# GH #1 T4a: oris used to return x = 2.5126 here (cell mode scaled it above the cap).
+test_that("oris returns the capped fit x = 2.5", {
+  f <- .t1_fixture()
+  o <- suppressWarnings(harvest(f$df, f$tgt, method = "oris", max_weight = 2.5))
+  expect_equal(o$weights[1], 2.5, tolerance = 1e-12)
+  expect_true(all(o$weights <= 2.5))
+})

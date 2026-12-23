@@ -387,13 +387,13 @@ cat("  (warmup...)\n")
 suppressWarnings(
   invisible(leafblower::harvest(stepstone_imputed, target_anes,
     method="oris", max_weight=MAX_WEIGHT, max_iterations=50,
-    convergence=list(absolute=TOL))))
+    convergence=list(metric = "max_err", absolute=TOL))))
 
 cat("  (timed run...)\n")
 suppressWarnings(
   r_lb <- time_one(leafblower::harvest(stepstone_imputed, target_anes,
     method="oris", max_weight=MAX_WEIGHT, max_iterations=MAX_ITER,
-    convergence=list(absolute=TOL))))
+    convergence=list(metric = "max_err", absolute=TOL))))
 w_lb <- r_lb$result$weights
 
 cat(sprintf("  time:     %.0f ms (%.1f s)\n", r_lb$ms, r_lb$ms/1000))

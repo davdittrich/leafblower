@@ -1,7 +1,7 @@
 # CR-E10b (leafblower-5ye4.14): R start_weights validation matches Python — reject
 # negatives / non-finite; length-1 broadcasts to n; wrong length rejected.
 
-test_that("normalize_start_weights rejects negatives and non-finite, broadcasts length-1 (CR-E10b)", {
+test_that("start_weights: rejects negatives and non-finite, broadcasts length-1 (CR-E10b)", {
   set.seed(1); n <- 100
   df <- data.frame(a = factor(sample(c("x", "y"), n, TRUE)))
   tg <- list(a = c(x = 0.5, y = 0.5))
@@ -11,13 +11,15 @@ test_that("normalize_start_weights rejects negatives and non-finite, broadcasts 
     "negative")
   expect_error(
     suppressWarnings(harvest(df, tg, start_weights = c(rep(1, n - 1), NaN), attach_weights = FALSE)),
-    "non-finite")
+    "NaN or Inf")
   expect_error(
     suppressWarnings(harvest(df, tg, start_weights = rep(1, 50), attach_weights = FALSE)),
     "length")
-  expect_error(
-    suppressWarnings(harvest(df, tg, start_weights = rep(1e-18, n), attach_weights = FALSE)),
-    "positive value")
+  # GH1-F16: any positive scale is valid
+  expect_equal(
+    as.numeric(suppressWarnings(harvest(df, tg, start_weights = rep(1e-18, n), attach_weights = FALSE))),
+    as.numeric(suppressWarnings(harvest(df, tg, start_weights = rep(1, n), attach_weights = FALSE))),
+    tolerance = 1e-12)
   expect_error(
     suppressWarnings(harvest(df, tg, start_weights = matrix(1, n, 1), attach_weights = FALSE)),
     "1-D")

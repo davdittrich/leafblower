@@ -1,9 +1,10 @@
-test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall_kl convergence_reason", {
+test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall convergence_reason", {
   library(leafblower)
   set.seed(42)
   # Perfectly correlated data: a=1 <-> b=x, a=2 <-> b=y.
   # Conflicting targets (b=0.8/0.2 incompatible with joint structure) force a
-  # KL plateau: greenkhorn cannot reduce errRp by even 0.1% → RK_ERR_STALL.
+  # plateau. The run ends at iteration 20, before the budget, with the tolerance missed:
+  # RK_ERR_STALL.
   data <- data.frame(
     a = factor(c(rep("1", 50), rep("2", 50))),
     b = factor(c(rep("x", 50), rep("y", 50)))
@@ -12,11 +13,12 @@ test_that("0ai8.1: greenkhorn RK_ERR_STALL emits stall_kl convergence_reason", {
   w <- harvest(
     data, target,
     method        = "greenkhorn",
-    convergence   = list(improvement = 1e-15),
-    max_iterations = 5L,
+    convergence   = list(metric = "max_err", improvement = 1e-15),
+    max_iterations = 50L,
     attach_weights = FALSE
   )
   r <- attr(w, "result")
   expect_equal(r$status, 5L, label = "status must be RK_ERR_STALL=5")
-  expect_equal(r$convergence_used$convergence_reason, "stall_kl")
+  expect_equal(r$iterations, 20L)
+  expect_equal(r$convergence_used$convergence_reason, "stall")
 })

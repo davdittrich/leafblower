@@ -8,12 +8,16 @@ test_that("chebyshev and greenkhorn surface non-zero n_bounds_violated (CR-D16)"
                    b  = factor(sample(c("p", "q"), n, TRUE, c(.65, .35))),
                    cc = factor(sample(c("m", "o"), n, TRUE)))
   tg <- list(a = c(x = .34, y = .33, z = .33), b = c(p = .5, q = .5), cc = c(m = .5, o = .5))
+  # GH #1 T4a: cell mode keeps every cell mean within the bounds, so per-obs violations
+  # need design weights that differ inside a cell (before, the cap broke without them).
+  dw <- rep(c(1, 3), length.out = n)
   for (m in c("chebyshev", "greenkhorn")) {
     r <- attr(suppressWarnings(
-      harvest(df, tg, method = m, min_weight = 0.6, max_weight = 1.5, max_iter = 200)), "result")
+      harvest(df, tg, method = m, design_weights = dw,
+              min_weight = 0.6, max_weight = 1.5, max_iter = 200)), "result")
     expect_true(is.numeric(r$n_bounds_violated),
                 info = sprintf("%s: n_bounds_violated must be surfaced (not NULL)", m))
-    expect_gt(r$n_bounds_violated, 0L)   # tight bounds bind on this skewed fixture
+    expect_gt(r$n_bounds_violated, 0L)   # within-cell design-weight skew leaves obs out of bounds
   }
 })
 

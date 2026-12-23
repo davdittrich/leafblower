@@ -203,10 +203,10 @@ cat(sprintf("  DEFF:     %.3f  |  ESS: %.0f / %d\n\n",
 cat("--- leafblower::harvest (oris, tol=1e-3) ---\n")
 invisible(leafblower::harvest(data_survey, target_anes, method="oris",
                               max_weight=MAX_WEIGHT, max_iterations=MAX_ITER,
-                              convergence=list(absolute=TOL))) # warmup
+                              convergence=list(metric = "max_err", absolute=TOL))) # warmup
 r_lb <- time_one(leafblower::harvest(data_survey, target_anes, method="oris",
                                      max_weight=MAX_WEIGHT, max_iterations=MAX_ITER,
-                                     convergence=list(absolute=TOL)))
+                                     convergence=list(metric = "max_err", absolute=TOL)))
 
 w_lb <- r_lb$result$weights
 cat(sprintf("  time:     %.0f ms\n", r_lb$ms))

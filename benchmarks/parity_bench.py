@@ -29,7 +29,7 @@ DEF     = {"tol": TOL}   # defaults: per-method natural metric (harvest.py switc
 WDIR.mkdir(parents=True, exist_ok=True)
 
 _STATUS = {0: "converged", 1: "no_conv", 2: "infeasible", 3: "bad_arg",
-           4: "budget",    5: "stall"}
+           4: "budget",    5: "stall", 6: "best_reached"}
 
 print("Loading data...")
 df  = pd.read_parquet(DATA)
@@ -104,14 +104,8 @@ def run(label, conv, **kwargs):
 
 cfg = [
     ("oris",              {"method": "oris"}),
-    ("oris_accel",        {"method": "oris",      "accelerate": True}),
-    ("oris_greedy",       {"method": "oris",      "scheduler": "greedy"}),
-    ("oris_greedy_accel", {"method": "oris",      "scheduler": "greedy", "accelerate": True}),
-    ("oris_soft",         {"method": "oris_soft"}),
-    ("oris_soft_accel",   {"method": "oris_soft", "accelerate": True}),
     ("raking",             {"method": "raking"}),
     ("greenkhorn",         {"method": "greenkhorn"}),
-    ("greenkhorn_greedy",  {"method": "greenkhorn", "scheduler": "greedy"}),
     ("greenkhorn_accel",   {"method": "greenkhorn", "accelerate": True}),
     ("sinkhorn",           {"method": "sinkhorn"}),
     ("chebyshev",          {"method": "chebyshev"}),

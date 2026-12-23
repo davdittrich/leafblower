@@ -25,7 +25,6 @@ res <- attr(r, "result")
 result_row <- data.frame(
   gap = res$max_error,
   status = res$status,
-  n_projected_dims = ifelse(is.null(res$n_projected_dims), NA_integer_, res$n_projected_dims),
   n_iter = res$iterations,
   wall_time_ms = round(wall_ms, 2)
 )
@@ -33,8 +32,8 @@ result_row <- data.frame(
 dir.create("benchmarks/results", showWarnings=FALSE, recursive=TRUE)
 write.csv(result_row, "benchmarks/results/tsvd_kk1204_K20.csv", row.names=FALSE)
 
-cat(sprintf("[wl-5] gap=%.3e status=%d n_proj=%d n_iter=%d wall=%.0fms\n",
-  result_row$gap, result_row$status, result_row$n_projected_dims,
+cat(sprintf("[wl-5] gap=%.3e status=%d n_iter=%d wall=%.0fms\n",
+  result_row$gap, result_row$status,
   result_row$n_iter, result_row$wall_time_ms))
 
 if (result_row$gap < 1e-3) {

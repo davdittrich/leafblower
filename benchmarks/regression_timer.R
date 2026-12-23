@@ -23,12 +23,11 @@ time1 <- function(label, method, ...) {
 }
 
 cfgs <- list(
-  c("oris","oris"), c("oris_soft","oris_soft"),
+  c("oris","oris"),
   c("raking","raking"), c("sinkhorn","sinkhorn"),
   c("greenkhorn","greenkhorn"), c("logit","logit"),
   c("greg","greg"), c("chebyshev","chebyshev"))
 for (cf in cfgs) time1(cf[1], cf[2])
 # accel variants that exercise SRAA in the changed greenkhorn/oris TUs
-time1("oris+greedy",      "oris",       scheduler = "greedy")
 time1("raking+sraa",      "raking",     accelerate = TRUE)
 time1("greenkhorn+sraa",  "greenkhorn", accelerate = TRUE)

@@ -4,16 +4,15 @@
 #
 # Available fields per kErrCheckInterval check (every 10 iters + iter 1 + last):
 #   iEPPA iter %d: errRp=%.3e          (verbose>=1)  → convergence_metric
-#   n_cap_active=%d                    (verbose>=2)   → n_cap_active
 #   margin=%d: log10(f) range [%.2f, %.2f]  (verbose>=2, K times)
 #
 # NOTE: marginal_kl and weight_change are NOT emitted per iter at verbose=2
-#   (src/ieppa.cpp verbose=2 only emits errRp + n_cap_active per iter).
+#   (src/ieppa.cpp verbose=2 only emits errRp per iter).
 #   These columns are present in the CSV but always NA.
 # NOTE: max_err is emitted once on the TERMINATE line as max_error=<val>;
 #   it is populated only on the final (terminate) iter row.
 #
-# CSV columns: lang, iter, convergence_metric, max_err, marginal_kl, weight_change, n_cap_active
+# CSV columns: lang, iter, convergence_metric, max_err, marginal_kl, weight_change
 
 suppressPackageStartupMessages({
   if (!requireNamespace("readr", quietly = TRUE)) {
@@ -59,21 +58,17 @@ parse_log <- function(path, lang) {
   # R log prefix: "[leafblower] iEPPA iter %d: errRp=..."
   # Py log prefix: "iEPPA iter %d: errRp=..."  (no prefix)
   iter_pat <- "(?:^|\\[leafblower\\] )iEPPA iter (\\d+): errRp=([0-9eE.+\\-]+)"
-  cap_pat  <- "(?:^|\\[leafblower\\])\\s+n_cap_active=(\\d+)"
 
   iters   <- integer(0)
   metrics <- numeric(0)
-  n_caps  <- integer(0)
 
   cur_iter   <- NA_integer_
   cur_metric <- NA_real_
-  cur_ncap   <- NA_integer_
 
   flush_cur <- function() {
     if (!is.na(cur_iter)) {
       iters   <<- c(iters,   cur_iter)
       metrics <<- c(metrics, cur_metric)
-      n_caps  <<- c(n_caps,  cur_ncap)
     }
   }
 
@@ -84,13 +79,6 @@ parse_log <- function(path, lang) {
       parts      <- regmatches(ln, regexec(iter_pat, ln, perl = TRUE))[[1]]
       cur_iter   <- as.integer(parts[2])
       cur_metric <- as.numeric(parts[3])
-      cur_ncap   <- NA_integer_
-      next
-    }
-    m_cap <- regexpr(cap_pat, ln, perl = TRUE)
-    if (m_cap > 0) {
-      parts    <- regmatches(ln, regexec(cap_pat, ln, perl = TRUE))[[1]]
-      cur_ncap <- as.integer(parts[2])
     }
   }
   flush_cur()
@@ -104,7 +92,6 @@ parse_log <- function(path, lang) {
       max_err            = numeric(),
       marginal_kl        = numeric(),
       weight_change      = numeric(),
-      n_cap_active       = integer(),
       stringsAsFactors   = FALSE
     ))
   }
@@ -123,7 +110,6 @@ parse_log <- function(path, lang) {
     max_err            = max_err_vec,
     marginal_kl        = NA_real_,
     weight_change      = NA_real_,
-    n_cap_active       = n_caps,
     stringsAsFactors   = FALSE
   )
 }

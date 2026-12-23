@@ -4,11 +4,11 @@ test_that("S1: raking KL value matches reference after bulk_log vectorization", 
                     y = factor(sample(c("m","f"), n, replace=TRUE)))
   tgt <- list(x=c(a=0.33,b=0.33,c=0.34), y=c(m=0.5,f=0.5))
   res <- harvest(df, target=tgt, method="raking",
-                 convergence=list(absolute=1e-6))
+                 convergence=list(metric = "max_err", absolute=1e-6))
   expect_lt(attr(res,"result")$max_error, 1e-3)
 })
 
-test_that("S4: sinkhorn produces same result after bisect_capacity_fast", {
+test_that("S4: sinkhorn produces same result after the capacity projection", {
   set.seed(42)
   n <- 200L
   df <- data.frame(

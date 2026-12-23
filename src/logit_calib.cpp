@@ -9,24 +9,6 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
-#ifndef LBW_NO_R
-#  include <R_ext/Print.h>
-#  include <R_ext/Lapack.h>
-#  include <R_ext/RS.h>     // F77_CALL
-#  ifndef FCONE
-#    define FCONE
-#  endif
-#else
-#  define Rprintf(...) fprintf(stderr, __VA_ARGS__)
-// System LAPACK declaration for the Python build (eb79.18 min-norm warm-start).
-extern "C" {
-    void dsyevd_(const char* jobz, const char* uplo, int* n, double* A, int* lda,
-                 double* w, double* work, int* lwork, int* iwork,
-                 int* liwork, int* info);
-}
-#  define F77_CALL(x) x ## _
-#  define FCONE
-#endif
 
 namespace lbw {
 
@@ -34,11 +16,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     LogitCalibResult res;
     // Logit defaults differ from CalibResult — override here to preserve existing behavior.
     res.base.status                       = RK_ERR_NOCONV;
-    res.base.convergence_metric           = static_cast<int>(CalibMetric::CHI2);
-    res.base.convergence_rule             = 0;
-    res.base.convergence_tol             = 0.0;
-    res.base.convergence_iter             = 1;
-    res.base.convergence_minimized_metric = static_cast<int>(CalibMetric::CHI2);
+    res.base.convergence_iter             = -1;
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
     res.base.best_iter                    = 1;
 
@@ -56,17 +34,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
             st.min_weight, st.max_weight);
         return res;
     }
-    // CR-C15b (kxna.21): defense-in-depth for the low-level/direct-c_api path — the
-    // R/Python wrappers guard max_iterations>=1, but a direct caller with
-    // inner_max_iter=0 makes kMaxNewtonIters=min(50,0)=0, the loop never runs, and
-    // w_best stays value-initialized (all zeros) => degenerate all-zero weights + STALL.
-    // Reject up front (consistent with the wrapper semantics and chebyshev kxna.16).
-    if (st.inner_max_iter < 1) {
-        res.base.status = RK_ERR_BADARG;
-        std::snprintf(res.message, sizeof(res.message),
-            "logit: inner_max_iter (%d) must be >= 1", st.inner_max_iter);
-        return res;
-    }
 
     CellTable ct;
     std::vector<double> X_init;
@@ -81,500 +48,229 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     const int M = ct.M_cell;
     const int K = st.K;
 
-    // cells_per_cat[k][j] = list of cell indices in bucket (k,j)
-    int max_cats = lbw::max_cats_count(K, st.cat_counts);
-    auto cells_per_cat = lbw::build_cells_per_cat(ct, K, st.cat_counts);
+    // One row per category, and one for the total when every margin has missing rows (then no
+    // margin fixes the total).
+    const bool any_na = std::count(ct.has_na.begin(), ct.has_na.end(), 1) > 0;
+    const bool total_row = std::count(ct.has_na.begin(), ct.has_na.end(), 1) == K;
+    const int nr = nct + total_row;
+    std::vector<double> mult(nr), e(nct + K), na(K);
+    MarginGroups sum_A(ct, K, st.cat_counts);
 
-    // eb79.23: structural feasibility pre-check. Each margin bucket (k,j) can hold at most
-    // Σ U_cell and at least Σ L_cell (cells are independently box-clampable), so its achievable
-    // mass is exactly [Σ L_cell, Σ U_cell]. If the target count st.targets[k][j]*n lies STRICTLY
-    // outside that interval, NO weighting can meet that margin — report INFEAS (relax bounds)
-    // instead of iterating to the cap and mis-reporting BUDGET ("increase iterations", futile).
-    // NECESSARY but not SUFFICIENT: a jointly-infeasible problem where every margin is
-    // individually reachable is NOT caught here and correctly falls through to the Newton loop's
-    // BUDGET/STALL (full joint feasibility is an LP, out of scope). Matches the sinkhorn
-    // bisect_capacity_fast / oris structural_infeas convention. One-shot O(M·K).
-    {
-        constexpr double kFeasEps = 1e-9;  // relative FP margin: exact-corner is NOT flagged
-        for (int k = 0; k < K; k++) {
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                double min_mass = 0.0, max_mass = 0.0;
-                for (int c : cells_per_cat[k][j]) { min_mass += L_cell[c]; max_mass += U_cell[c]; }
-                const double target_count = st.targets[k][j] * static_cast<double>(st.n);
-                const bool infeasible =
-                    (target_count > max_mass * (1.0 + kFeasEps)) ||
-                    (target_count < min_mass * (1.0 - kFeasEps)) ||
-                    (cells_per_cat[k][j].empty() && target_count > 0.0);
-                if (infeasible) {
-                    res.base.status = RK_ERR_INFEAS;
-                    std::snprintf(res.message, sizeof(res.message),
-                        "logit: infeasible — margin %d category %d: target %.6g outside "
-                        "achievable [%.6g, %.6g] (relax min_weight/max_weight)",
-                        k, j, target_count, min_mass, max_mass);
-                    return res;
-                }
+    // The link w = L + (U - L) s(z), s(z) = 1 / (1 + exp(-z)), z = z0 + sum_k lambda[k, g_k], has the
+    // design mass D at lambda = 0: exp(z0) = (D - L) / (U - D). Each slack is at least kEdge D, because
+    // a design mass at or outside a bound has no finite z0. The logs are taken before the product:
+    // kEdge D can round to 0. A cell with L = U keeps its mass at z0 = Inf.
+    constexpr double kEdge = 1e-2;
+    auto log_slack = [](double slack, double D) {
+        return slack > kEdge * D ? std::log(slack) : std::log(kEdge) + std::log(D);
+    };
+    // Units of the link: the cells, or, when the row bounds act inside a cell, its groups of rows with equal design
+    // weight. The groups are in the order of the cells, so a pass over them reads the memory in order.
+    const bool rows = rows_differ(ct, st.n, st.weights, st.bounds_mode);
+    const std::vector<double> design(st.weights, st.weights + st.n);
+    std::vector<int> unit(rows ? st.n : 0), cell, size;  // the unit of a row; the cell and the row count of a unit
+    std::vector<double> D(X_init), lo_u(L_cell), hi_u(U_cell);
+    if (rows) {
+        std::vector<int> put(M + 1, 0);
+        std::vector<std::pair<double, int>> order(st.n);  // the design weight and the index of a row
+        for (int c = 0; c < M; c++) put[c + 1] = put[c] + ct.n_per_cell[c];
+        for (int i = 0; i < st.n; i++) order[put[ct.cell_of[i]]++] = {design[i], i};
+        for (auto* v : {&D, &lo_u, &hi_u}) v->clear();
+        for (int c = 0, b = 0; c < M; b = put[c++]) {
+            std::sort(order.begin() + b, order.begin() + put[c]);
+            for (int t = b; t < put[c]; t++) {
+                const auto [d, i] = order[t];
+                if (t == b || d != D.back()) { cell.push_back(c); size.push_back(0); D.push_back(d); }
+                unit[i] = static_cast<int>(cell.size()) - 1;
+                size.back()++;
             }
+        }
+        for (std::size_t u = 0; u < D.size(); u++) {
+            lo_u.push_back(size[u] * st.min_weight);
+            hi_u.push_back(size[u] * (row_has_support(D[u]) ? st.max_weight : st.min_weight));
+            D[u] *= size[u];
         }
     }
-
-    // Newton state
-    std::vector<double> lambda(nct, 0.0);   // dual variables; initialized below from design-weight logit-inverse
-    std::vector<double> w(M, 0.0);          // calibrated cell masses
-    std::vector<double> D_eff(M, 0.0);      // Newton weights = (U-L)*sigma*(1-sigma)
-    std::vector<double> N(nct * nct, 0.0);  // normal equations matrix
-    std::vector<double> b(nct, 0.0);        // residuals / Newton RHS
-    std::vector<double> bucket_scratch(max_cats, 0.0);
-    std::vector<double> w_best;
-
-    double initial_resid = std::numeric_limits<double>::infinity();
-    double best_resid    = std::numeric_limits<double>::infinity();
-    const CalibConvergenceCfg& cfg = st.convergence_cfg;
-
-    const int kMaxNewtonIters = std::min(50, st.inner_max_iter);
-    constexpr double kDeffFloor = 1e-6;  // floor prevents D_eff→0 when sig saturates (sig→0 or 1)
-    // Rationale: D_eff[c] = max(kDeffFloor*range, range*sig*(1-sig)).
-    // At saturation (|z|→∞, sig→0 or 1), sig*(1-sig)→0 and D_eff→0 without this floor,
-    // causing the Newton step b/D_eff to blow up. kDeffFloor=1e-6 scales with range
-    // (cell capacity), so the absolute floor is proportional to the feasible weight
-    // interval — correctly small for tight-bound cells and correctly large for wide ones.
-    // Profiling on convergent configs (K=2..4, ranges 0.3–5.0, seeds 1/10/42):
-    //   floor=1e-8*range, 1e-6*range (current), 1e-4*range, 1e-4/range (inverse)
-    //   all produce identical iters and max_err — the floor is inactive on all
-    //   tested convergent configs. On infeasible/near-infeasible tight-bound
-    //   configs (where logit hits iter ceiling regardless), none of the variants
-    //   changes the budget-exhausted outcome either.
-    // Proposed 1e-4/range (inverse scaling) was REJECTED: it scales INVERSELY with
-    // range, giving a LARGER absolute floor for tight-bound cells (small range),
-    // which would ADD more damping — the opposite of the stated "over-damp" concern.
-    // The current 1e-6*range is correct: tight-bound cells get a proportionally
-    // small floor, wide-bound cells get a proportionally large one.
-    constexpr double kInitSigmaEps = 1e-4;  // clips sigma_target to [eps, 1-eps] bounding z_target
-    constexpr int    kMaxHalvings = 10;   // max Armijo halvings; alpha_min = 2^-10 ≈ 1e-3
-    constexpr double kArmijoC     = 0.01; // Armijo sufficient-decrease constant
-    constexpr double kMaxDeltaZ   = 2.0;  // max z-shift per Newton step (norm guard)
-    constexpr double kArmijoHalving = 0.5;
-    constexpr double kLambdaInitRejectAbs = 10.0;  // reject lambda_0 if any component exceeds this
-
-    // Layer 2: design-weight initialization — place lambda_0 in convergence basin
-    // Solve (AA^T)lambda_0 = Az_target where z_target[c] = logit(sigma_target[c])
-    // and sigma_target[c] = clip((X_init[c]-L[c])/(U[c]-L[c]), eps, 1-eps)
-    {
-        std::vector<double> z_target(M, 0.0);
-        for (int c = 0; c < M; c++) {
-            double range = U_cell[c] - L_cell[c];
-            if (range < 1e-12) { z_target[c] = 0.0; continue; }  // degenerate: L==U
-            double sig0 = (X_init[c] - L_cell[c]) / range;
-            sig0 = std::clamp(sig0, kInitSigmaEps, 1.0 - kInitSigmaEps);
-            z_target[c] = std::log(sig0 / (1.0 - sig0));
-        }
-        // b_init[cat_offset[k]+j] = sum of z_target over bucket (k,j)
-        std::vector<double> b_init(nct, 0.0);
-        for (int k = 0; k < K; k++)
-            for (int j = 0; j < st.cat_counts[k]; j++)
-                for (int c : cells_per_cat[k][j])
-                    b_init[cat_offset[k] + j] += z_target[c];
-        // Normal equations with D_eff=1 (uniform: purely geometric initialization).
-        // N_init = A·A^T is rank-deficient when margins are collinear/redundant
-        // (rank < nct). eb79.18: solve (AA^T)λ0 = b_init via a MIN-NORM pseudo-inverse
-        // (symmetric eigendecomposition, dsyevd), NOT ridge-Cholesky. The old ridge
-        // solve put ≈z_target on EACH redundant dual, so z_c = Σ_k λ0[k] summed the
-        // SAME z_target over the R redundant margins ⇒ z_c = R·z_target ⇒ σ→0 ⇒ every
-        // cell collapsed to L at iter 0 ⇒ D_eff floor ⇒ non-descent Newton ⇒ STALL
-        // (verified: eb79.18 WU1 trace — max|λ0|=2.303=|z_target|, w=[L,L], resid≈90).
-        // The min-norm solution distributes z_target across the redundant duals (each
-        // = z_target/R), so z_c = z_target and the start sits at the feasible design
-        // point. Exact (residual-0) start holds iff z_target ∈ range(A^T); otherwise
-        // this is the best L2 projection — still a bounded, well-conditioned start.
-        std::vector<double> D_ones(M, 1.0);
-        std::vector<double> N_init(static_cast<size_t>(nct) * nct, 0.0);
-        if (compute_normal_equations(ct, D_ones.data(), N_init.data(),
-                                     cat_offset.data(), K, (size_t)nct) == RK_OK) {
-            // Symmetric eigendecomposition N_init = V diag(σ) V^T. dsyevd overwrites
-            // N_init with V (column-major: V[:,i] = N_init[i*nct .. i*nct+nct-1]);
-            // eigvals ascending in `eigvals`.
-            std::vector<double> eigvals(nct, 0.0);
-            int dsy_n = nct, dsy_lda = nct, dsy_info = 0;
-            double wkopt = 0.0; int iwkopt = 0, lwork = -1, liwork = -1;
-            F77_CALL(dsyevd)("V", "U", &dsy_n, N_init.data(), &dsy_lda, eigvals.data(),
-                             &wkopt, &lwork, &iwkopt, &liwork, &dsy_info FCONE FCONE);
-            if (dsy_info == 0) {
-                lwork = static_cast<int>(wkopt); liwork = iwkopt;
-                std::vector<double> work(std::max(1, lwork));
-                std::vector<int>    iwork(std::max(1, liwork));
-                F77_CALL(dsyevd)("V", "U", &dsy_n, N_init.data(), &dsy_lda, eigvals.data(),
-                                 work.data(), &lwork, iwork.data(), &liwork, &dsy_info FCONE FCONE);
+    const int m = static_cast<int>(D.size());
+    std::vector<double> z0(m, std::numeric_limits<double>::infinity());
+    for (int i = 0; i < m; i++)
+        if (hi_u[i] > lo_u[i]) z0[i] = log_slack(D[i] - lo_u[i], D[i]) - log_slack(hi_u[i] - D[i], D[i]);
+    // Calls use(i, y, dy) for each unit: its weight y and dy = dw/dz. z per cell: with z0, or without it when a cell
+    // has several units. In blocks that stay in the L1 cache.
+    const auto link = [&](const std::vector<double>& z, auto&& use) {
+        constexpr int kBlock = 512;
+        double y[kBlock], dy[kBlock], neg[kBlock];
+        for (int b = 0; b < m; b += kBlock) {
+            const int len = std::min(kBlock, m - b);
+            const double *l = lo_u.data() + b, *h = hi_u.data() + b;
+            for (int i = 0; i < len; i++) neg[i] = -std::fabs(y[i] = rows ? z0[b + i] + z[cell[b + i]] : z[b + i]);
+            if (rows) bulk_exp_clipped(neg, dy, len, 700.0);
+            else for (int i = 0; i < len; i++) dy[i] = std::exp(neg[i]);
+#pragma omp simd
+            for (int i = 0; i < len; i++) {
+                // The smaller of s and 1 - s comes from exp(-|z|), not from a difference.
+                const double e = dy[i], hi = 1.0 / (1.0 + e), lo = e * hi, range = h[i] - l[i];
+                y[i]  = l[i] + range * (y[i] < 0.0 ? lo : hi);
+                dy[i] = range * lo * hi;
             }
-            if (dsy_info == 0 && eigvals[nct - 1] > 0.0) {
-                // Min-norm pseudo-inverse: λ0 = Σ_{σ_i > tol} (v_i^T b_init / σ_i) v_i.
-                // tol = kEigRankRtol·σ_max separates the true spectrum from the
-                // rank-deficiency null space (machine-noise eigenvalues ~1e-13·σ_max).
-                // 1e-10 is a conservative double-precision rank cutoff (well above FP
-                // noise, well below any genuine eigenvalue of a scaled A·A^T).
-                constexpr double kEigRankRtol = 1e-10;
-                const double tol = kEigRankRtol * eigvals[nct - 1];
-                std::vector<double> lam0(nct, 0.0);
-                for (int i = 0; i < nct; i++) {
-                    if (eigvals[i] <= tol) continue;              // null-space direction
-                    const double* v = &N_init[static_cast<size_t>(i) * nct];
-                    double vtb = 0.0;
-                    for (int r = 0; r < nct; r++) vtb += v[r] * b_init[r];
-                    const double coef = vtb / eigvals[i];
-                    for (int r = 0; r < nct; r++) lam0[r] += coef * v[r];
-                }
-                // Backstop: reject a still-pathological λ0 (min-norm should not trip
-                // this on consistent problems) — lambda stays zero, Armijo handles it.
-                double max_lambda_init = 0.0;
-                for (double lj : lam0) max_lambda_init = std::max(max_lambda_init, std::abs(lj));
-                if (max_lambda_init <= kLambdaInitRejectAbs) lambda = std::move(lam0);
-            }
+            for (int i = 0; i < len; i++) use(b + i, y[i], dy[i]);
         }
-        // if eigendecomposition fails or λ0 is ill-conditioned: lambda stays zero.
-    }
-
-    // Armijo scratch buffers (pre-allocated to avoid per-halving allocation)
-    std::vector<double> w_trial(M, 0.0);        // trial weights for Armijo
-    std::vector<double> sig_trial(M, 0.0);      // xc1s.2: trial sigmoids, reused on the accepted step
-    std::vector<double> b_trial(nct, 0.0);      // trial residuals for Armijo
-    std::vector<double> lambda_trial(nct, 0.0); // trial lambda for Armijo
-
-    // xc1s.2: the logit link's per-cell z-accumulation
-    // z_c = clamp(Σ_k λ[cat_offset[k] + g_per_cell[k][c]], ±700)  (±700 guards exp
-    // overflow) was triplicated (iter-0 init, Armijo trial, post-step recompute).
-    // Fold it into one closure parameterised on the active lambda vector.
-    auto cell_z = [&](const std::vector<double>& lam, int c) -> double {
-        double z = 0.0;
-        for (int k = 0; k < K; k++) {
-            int g = ct.g_per_cell[k][c];
-            if (g >= 0 && g < st.cat_counts[k]) z += lam[cat_offset[k] + g];
-        }
-        return std::clamp(z, -700.0, 700.0);
     };
 
-    // Cache for w[]+D_eff[]: L4 writes these after accepting a Newton step; L1 reads them
-    // on iter>=1, skipping the redundant O(M*K) recompute. Invalidated only at iter==0.
-    std::vector<double> w_cached(M, 0.0);
-    std::vector<double> D_eff_cached(M, 0.0);
-    bool wDeff_cache_valid = false;
+    // A dual point: one multiplier per category, and there z and w per cell, dw/dz, residuals T - A w.
+    struct Point { std::vector<double> lambda, z, w, dw, b; };
+    Point at{std::vector<double>(nr, 0.0), std::vector<double>(M), std::vector<double>(M),
+             std::vector<double>(M), std::vector<double>(nr)};
+    std::vector<double> N(static_cast<size_t>(nr) * nr);  // normal equations matrix
+    BestExit be(st, ct, X_init, nullptr, &sum_A);  // the start point and every Newton iterate are candidates
 
-    for (int iter = 0; iter < kMaxNewtonIters; iter++) {
+    const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
+    const char* failed = nullptr;  // the part of a step that failed numerically
+
+    auto evaluate = [&](Point& p) {
+        mult = p.lambda;
+        row_multipliers(st, ct, cat_offset.data(), mult.data());
+        sum_A.spread(total_row ? mult[nct] : 0.0, mult.data(), p.z.data());
+        if (rows) { std::fill(p.w.begin(), p.w.end(), 0.0); std::fill(p.dw.begin(), p.dw.end(), 0.0); }
+        else for (int c = 0; c < M; c++) p.z[c] += z0[c];
+        link(p.z, [&](int i, double y, double dy) {
+            if (rows) { p.w[cell[i]] += y; p.dw[cell[i]] += dy; }
+            else      { p.w[i] = y; p.dw[i] = dy; }
+        });
+        sum_A.sums(p.w.data(), p.b.data(), na.data());
+        for (int k = 0; k < K; k++) {
+            double* S = p.b.data() + cat_offset[k];
+            const double tot = margin_total(ct, k, S, st.cat_counts[k], static_cast<double>(st.n));
+            for (int j = 0; j < st.cat_counts[k]; j++) S[j] = st.targets[k][j] * tot - S[j];
+        }
+        if (total_row) p.b[nct] = st.n - std::accumulate(p.w.begin(), p.w.end(), 0.0);
+    };
+    auto dot = [](const std::vector<double>& x, const std::vector<double>& y) {
+        return std::inner_product(x.begin(), x.end(), y.begin(), 0.0);
+    };
+
+    auto norm = [](const std::vector<double>& x) {  // the squares of a residual below 1e-162 are 0
+        double top = 0.0, s = 0.0;
+        for (double v : x) top = std::max(top, std::fabs(v));
+        if (top > 0.0) for (double v : x) s += (v / top) * (v / top);
+        return top * std::sqrt(s);
+    };
+
+    // Newton on the concave dual F(lambda) = T'lambda - sum_c [L z + (U - L) log(1 + exp(z))]. Its
+    // gradient is b and its Hessian is -N, N = A diag(dw/dz) A'.
+    evaluate(at);
+    Point trial = at;
+    std::vector<double> best_z;  // of the best point of the link; empty while the start weights win
+    if (be.offer(at.w, 0)) best_z = at.z;  // no Newton step yet
+    std::vector<double> d(nr), J(nr);
+    const double damp = any_na ? std::max(0.25, std::sqrt(2.0 * K + 1.0) / 33.0) : 0.25;
+    double resid_sq = dot(at.b, at.b);
+    for (int iter = 0; iter < st.inner_max_iter; iter++) {
         res.base.iterations = iter + 1;
 
-        // (1) Compute w[c] and D_eff[c] from lambda
-        if (wDeff_cache_valid) {
-            // Cache valid: L4 of prior iter already computed w[]+D_eff[] from the accepted
-            // lambda (same vector). Copy instead of recomputing O(M*K) inner products.
-            for (int c = 0; c < M; c++) {
-                w[c]     = w_cached[c];
-                D_eff[c] = D_eff_cached[c];
-            }
-        } else {
-            // iter==0 path: compute w[]+D_eff[] from scratch and fill the cache.
-            // CR-C9 (kxna.9): the old ">50% cells saturated (|z|>650) → NOCONV" early-exit
-            // was REMOVED as provably dead + misplaced. It ran ONLY here (cache invalid at
-            // iter 0), so it inspected the INITIAL z only. z = A^T·λ0 is the orthogonal
-            // projection of z_target onto range(A^T) (λ0 = truncated-pinv(AA^T)·A·z_target),
-            // so ‖z‖₂ ≤ ‖z_target‖₂, and each z_target component is clipped to
-            // ≤ log((1−1e-4)/1e-4) ≈ 9.21. Firing needs |z|>650 on >M/2 cells, i.e.
-            // ‖z‖₂² > (M/2)·650² ≈ 2.1e5·M, contradicting ‖z‖₂² ≤ M·9.21² ≈ 85·M — impossible
-            // for ANY K, M (a rejected warm-start leaves λ=0, so z=0). The check never saw the
-            // LATER iterates where λ grows and cells actually saturate; re-wiring it to run
-            // every iteration would spuriously fail TRANSIENT Newton overshoot the next step
-            // corrects (and the old exit returned BEFORE best_weights reconstruction, so it
-            // would have returned empty weights had it fired). Genuine saturation is already
-            // handled: kDeffFloor keeps D_eff>0 (no divide-by-zero as sig→0/1), and a solution
-            // pinned at the bounds lands in the STALL/BUDGET constrained-optimum classification.
-            for (int c = 0; c < M; c++) {
-                double z     = cell_z(lambda, c);
-                double sig   = 1.0 / (1.0 + std::exp(-z));
-                double range = U_cell[c] - L_cell[c];
-                w[c]          = L_cell[c] + range * sig;
-                D_eff[c]      = std::max(kDeffFloor * range, range * sig * (1.0 - sig));
-                w_cached[c]     = w[c];
-                D_eff_cached[c] = D_eff[c];
-            }
-            wDeff_cache_valid = true;
-        }
-
-        // (2) Residuals b[cat_offset[k]+j] = tau*n - sum_{c in bucket} w[c]
-        std::fill(b.begin(), b.end(), 0.0);
-        for (int k = 0; k < K; k++) {
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                double target = st.targets[k][j] * static_cast<double>(st.n);
-                double S_kj = 0.0;
-                for (int c : cells_per_cat[k][j]) S_kj += w[c];
-                b[cat_offset[k] + j] = target - S_kj;
-            }
-        }
-
-        // Track initial residual for post-loop status
-        double max_b = 0.0;
-        for (double bj : b) max_b = std::max(max_b, std::abs(bj));
-        if (iter == 0) initial_resid = max_b;
-        if (max_b < best_resid) {
-            best_resid = max_b;
-            w_best = w;
-            res.base.best_iter = iter + 1;
-        }
-
-        // Capture ||b_current||² before cholesky_solve overwrites b with delta_lambda
-        double resid_sq_0 = 0.0;
-        double max_b_mag  = 0.0;
-        for (double bj : b) { resid_sq_0 += bj * bj; max_b_mag = std::max(max_b_mag, std::abs(bj)); }
-
-        // (3) Build N = A*diag(D_eff)*A^T and solve N*delta_lambda = b
-        std::fill(N.begin(), N.end(), 0.0);
-        if (compute_normal_equations(ct, D_eff.data(), N.data(),
-                                      cat_offset.data(), K,
-                                      static_cast<size_t>(nct)) != RK_OK) {
-            res.base.status = RK_ERR_INFEAS;
-            std::snprintf(res.message, sizeof(res.message),
-                "logit: singular normal equations (degenerate bounds - L=U cells)");
+        // (1) The step d from (N + eps I) d = b. eps = |b| / 4 keeps |d| <= 4, so no z moves by more
+        // than 4 sqrt(K) <= 32, and eps goes to 0 with b. Without it, a run on targets out of reach
+        // follows one ray and ends with a poor fit.
+        if (sum_A.normal_equations(at.dw.data(), N.data(), static_cast<size_t>(nr), e.data()) != RK_OK) {
+            failed = "normal equations";
             break;
         }
-        // Adaptive eps: bound null-space amplification from rank-deficient AA^T*D
-        // (overlapping margins can make N nearly singular even with D_eff > 0).
-        // Choosing eps = max_b / kMaxDeltaZ ensures null-space components of delta_lambda
-        // remain O(kMaxDeltaZ), keeping alpha_max bounded away from zero.
-        double eps_ldlt = std::max(1e-10, max_b_mag / kMaxDeltaZ);
-        if (cholesky_factor_inplace(N.data(), static_cast<size_t>(nct), eps_ldlt) != RK_OK) {
-            res.base.status = RK_ERR_INFEAS;
-            std::snprintf(res.message, sizeof(res.message),
-                "logit: LDLT factorization failed (degenerate bounds)");
+        if (any_na) {
+            normal_rows(st, ct, cat_offset.data(), N.data(), nr, e.data(), nullptr, 0.0);
+            if (total_row) {
+                for (int a = 0; a < nct; a++) N[static_cast<size_t>(a) * nr + nct] = N[static_cast<size_t>(nct) * nr + a] = e[a];
+                N[static_cast<size_t>(nr) * nr - 1] = std::accumulate(at.dw.begin(), at.dw.end(), 0.0);
+            }
+        }
+        // Unit diagonal: a light category keeps its digits next to a heavy one. A diagonal of 0 is an
+        // empty row without a residual.
+        const double eps = damp * norm(at.b);
+        for (int a = 0; a < nr; a++) {
+            const double diag = N[static_cast<size_t>(a) * nr + a] + eps;
+            J[a] = diag > 0.0 ? 1.0 / std::sqrt(diag) : 0.0;
+        }
+        for (int a = 0; a < nr; a++) {
+            double* Na = N.data() + static_cast<size_t>(a) * nr;
+            Na[a] = 1.0;
+            for (int b = a + 1; b < nr; b++)  // the larger factor first: a subnormal entry keeps its digits
+                Na[b] = Na[b] * std::max(J[a], J[b]) * std::min(J[a], J[b]);
+            d[a] = at.b[a] * J[a];
+        }
+        if (cholesky_factor_shifted(N.data(), static_cast<size_t>(nr)) != RK_OK) {
+            failed = "Cholesky factorization";
             break;
         }
-        cholesky_solve(N.data(), static_cast<size_t>(nct), b.data());  // b = delta_lambda
+        cholesky_solve(N.data(), static_cast<size_t>(nr), d.data());
+        for (int a = 0; a < nr; a++) d[a] *= J[a];
 
-        // (4) Armijo line search with step-norm guard
-        // Norm guard: cap alpha so no cell z-coord shifts more than kMaxDeltaZ
-        // (b = delta_lambda after cholesky_solve)
-        double max_delta_z = 0.0;
-        for (int c = 0; c < M; c++) {
-            // Cell logit coordinate is the SIGNED margin sum z_c = Σ_k λ[k,g]
-            // (matches the z-accumulation at the Armijo recompute below), so the
-            // per-step shift is Δz_c = Σ_k Δλ[k,g]. Accumulate signed, |·| once:
-            // an abs-per-margin sum over-estimates |Δz_c| (triangle inequality)
-            // and throttles alpha smaller than necessary on every K>=2 cell.
-            double dz = 0.0;
-            for (int k = 0; k < K; k++) {
-                int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k]) dz += b[cat_offset[k] + g];
-            }
-            max_delta_z = std::max(max_delta_z, std::fabs(dz));
+        // (2) Halve the step while the slope of F at its end, b_trial'd, is below -0.1 times the slope
+        // at its start. dw/dz changes by at most the factor exp(|dz|) along the step, and a step that
+        // passes raises F when no z moves by more than 33. The squared residual is no merit function:
+        // near a bound N is almost singular and |b|^2 is flat far from the solution, where F still rises.
+        const double slope = dot(at.b, d);
+        for (double alpha = 1.0;; alpha *= 0.5) {
+            for (int j = 0; j < nr; j++) trial.lambda[j] = at.lambda[j] + alpha * d[j];
+            evaluate(trial);
+            if (!(dot(trial.b, d) < -0.1 * slope)) break;  // also ends on NaN
         }
-        double alpha = (max_delta_z > 0.0) ? std::min(1.0, kMaxDeltaZ / max_delta_z) : 1.0;
-
-        // CR-C8 (kxna.8): remember the best TESTED trial so that if Armijo exhausts
-        // all kMaxHalvings we accept the argmin-residual tested step, not the 11th
-        // never-evaluated (further-halved) alpha the loop would otherwise leave.
-        bool armijo_improved = false;
-        double best_trial_alpha = alpha;
-        double best_trial_resid_sq = std::numeric_limits<double>::infinity();
-        for (int halv = 0; halv < kMaxHalvings; halv++) {
-            for (int j = 0; j < nct; j++) lambda_trial[j] = lambda[j] + alpha * b[j];
-            // Recompute w_trial (+ retain sig_trial) from lambda_trial (logit link).
-            for (int c = 0; c < M; c++) {
-                double z = cell_z(lambda_trial, c);
-                double sig = 1.0 / (1.0 + std::exp(-z));
-                double range = U_cell[c] - L_cell[c];
-                sig_trial[c] = sig;
-                w_trial[c] = L_cell[c] + range * sig;
-            }
-            // Compute b_trial residuals from w_trial
-            std::fill(b_trial.begin(), b_trial.end(), 0.0);
-            for (int k = 0; k < K; k++)
-                for (int j = 0; j < st.cat_counts[k]; j++) {
-                    double target = st.targets[k][j] * static_cast<double>(st.n);
-                    double S_kj = 0.0;
-                    for (int c : cells_per_cat[k][j]) S_kj += w_trial[c];
-                    b_trial[cat_offset[k] + j] = target - S_kj;
-                }
-            double resid_sq_trial = 0.0;
-            for (double bj : b_trial) resid_sq_trial += bj * bj;
-            if (resid_sq_trial < best_trial_resid_sq) {
-                best_trial_resid_sq = resid_sq_trial;
-                best_trial_alpha = alpha;
-            }
-            if (resid_sq_trial < resid_sq_0 * (1.0 - kArmijoC * alpha)) {
-                armijo_improved = true;
-                break;
-            }
-            alpha *= kArmijoHalving;
-        }
-        if (!armijo_improved) {
-            // Armijo exhausted: apply the best TESTED trial, not the further-halved
-            // (never-evaluated) alpha the loop's final halving would leave.
-            alpha = best_trial_alpha;
-            if (st.verbose >= 1)
-                Rprintf("[logit] Newton step: Armijo exhausted, accepting best tested alpha=%.2e\n",
-                        alpha);
-        }
-        // Apply the accepted step and refresh w+D_eff (+ cache) for the convergence
-        // check and next iter's L1.
-        if (armijo_improved) {
-            // xc1s.2: adopt the accepted Armijo trial wholesale. lambda_trial is
-            // lambda + alpha*b at the accepted alpha, and w_trial/sig_trial are its
-            // logit weights — all computed together, so this is the self-consistent
-            // post-step state. Reusing it skips a redundant O(M*K) z-accumulation +
-            // O(M) exp per accepted step. Adopting lambda_trial (rather than a
-            // separate `lambda += alpha*b`) keeps lambda, w and D_eff mutually
-            // consistent; it equals the += form up to FP rounding of the SAME
-            // quantity lambda+alpha*b — mathematically equivalent, not a regression.
-            std::copy(lambda_trial.begin(), lambda_trial.end(), lambda.begin());
-            for (int c = 0; c < M; c++) {
-                double range = U_cell[c] - L_cell[c];
-                double sig   = sig_trial[c];
-                w[c]          = w_trial[c];
-                D_eff[c]      = std::max(kDeffFloor * range, range * sig * (1.0 - sig));
-                w_cached[c]     = w[c];
-                D_eff_cached[c] = D_eff[c];
-            }
-        } else {
-            // Armijo exhausted: alpha (best_trial_alpha) differs from the last
-            // trial's alpha, so lambda_trial/w_trial/sig_trial are stale — apply
-            // the step and recompute w+D_eff from the updated lambda.
-            for (int j = 0; j < nct; j++) lambda[j] += alpha * b[j];
-            for (int c = 0; c < M; c++) {
-                double z     = cell_z(lambda, c);
-                double sig   = 1.0 / (1.0 + std::exp(-z));
-                double range = U_cell[c] - L_cell[c];
-                w[c]          = L_cell[c] + range * sig;
-                D_eff[c]      = std::max(kDeffFloor * range, range * sig * (1.0 - sig));
-                w_cached[c]     = w[c];
-                D_eff_cached[c] = D_eff[c];
-            }
-        }
-        wDeff_cache_valid = true;
-
-        // (5) Convergence check: gate on the ABSOLUTE-count residual (the quantity Newton
-        // minimizes), recomputed FRESH from the post-step w[] (b was overwritten by
-        // cholesky_solve into delta_lambda; the max_b tracker at iter-top is one iter lagged).
-        double max_abs_resid = 0.0;
-        for (int k = 0; k < K; k++) {
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                double target = st.targets[k][j] * static_cast<double>(st.n);
-                double S_kj = 0.0;
-                for (int c : cells_per_cat[k][j]) S_kj += w[c];
-                max_abs_resid = std::max(max_abs_resid, std::fabs(target - S_kj));
-            }
-        }
-        // CR-C7 (kxna.7): incorporate the POST-step residual into best-iterate
-        // tracking. The iter-top update (pre-step max_b) lags by one iteration and
-        // never sees the FINAL accepted step's improvement, so on BUDGET/STALL exits
-        // that step was silently discarded (logit returns w_best) and the stale
-        // best_resid biased the BUDGET-vs-STALL classification. max_abs_resid is the
-        // fresh post-step absolute-count residual.
-        if (max_abs_resid < best_resid) {
-            best_resid = max_abs_resid;
-            w_best = w;
-            res.base.best_iter = iter + 1;
-        }
-        // eb79.22: absolute feasibility is SUFFICIENT for OK-convergence — margins met in
-        // absolute-count space ⇒ solved. The prior gate ALSO AND-required the improvement/
-        // plateau rule, which never fires while the residual is still monotonically shrinking;
-        // cleanly-converging problems (esp. rank-deficient / collinear ones, which shrink to
-        // machine-zero without plateauing) therefore reached the optimum yet ran to the
-        // iteration cap and mis-reported BUDGET. eb79.16's scale-blind guard is PRESERVED: OK
-        // still REQUIRES the absolute-count residual to be met, so a proportion-only match
-        // under scale drift cannot certify success (the proportion metric — compute_cell_metrics
-        // normalized by the current total W — is exactly what would falsely certify a stall as
-        // max_error=0, so it must NOT gate OK). A metric plateau WITHOUT feasibility stays a
-        // STALL (post-loop status below).
-        bool converged = (max_abs_resid <= st.tol_abs * static_cast<double>(st.n));
-        if (converged) {
-            lbw::mark_converged(res, cfg, iter + 1, st.tol_abs * static_cast<double>(st.n));  // CR-C10b: governing threshold is tol_abs*n
-            w_best = w;
+        const double trial_sq = dot(trial.b, trial.b);
+        if (!std::isfinite(trial_sq)) {
+            failed = "line search";
             break;
         }
+        if (trial.z == at.z) break;  // the step is below the rounding of every z
+        const bool flat = !(trial_sq < resid_sq * (1.0 - 1e-6));
+        std::swap(at, trial);
+        resid_sq = trial_sq;
+        if (be.offer(at.w, iter + 1)) best_z = at.z;
+
+        // (3) Stop on success (the test below the loop), or on a flat step (the squared residual does
+        // not fall by 1e-6 of it) together with the proof that the targets are out of reach. Neither
+        // alone is a reason: a solvable problem can have flat steps, and the fit still improves after
+        // the proof.
+        if (be.best.best_metric < tol) break;
+        if (flat && proven_out_of_reach(st, ct, cat_offset, at.b, L_cell, U_cell)) break;
     }
 
-    // Post-loop status
-    if (res.base.status == RK_ERR_NOCONV) {
-        res.base.status = (best_resid < initial_resid * 0.999) ? RK_ERR_BUDGET : RK_ERR_STALL;
-        if (res.base.status == RK_ERR_STALL) res.base.stall_kind = 2;  // KL/metric plateau (BCD-class)
+    if (be.best.best_metric < tol) {
+        mark_converged(res, res.base.iterations);
+    } else if (failed) {
+        std::snprintf(res.message, sizeof(res.message), "%s, %s at step %d", kLogitFailTag, failed,
+                      res.base.iterations);
+    } else {
+        res.base.status = unmet_status(res.base.iterations, st);
         std::snprintf(res.message, sizeof(res.message),
-            "logit: %s after %d Newton steps",
-            res.base.status == RK_ERR_BUDGET ? "budget exhausted" : "stall",
-            res.base.iterations);
+            "logit: stopped after %d Newton steps, tolerance not met", res.base.iterations);
     }
 
-    if (w_best.empty()) w_best = w;
-
-    // CR-C7b (dtk8): reconstruct the obs-level weights from the best cell iterate, then
-    // route them through finalize_weights_buf so the Σw=n + bounds_mode contract holds on
-    // ALL exit paths (mirror greenkhorn kxna.1 / oris_finalize). Without this, logit's cell
-    // iterate was returned unscaled → Σw≠n on BUDGET/STALL exit (measured 802/800), and the
-    // reported cell best_error diverged from the residual the RETURNED weights realize.
-    res.base.best_weights.resize(st.n);
-    for (int i = 0; i < st.n; i++) {
-        int c = ct.cell_of[i];
-        res.base.best_weights[i] = (X_init[c] > 0.0)
-            ? st.weights[i] * w_best[c] / X_init[c]
-            : st.weights[i];
-    }
-    lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct,
-                              res.n_bounds_violated, res.n_bounds_clamped);
-
-    // Final metrics — computed from the RETURNED weights (finalized obs weights remassed to
-    // cells), NOT the pre-finalize cell iterate, so returned≡reported (mxcl.5) on BUDGET too.
-    std::vector<double> w_ret(M, 0.0);
-    for (int i = 0; i < st.n; i++) w_ret[ct.cell_of[i]] += res.base.best_weights[i];
-    double W_best = 0.0;
-    for (int c = 0; c < M; c++) W_best += w_ret[c];
-    lbw::CellMetrics m_best = lbw::compute_cell_metrics(st, ct, w_ret, W_best, bucket_scratch);
-    // eb79.16: recompute the RESIDUAL-class reported fields in ABSOLUTE-count space
-    // (pop = targets[k][j]*n, NOT *W). compute_cell_metrics normalizes by the current
-    // total W, so on a rank-deficient stall it reports max_error=0 despite a large true
-    // margin violation. Mirror EXACTLY the per-metric aggregation compute_cell_metrics
-    // uses, only against the true target total n:
-    //   errRp     -> MAX over all (k,j) of r_kj                       (max_error/best_error)
-    //   mean_err  -> MEAN over K margins of (MAX over j within margin) of r_kj
-    //   grake     -> MAX over all (k,j) of r_kj / (1 + targets*n)
-    // where r_kj = |targets[k][j]*n - Σ_{c in bucket} w_ret[c]| (RETURNED cell masses).
-    // kl and chi2 are proportion-space divergence metrics (compare probability mass) —
-    // legitimately scale-relative — so they are LEFT UNCHANGED from compute_cell_metrics.
-    const double n_d = static_cast<double>(st.n);
-    double abs_max      = 0.0;   // errRp analogue: global MAX of r_kj
-    double abs_mean_sum = 0.0;   // mean_err analogue: sum over margins of per-margin MAX
-    double abs_grake    = 0.0;   // grake_norm analogue: global MAX of normalized r_kj
-    for (int k = 0; k < K; k++) {
-        double max_k = 0.0;      // per-margin MAX over categories (mirror compute_cell_metrics)
-        for (int j = 0; j < st.cat_counts[k]; j++) {
-            double pop = st.targets[k][j] * n_d;
-            double S_kj = 0.0;
-            for (int c : cells_per_cat[k][j]) S_kj += w_ret[c];
-            double r_kj = std::fabs(pop - S_kj);
-            if (r_kj > max_k)   max_k = r_kj;
-            if (r_kj > abs_max) abs_max = r_kj;
-            double nm = r_kj / (1.0 + std::fabs(pop));
-            if (nm > abs_grake) abs_grake = nm;
+    if (rows && !best_z.empty()) {  // the exit then keeps the shares that the link gives the rows of a cell
+        std::vector<double> y(m);
+        link(best_z, [&](int i, double v, double) { y[i] = v; });
+        std::fill(X_init.begin(), X_init.end(), 0.0);
+        for (int i = 0; i < st.n; i++) {  // a row with design weight 0 stays 0 here: the exit then holds it at min_weight
+            const int u = unit[i];
+            X_init[cell[u]] += st.weights[i] = row_has_support(D[u]) ? y[u] / size[u] : 0.0;
         }
-        abs_mean_sum += max_k;
     }
-    res.base.max_error  = abs_max / n_d;
-    res.base.best_error = abs_max / n_d;
-    res.base.mean_error = (K > 0) ? (abs_mean_sum / static_cast<double>(K)) / n_d : 0.0;
-    res.base.kl         = m_best.kl;
-    res.base.chi2       = m_best.chi2;
-    res.base.grake_norm = abs_grake;
+    const double returned = lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
 
-    // eb79.20: convergence_solver_objective = Σ_c D_L(w_ret[c]), the midpoint-referenced
-    // Fermi-Dirac logit distance the solver minimizes, evaluated on the RETURNED cell
-    // masses. Its gradient log((w−L)/(U−w)) = z matches the forward map w = L + range·σ(z)
-    // (main loop above), so the reference is the MIDPOINT (σ(0)=½ ⇒ w=(L+U)/2), NOT X_init —
-    // the sigmoid carries no z_target offset (lambda_0=z_target is a warm start only). Closed
-    // form: D_L(w) = range·[p·log p + (1−p)·log(1−p) + log2],  p = (w−L)/range ∈ [0,1]
-    // = range·(log2 − H(p)) ∈ [0, range·log2]; convex, 0 at the midpoint. Derivation
-    // independently verified (agy). select_solver_objective (calib_dispatch.hpp) does NOT
-    // cover logit (default branch returns NaN) — computed inline.
+    std::vector<double> w_ret(m, 0.0);  // the returned weights of the units
+    for (int i = 0; i < st.n; i++) w_ret[rows ? unit[i] : ct.cell_of[i]] += st.weights[i];
+
+    // The distance the solver minimizes, on the returned weights, with a = w - L, b = U - w and
+    // a0, b0 their values at z0: sum_c a log(a / a0) + b log(b / b0). Because a + b = a0 + b0 it is a
+    // sum of two weight_kl_terms, each >= 0; 0 at the design point. x is the slack that is smaller at z0.
     double solver_obj = 0.0;
-    for (int c = 0; c < M; c++) {
-        double range = U_cell[c] - L_cell[c];
-        if (range < 1e-12) continue;                  // degenerate L==U cell: contributes 0
-        double p = std::clamp((w_ret[c] - L_cell[c]) / range, 0.0, 1.0);
-        double t = std::log(2.0);                     // log2 − H(½) = 0 at the midpoint
-        if (p > 1e-300)         t += p * std::log(p);           // x·log x → 0 as x → 0
-        if (1.0 - p > 1e-300)   t += (1.0 - p) * std::log(1.0 - p);
-        solver_obj += range * t;
+    for (int c = 0; c < m; c++) {
+        const double range = hi_u[c] - lo_u[c];
+        if (!(range > 0.0)) continue;  // L == U: the mass is fixed
+        const double e = std::exp(-std::fabs(z0[c])), hi = 1.0 / (1.0 + e), x0 = range * (e * hi);
+        const double x = std::clamp(z0[c] < 0.0 ? w_ret[c] - lo_u[c] : hi_u[c] - w_ret[c], 0.0, range);
+        solver_obj += weight_kl_term(range - x, range * hi, x - x0);
+        // Where exp(-|z0|) underflows, log x0 = log(range) - |z0|.
+        solver_obj += x == 0.0 || (std::isnormal(e) && std::isnormal(x0))
+                    ? weight_kl_term(x, x0, x0 - x)
+                    : x * (std::log(x) - std::log(range) + std::fabs(z0[c])) - x + x0;
     }
     res.base.convergence_solver_objective = solver_obj;
 
@@ -583,15 +279,10 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     // bounds_mode, so the n denominator is st.n unambiguously.
     double l1_wc = 0.0;
     for (int i = 0; i < st.n; i++)
-        l1_wc += std::fabs(res.base.best_weights[i] - st.weights[i]);
+        l1_wc += std::fabs(st.weights[i] - design[i]);
     res.base.l1_weight_change = l1_wc / static_cast<double>(st.n);
 
-    // kxna.20 (CR-C7c): in bounds_mode="unit" the per-obs water-fill above can leave a
-    // fully-pinned cell off-target after status was set RK_OK on the pre-finalize cell
-    // iterate. res.base.max_error is the RETURNED margin error (abs/n_d, proportion,
-    // post-finalize at L553), so re-gate on it directly (no second recompute).
-    lbw::regate_unit_status(res.base, st, res.base.max_error);
-
+    regate_on_selected_metric(res.base, st, returned, res.base.iterations);
     return res;
 }
 

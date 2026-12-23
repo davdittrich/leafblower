@@ -1,14 +1,14 @@
 Package: leafblower
 Title: High-Performance Bounded Survey Weight Calibration
-Version: 0.1.1
+Version: 0.1.2
 Authors@R: person("Dennis Alexis Valin", "Dittrich",
     email = "davdittrich@gmail.com", role = c("aut", "cre"))
 Author: Dennis Alexis Valin Dittrich [aut, cre]
 Maintainer: Dennis Alexis Valin Dittrich <davdittrich@gmail.com>
 Description: Drop-in replacement for autumn::harvest() providing multiple
     bounded survey-weight calibration solvers: ORIS (box-constrained Sinkhorn
-    block-coordinate descent), raking, Sinkhorn, Greenkhorn, GREG and logit
-    (Deville-Sarndal linear and logit duals), Chebyshev interior-point, and
+    block-coordinate descent), raking, Sinkhorn, Greenkhorn, GREG
+    (Deville-Sarndal linear dual), logit, Chebyshev interior-point, and
     Newton-KL. Adds min_weight and max_weight bounds; shares a single C++17
     core with the Python bindings.
 License: MIT + file LICENSE

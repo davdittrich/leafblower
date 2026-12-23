@@ -15,7 +15,7 @@ test_that("T1: newton_kl K=3 status=0 max_error < 1e-6", {
     c = c(Y=0.45, O=0.40, S=0.15)
   )
   r <- harvest(df, tgt, method="newton_kl",
-               convergence=list(absolute=1e-7), max_iterations=50L,
+               convergence=list(metric = "max_err", absolute=1e-7), max_iterations=50L,
                attach_weights=FALSE)
   res <- attr(r, "result")
   expect_equal(res$status, 0L,
@@ -29,8 +29,8 @@ test_that("T1: newton_kl K=3 status=0 max_error < 1e-6", {
     label="WH-d: lm_mu_final must be finite on converging fixture")
 })
 
-# T2: K=9 stepstone — status=0, tighter than greenkhorn
-test_that("T2: newton_kl K=9 stepstone status=0 max_err < greenkhorn", {
+# T2: K=9 stepstone, no weights within the cap meet the targets (GH1-F12)
+test_that("T2: newton_kl K=9 stepstone: the best capped fit, status 5", {
   skip_if_not_installed("arrow")
   skip_if_not_installed("jsonlite")
   # Resolve path from either testthat cwd (tests/testthat/) or repo root.
@@ -55,39 +55,10 @@ test_that("T2: newton_kl K=9 stepstone status=0 max_err < greenkhorn", {
   r_n <- suppressWarnings(
     harvest(df, tgt, method="newton_kl", max_weight=5, min_weight=0,
             max_iterations=50L, attach_weights=FALSE, verbose=0L))
-  r_g <- suppressWarnings(
-    harvest(df, tgt, method="greenkhorn", max_weight=5, min_weight=0,
-            max_iterations=500L, attach_weights=FALSE, verbose=0L))
-  me_n <- attr(r_n, "result")$max_error
-  me_g <- attr(r_g, "result")$max_error
-  st_n <- attr(r_n, "result")$status
-
-  expect_equal(st_n, 0L,
-    label=sprintf("newton_kl K=9: status=%d max_err=%.2e", st_n, me_n))
-  # Basin floor at ~2.6e-4 is intrinsic to the dual landscape for stepstone K=9
-  # (Epic-Dβ verdict PARTIAL; closure deferred to Epic-E). Threshold set above
-  # the basin floor; cross-algorithm comparison removed (different objectives).
-  expect_lt(me_n, 1e-3,
-    label="newton_kl below documented basin floor ceiling")
-})
-
-# T4: bounds-active → fraction_violated > 5% → RK_ERR_NOCONV (=1)
-test_that("T4: newton_kl bounds fallback: >5% violations yield status=RK_ERR_NOCONV", {
-  # Extreme skew: 50/50 sample, 95/5 target, tight max_weight=1.3
-  # Unconstrained Newton weights for "A" type ≈ 1.9 — ~50% exceed bound.
-  set.seed(42L); n <- 2000L
-  df <- data.frame(
-    grp = factor(sample(c("A","B"), n, TRUE, prob=c(0.5,0.5)))
-  )
-  tgt <- list(grp = c(A=0.95, B=0.05))
-  r <- suppressWarnings(
-    harvest(df, tgt, method="newton_kl", max_weight=1.3, min_weight=0,
-            max_iterations=50L, attach_weights=FALSE, verbose=0L))
-  res <- attr(r, "result")
-  expect_equal(res$status, 1L,   # RK_ERR_NOCONV = 1
-    label=sprintf("newton_kl bounds fallback: status=%d (expected 1)", res$status))
-  expect_true(is.finite(res$max_error),
-    label="newton_kl bounds fallback must return finite max_error (partial solution)")
+  # A lower bound in the solver proves that no fit within the cap has a margin KL more than 1% lower.
+  expect_identical(attr(r_n, "result")$status, 5L)
+  expect_lte(max(r_n), 5)
+  expect_lt(gh1_mkl_solver(as.numeric(r_n), df, tgt), 5e-5)
 })
 
 # T5: newton_kl produces KL-form weights (not chi2/greg). Catches gradient or
@@ -124,13 +95,8 @@ test_that("T5: newton_kl produces KL-form weights distinct from greg's chi2", {
     label=sprintf("newton_kl weights must be > 0 (KL exp form); min=%.2e", min(w_n)))
 })
 
-# CXX.3 (leafblower-5fm8.3): Marquardt gain ratio with non-positive predicted
-# decrease. Old guard std::max(predicted,1e-300) inflated rho into the
-# good-model branch and wrongly tightened damping on iterations where the
-# quadratic model predicts no improvement; predicted<=0 must give rho=0 (back
-# off). On a stiff-but-feasible skewed problem the solver must still converge
-# cleanly with finite final damping — the spurious tighten would risk stalling.
-test_that("CXX.3: newton_kl converges on stiff skewed targets (gain-ratio guard)", {
+# CXX.3 (leafblower-5fm8.3): a stiff but solvable skewed problem converges with finite damping.
+test_that("CXX.3: newton_kl converges on stiff skewed targets", {
   set.seed(2024L); n <- 1500L
   df <- data.frame(
     a = factor(sample(letters[1:6], n, TRUE)),
@@ -144,12 +110,21 @@ test_that("CXX.3: newton_kl converges on stiff skewed targets (gain-ratio guard)
     c = c(M=0.6, F=0.4)
   )
   r <- harvest(df, tgt, method="newton_kl",
-               convergence=list(absolute=1e-7), max_iterations=80L,
+               convergence=list(metric = "max_err", absolute=1e-7), max_iterations=80L,
                attach_weights=FALSE, verbose=0L)
   res <- attr(r, "result")
   expect_equal(res$status, 0L,
     label=sprintf("CXX.3: status=%d max_err=%.2e", res$status, res$max_error))
   expect_lt(res$max_error, 1e-6)
   expect_true(is.finite(res$lm_mu_final),
-    label="CXX.3: lm_mu_final must stay finite (no spurious tighten blow-up)")
+    label="CXX.3: lm_mu_final must stay finite")
+})
+
+# GH1-F65 (leafblower-5gyp.67): newton_kl printed at verbose 0.
+test_that("F65: newton_kl prints nothing at verbose 0", {
+  df <- data.frame(a = factor(c("a", "b", "b", "b")))
+  expect_length(capture.output(suppressWarnings(
+    w <- harvest(df, list(a = c(a = .5, b = .5)), method = "newton_kl",
+                 design_weights = c(1e-20, 1, 1, 1), min_weight = 0, max_weight = 5,
+                 verbose = 0L))), 0L)
 })

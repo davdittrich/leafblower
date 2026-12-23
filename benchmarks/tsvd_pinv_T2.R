@@ -27,7 +27,6 @@ res <- attr(r, "result")
 
 result_row <- data.frame(
   gap = res$max_error,
-  n_projected_dims = ifelse(is.null(res$n_projected_dims), NA_integer_, res$n_projected_dims),
   n_iter = res$iterations,
   wall_time_ms = round(wall_ms, 2)
 )
@@ -35,8 +34,8 @@ result_row <- data.frame(
 dir.create("benchmarks/results", showWarnings=FALSE, recursive=TRUE)
 write.csv(result_row, "benchmarks/results/tsvd_pinv_T2.csv", row.names=FALSE)
 
-cat(sprintf("[wl-2] T2 stepstone K=9: gap=%.3e, n_proj=%d, n_iter=%d, wall=%.0fms\n",
-  result_row$gap, result_row$n_projected_dims, result_row$n_iter, result_row$wall_time_ms))
+cat(sprintf("[wl-2] T2 stepstone K=9: gap=%.3e, n_iter=%d, wall=%.0fms\n",
+  result_row$gap, result_row$n_iter, result_row$wall_time_ms))
 
 if (result_row$gap < 1e-4) {
   cat("[wl-2] PASS — pinv alone clears T2 gate. CG retention TBD by WL-6.\n")

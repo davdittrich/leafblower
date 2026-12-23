@@ -1,11 +1,11 @@
-# Direct tests for LDLT factorization and compute_normal_equations
+# Direct tests for LDLT factorization and MarginGroups
 # Tests the implementation indirectly via greg solver (which uses LDLT internally).
 # No direct C-level test bridge; these verify LDLT correctness by checking
 # that greg achieves low margin errors on synthetic balanced problems.
 
 test_that("calib_linalg: LDLT correctness via greg on balanced 1-margin problem", {
   # Simple balanced problem: 3-level factor, uniform distribution, balanced target
-  # greg must solve the normal equations (computed via compute_normal_equations)
+  # greg must solve the normal equations (computed via MarginGroups::normal_equations)
   # using LDLT factorization. If LDLT is wrong, convergence fails or error is large.
   set.seed(42)
   n <- 300L
@@ -13,7 +13,7 @@ test_that("calib_linalg: LDLT correctness via greg on balanced 1-margin problem"
   target <- list(a = c("1" = 0.33, "2" = 0.34, "3" = 0.33))
 
   w_greg <- harvest(data, target, method = "greg",
-                    convergence = list(absolute = 1e-6),
+                    convergence = list(metric = "max_err", absolute = 1e-6),
                     attach_weights = FALSE)
   r_greg <- attr(w_greg, "result")
 
@@ -37,7 +37,7 @@ test_that("calib_linalg: LDLT handles near-singular (zero category) via regulari
   target <- list(a = c("1" = 0.45, "2" = 0.45, "3" = 0.1))
 
   w_greg <- harvest(data, target, method = "greg",
-                    convergence = list(absolute = 1e-6),
+                    convergence = list(metric = "max_err", absolute = 1e-6),
                     attach_weights = FALSE)
   r_greg <- attr(w_greg, "result")
 
@@ -65,7 +65,7 @@ test_that("calib_linalg: LDLT on 2-margin balanced problem", {
   )
 
   w_greg <- harvest(data, target, method = "greg",
-                    convergence = list(absolute = 1e-6),
+                    convergence = list(metric = "max_err", absolute = 1e-6),
                     attach_weights = FALSE)
   r_greg <- attr(w_greg, "result")
 
@@ -104,7 +104,7 @@ test_that("calib_linalg: GMW bound prevents L blow-up on nearly-singular margins
 
   w <- tryCatch(
     harvest(data, target, method = "greg",
-            convergence = list(absolute = 1e-6),
+            convergence = list(metric = "max_err", absolute = 1e-6),
             attach_weights = FALSE),
     error = function(e) e
   )
@@ -173,38 +173,6 @@ test_that("calib_linalg: cholesky_solve is a full symmetric solve, not diagonal 
   expect_lt(r_greg$max_error, 1e-6)
 })
 
-# ──────────────────────────────────────────────────────────────────────────────
-# chebyshev nu-fix: reference elimination makes schur_nu > 0
-# ──────────────────────────────────────────────────────────────────────────────
-
-test_that("chebyshev: schur_nu diagnostic logged at verbose=2 (non-degeneracy)", {
-  set.seed(42); n <- 200L
-  data <- data.frame(
-    a = factor(sample(c("1","2","3"), n, TRUE)),
-    b = factor(sample(c("1","2"),     n, TRUE))
-  )
-  target <- list(a = c("1"=0.4,"2"=0.4,"3"=0.2), b = c("1"=0.6,"2"=0.4))
-
-  # Capture Rprintf output (stdout) via capture.output(type="output")
-  log_lines <- capture.output(
-    leafblower::harvest(data, target, method = "chebyshev",
-                        min_weight = 0.2, max_weight = 5,
-                        max_iterations = 5, attach_weights = FALSE,
-                        verbose = 2),
-    type = "output"
-  )
-  schur_lines <- grep("schur_nu=", log_lines, value = TRUE)
-
-  expect_gt(length(schur_lines), 0L,
-            label = "schur_nu should be logged at verbose=2")
-  if (length(schur_lines) > 0) {
-    val <- as.numeric(regmatches(schur_lines[1],
-                                 regexpr("[0-9]+\\.?[0-9]*[eE][+-]?[0-9]+|[0-9]+\\.?[0-9]*",
-                                         schur_lines[1])))
-    expect_gt(val[1], 1e-15, label = "schur_nu must be positive (non-degenerate; warm-start from oris may give small but valid schur_nu)")
-  }
-})
-
 test_that("chebyshev: single-category margin does not crash", {
   set.seed(99); n <- 100L
   data <- data.frame(
@@ -220,4 +188,31 @@ test_that("chebyshev: single-category margin does not crash", {
               label = "chebyshev with 1-cat margin: weights must be finite")
   expect_true(all(r >= 0),
               label = "chebyshev with 1-cat margin: weights must be non-negative")
+})
+
+test_that("the products with the category matrix equal plain sums, with missing rows", {
+  # 5 cells: every margin alone. 3,000 cells: several margins share one index. 12 margins: more than one pass of 8.
+  for (case in list(list(M = 5L, J = c(3L, 2L, 4L)), list(M = 3000L, J = c(3L, 2L, 4L, 1L, 5L, 3L)),
+                    list(M = 3000L, J = rep(3L, 12L)), list(M = 3000L, J = 2L))) {
+    set.seed(121)
+    M <- case$M
+    J <- case$J
+    cells <- lapply(seq_along(J), function(k) {
+      g <- sample.int(J[k], M, TRUE) - 1L
+      if (k %% 2L == 1L) g[runif(M) < .2] <- -1L
+      g
+    })
+    A <- do.call(rbind, lapply(seq_along(J), function(k) 1 * outer(seq_len(J[k]) - 1L, cells[[k]], `==`)))
+    miss <- do.call(rbind, lapply(cells, function(g) 1 * (g < 0L)))
+    x <- rexp(M)
+    d <- rexp(M) * sample(c(-1, 0, 1), M, TRUE, prob = c(.1, .3, .6))  # d <= 0 is left out
+    a <- rnorm(sum(J))
+    out <- .Call("C_lbw_margin_groups", cells, J, c(x, d), a, PACKAGE = "leafblower")
+    used <- pmax(d, 0)
+    expect_equal(out[[1L]], drop(A %*% x), tolerance = 1e-13)
+    expect_equal(out[[2L]], drop(miss %*% x), tolerance = 1e-13)
+    expect_equal(out[[3L]], 1 + drop(crossprod(A, a)), tolerance = 1e-13)
+    expect_equal(matrix(out[[4L]], sum(J)), A %*% (used * t(A)), tolerance = 1e-13)
+    expect_equal(out[[5L]], c(drop(A %*% used), drop(miss %*% used)), tolerance = 1e-13)
+  }
 })

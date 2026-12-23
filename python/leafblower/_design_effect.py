@@ -10,7 +10,6 @@ Statistics Canada Catalogue No. 12-001-X. Equation 3.5.
 
 from __future__ import annotations
 
-import warnings
 from typing import Mapping, Optional, TYPE_CHECKING
 
 import numpy as np
@@ -35,6 +34,15 @@ def design_effect(
       calibration weighting in single-stage samples. Survey Methodology,
       41(2), 315-331. Statistics Canada Catalogue No. 12-001-X. Eq 3.5.
 
+    The fit is weighted least squares on the span of all margin indicators, with the
+    same weights as both variances. That span contains the constant, so deff_H <=
+    deff_K(w). This bound comes from the fit, not from Eq 3.5. Returns deff_K(w) when
+    ``target`` is empty or the outcome is constant on the rows with positive weight.
+    Collinear and nested margins need no special treatment.
+
+    ``weights`` must be finite, without NA, each >= 0, with a positive sum; a
+    negative weight raises ValueError (checked by the C++ core).
+
     All numerical computation is in C++17; R + Python wrappers produce
     byte-identical output by construction.
     """
@@ -47,15 +55,6 @@ def design_effect(
     if not np.issubdtype(warr.dtype, np.number):
         raise ValueError("design_effect: weights must be a numeric vector")
     weights = np.ascontiguousarray(warr, dtype=np.float64)
-    # CR-F7b (5ye4.16): enforce the documented weight contract (no NA, all finite,
-    # sum > 0) on BOTH the 1-arg and 4-arg paths, mirroring R design_effect.R:41-46.
-    # Previously neither path validated weights, silently passing NaN/Inf/zero-sum to C.
-    if np.isnan(weights).any():
-        raise ValueError("design_effect: weights must not contain NA values")
-    if not np.isfinite(weights).all():
-        raise ValueError("design_effect: weights must all be finite")
-    if weights.sum() <= 0:
-        raise ValueError("design_effect: sum(weights) must be positive")
     if outcome is None:
         return float(_c_design_effect(weights, None, None, None, 0)["deff_K"])
     if data is None or target is None:
@@ -96,15 +95,9 @@ def design_effect(
                 f"design_effect: data[{var!r}] has level(s) {sorted(bad)} not in target"
             )
         cat = pd.Categorical(col, categories=levs)
-        codes = np.array(cat.codes, dtype=np.int32)
-        for i in range(n):
-            data_codes[i * K + k] = codes[i]
+        data_codes[k::K] = cat.codes
         cat_counts[k] = len(levs)
     res = _c_design_effect(weights, outcome, data_codes, cat_counts, K)
-    if res["rank_def"] == 1:
-        warnings.warn(
-            "design_effect: calibration margins rank-deficient; deff_H = deff_K"
-        )
     return float(res["deff_H"])
 
 

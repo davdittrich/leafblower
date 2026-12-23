@@ -2,7 +2,7 @@
 # runs AFTER the solver sets status on the pre-finalize cell iterate. A fully-pinned cell
 # (feasible mass > M_cell*max_weight, forced here by heavily-skewed within-cell design
 # weights) exits the water-fill clamp-only, so the RETURNED weights miss margins while the
-# cell-level solve reported RK_OK. regate_unit_status() demotes that false RK_OK to STALL(5)
+# cell-level solve reported RK_OK. regate_on_selected_metric() demotes that false RK_OK to STALL(5)
 # when the returned proportion max_error exceeds st.tol_abs. The bug manifests in oris (its
 # marginal_kl convergence rule declares RK_OK on a near-pinned cell); logit (structural
 # INFEAS pre-check) and greenkhorn (greedy convergence) reach non-OK by their own guards on
@@ -34,7 +34,7 @@
   list(df = df, tgt = tgt)
 }
 
-test_that("oris unit-mode false RK_OK on a fully-pinned cell is demoted to STALL (kxna.20)", {
+test_that("oris unit-mode false RK_OK on a fully-pinned cell is BEST_REACHED (kxna.20)", {
   f <- .drift_fixture()
   w <- suppressWarnings(harvest(f$df, f$tgt, method = "oris", bounds_mode = "unit",
                                 design_weights = f$d, max_weight = 1.5, min_weight = 0,
@@ -45,7 +45,7 @@ test_that("oris unit-mode false RK_OK on a fully-pinned cell is demoted to STALL
   expect_false(r$status == 0L,
                label = sprintf("oris unit fully-pinned: status=%d must not be RK_OK when max_error=%.3e",
                                r$status, r$max_error))
-  expect_equal(r$status, 5L, label = "demoted to STALL (best-effort valid weights)")
+  expect_equal(r$status, 6L, label = "best reached, tolerance missed")
 })
 
 test_that("no unit-mode solver returns RK_OK while the returned solution misses tol (kxna.20)", {

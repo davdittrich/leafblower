@@ -1,5 +1,6 @@
 #include "calib_validate.hpp"
 #include <cmath>
+#include <vector>
 #include <cstring>
 #include <cstdio>
 
@@ -39,15 +40,10 @@ int calib_validate_preentry(const CellTable& ct,
         return fail(RK_ERR_BADARG, "max_weight must not be NaN");
 
     // Compute per-cell bounds
-    const double lo = st.min_weight;
-    const double hi = st.max_weight;
     double sum_L = 0.0, sum_U = 0.0;
 
     for (int c = 0; c < ct.M_cell; c++) {
-        double L_c = lo * static_cast<double>(ct.n_per_cell[c]);
-        double U_c = hi * static_cast<double>(ct.n_per_cell[c]);
-
-        // 2a. Empty cell guard
+        // 2a. Empty cell guard (before cell_box: cell mode with hi = +Inf gives NaN for n_c = 0)
         if (ct.n_per_cell[c] == 0) {
             char msg[256];
             std::snprintf(msg, sizeof(msg),
@@ -55,11 +51,15 @@ int calib_validate_preentry(const CellTable& ct,
             return fail(RK_ERR_BADARG, msg);
         }
 
+        // The cell box comes from its one owner, with the RAW max_weight (may be +Inf).
+        double L_c, U_c;
+        cell_box(ct, c, st.min_weight, st.max_weight, st.bounds_mode, L_c, U_c);
+
         // 2b. L_c <= U_c
         if (L_c > U_c + 1e-12) {
             char msg[256];
             std::snprintf(msg, sizeof(msg),
-                "cell %d: L_c=%.4g > U_c=%.4g (min_weight > max_weight)", c, L_c, U_c);
+                "cell %d: L_c=%.17g > U_c=%.17g (min_weight > max_weight)", c, L_c, U_c);
             return fail(RK_ERR_BADARG, msg);
         }
 
@@ -72,8 +72,9 @@ int calib_validate_preentry(const CellTable& ct,
             return fail(RK_ERR_BADARG, msg);
         }
 
-        // 3b. X_init[c]==0 && L_c>0 → structural infeasibility
-        if (X_init != nullptr && X_init[c] <= 0.0 && L_c > 1e-12) {
+        // 3b. X_init[c]==0 && L_c>0 → structural infeasibility (strict: any positive
+        // floor is out of reach of a multiplicative solver)
+        if (X_init != nullptr && X_init[c] <= 0.0 && L_c > 0.0) {
             char msg[256];
             std::snprintf(msg, sizeof(msg),
                 "cell %d: X_init=0 but L_c=%.4g > 0; multiplicative solver cannot "
@@ -85,18 +86,43 @@ int calib_validate_preentry(const CellTable& ct,
         sum_U += U_c;
     }
 
+    // 3c. Structural zero-start margin: a category with target > 0 whose cells all
+    // have X_init <= 0 can never gain mass under a multiplicative update. Shared by
+    // every preentry caller so no method returns RK_OK with the start weights
+    // unchanged.
+    if (X_init != nullptr) {
+        for (int k = 0; k < st.K; k++) {
+            std::vector<char> has_mass(static_cast<size_t>(st.cat_counts[k]), 0);
+            for (int c = 0; c < ct.M_cell; c++) {
+                const int j = ct.g_per_cell[k][c];  // -1 = NA
+                if (j >= 0 && X_init[c] > 0.0) has_mass[j] = 1;
+            }
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                if (st.targets[k][j] > 0.0 && !has_mass[j]) {
+                    char msg[256];
+                    std::snprintf(msg, sizeof(msg),
+                        "infeasible: margin %d category %d has target %.4g > 0 but no "
+                        "positive start weight (structural zero)",
+                        k + 1, j + 1, st.targets[k][j]);
+                    return fail(RK_ERR_INFEAS, msg);
+                }
+            }
+        }
+    }
+
     // 4. Total capacity vs target mass n
     const double n = static_cast<double>(st.n);
-    if (sum_L > n + 1e-6) {
+    const double slack = sum_n_slack(st.n);  // every term is >= 0, so the sums do not cancel
+    if (sum_L - n > slack) {
         char msg[256];
         std::snprintf(msg, sizeof(msg),
-            "sum(L_c)=%.4g > n=%.4g: lower bounds exceed total target mass", sum_L, n);
+            "sum(L_c)=%.17g > n=%.17g: lower bounds exceed total target mass", sum_L, n);
         return fail(RK_ERR_INFEAS, msg);
     }
-    if (sum_U < n - 1e-6) {
+    if (n - sum_U > slack) {
         char msg[256];
         std::snprintf(msg, sizeof(msg),
-            "sum(U_c)=%.4g < n=%.4g: upper bounds cannot contain total target mass", sum_U, n);
+            "sum(U_c)=%.17g < n=%.17g: upper bounds cannot contain total target mass", sum_U, n);
         return fail(RK_ERR_INFEAS, msg);
     }
 

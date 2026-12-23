@@ -24,7 +24,7 @@ n <- nrow(df)
 cat(sprintf("n=%s | margins=%d | max_iter=%d | tol=%.0e\n\n",
             format(n,big.mark=","), length(tgt), MAX_ITER, TOL))
 
-STATUS <- c("0"="converged","1"="no_conv","2"="infeasible","3"="bad_arg","4"="budget","5"="stall")
+STATUS <- c("0"="converged","1"="no_conv","2"="infeasible","3"="bad_arg","4"="budget","5"="stall", "6" = "best_reached")
 
 # Post-hoc metric computation from weights
 compute_metrics <- function(w, df, tgt) {
@@ -85,14 +85,8 @@ run <- function(label, conv, ...) {
 # Only tol is set here; each method uses its solver-appropriate objective.
 cfg <- list(
   list("oris",                  DEF, method="oris"),
-  list("oris + accel",          DEF, method="oris",      accelerate=TRUE),
-  list("oris + greedy",         DEF, method="oris",      scheduler="greedy"),
-  list("oris + greedy + accel", DEF, method="oris",      scheduler="greedy", accelerate=TRUE),
-  list("oris_soft (auto cp)",   DEF, method="oris_soft"),
-  list("oris_soft + accel",     DEF, method="oris_soft", accelerate=TRUE),
   list("raking",                 DEF, method="raking"),
   list("greenkhorn",             DEF, method="greenkhorn"),
-  list("greenkhorn + greedy",    DEF, method="greenkhorn", scheduler="greedy"),
   list("greenkhorn + accel",     DEF, method="greenkhorn", accelerate=TRUE),
   list("sinkhorn",               DEF, method="sinkhorn"),
   list("chebyshev",              DEF, method="chebyshev"),

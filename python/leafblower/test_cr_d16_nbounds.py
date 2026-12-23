@@ -1,6 +1,6 @@
 """CR-D16 (leafblower-j7x8.16): chebyshev/greenkhorn/logit now surface the real
-n_bounds_violated count through the c_api has_n_bounds_c trait (previously dropped
-into a local -> Python saw a stale 0)."""
+n_bounds_violated count through the c_api (previously dropped into a local ->
+Python saw a stale 0)."""
 
 import os
 
@@ -27,10 +27,14 @@ def test_nbounds_surfaced_nonzero(method):
         "c": rng.choice(["m", "o"], n),
     })
     tg = {"a": {"x": .34, "y": .33, "z": .33}, "b": {"p": .5, "q": .5}, "c": {"m": .5, "o": .5}}
+    # GH1-F1: skewed base weights. With uniform base weights a cell holds one common
+    # weight, and the exact cell projection keeps it inside [min, max], so the
+    # per-obs violation count is a genuine 0 (the old warm start left some above).
+    d = np.random.RandomState(5).uniform(.2, 3, n)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        r = harvest(df, tg, method=method, min_weight=0.6, max_weight=1.5,
-                    max_iterations=200, attach_weights=False)["result"]
+        r = harvest(df, tg, method=method, design_weights=d, min_weight=0.6,
+                    max_weight=1.5, max_iterations=200, attach_weights=False)["result"]
     assert isinstance(r["n_bounds_violated"], int)
     assert r["n_bounds_violated"] > 0, f"{method}: tight bounds should bind"
 

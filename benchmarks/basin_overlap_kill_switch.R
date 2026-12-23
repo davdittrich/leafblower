@@ -37,10 +37,10 @@ tgt <- lapply(jsonlite::fromJSON(tgt_path), function(t) {
 })
 for (nm in names(tgt)) df[[nm]] <- factor(df[[nm]])
 
-# ORIS + SRAA acceleration (current Epic-C baseline pipeline).
+# ORIS (current Epic-C baseline pipeline).
 w_ie <- suppressWarnings(harvest(
   df, tgt,
-  method = "oris", accelerate = TRUE,
+  method = "oris",
   max_weight = 5, min_weight = 0,
   max_iterations = 200L,
   attach_weights = FALSE, verbose = 0L

@@ -35,7 +35,7 @@ import math  # noqa: E402
 import numpy as np  # noqa: E402
 
 KL_STRICTLY_CONVEX_FAMILIES = {"kl", "chi2", "logit"}
-KL_NATIVE_FAMILIES = {"kl", "raking", "sinkhorn", "greenkhorn", "oris", "oris_soft", "newton_kl"}
+KL_NATIVE_FAMILIES = {"kl", "raking", "sinkhorn", "greenkhorn", "oris", "newton_kl"}
 
 
 # ---- margin KL / L-inf / L1 -------------------------------------------------

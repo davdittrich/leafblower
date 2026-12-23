@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
 # benchmarks/study/R/leafblower_adapter.R -- WU-7 (leafblower-2ouc.8).
 #
-# Uniform-contract R adapters wrapping leafblower's OWN 9 solver methods
-# (oris, oris_soft, raking, sinkhorn, greenkhorn, chebyshev, greg, logit,
+# Uniform-contract R adapters wrapping leafblower's OWN 8 solver methods
+# (oris, raking, sinkhorn, greenkhorn, chebyshev, greg, logit,
 # newton_kl), timed under TWO build variants (portable / native).
 #
 # STRICT SEPARATION (user constraint, 2026-07-08): this file calls leafblower
@@ -45,14 +45,15 @@ WEIGHTS_DIR <- file.path(.REPO_ROOT, "weights")
 
 .STATUS_ENUM <- jsonlite::fromJSON(file.path(.STUDY_DIR, "spec", "status_enum.json"))[["$defs"]][["StatusEnum"]][["enum"]]
 
-.LBW_METHODS <- c("oris", "oris_soft", "raking", "sinkhorn", "greenkhorn",
+.LBW_METHODS <- c("oris", "raking", "sinkhorn", "greenkhorn",
                    "chebyshev", "greg", "logit", "newton_kl")
 
 # RK_* status code (leafblower.h) -> harmonized enum. This is a DIRECT 1:1
-# map for the codes harvest() RETURNS normally (0,1,4,5). Codes 2 (infeasible)
+# map for the codes harvest() RETURNS normally (0,1,4,5,6). 6 (best reached) is a stall:
+# stopped early, valid weights, tolerance missed. Codes 2 (infeasible)
 # and 3 (bad_arg) are ONLY ever thrown via stop() (R/harvest.R:724-728) --
 # they never reach this map; see .lbw_classify_error() below.
-.LBW_STATUS_MAP <- c(`0` = "converged", `1` = "no_conv", `4` = "budget", `5` = "stall")
+.LBW_STATUS_MAP <- c(`0` = "converged", `1` = "no_conv", `4` = "budget", `5` = "stall", `6` = "stall")
 
 #' Best-effort in-process high-water-mark RSS, in bytes.
 #' contract.md Section 2.7: VmHWM sampled from /proc/self/status (Linux).
@@ -133,7 +134,7 @@ run_leafblower <- function(problem, method, build, thread = NULL) {
         min_weight     = problem$bounds$min,
         max_weight     = problem$bounds$max,
         design_weights = problem$design_weights,
-        convergence    = list(absolute = problem$tol),
+        convergence    = list(metric = "max_err", absolute = problem$tol),
         attach_weights = FALSE
       ),
       error = function(e) e

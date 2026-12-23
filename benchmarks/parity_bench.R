@@ -29,7 +29,7 @@ cat(sprintf("n=%s | margins=%d | max_iter=%d | tol=%.0e\n\n",
             format(n, big.mark = ","), length(tgt), MAX_ITER, TOL))
 
 STATUS <- c("0" = "converged", "1" = "no_conv", "2" = "infeasible",
-            "3" = "bad_arg",   "4" = "budget",  "5" = "stall")
+            "3" = "bad_arg",   "4" = "budget",  "5" = "stall", "6" = "best_reached")
 
 compute_metrics <- function(w, df, tgt) {
   W <- sum(w)
@@ -88,14 +88,8 @@ run <- function(label, conv, ...) {
 
 cfg <- list(
   list("oris",                  DEF, method = "oris"),
-  list("oris_accel",            DEF, method = "oris",      accelerate = TRUE),
-  list("oris_greedy",           DEF, method = "oris",      scheduler = "greedy"),
-  list("oris_greedy_accel",     DEF, method = "oris",      scheduler = "greedy", accelerate = TRUE),
-  list("oris_soft",             DEF, method = "oris_soft"),
-  list("oris_soft_accel",       DEF, method = "oris_soft", accelerate = TRUE),
   list("raking",                 DEF, method = "raking"),
   list("greenkhorn",             DEF, method = "greenkhorn"),
-  list("greenkhorn_greedy",      DEF, method = "greenkhorn", scheduler = "greedy"),
   list("greenkhorn_accel",       DEF, method = "greenkhorn", accelerate = TRUE),
   list("sinkhorn",               DEF, method = "sinkhorn"),
   list("chebyshev",              DEF, method = "chebyshev"),

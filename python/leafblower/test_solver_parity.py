@@ -19,14 +19,14 @@ from the shared C++ core.
 The logit, raking, and sinkhorn default-rule cases (test_*_default_rule_parity)
 deliberately pass NO explicit rule (convergence=list()/{}) to LOCK the
 per-method DEFAULT-rule resolution across bindings.  Both R parse_convergence()
-and Python _parse_convergence() resolve method="logit" + empty convergence to
-(metric=max_err, rule=improvement, pct_tol=0.001) — integer codes metric=0,
-rule=1.  See leafblower-6uhm.2.  raking and sinkhorn resolve to rule=improvement
+and Python _parse_convergence() resolve an empty convergence to
+(rule=improvement, pct_tol=0.001) and no metric; the core (default_metric) picks
+max_err for logit.  See leafblower-6uhm.2.  raking and sinkhorn resolve to rule=improvement
 too, measured on this fixture; SC2 exists because a per-method default can
 diverge between bindings and weight parity on a machine-precision fixture
 cannot detect that divergence by itself.
 
-greenkhorn/sinkhorn are entropic solvers — sum(w) != n by construction.
+greenkhorn/sinkhorn: sum(w) = n at the exit, as for every solver.
 Parity assertion is still valid: both sides call the same C++ core.
 
 greg is a one-shot linear solver (1 iter regardless); max_error ~0.005 is the
@@ -50,8 +50,11 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from leafblower import harvest
+
+pytestmark = pytest.mark.usefixtures("current_r_package")
 
 # ---------------------------------------------------------------------------
 # Shared fixture — generated from R set.seed(42) to guarantee identical data
@@ -145,18 +148,18 @@ _R_TEMPLATE = (
     '); '
     'tgt <- list(a=c(x=1/3,y=1/3,z=1/3), b=c(p=0.5,q=0.5)); '
     'res <- suppressWarnings(leafblower::harvest(df, tgt, method="{method}",'
-    '  max_iterations=500L, convergence={conv_r})); '
+    '  max_iterations={max_iterations}L, convergence={conv_r})); '
     'ri <- attr(res,"result"); '
     'cat(jsonlite::toJSON(list('
-    '  max_error=ri$max_error,'
-    '  rule=ri$convergence_used$rule,'
+    '  max_error=ri$max_error, status=ri$status, iterations=ri$iterations,'
+    '  rule=ri$convergence_used$rule, tol=ri$convergence_used$tol,'
     '  weights=as.numeric(res$weights)'
     '), auto_unbox=TRUE, digits=15))'
 )
 
 
-def _run_r(method: str, conv_r: str = _CONV_R) -> dict:
-    """Run harvest in R via subprocess; return {max_error, weights}.
+def _run_r(method: str, conv_r: str = _CONV_R, max_iterations: int = 500) -> dict:
+    """Run harvest in R via subprocess; return {max_error, status, iterations, rule, tol, weights}.
 
     conv_r is the literal R `convergence=` expression (e.g. 'list()' to
     exercise the per-method default rule).
@@ -165,6 +168,7 @@ def _run_r(method: str, conv_r: str = _CONV_R) -> dict:
         fixture_json=_FIXTURE_JSON,
         method=method,
         conv_r=conv_r,
+        max_iterations=max_iterations,
     )
     proc = subprocess.run(
         ["Rscript", "-e", r_script],
@@ -174,7 +178,7 @@ def _run_r(method: str, conv_r: str = _CONV_R) -> dict:
     return json.loads(proc.stdout.strip())
 
 
-def _run_py(method: str, conv_py: dict = _CONV_PY):
+def _run_py(method: str, conv_py: dict = _CONV_PY, max_iterations: int = 500):
     """Run harvest in Python; return (weights_array, result_dict).
 
     conv_py is the Python `convergence=` dict (e.g. {} to exercise the
@@ -183,7 +187,7 @@ def _run_py(method: str, conv_py: dict = _CONV_PY):
     df = _make_py_df()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        res = harvest(df, _TARGETS, method=method, max_iterations=500,
+        res = harvest(df, _TARGETS, method=method, max_iterations=max_iterations,
                       convergence=conv_py, attach_weights=True)
     return res["weights"].to_numpy(), res.attrs.get("result", {})
 
@@ -224,6 +228,15 @@ def test_newton_kl_parity():
     _assert_parity("newton_kl")
 
 
+def test_newton_kl_spent_budget_parity():
+    """GH1-F14: R and Python stop newton_kl at the same max_iterations with status 4."""
+    w_py, ri_py = _run_py("newton_kl", max_iterations=1)
+    r_out = _run_r("newton_kl", max_iterations=1)
+    assert (r_out["status"], r_out["iterations"]) == (4, 1)
+    assert (ri_py["status"], ri_py["iterations"]) == (4, 1)
+    np.testing.assert_allclose(np.array(r_out["weights"]), w_py, rtol=1e-6, atol=0.0)
+
+
 def test_logit_parity():
     """logit: R↔Python weights match to rtol=1e-6 (explicit improvement spec)."""
     _assert_parity("logit")
@@ -244,20 +257,15 @@ def test_logit_default_rule_parity():
     fixture (the apparent divergence was RNG in non-shared test data); this test
     pins the default-rule alignment so any future drift fails loudly.
 
-    Weight parity alone cannot catch a rule divergence on a fixture that
-    converges to machine precision (threshold and improvement stop at the same
-    iterate), so we ALSO assert the resolved rule string on BOTH bindings.
+    GH1-F34: logit reports the test it stops on, an absolute threshold. The
+    tolerance shows which rule was resolved: improvement gives the fallback 1e-6,
+    a drift to threshold gives pct_tol 0.001. Weight parity alone can miss that.
     """
-    # Resolved-rule lock: both bindings must default logit to "improvement".
     _, ri_py = _run_py("logit", conv_py={})
-    assert ri_py.get("convergence_used", {}).get("rule") == "improvement", (
-        f"Python logit default rule = "
-        f"{ri_py.get('convergence_used', {}).get('rule')!r}, expected 'improvement'"
-    )
     r_out = _run_r("logit", conv_r="list()")
-    assert r_out.get("rule") == "improvement", (
-        f"R logit default rule = {r_out.get('rule')!r}, expected 'improvement'"
-    )
+    used = ri_py["convergence_used"]
+    assert (used["rule"], used["tol"]) == ("threshold", 1e-6)
+    assert (r_out["rule"], r_out["tol"]) == ("threshold", 1e-6)
     # Weight parity over the shared fixture.
     _assert_parity("logit", conv_py={}, conv_r="list()")
 
@@ -270,7 +278,7 @@ def test_chebyshev_parity():
 def test_greenkhorn_parity():
     """greenkhorn: R↔Python weights match to rtol=1e-6.
 
-    greenkhorn is an entropic solver — sum(w) != n by construction.
+    sum(w) = n at the exit, as for every solver.
     Parity assertion is still valid: both sides call the same C++ core.
     max_error precheck uses the marginal-error metric, not sum-of-weights.
     """
@@ -285,7 +293,7 @@ def test_raking_parity():
 def test_sinkhorn_parity():
     """sinkhorn: R↔Python weights match to rtol=1e-6.
 
-    sinkhorn is an entropic solver — sum(w) != n by construction.
+    sum(w) = n at the exit, as for every solver.
     Parity assertion is still valid: both sides call the same C++ core.
     max_error precheck uses the marginal-error metric, not sum-of-weights.
     """
@@ -339,3 +347,28 @@ def test_sinkhorn_default_rule_parity():
     )
     # Weight parity over the shared fixture.
     _assert_parity("sinkhorn", conv_py={}, conv_r="list()")
+
+
+def test_logit_cap_1e308_parity():
+    """GH1-F85: R and Python give one status and one set of weights at max_weight 1e308."""
+    a = ["1"] * 90 + ["2"] * 10
+    b = ["x"] * 85 + ["y"] * 5 + ["x"] * 5 + ["y"] * 5
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        res = harvest(pd.DataFrame({"a": pd.Categorical(a), "b": pd.Categorical(b)}),
+                      {"a": {"1": .5, "2": .5}, "b": {"x": .9, "y": .1}},
+                      method="logit", max_weight=1e308, min_weight=.2, attach_weights=True)
+    r_script = (
+        'df <- data.frame(a=factor(rep(c("1","2"), c(90,10))),'
+        ' b=factor(rep(c("x","y","x","y"), c(85,5,5,5))));'
+        ' res <- suppressWarnings(leafblower::harvest(df,'
+        ' list(a=c("1"=.5,"2"=.5), b=c(x=.9,y=.1)), method="logit",'
+        ' max_weight=1e308, min_weight=.2));'
+        ' cat(jsonlite::toJSON(list(status=attr(res,"result")$status,'
+        ' weights=as.numeric(res$weights)), auto_unbox=TRUE, digits=15))'
+    )
+    proc = subprocess.run(["Rscript", "-e", r_script], capture_output=True, text=True, timeout=90)
+    assert proc.returncode == 0, proc.stderr
+    r_out = json.loads(proc.stdout.strip())
+    assert res.attrs["result"]["status"] == r_out["status"]
+    np.testing.assert_allclose(res["weights"].to_numpy(), r_out["weights"], rtol=1e-6, atol=0.0)

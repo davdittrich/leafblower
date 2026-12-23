@@ -11,7 +11,8 @@ diagnose_weights(data, target, weights)
 
 \item{target}{Named list of target proportions (same format as harvest()).}
 
-\item{weights}{Numeric vector of calibrated weights, length nrow(data).}
+\item{weights}{Numeric vector of calibrated weights, length nrow(data). Must be >= 0
+(a negative weight is an error).}
 }
 \value{
 Data frame with columns: variable, level, prop_original, prop_weighted,
@@ -21,11 +22,7 @@ Data frame with columns: variable, level, prop_original, prop_weighted,
 Returns a data frame comparing original and weighted marginals to targets.
 }
 \details{
-An \code{"NA"} entry in \code{target} is treated as the missing-data
-  bin: a row counts toward it if it is \code{NA} \emph{or} its value is the
-  literal string \code{"NA"} (conflation), matching how
-  \code{harvest(add_na_proportion = TRUE)} encodes the injected NA bin. For a
-  hand-built target that names a real category \code{"NA"} without
-  \code{add_na_proportion}, genuinely-missing rows are also counted there (a
-  documented collision; see \code{?harvest}).
+All proportions of a variable are shares of the rows without a missing value in that
+  variable, as in \code{\link{harvest}}. The targets are divided by their sum. A value without a
+  target is an error.
 }

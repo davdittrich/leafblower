@@ -78,7 +78,6 @@ set(CORE_SOURCES
     ${LBW_SRC_DIR}/oris.cpp
     ${LBW_SRC_DIR}/oris_trajectory.cpp
     ${LBW_SRC_DIR}/oris_finalize.cpp
-    ${LBW_SRC_DIR}/logit.cpp
     ${LBW_SRC_DIR}/logit_calib.cpp
     ${LBW_SRC_DIR}/newton_calib.cpp
     ${LBW_SRC_DIR}/raking.cpp
@@ -102,8 +101,8 @@ target_compile_options(_leafblower PRIVATE -include ${CMAKE_CURRENT_BINARY_DIR}/
 target_compile_definitions(_leafblower PRIVATE LBW_NO_R)
 find_package(LAPACK REQUIRED)
 target_link_libraries(_leafblower PRIVATE ${LAPACK_LIBRARIES})
-# -mavx2 required: oris.cpp, sinkhorn.cpp, chebyshev.cpp use _mm256_* intrinsics
-# via bulk_scaled_exp when LBW_HAS_GLIBC_MVEC=1 (default in lbw_config.h).
+# -mavx2 required: bulk_log and bulk_exp_clipped (lbw_math.hpp) use _mm256_* intrinsics
+# when LBW_HAS_GLIBC_MVEC=1 (probed above).
 # Without it, gcc errors "inlining failed in call to 'always_inline'
 # '_mm256_set1_pd': target specific option mismatch".
 target_compile_options(_leafblower PRIVATE -O3)

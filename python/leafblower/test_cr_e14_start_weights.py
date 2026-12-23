@@ -37,7 +37,7 @@ def test_rejects_negative_start_weights():
 
 def test_rejects_non_finite_start_weights():
     _, _, n = _fixture()
-    with pytest.raises(ValueError, match="non-finite"):
+    with pytest.raises(ValueError, match="NaN or Inf"):
         _run(np.array([1.0] * (n - 1) + [np.nan]))
 
 
@@ -46,10 +46,11 @@ def test_rejects_wrong_length_start_weights():
         _run(np.ones(50))  # neither n nor 1
 
 
-def test_rejects_tiny_positive_sum():
+def test_accepts_tiny_positive_sum():
+    # GH1-F16: any positive scale is valid
     _, _, n = _fixture()
-    with pytest.raises(ValueError, match="positive value"):
-        _run(np.full(n, 1e-18))
+    np.testing.assert_allclose(_run(np.full(n, 1e-18))["weights"],
+                               _run(np.ones(n))["weights"], rtol=1e-12, atol=0)
 
 
 def test_length_one_start_weights_broadcasts():

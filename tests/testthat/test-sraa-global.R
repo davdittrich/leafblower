@@ -31,13 +31,14 @@ test_that("T_sraa_global: greenkhorn+SRAA max_err <= plain on K=4 overlapping-ma
       "SRAA K=4 overlapping-margin (%.2e) must not exceed plain (%.2e)", me_aa, me_plain))
 })
 
-test_that("T_sraa_adaptive_K9: greenkhorn+AA K=9 max_err <= plain (stepstone)", {
+test_that("T_sraa_adaptive_K9: greenkhorn+AA K=9 kl <= plain (stepstone)", {
   skip_if_not_installed("arrow"); skip_if_not_installed("jsonlite")
-  skip_if(!file.exists("benchmarks/stepstone_fulldata_bench_data.parquet"),
+  skip_if(!file.exists(bench_path("stepstone_fulldata_bench_data.parquet")),
           "stepstone benchmark data not available")
-  df  <- arrow::read_parquet("benchmarks/stepstone_fulldata_bench_data.parquet")
+
+  df  <- arrow::read_parquet(bench_path("stepstone_fulldata_bench_data.parquet"))
   df$uuid <- NULL
-  tgt <- lapply(jsonlite::fromJSON("benchmarks/stepstone_fulldata_bench_targets.json"),
+  tgt <- lapply(jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json")),
                 function(t) { t <- unlist(t); t / sum(t) })
   for (nm in names(tgt)) df[[nm]] <- factor(df[[nm]])
   r_aa    <- suppressWarnings(harvest(df, tgt, method="greenkhorn", accelerate=TRUE,
@@ -46,19 +47,19 @@ test_that("T_sraa_adaptive_K9: greenkhorn+AA K=9 max_err <= plain (stepstone)", 
   r_plain <- suppressWarnings(harvest(df, tgt, method="greenkhorn", accelerate=FALSE,
                                        max_weight=5, min_weight=0, max_iterations=5000L,
                                        attach_weights=FALSE, verbose=0))
-  me_aa    <- attr(r_aa,    "result")$max_error
-  me_plain <- attr(r_plain, "result")$max_error
-  expect_lte(me_aa, me_plain * 1.001 + 1e-10,
-    label=sprintf("K=9 SRAA (%.4e) must not exceed plain (%.4e)", me_aa, me_plain))
+  kl_aa    <- attr(r_aa,    "result")$kl
+  kl_plain <- attr(r_plain, "result")$kl
+  expect_lte(kl_aa, kl_plain * 1.001 + 1e-10,
+    label=sprintf("K=9 SRAA (%.4e) must not exceed plain (%.4e)", kl_aa, kl_plain))
 })
 
-test_that("T_sraa_raking_K9: raking+AA K=9 max_err <= plain (stepstone)", {
+test_that("T_sraa_raking_K9: raking+AA K=9 kl <= plain (stepstone)", {
   skip_if_not_installed("arrow"); skip_if_not_installed("jsonlite")
-  skip_if(!file.exists("benchmarks/stepstone_fulldata_bench_data.parquet"),
+  skip_if(!file.exists(bench_path("stepstone_fulldata_bench_data.parquet")),
           "stepstone benchmark data not available")
-  df  <- arrow::read_parquet("benchmarks/stepstone_fulldata_bench_data.parquet")
+  df  <- arrow::read_parquet(bench_path("stepstone_fulldata_bench_data.parquet"))
   df$uuid <- NULL
-  tgt <- lapply(jsonlite::fromJSON("benchmarks/stepstone_fulldata_bench_targets.json"),
+  tgt <- lapply(jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json")),
                 function(t) { t <- unlist(t); t / sum(t) })
   for (nm in names(tgt)) df[[nm]] <- factor(df[[nm]])
   r_aa    <- suppressWarnings(harvest(df, tgt, method="raking", accelerate=TRUE,
@@ -67,10 +68,10 @@ test_that("T_sraa_raking_K9: raking+AA K=9 max_err <= plain (stepstone)", {
   r_plain <- suppressWarnings(harvest(df, tgt, method="raking", accelerate=FALSE,
                                        max_weight=5, min_weight=0, max_iterations=5000L,
                                        attach_weights=FALSE, verbose=0))
-  me_aa    <- attr(r_aa,    "result")$max_error
-  me_plain <- attr(r_plain, "result")$max_error
-  expect_lte(me_aa, me_plain * 1.001 + 1e-10,
-    label=sprintf("K=9 raking+AA (%.4e) must not exceed plain (%.4e)", me_aa, me_plain))
+  kl_aa    <- attr(r_aa,    "result")$kl
+  kl_plain <- attr(r_plain, "result")$kl
+  expect_lte(kl_aa, kl_plain * 1.001 + 1e-10,
+    label=sprintf("K=9 raking+AA (%.4e) must not exceed plain (%.4e)", kl_aa, kl_plain))
 })
 
 test_that("T_sraa_outer_revert: greenkhorn+AA K=6 cross-margin quality <= plain", {
@@ -89,9 +90,11 @@ test_that("T_sraa_outer_revert: greenkhorn+AA K=6 cross-margin quality <= plain"
     ga={t<-setNames(as.numeric(ga_t),names(ga_t));t/sum(t)},
     ta={t<-setNames(as.numeric(ta_t),names(ta_t));t/sum(t)})
   tgt <- lapply(tgt, function(t) t/sum(t))
-  r_aa    <- suppressWarnings(harvest(df,tgt,method="greenkhorn",accelerate=TRUE,
+  # GH1-F23: each run returns its best candidate on the selected metric, here max_err.
+  cv <- list(metric="max_err")
+  r_aa    <- suppressWarnings(harvest(df,tgt,method="greenkhorn",accelerate=TRUE,convergence=cv,
                                        max_iterations=200L,attach_weights=FALSE))
-  r_plain <- suppressWarnings(harvest(df,tgt,method="greenkhorn",accelerate=FALSE,
+  r_plain <- suppressWarnings(harvest(df,tgt,method="greenkhorn",accelerate=FALSE,convergence=cv,
                                        max_iterations=200L,attach_weights=FALSE))
   me_aa    <- attr(r_aa,   "result")$max_error
   me_plain <- attr(r_plain,"result")$max_error

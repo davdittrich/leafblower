@@ -6,26 +6,15 @@
 #include "sraa.hpp"
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <cstdio>
 #include <limits>
 #include <numeric>
 
 namespace lbw {
 
-GreenkornResult greenkhorn_solve(CalibState& st) {
-    GreenkornResult res;
+GreenkhornResult greenkhorn_solve(CalibState& st) {
+    GreenkhornResult res;
     res.base.status = RK_ERR_NOCONV;
-
-    // CR-A7: greenkhorn drives convergence through compute_cell_metrics +
-    // select_metric, which never populates CellMetrics.l1 (the obs-level weight
-    // change, written only by raking/sinkhorn). metric="l1_weight" would feed a
-    // phantom l1 == 0.0 into check_convergence and spuriously converge on the
-    // first check interval. The greedy coordinate-wise loop keeps no per-check
-    // prev-weight snapshot, so fall back to MAX_ERR to track the real objective
-    // — mirrors chebyshev.cpp.
-    if (st.convergence_cfg.metric == lbw::CalibMetric::L1_WEIGHT)
-        st.convergence_cfg.metric = lbw::CalibMetric::MAX_ERR;
 
     CellTable ct;
     std::vector<double> X_init;
@@ -39,365 +28,392 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
 
     const int M = ct.M_cell;
     const int K = st.K;
-    int max_cats = lbw::max_cats_count(K, st.cat_counts);
 
     // Build cells_per_cat[k][j] = list of cell indices in bucket (k,j)
     auto cells_per_cat = lbw::build_cells_per_cat(ct, K, st.cat_counts);
 
-    // Working copy; clamp to capacity bounds (X_init kept for obs-expansion reference)
-    std::vector<double> X(X_init);
-    for (int c = 0; c < M; c++)
-        X[c] = std::clamp(X[c], L_cell[c], U_cell[c]);
-
-    // Total mass W (maintained incrementally)
-    double W = 0.0;
-    for (int c = 0; c < M; c++) W += X[c];
-
-    // Bucket sums S_flat[k * S_stride + j]
-    const int S_stride = max_cats;
-    std::vector<double> S_flat(K * S_stride, 0.0);
+    // GH1-N2: the state is lam, one log factor per category and one for the total (its last
+    // entry). Z = D * exp(sum of the factors of the cell) is the uncapped mass, X the mass in the
+    // box. Every step starts from Z, so a cell that leaves its bound keeps its factor, and the
+    // solution does not depend on the order of the steps.
+    // No solution can hold mass in a category with target 0, and no cell can hold more than n.
+    const double n_mass = static_cast<double>(st.n);
+    constexpr double kNoMass = -std::numeric_limits<double>::infinity();
+    std::vector<double> log_D(M);
+    for (int c = 0; c < M; c++) {
+        log_D[c]  = std::log(X_init[c]);  // kNoMass without design mass
+        U_cell[c] = std::min(U_cell[c], n_mass);
+    }
     for (int k = 0; k < K; k++)
         for (int j = 0; j < st.cat_counts[k]; j++)
-            for (int c : cells_per_cat[k][j]) S_flat[k*S_stride+j] += X[c];
-
-    // Per-margin residuals
-    std::vector<double> errRp(K, 0.0);
-    auto compute_errRp_k = [&](int k) -> double {
-        double e = 0.0;
-        for (int j = 0; j < st.cat_counts[k]; j++) {
-            double ach = (W > 0.0) ? S_flat[k*S_stride+j] / W : 0.0;
-            e = std::max(e, std::abs(ach - st.targets[k][j]));
-        }
-        return e;
-    };
-    for (int k = 0; k < K; k++) errRp[k] = compute_errRp_k(k);
-
-    // CXX.2 (leafblower-5fm8.5): DECOUPLE the per-iteration oscillation monitor
-    // (errRp scale) from the REPORTED best-iterate (configured-metric scale).
-    //  - `sraa_best`: cheap errRp-scale (max marginal-residual) monitor that drives
-    //    the SRAA outer-stall revert. errRp IS the correct fast oscillation signal;
-    //    computing full CellMetrics every iteration would be an O(K·M_cell) perf
-    //    regression. Updated every iteration; always seeded with the initial iterate
-    //    so the revert always has a valid fallback.
-    //  - `best`: the REPORTED/SELECTED best-iterate feeding res.base.{best_error,
-    //    max_error,best_iter,best_weights}; its scale is select_metric(cfg.metric).
-    //
-    // Cadence of the `best` update is metric-dependent, BY DESIGN:
-    //  * cfg.metric == MAX_ERR (default): select_metric == max(errRp) == the
-    //    per-iteration `curr_max` we already maintain cheaply. `best` is updated
-    //    EVERY iteration from curr_max (NOT the interval-block fresh m.errRp), so the
-    //    best-iterate is chosen on the per-iteration scale, incl. non-interval iters.
-    //    NOTE (kxna.4): W is now re-anchored to exact ΣX at each interval check, which
-    //    perturbs the subsequent incremental errRp at the ~1e-15 floor — so this path is
-    //    NO LONGER byte-identical to the historical incremental-only-W code. The rebuilt
-    //    W is the more-accurate value; R and Python rebuild identically, so parity holds.
-    //  * cfg.metric != MAX_ERR (kl/chi2/…): the per-iteration errRp is the WRONG
-    //    scale, so `best` is updated ONLY in the kErrCheckInterval block where the
-    //    full CellMetrics `m` exists, via select_metric(cfg.metric, m) — mirroring
-    //    sinkhorn.cpp. This is the bug fix: pre-CXX.2 `best.best_metric` was an errRp
-    //    value mislabeled as the requested metric.
-    // greenkhorn does not minimise KL directly, so best_objective stays ∞.
-    const bool metric_is_max_err = (st.convergence_cfg.metric == CalibMetric::MAX_ERR);
-    BestIterTracker best;
-    BestIterTracker sraa_best;
-    {
-        double init_errRp = *std::max_element(errRp.begin(), errRp.end());
-        sraa_best.update(init_errRp, std::numeric_limits<double>::infinity(), 0, X);
-        // MAX_ERR default: seed `best` identically to the historical code (initial
-        // iterate on the errRp==metric scale). Non-MAX_ERR: leave `best` at +inf so
-        // the first interval check sets it on the correct metric scale.
-        if (metric_is_max_err)
-            best.update(init_errRp, std::numeric_limits<double>::infinity(), 0, X);
-    }
-
-    // Convergence state
-    std::vector<double> bucket_scratch(max_cats, 0.0);
-    double prev_metric = std::numeric_limits<double>::infinity();
-    double first_errRp = -1.0;  // B5: captured at first convergence check for stall/budget classify
-    const CalibConvergenceCfg& cfg = st.convergence_cfg;
-    constexpr int    kErrCheckInterval   = 10;
-    constexpr double kEmptyBucketThreshold = 1e-15;
-
-    // Single Greenkhorn step on margin k_step
-    // Updates X, W, S_flat, errRp
-    auto greenkhorn_step = [&](int k_step) {
-        if (W <= 0.0) return;
-        for (int j = 0; j < st.cat_counts[k_step]; j++) {
-            double S_kj = S_flat[k_step * S_stride + j];
-            if (S_kj < kEmptyBucketThreshold * W) continue;
-            const double f_base = st.targets[k_step][j] * W / S_kj;
-            const double f = f_base;
-            for (int c : cells_per_cat[k_step][j]) {
-                double X_old = X[c];
-                double X_new = std::clamp(X[c] * f, L_cell[c], U_cell[c]);
-                double delta = X_new - X_old;
-                X[c] = X_new;
-                W += delta;
-                if (std::abs(delta) < 1e-300) continue;
-                for (int k2 = 0; k2 < K; k2++) {
-                    if (k2 == k_step) continue;
-                    int g2 = ct.g_per_cell[k2][c];
-                    if (g2 >= 0 && g2 < st.cat_counts[k2])
-                        S_flat[k2 * S_stride + g2] += delta;
+            if (st.targets[k][j] == 0.0)
+                for (int c : cells_per_cat[k][j]) {
+                    log_D[c]  = kNoMass;
+                    U_cell[c] = L_cell[c];
                 }
-            }
-            S_flat[k_step * S_stride + j] = 0.0;
-            for (int c : cells_per_cat[k_step][j]) S_flat[k_step*S_stride+j] += X[c];
-        }
-        for (int k = 0; k < K; k++) errRp[k] = compute_errRp_k(k);
-    };
-
-    // SRAA-m state (replaces SQUAREM)
-    lbw::SRAAState grk_sraa;
-    std::vector<double> Sv_sraa;
-    if (st.accelerate && K > 0) {
-        grk_sraa.init(M, lbw::kSRAAm);
-        Sv_sraa.assign((size_t)K * S_stride, 0.0);
+    RowBounds rows;
+    rows.build(ct, st.n, st.weights, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
+    std::vector<double> lam(n_cats_total + 1, 0.0), Z(M), X(M);
+    // A margin with missing rows: the log factor of its missing cells is sum_j t_j lam_j.
+    std::vector<std::vector<int>> na_cells(K);
+    std::vector<NamedRange> range(K);
+    for (int k = 0; k < K; k++) {
+        if (!ct.has_na[k]) continue;
+        for (int c = 0; c < M; c++) if (ct.g_per_cell[k][c] < 0) na_cells[k].push_back(c);
+        range[k] = named_range(st, ct, k, L_cell.data(), U_cell.data(), n_mass);
     }
-    auto f_eval_sraa = [&](std::vector<double>& Xv) -> double {
-        // Xv must be grk_sraa.F_cur or grk_sraa.scratch — NEVER the outer X
-        double Wv = 0.0;
-        std::fill(Sv_sraa.begin(), Sv_sraa.end(), 0.0);
-        for (int c = 0; c < M; c++) {
-            Wv += Xv[c];
-            for (int k = 0; k < K; k++) {
-                int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k])
-                    Sv_sraa[k * S_stride + g] += Xv[c];
-            }
+
+    // GH1-F23: `be` holds the result, on the selected metric. The candidates are the steps 1 to
+    // 10 and every 10th step; with accelerate, every evaluation. shortcut: a better step between
+    // two multiples of 10 is not seen; scoring each step costs about 20% more run time.
+    BestExit be(st, ct, X_init);
+
+    // The margin KL of X per margin, for the greedy pick.
+    double W = 0.0;
+    std::vector<double> S(n_cats_total), na(K), margin_kl(K);
+    const auto refresh = [&] {
+        lbw::aggregate_all_margins(st, ct, X.data(), S.data(), na.data());
+        W = std::accumulate(S.begin(), S.begin() + st.cat_counts[0], na[0]);
+        for (int k = 0; k < K; k++) {
+            margin_kl[k] = 0.0;
+            const double tot = lbw::margin_total(ct, k, S.data() + cat_offset[k], st.cat_counts[k], W);
+            for (int j = 0; j < st.cat_counts[k]; j++)
+                margin_kl[k] += lbw::kl_bin(S[cat_offset[k] + j], tot, st.targets[k][j]);
         }
-        std::swap(X, Xv); std::swap(S_flat, Sv_sraa); std::swap(W, Wv);
-        // K greenkhorn steps: each picks the current argmax-violation margin.
-        // F(X) is deterministic (same X → same errRp → same argmax sequence),
-        // so the fixed-point map is stationary and SRAA is valid.
-        for (int ki = 0; ki < K; ki++) {
-            int k_star = (int)(std::max_element(errRp.begin(), errRp.end()) - errRp.begin());
-            greenkhorn_step(k_star);
-        }
-        std::swap(X, Xv); std::swap(S_flat, Sv_sraa); std::swap(W, Wv);
-        // Wv now holds W_after_K_steps. If zero (all cells at lower bound = 0),
-        // the AA input was degenerate; return +inf so the NaN guard in sraa_step rejects it.
-        if (Wv <= 0.0) return std::numeric_limits<double>::infinity();
-        return *std::max_element(errRp.begin(), errRp.end());
     };
-
-    // Main loop
-    int outer_stall_count = 0;
-    int grk_f_evals = 0;  // CR-C19: SRAA budget/reporting in f_evals (raking-SRAA parity)
-    for (int iter = 0; iter < st.inner_max_iter; iter++) {
-        // W<=0 guard
-        if (W <= 0.0) {
-            res.base.status = RK_ERR_INFEAS;
-            std::snprintf(res.message, sizeof(res.message),
-                "greenkhorn: total mass W<=0 (all cells at zero bound)");
-            break;
-        }
-
-        if (st.accelerate && K > 0) {
-            grk_sraa.F_cur = X;  // seed F_cur with current X before each sraa_step call
-            auto r = lbw::sraa_step(f_eval_sraa, X, L_cell, U_cell, grk_sraa);
-            // Rebuild W and S_flat from the accepted X (f_eval_sraa swaps back on exit)
-            W = 0.0;
-            std::fill(S_flat.begin(), S_flat.end(), 0.0);
+    // Z from lam. A Z out of [e^-690, e^690] is held at the end of that range, so that a
+    // tiny start weight keeps its support. lam is exact, so Z is then formed again after every
+    // step (`held`), and no factor is lost; otherwise a step multiplies Z.
+    constexpr double kLogRange = 690.0;
+    const double z_max = std::exp(kLogRange), z_min = 1.0 / z_max;
+    bool held = false;
+    std::vector<double> log_Z(M);
+    // Adds the category factors of v to `out`, per cell.
+    const auto add_factors = [&](const std::vector<double>& v, std::vector<double>& out) {
+        for (int k = 0; k < K; k++) {
+            const double* f = v.data() + cat_offset[k];
             for (int c = 0; c < M; c++) {
-                W += X[c];
-                for (int k = 0; k < K; k++) {
-                    int g = ct.g_per_cell[k][c];
-                    if (g >= 0 && g < st.cat_counts[k])
-                        S_flat[k * S_stride + g] += X[c];
-                }
+                const int g = ct.g_per_cell[k][c];
+                if (g >= 0 && g < st.cat_counts[k]) out[c] += f[g];
             }
-            for (int k = 0; k < K; k++) errRp[k] = compute_errRp_k(k);
-            // CR-C19 (kxna.19): align the SRAA budget + reporting to raking-SRAA
-            // (raking.cpp:374) — spend inner_max_iter as FUNCTION EVALUATIONS, not outer
-            // sweeps, and report f_evals (was K*f_evals, a ~2K x inflated unit). Each
-            // greenkhorn f_eval is one full K-margin sweep = one raking f_eval, so f_evals
-            // is the common cross-method budget unit. The f_eval-budget break at the loop
-            // tail exits when the budget is spent; post-loop classifies BUDGET/STALL.
-            grk_f_evals += r.f_evals;              // B6: f_evals=1 (plain) or 2 (AA attempted)
-            res.base.iterations = grk_f_evals;
-        } else {
-            // Pure Greenkhorn: single margin per step
-            int k_star = (int)(std::max_element(errRp.begin(), errRp.end()) - errRp.begin());
-            greenkhorn_step(k_star);
-            res.base.iterations = iter + 1;
+            if (!na_cells[k].empty()) {
+                const double s = std::inner_product(f, f + st.cat_counts[k], st.targets[k], 0.0);
+                for (int c : na_cells[k]) out[c] += s;
+            }
         }
+    };
+    const auto load_Z = [&] {
+        for (int c = 0; c < M; c++) log_Z[c] = log_D[c] + lam[n_cats_total];
+        add_factors(lam, log_Z);
+        lbw::bulk_exp_clipped(log_Z.data(), Z.data(), M, kLogRange);
+        held = false;
+        for (int c = 0; c < M; c++) {
+            if (log_D[c] == kNoMass) Z[c] = 0.0;
+            else held |= std::fabs(log_Z[c]) > kLogRange;
+        }
+    };
+    const auto bounded = [&](int c, double v) { return rows.on ? rows.mass(c, v) : std::clamp(v, L_cell[c], U_cell[c]); };
+    bool stale = false;  // X was formed from a held Z, so it can differ from the masses of lam
+    const auto rebuild = [&] {
+        load_Z();
+        stale = false;
+        for (int c = 0; c < M; c++) X[c] = bounded(c, Z[c]);
+        refresh();
+    };
+    rebuild();
 
-        // CXX.2: per-iteration errRp oscillation monitor (sraa_best) → SRAA
-        // outer-stall revert. The reported `best` mirrors this ONLY for MAX_ERR
-        // (where select_metric == max(errRp) == curr_max); other metrics defer to
-        // the interval block below.
-        double curr_max = *std::max_element(errRp.begin(), errRp.end());
-        if (curr_max < sraa_best.best_metric) {
-            sraa_best.update(curr_max, std::numeric_limits<double>::infinity(),
-                             res.base.iterations, X);
-            // MAX_ERR default: track the per-iteration errRp-best EXACTLY as the
-            // historical code did (byte-identical default path, incl. best_iter on
-            // a non-interval iteration). select_metric(MAX_ERR)==curr_max, no recompute.
-            if (metric_is_max_err)
-                best.update(curr_max, std::numeric_limits<double>::infinity(),
-                            res.base.iterations, X);
-        } else if (st.accelerate && K > 0 &&
-                   curr_max > sraa_best.best_metric * (1.0 + lbw::kSRAAOuterSlack)) {
-            if (++outer_stall_count >= lbw::kSRAAOuterStallWindow) {
-                X = sraa_best.best_weights;   // revert to errRp-best (oscillation monitor)
-                grk_sraa.clear();             // restart AA history
-                outer_stall_count = 0;
-                // Rebuild W, S_flat, errRp from reverted X
-                W = 0.0; std::fill(S_flat.begin(), S_flat.end(), 0.0);
-                for (int c = 0; c < M; c++) {
-                    W += X[c];
-                    for (int k = 0; k < K; k++) {
-                        int g = ct.g_per_cell[k][c];
-                        if (g >= 0 && g < st.cat_counts[k])
-                            S_flat[k * S_stride + g] += X[c];
+    const auto scale_Z = [&](int c, double m) {
+        Z[c] *= m;
+        held |= log_D[c] != kNoMass && !(Z[c] >= z_min && Z[c] <= z_max);
+    };
+    // Exact step on one category: X = clamp(m Z) with sum T, then Z *= m.
+    std::vector<int> idx(M);
+    std::vector<double> z(M), x(M), l(M), u(M);  // the cells of one category, side by side
+    // Returns m; Z keeps its values, so a second T can be tried.
+    const auto project = [&](const std::vector<int>& cells, double T) {
+        if (T == 0.0) return 1.0;  // the cells stay at the lower bound
+        double sum = 0.0;
+        for (int c : cells) sum += Z[c];
+        double m = T / sum;
+        bool inside = std::isfinite(m) && m > 0.0;
+        for (std::size_t t = 0; t < cells.size() && inside; t++) {
+            const int c = cells[t];
+            X[c] = m * Z[c];
+            inside = rows.on ? X[c] >= rows.in0[c] && X[c] <= rows.in1[c] : X[c] >= L_cell[c] && X[c] <= U_cell[c];
+        }
+        if (!inside) {
+            const std::size_t nc = cells.size();
+            for (std::size_t t = 0; t < nc; t++) {
+                z[t] = Z[cells[t]];
+                l[t] = L_cell[cells[t]];
+                u[t] = U_cell[cells[t]];
+            }
+            double g = 1.0;
+            if (rows.on) rows.project(z.data(), cells.data(), static_cast<int>(nc), T, x.data(), m);
+            else lbw::kl_box_project_all(z.data(), 1.0, x.data(), idx.data(), static_cast<int>(nc), T,
+                                         l.data(), u.data(), g, nullptr, &m);
+            for (std::size_t t = 0; t < nc; t++) X[cells[t]] = x[t];
+        }
+        return m;
+    };
+    std::vector<double> mult(n_cats_total), below, above;
+    // One step: the margin with the largest KL goes to its targets, then the total to n when a
+    // bound or an NA row kept it off n.
+    double g_total = 1.0;
+    const auto greenkhorn_step = [&] {
+        const int k = static_cast<int>(
+            std::max_element(margin_kl.begin(), margin_kl.end()) - margin_kl.begin());
+        double* f = lam.data() + cat_offset[k];
+        const auto step = [&](double c, double& size) {
+            double d = 0.0;
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                mult[j] = project(cells_per_cat[k][j], st.targets[k][j] * c);
+                if (na_cells[k].empty()) continue;
+                const double t = st.targets[k][j] * std::log(mult[j]);
+                d += t;
+                size += std::fabs(t);
+            }
+            return d;
+        };
+        double d = 0.0, unused = 0.0;
+        int end = -1;  // the category that sets the end of the range at c, -1 for none
+        if (na_cells[k].empty()) step(n_mass, unused);
+        else {  // the missing cells keep their masses here (the total step moves them): m_na = 1
+            const NamedRange& r = range[k];
+            const double lo = std::log(r.lo), hi = std::log(r.hi);
+            NamedMass nm{};
+            named_mass(st.targets[k], S.data() + cat_offset[k], st.cat_counts[k], na[k], n_mass, nm);
+            if (r.hi <= 0.0) d = step(std::exp(nm.log_c0), unused);  // no c in the box
+            else {
+                double d_below = 0.0, d_above = 0.0;
+                const double u = named_root(lo, hi, nm.log_c0, [&](double u, double& size) {
+                    const double d = step(u >= hi ? r.hi : u <= lo ? r.lo : std::exp(u), size);
+                    if (d < 0.0) { d_below = d; below = mult; }
+                    if (d > 0.0) { d_above = d; above = mult; }
+                    return d;
+                }, d);
+                // GH1-F105: d jumps where all cells of a category sit on their bounds: a range of its
+                // factor gives the same masses. The exact step is the point between both sides with
+                // d = 0. X follows from the factors, so both agree where the sides are not yet equal.
+                if (std::fabs(d) > 1e-9 && d_below < 0.0 && d_above > 0.0) {
+                    const double share = d_below / (d_below - d_above);
+                    for (int j = 0; j < st.cat_counts[k]; j++) {
+                        const double b = std::log(below[j]);
+                        mult[j] = std::exp(b + share * (std::log(above[j]) - b));
+                        for (int c : cells_per_cat[k][j])
+                            X[c] = bounded(c, mult[j] * Z[c]);
                     }
+                    d = 0.0;
                 }
-                for (int k = 0; k < K; k++) errRp[k] = compute_errRp_k(k);
-                // After revert to sraa_best, errRp matches sraa_best.best_metric — no update needed.
-            }
-        } else { outer_stall_count = 0; }
-
-        // Convergence check every kErrCheckInterval iters
-        if ((iter + 1) % kErrCheckInterval == 0 || iter == st.inner_max_iter - 1) {
-            // CR-C4 (kxna.4): rebuild W from scratch instead of trusting the running
-            // W += delta accumulated since iter 0. compute_cell_metrics divides by W;
-            // FP drift in the incremental sum would corrupt every derived metric (and
-            // the convergence decision). The block already pays O(M) here, the SRAA path
-            // rebuilds identically, and re-anchoring W also bounds forward drift.
-            W = 0.0;
-            for (int c = 0; c < M; c++) W += X[c];
-            lbw::CellMetrics m = lbw::compute_cell_metrics(st, ct, X, W, bucket_scratch);
-            double current_errRp = *std::max_element(errRp.begin(), errRp.end());
-            if (first_errRp < 0.0) first_errRp = current_errRp;  // B5: capture at first check
-            // CXX.2: track best-iterate on the configured convergence metric
-            // (matches every other solver via select_metric), not the errRp
-            // fast proxy. For cfg.metric==MAX_ERR this equals current_errRp, so
-            // default-metric behavior is unchanged; KL/CHI2/etc. now report and
-            // select the iterate that is best under the requested metric.
-            const double curr_metric = lbw::select_metric(cfg.metric, m);
-            // CXX.2: for NON-MAX_ERR metrics, update the reported best-iterate on
-            // the configured-metric scale at EVERY interval check (mirrors
-            // sinkhorn.cpp). This is where the scale-correct `best` is built for
-            // kl/chi2/… For MAX_ERR we SKIP it: the per-iteration block already
-            // tracks max(errRp) on the metric scale, and the fresh m.errRp recompute
-            // here can differ from the incremental errRp at ~1e-15 (kxna.4's W
-            // re-anchoring perturbs both at that floor), so best_iter is chosen from
-            // the incremental curr_max for consistency, not this interval-block value.
-            if (!metric_is_max_err &&
-                std::isfinite(curr_metric) && curr_metric < best.best_metric) {
-                best.update(curr_metric, std::numeric_limits<double>::infinity(),
-                            res.base.iterations, X);
-            }
-            if (lbw::check_convergence(cfg, m, prev_metric, st.tol_abs)) {
-                lbw::mark_converged(res, cfg, res.base.iterations, st.tol_abs);
-                break;
+                // The sign of d names the end: with a range of one point, u is at both.
+                end = d < 0.0 && u >= hi ? r.at_hi : d > 0.0 && u <= lo ? r.at_lo : -1;
             }
         }
+        for (int j = 0; j < st.cat_counts[k]; j++) {
+            if (st.targets[k][j] == 0.0) continue;
+            for (int c : cells_per_cat[k][j]) scale_Z(c, mult[j]);
+            f[j] += std::log(mult[j]);
+        }
+        // At an end of the range the cells that set the end all sit on their bound: they take the rest
+        // of d, their masses stay, and the factors stay a dual point.
+        if (d != 0.0) {
+            const double rest = end < 0 ? d : -d / st.targets[k][end];
+            const double m = std::exp(rest);
+            for (int c : end < 0 ? na_cells[k] : cells_per_cat[k][end]) {
+                scale_Z(c, m);
+                X[c] = bounded(c, Z[c]);  // the total step can be left out
+            }
+            if (end >= 0) f[end] += rest;
+        }
+        if (held) rebuild(); else refresh();
+        if (!held && std::fabs(W - n_mass) <= 1e-12 * n_mass) return;
+        double m = 1.0;
+        if (rows.on) rows.project(Z.data(), nullptr, M, n_mass, X.data(), m);
+        else lbw::kl_box_project_all(Z.data(), 1.0, X.data(), idx.data(), M, n_mass,
+                                     L_cell.data(), U_cell.data(), g_total, nullptr, &m);
+        for (int c = 0; c < M; c++) scale_Z(c, m);
+        lam[n_cats_total] += std::log(m);
+        if (held) { load_Z(); stale = true; }  // X stays the projection: its total is n
+        refresh();
+    };
 
-        // CR-C19: SRAA budget is denominated in f_evals — stop when spent (parity with
-        // raking-SRAA). Pure path keeps the outer-iter bound (single greedy margin/step).
-        if (st.accelerate && K > 0 && grk_f_evals >= st.inner_max_iter) break;
+    // accelerate: SRAA on lam. F(lam) = K greedy steps from lam. Without a solution the factors
+    // grow, and an unbounded extrapolation takes them to 1e15, where rounding hides a step. So an
+    // extrapolated factor stays within the range of Z. Plain steps have no such bound.
+    bool accel = st.accelerate > 0;
+    lbw::SRAAState sraa;
+    std::vector<double> lam_lo, lam_hi;
+    if (accel) {
+        sraa.init(n_cats_total + 1, lbw::kSRAAm);
+        lam_lo.assign(lam.size(), -kLogRange);
+        lam_hi.assign(lam.size(), kLogRange);
+    }
+    // GH1-F113: the greedy steps maximize the dual h of the capped problem, so a trial is kept only when
+    // its h is above that of the plain step (`from`). The metric cannot judge this: it is flat while a
+    // tiny cell grows, and a trial that undoes the plain steps then looks equal. With d = lam - from,
+    //   h(lam) - h(from) = slope + sum_c gap_c,
+    //   slope = d_total (n - W) + sum_kj d_kj (t_kj (n - na_k) - S_kj), the slope of h at lam along d,
+    //   gap_c = the integral of clamp(e^s, L, U) - X_c over s, from the log mass at lam to that at `from`.
+    // No gap_c is negative, because h is concave. Two values of h are never subtracted: near the
+    // solution rounding would decide the sign.
+    std::vector<double> log_L, log_U, d(accel ? lam.size() : 0);
+    double log_D_max = 0.0;
+    if (accel) {
+        log_L.resize(M);
+        log_U.resize(M);
+        for (int c = 0; c < M; c++) {
+            log_L[c] = std::log(L_cell[c]);
+            log_U[c] = std::log(U_cell[c]);
+            if (log_D[c] != kNoMass) log_D_max = std::max(log_D_max, std::fabs(log_D[c]));
+        }
+    }
+    const auto dual_above = [&](const std::vector<double>& from) {
+        if (stale) rebuild();
+        for (std::size_t i = 0; i < d.size(); i++) d[i] = lam[i] - from[i];
+        const double d_total = d[n_cats_total];
+        double slope = d_total * (n_mass - W), size = std::fabs(d_total) * (n_mass + W);
+        // They bound the sum of the factors of a cell, and of their changes.
+        double reach = log_D_max + std::fabs(lam[n_cats_total]), d_reach = std::fabs(d_total);
+        for (int k = 0; k < K; k++) {
+            double f_max = 0.0, d_max = 0.0;
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                const int i = cat_offset[k] + j;
+                const double t = st.targets[k][j];
+                slope += d[i] * (t * (n_mass - na[k]) - S[i]);
+                size += std::fabs(d[i]) * (t * (n_mass + na[k]) + S[i]);
+                f_max = std::max(f_max, std::fabs(lam[i]));
+                d_max = std::max(d_max, std::fabs(d[i]));
+            }
+            reach += f_max;
+            d_reach += d_max;
+        }
+        // Rounding bound: a mass is the exp of a sum of factors, so its relative error is at most
+        // eps, and so is that of every sum here. An error e of a log mass moves gap_c by at most
+        // e d_reach max(X_c at lam, X_c at from).
+        const double eps = std::numeric_limits<double>::epsilon() *
+                           (M + n_cats_total + 8.0 + (K + n_cats_total) * (reach + d_reach));
+        if (slope > eps * size) return true;  // the gaps only add to it
+
+        // Per cell: z = the change of the log mass from `from` to lam. On the way back, r is the
+        // part inside the box, which ends at the log mass b, and rest the part beyond that bound.
+        std::vector<double>&r = z, &b = x, &rest = l, &X_from = u;
+        if (!held) lbw::bulk_log(Z.data(), log_Z.data(), M);  // held: load_Z has just formed log_Z
+        std::fill(z.begin(), z.end(), d_total);
+        add_factors(d, z);
+        for (int c = 0; c < M; c++) {
+            const double E = log_Z[c], E_from = E - z[c];
+            const double a = std::min(std::max(E, log_L[c]), log_U[c]);
+            b[c] = std::min(std::max(E_from, log_L[c]), log_U[c]);
+            rest[c] = E_from - b[c];
+            r[c] = a == E && b[c] == E_from ? -z[c] : b[c] - a;
+        }
+        lbw::bulk_exp_clipped(b.data(), X_from.data(), M, kLogRange);
+        double gain = slope, mass = 0.0;
+        // With row bounds the loop below holds where the mass is Z at both ends; the pieces give the other cells.
+        for (int c = 0; rows.on && c < M; c++) {
+            if (log_D[c] == kNoMass) continue;
+            const double z0 = Z[c], z1 = std::exp(std::min(b[c] + rest[c], 700.0));
+            if (std::min(z0, z1) >= rows.in0[c] && std::max(z0, z1) <= rows.in1[c]) continue;
+            const int p = rows.piece(c, z0);
+            double rise = 0.0;
+            rows.walk(p, rows.piece(c, z1), z0, z1, z1 - z0, [&](int i, double a, double b, double len) {
+                const double v = lbw::log_ratio(b, a);
+                const double bend = std::fabs(v) < 0.5 ? lbw::exp_series2(v) * v * v : std::expm1(v) - v;
+                gain += rise * v + rows.slope[i] * a * bend;
+                rise += rows.slope[i] * len;
+            });
+            X_from[c] = rows.mass(c, z1);
+            r[c] = rest[c] = 0.0;
+        }
+        for (int c = 0; c < M; c++) {
+            // rise = X_from - X, bend = X (e^r - 1 - r); by series where the subtraction cancels.
+            const double v = r[c];
+            const double series = X[c] * lbw::exp_series2(v) * v * v;
+            const bool small = std::fabs(v) < 0.5;
+            const double rise = small ? X[c] * v + series : X_from[c] - X[c];
+            const double bend = small ? series : rise - X[c] * v;
+            const bool live = log_D[c] != kNoMass;
+            gain += live ? bend + rise * rest[c] : 0.0;
+            mass += live ? std::max(X[c], X_from[c]) : 0.0;
+        }
+        return gain > eps * (size + d_reach * mass);
+    };
+    int n_evals = 0;
+    // The value that sraa_step compares: 0 for the plain step, 1 for a trial to reject.
+    auto f_eval = [&](std::vector<double>& v) -> double {
+        const bool trial = &v == &sraa.scratch;
+        std::swap(lam, v);
+        rebuild();
+        for (int i = 0; i < K; i++) greenkhorn_step();
+        be.offer(X, ++n_evals);
+        const bool keep = !trial || dual_above(sraa.F_cur);
+        std::swap(lam, v);
+        return keep ? 0.0 : 1.0;
+    };
+
+    constexpr int kErrCheckInterval = 10;
+    const double tol = lbw::convergence_abs_tol(st.convergence_cfg, st.tol_abs);
+    double prev_metric = std::numeric_limits<double>::infinity();
+    lbw::FlatFit fit_flat;
+    int& steps = res.base.iterations;  // greedy steps; with accelerate, evaluations of F
+    bool last_steps = false;
+    // The category factors: their change since the last check. The factor of the total moves no two cells apart.
+    std::vector<double> moved(n_cats_total), lam_check(n_cats_total, 0.0);
+    for (int iter = 1; steps < st.inner_max_iter; iter++) {
+        // An evaluation is K steps, so the accelerated loop checks at every history window.
+        const bool check = iter % (accel ? lbw::kSRAAm : kErrCheckInterval) == 0;
+        if (accel) {
+            sraa.F_cur = lam;
+            steps += lbw::sraa_step(f_eval, lam, lam_lo, lam_hi, sraa,
+                                    st.inner_max_iter - steps);
+        } else {
+            greenkhorn_step();
+            ++steps;
+            if (iter <= kErrCheckInterval || check) be.offer(X, steps);
+        }
+        if (!check && steps < st.inner_max_iter) continue;
+        if (accel) rebuild();  // the last evaluation can be a rejected trial
+        if (accel || !check) be.score(X);
+        // Stop on success, or when the factors prove that the targets are out of reach. The plain
+        // loop also waits until the fit is flat: on 16 large problems that gives an 8% lower KL
+        // and is still faster than before GH1-N2. With accelerate the wait costs 2.7 times the time
+        // for 2%, so the proof is enough. A flat fit alone is no reason, as in logit.
+        for (int i = 0; i < n_cats_total; i++) moved[i] = lam[i] - lam_check[i];
+        std::copy(lam.begin(), lam.begin() + n_cats_total, lam_check.begin());
+        const bool met  = lbw::check_convergence(st, be.cm, prev_metric, [&] {
+            return lbw::still_moving(st, ct, cat_offset, moved,
+                                     accel ? lbw::kSRAAm : double(kErrCheckInterval) / K, L_cell, U_cell); });
+        const bool flat = fit_flat(be);
+        const bool proof = !met && !last_steps && (accel || flat) &&
+                           lbw::proven_out_of_reach(st, ct, cat_offset, lam, L_cell, U_cell);
+        if (!met && !last_steps && !proof) continue;
+        if (met || be.best.best_metric < tol)
+            lbw::mark_converged(res, steps);
+        if (!accel || be.best.best_metric < tol) break;
+        // The accelerated run ends without a fit: the first plain steps from the start weights are
+        // candidates too, so it does not end at a worse fit than they do.
+        accel = false;
+        last_steps = proof;  // without the proof the plain steps go on until the rule stops them
+        prev_metric = std::numeric_limits<double>::infinity();
+        fit_flat = {};
+        std::fill(lam_check.begin(), lam_check.end(), 0.0);
+        res.base.status = RK_ERR_NOCONV;
+        std::fill(lam.begin(), lam.end(), 0.0);
+        rebuild();
+        iter = 0;
     }
 
-    // CXX.2: for non-MAX_ERR metrics `best` is updated only at interval checks
-    // (MAX_ERR is pre-seeded + per-iteration, so it is never empty). If a
-    // non-default-metric solve broke out before any interval check fired (e.g. the
-    // W<=0 guard on iter 0), `best` is still empty. Fall back to the always-seeded
-    // errRp monitor so best_weights is never empty (avoids OOB in the reconstruction
-    // loop below). best.best_iter < 0 ⇔ never updated.
-    if (best.best_iter < 0)
-        best = sraa_best;
-
-    // G8c: write best-iterate fields from tracker.
-    res.base.convergence_solver_objective = best.best_objective;  // ∞ for greenkhorn
-    res.base.best_error = best.best_metric;
-    res.base.best_iter  = best.best_iter;
-
-    // Post-loop status
-    if (res.base.status == RK_ERR_NOCONV) {
-        double final_errRp = *std::max_element(errRp.begin(), errRp.end());
-        // B5: compare against first_errRp (initial error), not prev_metric (last update = final error)
-        res.base.status = (first_errRp > 0.0 && final_errRp < first_errRp * 0.999)
-            ? RK_ERR_BUDGET : RK_ERR_STALL;
-        if (res.base.status == RK_ERR_STALL) res.base.stall_kind = 2;  // KL plateau (Sinkhorn-class)
+    const double selected_ret =
+        lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
+    // GH1-F14: 4 when the step counter is spent, 5 when the proof ended the run before that.
+    if (res.base.status == RK_ERR_NOCONV) res.base.status = lbw::unmet_status(res.base.iterations, st);
+    if (res.base.status == RK_ERR_BUDGET) {
         std::snprintf(res.message, sizeof(res.message),
-            "greenkhorn: %s after %d steps; best err=%.4e",
-            res.base.status == RK_ERR_BUDGET ? "budget exhausted" : "stall",
+            "greenkhorn: budget exhausted after %d steps; best err=%.4e",
             res.base.iterations, res.base.best_error);
     }
-
-    // CR-C2 (kxna.2): recompute honest cell metrics on the best-iterate masses so
-    // the reported diagnostics reflect the RETURNED weights. Pre-fix
-    // res.base.{kl,chi2,mean_error,grake_norm} were never assigned (default 0.0 =
-    // phantom "perfect fit") via pack_solver_result. Field order mirrors sinkhorn.cpp.
-    // kxna.3 (CR-C3): also capture the best-iterate errRp (max marginal-residual
-    // PROPORTION) here to report as max_error below — the errRp scale that every
-    // other solver and the r_bridge consumer expect (see max_error assignment).
-    double best_iter_errRp = 0.0;
-    {
-        double W_best = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_best += best.best_weights[c];
-        if (W_best > 0.0) {
-            const lbw::CellMetrics mb =
-                lbw::compute_cell_metrics(st, ct, best.best_weights, W_best, bucket_scratch);
-            res.base.kl               = mb.kl;
-            res.base.mean_error       = mb.mean_err;
-            res.base.chi2             = mb.chi2;
-            res.base.grake_norm       = mb.grake_norm;
-            res.base.l1_weight_change = mb.l1;       // 0: greenkhorn keeps no prev-weight snapshot
-            best_iter_errRp           = mb.errRp;    // kxna.3: errRp (proportion) scale
-        } else {
-            // Degenerate Sw<=0 (no valid best iterate): report the largest target as an
-            // honest-large residual (mirrors oris_finalize degenerate branch).
-            for (int k = 0; k < K; k++)
-                for (int j = 0; j < st.cat_counts[k]; j++)
-                    best_iter_errRp = std::max(best_iter_errRp, st.targets[k][j]);
-        }
-    }
-
-    // Weight reconstruction from best.best_weights (cell-level X snapshot at best iter)
-    res.base.best_weights.resize(st.n);
-    for (int i = 0; i < st.n; i++) {
-        int c = ct.cell_of[i];
-        res.base.best_weights[i] = (X_init[c] > 0.0)
-            ? st.weights[i] * best.best_weights[c] / X_init[c]
-            : st.weights[i];
-    }
-    // CR-C1 (kxna.1): enforce the Σw=n + bounds_mode contract via the shared helper
-    // (normalize→bounds order), matching oris_finalize. W is maintained purely
-    // incrementally (W += delta) and never rescaled at exit, so without this
-    // greenkhorn silently violates Σw=n whenever max_weight clamps bind.
-    lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct,
-                              res.n_bounds_violated, res.n_bounds_clamped);
-
-    // kxna.3 (CR-C3): max_error reports the max marginal-residual PROPORTION (errRp),
-    // matching every other solver (greg/chebyshev/sinkhorn/raking/oris/newton/logit)
-    // and the r_bridge consumer. best_error (above) stays on the configured-metric
-    // (KL) scale — the two are distinct fields (CXX.2 previously conflated them).
-    res.base.max_error = best_iter_errRp;
-
-    // kxna.20 (CR-C7c): re-gate RK_OK on the post-finalize RETURNED margin error in
-    // bounds_mode="unit". The per-obs water-fill (finalize_weights_buf at L364) can leave
-    // a fully-pinned cell off-target after status was set RK_OK on the cell iterate.
-    // best_iter_errRp (max_error above) is the PRE-finalize best-iterate errRp; in unit
-    // mode the water-fill drifts cell proportions, so recompute the errRp on the RETURNED
-    // weights and use it for BOTH the status re-gate AND the reported max_error (returned
-    // == reported, mirroring oris_finalize.cpp:212 / logit). The cell/unbounded path has no
-    // per-obs drift (finalize scales uniformly + clamps already-in-bounds cells), so its
-    // pre-finalize best_iter_errRp already equals the returned errRp.
-    if (st.bounds_mode == RK_BOUNDS_UNIT) {
-        std::vector<double> X_ret(ct.M_cell, 0.0);
-        for (int i = 0; i < st.n; i++) X_ret[ct.cell_of[i]] += res.base.best_weights[i];
-        double W_ret = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_ret += X_ret[c];
-        if (W_ret > 0.0) {
-            const lbw::CellMetrics cmr =
-                lbw::compute_cell_metrics(st, ct, X_ret, W_ret, bucket_scratch);
-            res.base.max_error = cmr.errRp;  // kxna.3: post-finalize returned errRp (unit)
-            lbw::regate_unit_status(res.base, st, cmr.errRp);
-        }
-    }
+    // Status 0 only when the selected metric on the returned weights meets its tolerance.
+    lbw::regate_on_selected_metric(res.base, st, selected_ret, res.base.iterations);
 
     return res;
 }

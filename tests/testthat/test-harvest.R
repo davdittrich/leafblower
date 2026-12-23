@@ -2,14 +2,14 @@ test_that("method='rake' emits deprecation warning routing to raking", {
   set.seed(1)
   df  <- data.frame(x = factor(sample(c("a","b"), 200, replace=TRUE)))
   tgt <- list(x = c(a=0.5, b=0.5))
-  expect_warning(leafblower::harvest(df, tgt, method="rake", convergence = list(absolute = 1e-6)), regexp = "IPF.*using raking")
+  expect_warning(leafblower::harvest(df, tgt, method="rake", convergence = list(metric = "max_err", absolute = 1e-6)), regexp = "IPF.*using raking")
 })
 
 test_that("method='nr' emits deprecation warning routing to newton_kl", {
   set.seed(1)
   df  <- data.frame(x = factor(sample(c("a","b"), 200, replace=TRUE)))
   tgt <- list(x = c(a=0.5, b=0.5))
-  expect_warning(leafblower::harvest(df, tgt, method="nr", convergence = list(absolute = 1e-6)), regexp = "Newton-Raphson.*newton_kl")
+  expect_warning(leafblower::harvest(df, tgt, method="nr", convergence = list(metric = "max_err", absolute = 1e-6)), regexp = "Newton-Raphson.*newton_kl")
 })
 
 test_that("default routing selects ORIS for large complexity", {
@@ -18,7 +18,7 @@ test_that("default routing selects ORIS for large complexity", {
   df  <- data.frame(x = factor(sample(c("a","b","c"), n, replace=TRUE)))
   tgt <- list(x = c(a=0.33, b=0.34, c=0.33))
   # oris is the default; no method arg needed
-  result <- harvest(df, tgt, convergence = list(absolute = 1e-6))
+  result <- harvest(df, tgt, convergence = list(metric = "max_err", absolute = 1e-6))
   expect_identical(attr(result, "algorithm"), "oris")
 })
 
@@ -38,7 +38,7 @@ test_that("convergence$absolute is forwarded to solver", {
   # 2 iterations with default tol (1e-6): competing margins cannot converge -> warning
   # BUDGET(4) is emitted when iterations exhaust but metric improved at some point.
   expect_warning(
-    harvest(df, tgt, method="oris", max_iterations=2, convergence = list(absolute = 1e-6)),
+    harvest(df, tgt, method="oris", max_iterations=2, convergence = list(metric = "max_err", absolute = 1e-6)),
     regexp="budget exhausted"
   )
   # 2 iterations with loose tol (0.3): error after 2 iters < 0.3 -> no warning
@@ -46,16 +46,16 @@ test_that("convergence$absolute is forwarded to solver", {
   # After fix:  tol_abs=0.3 forwarded, error < 0.3 accepted -> no warning
   expect_no_warning(
     harvest(df, tgt, method="oris", max_iterations=2,
-            convergence=list(absolute=0.3))
+            convergence=list(metric = "max_err", absolute=0.3))
   )
 })
 
-test_that("normalize_start_weights rejects all-zero vector", {
+test_that("start_weights: all-zero vector is rejected", {
   df  <- data.frame(x = factor(c("a","b","a")))
   tgt <- list(x = c(a=0.5, b=0.5))
   expect_error(
-    harvest(df, tgt, start_weights = c(0, 0, 0), convergence = list(absolute = 1e-6)),
-    regexp = "start_weights must sum to a positive value"
+    harvest(df, tgt, start_weights = c(0, 0, 0), convergence = list(metric = "max_err", absolute = 1e-6)),
+    regexp = "total weight is zero or negative"
   )
 })
 
@@ -63,7 +63,7 @@ test_that("parse_target stops on unnamed 3-column data frame", {
   tgt_df <- data.frame(v = c("x","x"), l = c("a","b"), p = c(0.5, 0.5))
   df     <- data.frame(x = factor(c("a","b")))
   expect_error(
-    harvest(df, tgt_df, convergence = list(absolute = 1e-6)),
+    harvest(df, tgt_df, convergence = list(metric = "max_err", absolute = 1e-6)),
     regexp = "no 'variable'/'level'/'proportion' names"
   )
 })
@@ -74,7 +74,7 @@ test_that("infeasible problem (empty cell with positive target) stops with infea
   df  <- data.frame(x = factor(c("a", "a", "a"), levels = c("a", "b")))
   tgt <- list(x = c(a = 0.6, b = 0.4))
   expect_error(
-    harvest(df, tgt, method = "oris", convergence = list(absolute = 1e-6)),
+    harvest(df, tgt, method = "oris", convergence = list(metric = "max_err", absolute = 1e-6)),
     regexp = "infeasible problem"
   )
 })
@@ -88,7 +88,7 @@ test_that("K > 64 rejected with informative error", {
   # Targets: each column has 1 category, target = 1
   tgt <- lapply(seq_len(65), function(k) setNames(1.0, "0"))
   names(tgt) <- names(data)
-  expect_error(harvest(data, tgt, method = "oris", convergence = list(absolute = 1e-6)),
+  expect_error(harvest(data, tgt, method = "oris", convergence = list(metric = "max_err", absolute = 1e-6)),
                regexp = "K.*64|too many margin", ignore.case = TRUE)
 })
 
@@ -97,8 +97,8 @@ test_that("cat_counts <= 0 rejected", {
   n <- 100
   data <- data.frame(a = sample(c("x", "y"), n, replace = TRUE))
   tgt <- list(a = setNames(numeric(0), character(0)))
-  expect_error(harvest(data, tgt, method = "oris", convergence = list(absolute = 1e-6)),
-               regexp = "cat_counts|empty target|no categories", ignore.case = TRUE)
+  expect_error(harvest(data, tgt, method = "oris", convergence = list(metric = "max_err", absolute = 1e-6)),
+               regexp = "value without a target")
 })
 
 test_that("zero-sum input weights rejected", {
@@ -107,8 +107,8 @@ test_that("zero-sum input weights rejected", {
   tgt <- list(a = c(x = 0.5, y = 0.5))
   sw <- rep(0.0, n)
   expect_error(harvest(data, tgt, method = "oris", start_weights = sw,
-                       convergence = list(absolute = 1e-6)),
-               regexp = "start_weights.*positive|sum.*zero", ignore.case = TRUE)
+                       convergence = list(metric = "max_err", absolute = 1e-6)),
+               regexp = "total weight is zero or negative")
 })
 
 test_that("B3: target sum 1.0 + 5e-7 accepted after tolerance unification", {
@@ -117,7 +117,7 @@ test_that("B3: target sum 1.0 + 5e-7 accepted after tolerance unification", {
   df <- data.frame(x = factor(sample(c("a", "b"), n, replace = TRUE)))
   tgt <- list(x = c(a = 0.5 + 5e-7, b = 0.5))  # sum = 1.0000005
   expect_no_error(
-    harvest(df, tgt, method = "raking", convergence = list(absolute = 1e-4))
+    harvest(df, tgt, method = "raking", convergence = list(metric = "max_err", absolute = 1e-4))
   )
 })
 test_that("B3: target sum 1.0 + 2e-6 still rejected", {
@@ -126,7 +126,7 @@ test_that("B3: target sum 1.0 + 2e-6 still rejected", {
   df <- data.frame(x = factor(sample(c("a", "b"), n, replace = TRUE)))
   tgt <- list(x = c(a = 0.5 + 2e-6, b = 0.5))  # sum = 1.000002
   expect_error(
-    harvest(df, tgt, method = "raking", convergence = list(absolute = 1e-4)),
+    harvest(df, tgt, method = "raking", convergence = list(metric = "max_err", absolute = 1e-4)),
     regexp = "does not sum to 1"
   )
 })
@@ -142,7 +142,7 @@ test_that("B13: NA-only category with positive target returns INFEAS error", {
     y = c(p = 0.5, q = 0.5)
   )
   expect_error(
-    harvest(df, tgt, method = "raking", convergence = list(absolute = 1e-4)),
+    harvest(df, tgt, method = "raking", convergence = list(metric = "max_err", absolute = 1e-4)),
     regexp = "infeasible|INFEAS",
     ignore.case = TRUE
   )
@@ -154,11 +154,11 @@ test_that("B13: partial NA (some obs assigned) does not trigger INFEAS", {
   )
   tgt <- list(x = c(a = 0.3, b = 0.7))
   expect_no_error(
-    harvest(df, tgt, method = "raking", convergence = list(absolute = 1e-3))
+    harvest(df, tgt, method = "raking", convergence = list(metric = "max_err", absolute = 1e-3))
   )
 })
 
-test_that("R4: K=9 with 2 cats each routes to oris via AUTO (not raking)", {
+test_that("R4: AUTO on 9 margins with 2 categories returns oris", {
   set.seed(42)
   n <- 10000L
   cats <- paste0("m", 1:9)
@@ -166,7 +166,7 @@ test_that("R4: K=9 with 2 cats each routes to oris via AUTO (not raking)", {
   names(df_list) <- cats
   df  <- as.data.frame(df_list)
   tgt <- setNames(lapply(cats, function(nm) c(a=0.5, b=0.5)), cats)
-  result <- harvest(df, tgt, method="auto", convergence=list(absolute=1e-3))
+  result <- harvest(df, tgt, method="auto", convergence=list(metric = "max_err", absolute=1e-3))
   alg <- attr(result, "algorithm")
   expect_true(grepl("oris", alg, ignore.case=TRUE),
     info = paste("Expected oris but got", alg))

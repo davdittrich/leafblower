@@ -1,756 +1,355 @@
-// raking.cpp — bounded raking via cyclic IPF with water-filling box projections.
+// raking.cpp - classical raking (iterative proportional fitting) with the caps inside each step.
 //
-// Algorithm: F_eval performs one complete IPF sweep with per-category water-filling
-// (autumn single_adjust) that enforces X[c] ∈ [L_c, U_c] within each margin step.
-// No Dykstra correction vectors; bounds are enforced inline by water_fill_cat.
+// A margin step scales the current weights of every category to its target and trims them at the
+// bounds (kl_box_project, the scheme of autumn and anesrake). The state is the trimmed weights: a
+// weight that was trimmed forgets the factor that took it past its cap. So a run that meets the
+// targets stays within the caps, but it is not the point closest to the design weights when a cap
+// binds (oris gives that point).
+// Unit mode with design weights that differ inside a cell: a step acts on cells, so the rows of a cell share
+// one factor Z / D and are trimmed at their own caps (RowBounds). A cell forgets its factor only when all its
+// rows are trimmed. A state per row would forget more: its weights were farther from the design weights.
 //
-// Both the flat loop and SRAA-m-accelerated path call F_eval directly.
-// Water-filling convergence: cyclic KL projections onto bounded margin constraints
-// converge to the bounded KL minimum (Csiszar-Tusnady 1984).
+// accelerate: between two sweeps SQUAREM (scheme SqS3) extrapolates the log factors of the
+// categories. A jump that could move farther from a solution (Raker::jump) is halved up to three times,
+// then dropped.
+// The sweep after it is an ordinary one, and it counts only when it does not raise the margin KL.
 //
-// References (classical IPF family):
-//   Deming W. E. & Stephan F. F. (1940), "On a Least Squares Adjustment of
-//     a Sampled Frequency Table", Ann. Math. Stat. 11, 427-444.
-//   Csiszar I. (1975), "I-Divergence Geometry of Probability Distributions
-//     and Minimization Problems", Ann. Probab. 3, 146-158.
+// References:
+//   Deming W. E. & Stephan F. F. (1940), Ann. Math. Stat. 11, 427-444.
+//   Bregman L. M. (1967), USSR Comput. Math. Math. Phys. 7, 200-217: cyclic projections on convex
+//     sets reach a common point of the sets.
+//   Varadhan R. & Roland C. (2008), Scand. J. Stat. 35, 335-353.
 
 #include "lbw_config.h"
 #include "lbw_math.hpp"
 #include "raking.hpp"
 #include "cell_table.hpp"
 #include "calib_dispatch.hpp"
-#include "sraa.hpp"
 #include "leafblower.h"
+
+#include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
-#include <algorithm>
 #include <limits>
 #include <numeric>
 #include <vector>
 
 namespace lbw {
+namespace {
 
-// Constrained raking solver: cyclic IPF with per-category water-filling box projections.
-// Each margin step applies water_fill_cat() — KL projection onto
-// {Σ_c Xv[c]=T_kj, L_c≤Xv[c]≤U_c} (Csiszar-Tusnady 1984; autumn single_adjust).
-// No Dykstra correction vectors; stateless F enables SRAA-m Anderson Acceleration.
-// inner_max_iter is the single iteration budget; outer_max_iter is unused.
-RakingResult raking_solve(CalibState& st) {
-    static constexpr double kAbsoluteZeroThreshold = 1e-15;  // bucket_j / free_sum is genuinely zero
-    static constexpr double kRelativeZeroFraction  = 1e-15;  // bucket[j] < fraction * W_total
-    static constexpr int    kErrCheckInterval     = 10;
-    static constexpr int    kMaxNoImprove         = 5;
-    // CR-C5b (jy0m): feasibility bar for accepting a metric-plateau as RK_OK.
-    // errRp = max_kj |S_p − T| (compute_cell_metrics: fabs(S_p−T)) is the max
-    // ABSOLUTE proportion-point margin miss, NOT a relative residual. A calibration
-    // is USABLE when every marginal constraint is met to within 1 percentage point —
-    // a standard practical acceptance tolerance for survey weighting. This clears the
-    // structural floor of feasible problems (stepstone K=9 flat plateaus at
-    // errRp≈1.6–2.3e-3; near-identity fixtures at ≈4e-4) with margin, while catching
-    // bounds-blocked plateaus (errRp≈0.1–0.5). NOT tol_abs (1e-6): that would force
-    // feasible runs to over-iterate and mislabel usable structural-floor results as
-    // STALL. LIMITATION (jy0m.1): being absolute, a rare-category infeasibility whose
-    // pp miss is < 1pp (e.g. target 0.005 pinned at 0.014) still passes — tracked.
-    static constexpr double kRakingFeasTol        = 1e-2;  // 1 percentage point
+struct Raker {
+    const CalibState& st;
+    const CellTable& ct;
+    const double n;
+    const std::vector<double>&L, &U;
+    std::vector<double> X;             // the current weights (cell masses), inside the bounds
+    RowBounds rows;
+    std::vector<double> Z;             // with row bounds: X = R(Z), Z trimmed where all rows of the cell are on a bound
+    std::vector<double> z, y;          // scratch
+    std::vector<int> off;              // slot of category j of margin k: off[k] + j; the last one is "missing"
+    std::vector<std::vector<std::vector<int>>> cells;  // per margin and category; the last list is "missing"
+    std::vector<double> lo, hi, lf;    // per slot: the least and largest mass, the log factor of the last sweep
+    std::vector<NamedRange> range;     // margins with missing rows only
+    std::vector<double> S, T, trial;
+    std::vector<int> idx;
+    bool out_of_box = false;           // a category cannot reach its target within the bounds
+    bool exact_lf = true;              // the last sweep has a finite log factor for every category with a target
 
-    RakingResult res;
-    res.base.status     = RK_ERR_BUDGET;  // initial; overwritten by criterion/stall; remains if budget exhausted
-    res.base.iterations = 0;
-    res.base.max_error  = 1.0;
-
-    // Build cell table + initial masses + bounds.
-    CellTable ct;
-    std::vector<double> X_init;
-    double hi_eff;
-    std::vector<double> L_cell, U_cell;
-    if (lbw::solver_setup_ct_base(st, ct, X_init, hi_eff, L_cell, U_cell, res) != RK_OK)
-        return res;
-
-    // Working copy of cell masses.
-    std::vector<double> X(X_init);
-
-    // Per-(margin, category) cell index lists for water-filling.
-    // cells_per_cat[k][j] = cells where g_per_cell[k][c] == j.
-    // Built once: O(M_cell × K). Memory: ~M_cell × K ints.
-    auto cells_per_cat = lbw::build_cells_per_cat(ct, st.K, st.cat_counts);
-
-    // Pre-allocated scratch for water-filling inner loop.
-    // jy0m.1 (CR-C5b.1) box-feasibility certificate: fold a per-margin infeasibility
-    // scan into the same (k,j) pass. Margin (k,j) is PROVABLY infeasible iff its
-    // target mass T_kj·n lies outside the achievable band [Σ L_cell, Σ U_cell] over
-    // its cells — a rigorous NECESSARY condition with ZERO fitted threshold, reusing
-    // L_cell/U_cell/cells_per_cat already built above. A box-infeasible margin denies
-    // RK_OK even at errRp≤1pp ⇒ the run falls through to the STALL detector
-    // (constrained optimum, weights valid), never a false convergence. Uses the
-    // ACTUAL L_cell/U_cell arrays (not a min_w·n_kj approximation). Necessary-not-
-    // sufficient (misses JOINT infeasibility) but a strict superset over the errRp-
-    // only gate. Analogous to oris preentry sum_U (oris.cpp) which raking lacked.
-    int wf_max_cat = 0;
-    bool any_box_infeasible = false;
-    for (int k = 0; k < st.K; k++)
-        for (int j = 0; j < st.cat_counts[k]; j++) {
-            const auto& cells_kj = cells_per_cat[k][j];
-            wf_max_cat = std::max(wf_max_cat, (int)cells_kj.size());
-            double box_lo = 0.0, box_hi = 0.0;
-            for (int ci = 0; ci < (int)cells_kj.size(); ci++) {
-                box_lo += L_cell[cells_kj[ci]];
-                box_hi += U_cell[cells_kj[ci]];
+    Raker(const CalibState& s, const CellTable& c, const std::vector<double>& D,
+          const std::vector<double>& L_, const std::vector<double>& U_)
+        : st(s), ct(c), n(s.n), L(L_), U(U_), X(D), off(s.K + 1, 0),
+          cells(build_cells_per_cat(c, s.K, s.cat_counts)), range(s.K) {
+        std::size_t big = 0;
+        for (int k = 0; k < st.K; k++) {
+            const int nj = st.cat_counts[k];
+            off[k + 1] = off[k] + nj + 1;
+            cells[k].emplace_back();
+            if (ct.has_na[k]) {
+                for (int c = 0; c < ct.M_cell; c++) if (ct.g_per_cell[k][c] < 0) cells[k].back().push_back(c);
+                range[k] = named_range(st, ct, k, L.data(), U.data(), n);
+                out_of_box |= range[k].empty();
             }
-            const double target_mass = st.targets[k][j] * static_cast<double>(st.n);
-            const double box_eps = 1e-9;
-            if (target_mass < box_lo * (1.0 - box_eps) ||
-                target_mass > box_hi * (1.0 + box_eps))
-                any_box_infeasible = true;
+            for (int j = 0; j <= nj; j++) {
+                double l = 0.0, h = 0.0;
+                for (int c : cells[k][j]) { l += L[c]; h += U[c]; }
+                lo.push_back(l);
+                hi.push_back(h);
+                big = std::max({big, cells[k][j].size(), static_cast<std::size_t>(nj + 1)});
+                if (ct.has_na[k] || j == nj) continue;
+                const double t = st.targets[k][j] * n;
+                out_of_box |= t < l * (1.0 - 1e-9) || t > h * (1.0 + 1e-9);
+            }
         }
-    std::vector<double>  wf_x_orig(wf_max_cat);
-    std::vector<uint8_t> wf_status(wf_max_cat);
-
-    const double hi = hi_eff;
-
-    // No Dykstra correction vectors: water-filling enforces bounds within F_eval.
-
-    // Pre-computed reciprocals: n_per_cell is constant; avoids division per cell per super-step.
-    std::vector<double> inv_n_per_cell(ct.M_cell);
-    for (int c = 0; c < ct.M_cell; c++)
-        inv_n_per_cell[c] = 1.0 / static_cast<double>(ct.n_per_cell[c]);
-
-    int max_cats = lbw::max_cats_count(st.K, st.cat_counts);
-    std::vector<double> bucket(max_cats);
-
-    // Descent monitor — tracks solver loss function (weight KL for flat loop, errRp for SRAA-m).
-    double min_loss_window = std::numeric_limits<double>::infinity();
-    int n_no_improve = 0;
-
-    // pct/l1 tracking at cell level
-    std::vector<double> X_prev(X);
-
-    // Convergence rule state
-    double prev_metric_for_rule = std::numeric_limits<double>::infinity();
-
-    // G8b: best-iterate tracking via BestIterTracker (replaces ad-hoc vars).
-    // best.best_weights stores cell-level X snapshot at the best observed metric.
-    BestIterTracker best;
-
-    // Scratch buffers for compute_weight_kl vectorized log path.
-    std::vector<double> kl_ratio_scratch(ct.M_cell, 0.0);
-    std::vector<double> kl_weight_scratch(ct.M_cell, 0.0);
-
-    // SOR: wire st.sor_cfg into raking's IPF step (same API as oris).
-    // Apply only when bounds are active (oscillation risk).
-    const bool sor_active  = st.sor_cfg.enabled &&
-                              (st.min_weight > 0.0 || hi < kUnboundedSentinel);
-    const bool sor_auto    = st.sor_cfg.auto_adapt;
-    const double omega_min = st.sor_cfg.omega_min;    // default 0.3
-    const double omega_init = st.sor_cfg.omega_init;  // default 1.0
-    std::vector<double> sor_omega(st.K, omega_init);
-    std::vector<double> sor_prev_errRp(st.K, std::numeric_limits<double>::infinity());
-
-    // Greedy scheduler: per-margin residuals + sort order.
-    // errRp_k[k] updated each iter during sweep using bucket[] sums.
-    // Survives across iterations — first iter uses uniform priority (1/K init).
-    std::vector<double> errRp_k(st.K, 1.0 / st.K);
-    std::vector<int> margin_order(st.K);
-    std::iota(margin_order.begin(), margin_order.end(), 0);
-    const bool use_greedy = (st.scheduler.mode == SchedulerMode::GREEDY);
-    // R8: greedy reordering breaks SRAA-m's fixed-point geometry; demote silently.
-    bool use_greedy_effective = use_greedy;
-    if (st.accelerate && use_greedy_effective) {
-        use_greedy_effective = false;
-        res.sraa_demoted = true;
-        st.log("[raking] greedy scheduler disabled under SRAA-m acceleration; using round_robin");
+        lf.assign(off[st.K], 0.0);
+        rows.build(ct, st.n, st.weights, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
+        if (rows.on) { Z = D; z.resize(ct.M_cell); y = z; }
+        idx.resize(big);
+        S.assign(big, 0.0);
+        T = S;
     }
 
-
-    // water_fill_cat: KL projection of category j (margin k) onto
-    // {Σ_{c∈j} Xv[c] = T_kj, L_cell[c] ≤ Xv[c] ≤ U_cell[c]}.
-    // Algorithm: autumn single_adjust() (rake.R:63-93) at cell level.
-    // wf_x_orig[] and wf_status[] are pre-allocated scratch (re-used every call).
-    auto water_fill_cat = [&](int k, int j, double T_kj, double bucket_j,
-                               std::vector<double>& Xv) {
-        const auto& cells = cells_per_cat[k][j];
-        const int n = static_cast<int>(cells.size());
-        if (n == 0) return;
-        if (bucket_j < kAbsoluteZeroThreshold) {
-            if (T_kj > 0.0) {
-                // Zero cells to lower bounds — do not leave stale values that
-                // survive post-normalization and silently violate the constraint.
-                for (int ci = 0; ci < n; ++ci)
-                    Xv[cells[ci]] = L_cell[cells[ci]];
-            }
-            return;
+    /// Scales and trims the cells of one category to the total t. Returns the factor.
+    double fill(int k, int j, double t, std::vector<double>& x) {
+        const std::vector<int>& v = cells[k][j];
+        double g = 1.0;
+        if (rows.on) {
+            const int m = static_cast<int>(v.size());
+            for (int i = 0; i < m; i++) z[i] = Z[v[i]];
+            rows.project(z.data(), v.data(), m, t, y.data(), g);
+            for (int i = 0; i < m; i++) x[v[i]] = y[i];
+            if (&x == &X) for (int i = 0; i < m; i++)
+                if (z[i] > 0.0) Z[v[i]] = std::min(std::max(g * z[i], rows.low(v[i])), rows.high(v[i]));
+            return g;
         }
+        std::copy(v.begin(), v.end(), idx.begin());
+        kl_box_project(x.data(), idx.data(), static_cast<int>(v.size()), t,
+                       [&](int c) { return L[c]; }, [&](int c) { return U[c]; }, nullptr, &g);
+        return g;
+    }
 
-        // Save original weights and mark all cells free
-        for (int ci = 0; ci < n; ci++) {
-            wf_x_orig[ci] = Xv[cells[ci]];
-            wf_status[ci] = 0;
+    /// T = the totals of a margin with missing rows. The missing cells are one more group: c and n - c are the
+    /// masses of the KL projection, held inside the box. False: a category with a target has no mass.
+    bool totals_with_missing(int k) {
+        const int nj = st.cat_counts[k];
+        const double* t = st.targets[k];
+        NamedMass m{};
+        if (!named_mass(t, S.data(), nj, S[nj], n, m)) return false;
+        const auto at = [&](double u) {
+            for (int j = 0; j < nj; j++) T[j] = t[j] * (n * odds_share(u));
+            T[nj] = n * odds_share(-u);
+        };
+        if (!range[k].empty()) {
+            const auto odds = [&](double c) { return std::log(c) - std::log(n - c); };
+            double d = 0.0;
+            m.odds = named_root(odds(range[k].lo), odds(range[k].hi), m.odds, [&](double u, double& size) {
+                at(u);
+                trial = X;
+                double s = 0.0;
+                for (int j = 0; j <= nj; j++) {
+                    const double tj = j < nj ? t[j] : -1.0, g = fill(k, j, T[j], trial);
+                    if (tj == 0.0) continue;
+                    s += tj * std::log(g);
+                    size += std::fabs(tj * std::log(g));
+                }
+                return s; }, d);
         }
-
-        double clamped_sum = 0.0;
-        double free_sum    = bucket_j;  // Σ_{free} X_orig[c]
-
-        // Bound is pass < n (not <= n): at most n clamping passes are possible
-        // before the free pool empties (each pass that clamps ≥1 cell shrinks
-        // the pool by ≥1).  The only clean-success exit is the !any_clamped
-        // commit-and-return inside the loop.  Pass index n is never needed for
-        // a real commit; it only re-applies the eps-infeasibility guard
-        // (free_sum < kAbsoluteZeroThreshold) which can spuriously flag
-        // 0 < free_sum < eps as infeasible — a case the post-loop handler
-        // (free_sum <= 0.0) would correctly treat as best-effort.
-        for (int pass = 0; pass < n; ++pass) {
-            if (free_sum < kAbsoluteZeroThreshold) { break; }
-            const double T_free = T_kj - clamped_sum;
-            if (T_free <= 0.0) break;
-            const double m = T_free / free_sum;
-
-            bool any_clamped = false;
-            for (int ci = 0; ci < n; ci++) {
-                if (wf_status[ci] != 0) continue;
-                const double proposed = wf_x_orig[ci] * m;
-                if (proposed > U_cell[cells[ci]]) {
-                    wf_status[ci] = 1;
-                    clamped_sum += U_cell[cells[ci]];
-                    free_sum    -= wf_x_orig[ci];
-                    any_clamped  = true;
-                } else if (proposed < L_cell[cells[ci]]) {
-                    wf_status[ci] = 2;
-                    clamped_sum += L_cell[cells[ci]];
-                    free_sum    -= wf_x_orig[ci];
-                    any_clamped  = true;
-                }
-            }
-
-            if (!any_clamped) {
-                // m applies cleanly — commit final values and return
-                for (int ci = 0; ci < n; ci++) {
-                    const int c = cells[ci];
-                    if      (wf_status[ci] == 0) Xv[c] = wf_x_orig[ci] * m;
-                    else if (wf_status[ci] == 1) Xv[c] = U_cell[c];
-                    else                          Xv[c] = L_cell[c];
-                }
-                return;
-            }
+        at(m.odds);
+        // The minimum weights of a category with target 0 are part of n: the other groups share the rest.
+        // What they cannot hold (an empty range) goes to the categories with target 0, in the shape of their masses.
+        bool share = false;
+        for (int j = 0; j < nj; j++) share |= t[j] == 0.0 && (range[k].empty() || lo[off[k] + j] > 0.0);
+        if (share) {
+            std::iota(idx.begin(), idx.begin() + nj + 1, 0);
+            kl_box_project(T.data(), idx.data(), nj + 1, n, [&](int j) { return lo[off[k] + j]; },
+                           [&](int j) { return hi[off[k] + j]; }, S.data());
         }
-        // All passes exhausted (infeasible category) — commit best-effort values
-        if (free_sum <= 0.0) {
-            return;  // cannot redistribute — leave cells at bounds
-        }
-        const double T_final = T_kj - clamped_sum;
-        const double m_final = (T_final > 0.0) ? T_final / free_sum : 0.0;
-        for (int ci = 0; ci < n; ci++) {
-            const int c = cells[ci];
-            if      (wf_status[ci] == 0) Xv[c] = wf_x_orig[ci] * m_final;
-            else if (wf_status[ci] == 1) Xv[c] = U_cell[c];
-            else                          Xv[c] = L_cell[c];
-        }
-    };
+        return true;
+    }
 
-    // last_F_metrics: populated by F_eval via compute_cell_metrics; reused in SRAA-m convergence check.
-    // Declared here (outer scope) so the [&] lambda capture includes it.
-    lbw::CellMetrics last_F_metrics;
-
-    // 773f.6: controls whether F_eval runs full compute_cell_metrics or fast errRp-only path.
-    // Set true before check-interval iterations and always for SRAA (needs full metrics).
-    bool f_eval_full_metrics = false;
-
-    // F_eval: one complete bounded IPF iteration using water-filling.
-    // Water-filling enforces X[c] ∈ [L[c], U[c]] within each margin step.
-    // No correction vectors — F is stateless: enables SRAA-m L2 halving.
-    // Mathematical basis: cyclic KL projections onto bounded margin constraints
-    // converge to the bounded KL minimum (Csiszar-Tusnady 1984).
-    auto F_eval = [&](std::vector<double>& Xv) -> double {
-        double W_total = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) W_total += Xv[c];
-
-        if (use_greedy_effective)
-            std::sort(margin_order.begin(), margin_order.end(),
-                      [&](int a, int b){ return errRp_k[a] > errRp_k[b]; });
-
-        for (int ki = 0; ki < st.K; ki++) {
-            const int k = use_greedy_effective ? margin_order[ki] : ki;
-
-            // Compute pre-water-fill bucket (needed for errRp_k and SOR)
-            std::fill(bucket.begin(), bucket.begin() + st.cat_counts[k], 0.0);
-            for (int c = 0; c < ct.M_cell; c++) {
-                int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k]) bucket[g] += Xv[c];
+    /// One sweep. err (greedy only) receives the largest share error that a margin had before its step.
+    void sweep(const std::vector<int>& order, std::vector<double>* err) {
+        std::fill(lf.begin(), lf.end(), 0.0);  // a skipped margin adds no factor
+        exact_lf = true;
+        for (int k : order) {
+            const int nj = st.cat_counts[k];
+            const double* t = st.targets[k];
+            if (err || ct.has_na[k])
+                for (int j = 0; j <= nj; j++) {
+                    S[j] = 0.0;
+                    for (int c : cells[k][j]) S[j] += X[c];
+                }
+            if (err) {
+                const double D = margin_total(ct, k, S.data(), nj, n);
+                double& e = (*err)[k] = 0.0;
+                for (int j = 0; j < nj; j++) e = std::max(e, std::fabs(S[j] / D - t[j]));
             }
-
-            // errRp_k for Greedy: pre-water-fill residual (how bad margin is NOW).
-            // Must be computed BEFORE water-fill — post-fill residual is always near zero.
-            // CR-H13(i): the greedy margin-sort above is the ONLY consumer of
-            // errRp_k, so skip the O(cat) residual scan when greedy is inactive
-            // (default round_robin; greedy is also force-demoted under SRAA).
-            if (use_greedy_effective && W_total > 0.0) {
-                double ek = 0.0;
-                for (int j = 0; j < st.cat_counts[k]; j++) {
-                    double e = std::fabs(bucket[j] / W_total - st.targets[k][j]);
-                    if (e > ek) ek = e;
-                }
-                errRp_k[k] = ek;
-            }
-
-            // SOR effective omega (under-relaxation toward current bucket)
-            const double eff_omega = sor_active ? sor_omega[k] : 1.0;
-
-            // Apply water-filling per category
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                double Tkj = st.targets[k][j] * W_total;
-                if (bucket[j] < kRelativeZeroFraction * W_total) {
-                    if (Tkj > 0.0) {
-                        // Clamp cells to lower bounds — stale Xv values would survive
-                        // the post-normalization step and silently violate the margin.
-                        const auto& cells_kj = cells_per_cat[k][j];
-                        for (int ci = 0; ci < (int)cells_kj.size(); ++ci)
-                            Xv[cells_kj[ci]] = L_cell[cells_kj[ci]];
-                        // 67sk: accumulate post-clamp bucket[j] so SOR ek-loop sees correct value
-                        bucket[j] = 0.0;
-                        for (int ci2 = 0; ci2 < (int)cells_kj.size(); ci2++)
-                            bucket[j] += L_cell[cells_kj[ci2]];
-                    } else {
-                        // 67sk: zero-target cells clamped to L_cell; update bucket[j] for ek-loop
-                        bucket[j] = 0.0;
-                        const auto& cells_kj = cells_per_cat[k][j];
-                        for (int ci2 = 0; ci2 < (int)cells_kj.size(); ci2++)
-                            bucket[j] += L_cell[cells_kj[ci2]];
-                    }
-                    continue;
-                }
-                if (eff_omega != 1.0) {
-                    // SOR: under-relax target — equivalent to pow(scale, omega) at cell level
-                    const double s0 = Tkj / bucket[j];
-                    Tkj = bucket[j] * std::pow(s0, eff_omega);
-                }
-                water_fill_cat(k, j, Tkj, bucket[j], Xv);
-                // 67sk: inline bucket[j] update replaces aggregate_to_margin for SOR ek-loop
-                bucket[j] = 0.0;
-                {
-                    const auto& cells_kj_wf = cells_per_cat[k][j];
-                    for (int ci2 = 0; ci2 < (int)cells_kj_wf.size(); ci2++)
-                        bucket[j] += Xv[cells_kj_wf[ci2]];
-                }
-            }
-
-            // SOR adaptation: post-water-fill residual for omega adjustment
-            if (sor_active && sor_auto && W_total > 0.0) {
-                double ek = 0.0;
-                for (int j = 0; j < st.cat_counts[k]; j++) {
-                    double e = std::fabs(bucket[j] / W_total - st.targets[k][j]);
-                    if (e > ek) ek = e;
-                }
-                if (sor_prev_errRp[k] < ek)
-                    sor_omega[k] = std::max(omega_min, sor_omega[k] * 0.7);
-                else
-                    sor_omega[k] = std::min(1.0, sor_omega[k] * 1.05);
-                sor_prev_errRp[k] = ek;
+            if (!ct.has_na[k]) for (int j = 0; j < nj; j++) T[j] = t[j] * n;
+            else if (!totals_with_missing(k)) continue;
+            for (int j = 0; j <= nj; j++) {
+                if (cells[k][j].empty()) continue;
+                const double g = fill(k, j, T[j], X);
+                if (g > 0.0 && g <= DBL_MAX) lf[off[k] + j] = std::log(g);
+                else if (j == nj || t[j] > 0.0) exact_lf = false;  // a target of 0 empties its cells for good
             }
         }
+    }
 
-        // Hyperplane: normalize sum to n (no correction vector needed;
-        // water-fill preserves category sums, so this is near-no-op for feasible problems)
-        double s_hp = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) s_hp += Xv[c];
-        if (s_hp > 0.0) {
-            const double sc_hp = static_cast<double>(st.n) / s_hp;
-            for (int c = 0; c < ct.M_cell; c++) Xv[c] *= sc_hp;
+    /// X <- clamp(X exp(sum of the d of its categories), L, U). A cell with mass keeps some: an empty one
+    /// could never grow again.
+    /// Returns a lower bound of the fall of sum(Y log(Y / X) - Y + X), the KL distance to X, for every
+    /// solution Y: sum(Y log(X' / X)) - sum(X' - X). The first sum is that of d over the targets, because
+    /// Y meets them, less the part that the clamp takes, where Y is at most U or at least L.
+    double jump(const std::vector<double>& d) {
+        constexpr int kBlock = 256;
+        double gain = 0.0;
+        for (int k = 0; k < st.K; k++) {
+            const double* v = d.data() + off[k];
+            const int nj = st.cat_counts[k];
+            double m = 0.0;
+            for (int j = 0; j < nj; j++) m += st.targets[k][j] * v[j];
+            const auto at = [&](double named) { return named * m + (n - named) * v[nj]; };
+            gain += ct.has_na[k] ? std::min(at(range[k].lo), at(range[k].hi)) : n * m;
         }
-
-        // 773f.6: full metrics only on check iterations; fast errRp-only otherwise.
-        if (f_eval_full_metrics) {
-            last_F_metrics = lbw::compute_cell_metrics(st, ct, Xv, static_cast<double>(st.n), bucket);
-            return last_F_metrics.errRp;
-        }
-        // Fast path: compute errRp only (single O(K×M_cell) pass, no chi2/kl/grake).
-        double errRp_fast = 0.0;
-        {
-            const double W_fast = static_cast<double>(st.n);
+        double e[kBlock], z[kBlock];
+        for (int b = 0; b < ct.M_cell; b += kBlock) {
+            const int m = std::min(kBlock, ct.M_cell - b);
+            std::fill(e, e + m, 0.0);
             for (int k = 0; k < st.K; k++) {
-                const int nj = st.cat_counts[k];
-                std::fill(bucket.begin(), bucket.begin() + nj, 0.0);
-                for (int c = 0; c < ct.M_cell; c++) {
-                    int g = ct.g_per_cell[k][c];
-                    if (g >= 0 && g < nj) bucket[g] += Xv[c];
+                const int* q = ct.g_per_cell[k].data() + b;
+                const double* v = d.data() + off[k];
+                const unsigned na = static_cast<unsigned>(st.cat_counts[k]);
+#pragma omp simd
+                for (int c = 0; c < m; c++) e[c] += v[std::min(static_cast<unsigned>(q[c]), na)];
+            }
+            bulk_exp_clipped(e, z, m, 700.0);
+            if (rows.on) {
+                for (int c = 0; c < m; c++) {
+                    double& x = Z[b + c];
+                    if (!(x > 0.0)) continue;
+                    const double y = x * z[c], w = std::min(std::max({y, rows.low(b + c), DBL_MIN}), rows.high(b + c));
+                    const int p = rows.piece(b + c, x);  // the integral of R over log Z, from x to w
+                    rows.walk(p, rows.piece(b + c, w), x, w, w - x, [&](int i, double u, double v, double len) {
+                        if (rows.fixed[i] > 0.0) gain -= rows.fixed[i] * log_ratio(v, u);
+                        gain -= rows.slope[i] * len;
+                    });
+                    if (w != y || e[c] > 700.0) {
+                        const double cut = e[c] + std::log(x) - std::log(w);
+                        gain -= cut * (cut > 0.0 ? std::min(U[b + c], n) : L[b + c]);
+                    }
+                    x = w;
                 }
-                for (int j = 0; j < nj; j++) {
-                    double e = std::fabs(bucket[j] / W_fast - st.targets[k][j]);
-                    if (e > errRp_fast) errRp_fast = e;
+                rows.masses(Z.data() + b, X.data() + b, b, m);
+                continue;
+            }
+            double* x = X.data() + b;
+            const double *l = L.data() + b, *h = U.data() + b;
+            for (int c = 0; c < m; c++) {
+                if (!(x[c] > 0.0)) { x[c] = l[c]; continue; }
+                const double y = x[c] * z[c], w = std::min(std::max({y, l[c], DBL_MIN}), h[c]);
+                gain -= w - x[c];
+                if (w != y || e[c] > 700.0) {
+                    const double cut = e[c] + std::log(x[c]) - std::log(w);
+                    gain -= cut * (cut > 0.0 ? std::min(h[c], n) : l[c]);
                 }
+                x[c] = w;
             }
         }
-        return errRp_fast;
+        return gain;
+    }
+};
+
+}  // namespace
+
+RakingResult raking_solve(CalibState& st) {
+    constexpr int kCheck = 10;
+    constexpr double kMaxStep = 1000.0;
+    RakingResult res;
+    res.base.status    = RK_ERR_NOCONV;
+    res.base.max_error = 1.0;
+    CellTable ct;
+    std::vector<double> D, L, U;
+    double cap;
+    if (solver_setup_ct_base(st, ct, D, cap, L, U, res) != RK_OK) return res;
+
+    Raker s(st, ct, D, L, U);
+    BestExit be(st, ct, D);
+    const bool greedy = st.scheduler == SchedulerMode::GREEDY, accel = st.accelerate != 0;
+    std::vector<double> err(st.K, 0.0);
+    std::vector<int> order(st.K);
+    std::iota(order.begin(), order.end(), 0);
+    double prev = std::numeric_limits<double>::infinity();
+    FlatFit fit_flat;
+    const auto moving = [&] { return !s.out_of_box && still_moving(st, ct, s.off, s.lf, 1.0, L, U); };
+
+    // SQUAREM: two sweeps from one state give the log factors r and r + v, and
+    // the next state is the present one times exp(2 (a - 1) r + (a^2 - 1) v), a = |r| / |v|.
+    int in_cycle = 0;                     // sweeps of the present cycle
+    std::vector<double> r, r2, d, X_kept, Z_kept, err_kept;  // r2, X_kept, err_kept: the state before the extrapolation
+    CellMetrics kept;                     // the metrics of the last sweep that counted
+    const auto extrapolate = [&] {
+        double rr = 0.0, vv = 0.0;
+        for (int k = 0; k < st.K; k++)
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                const int i = s.off[k] + j;
+                const double v = s.lf[i] - r[i];
+                rr += st.targets[k][j] * r[i] * r[i];
+                vv += st.targets[k][j] * v * v;
+            }
+        if (!(rr > vv && vv > 0.0)) return false;
+        double a = std::min(std::sqrt(rr / vv), kMaxStep);
+        d.resize(r.size());
+        X_kept   = s.X;
+        Z_kept   = s.Z;
+        r2       = s.lf;
+        err_kept = err;
+        // The margin KL is blind to a cell with a tiny mass: it can fall while such a cell loses what many
+        // sweeps gave it. So a jump must also not move away from the solutions, as no sweep does. A shorter
+        // jump often passes where the full one fails.
+        for (int tries = 0; tries < 4; tries++, a = 0.5 * (a + 1.0)) {
+            for (std::size_t i = 0; i < r.size(); i++)
+                d[i] = (a - 1.0) * (2.0 * r[i] + (a + 1.0) * (s.lf[i] - r[i]));
+            if (s.jump(d) >= 0.0) return true;
+            s.X = X_kept;
+            s.Z = Z_kept;
+        }
+        return false;
     };
 
-    // SRAA-m state (replaces SRAA-m step-halving while-loop)
-    lbw::SRAAState rk_sraa;
-    if (st.accelerate) rk_sraa.init(ct.M_cell, lbw::kSRAAm);
+    for (int iter = 1; iter <= st.inner_max_iter; iter++) {
+        res.base.iterations = iter;
+        bool jumped = false;
+        if (accel && in_cycle == 2) { in_cycle = 0; jumped = extrapolate(); }
+        // The margin with the largest error before its last step goes first. A cycle keeps its order.
+        if (greedy && in_cycle == 0)
+            std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return err[a] > err[b]; });
+        be.X_prev = s.X;
+        s.sweep(order, greedy ? &err : nullptr);
+        be.score(s.X);
+        double l1 = 0.0;
+        for (int c = 0; c < ct.M_cell; c++) l1 += std::fabs(s.X[c] - be.X_prev[c]);
+        be.cm.l1 = l1 / s.n;
+        be.keep(s.X, iter);
 
-    if (st.accelerate) {
-        // 773f.6: SRAA always needs full metrics (last_F_metrics reused in convergence check below).
-        f_eval_full_metrics = true;
-        // SRAA-m replaced by SRAA-m. X_prev_sq (stall detection) removed — SRAA-m-specific.
-        // Loop mirrors greenkhorn: sraa_step called once per outer iteration until budget exhausted.
-        int f_eval_budget = st.inner_max_iter;
-        int f_evals_used = 0;
-        int rk_outer_stall_count = 0;
-        while (f_evals_used + 1 <= f_eval_budget) {
-            rk_sraa.F_cur = X;  // seed F_cur with current X before each sraa_step call
-            // B3 fix: save metrics before sraa_step — if AA is attempted then rejected,
-            // the second f_eval(X_AA) overwrites last_F_metrics with the rejected iterate.
-            // Restore on rejection so convergence check uses metrics from accepted X_k.
-            lbw::CellMetrics saved_metrics = last_F_metrics;
-            auto r = lbw::sraa_step(F_eval, X, L_cell, U_cell, rk_sraa);
-            if (!r.aa_accepted && r.f_evals == 2) last_F_metrics = saved_metrics;
-            f_evals_used += r.f_evals;
-            // jy0m.3 (CR-C5b.3): compute l1 (obs-level Σ|ΔX|/n) and write it into
-            // last_F_metrics BEFORE any select_metric read below. compute_cell_metrics
-            // never sets CellMetrics.l1 (stays 0), so metric="l1_weight"/"pct" +
-            // absolute_tol>0 would read a phantom 0 < tol ⇒ spurious convergence that
-            // bypasses the feasibility gate. CR-C6 (kxna.6) also surfaces l1 on the
-            // SRAA path (mirrors flat loop :437-442, reusing function-scope X_prev;
-            // final value is the last accepted step's Σ|ΔX|/n). On AA-rejection
-            // last_F_metrics was restored from saved_metrics (:402) then is overwritten
-            // fresh here — always current.
-            {
-                double l1_sraa = 0.0;
-                for (int c = 0; c < ct.M_cell; c++) l1_sraa += std::fabs(X[c] - X_prev[c]);
-                res.base.l1_weight_change = l1_sraa / static_cast<double>(st.n);
-                last_F_metrics.l1 = res.base.l1_weight_change;
-                for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-            }
+        const bool rejected = jumped && !(be.cm.marginal_kl <= kept.marginal_kl);
+        if (rejected) {
+            s.X.swap(X_kept);
+            s.Z.swap(Z_kept);
+            s.lf.swap(r2);
+            err.swap(err_kept);
+            be.cm = kept;
+        } else {
+            kept = be.cm;
+            if (!s.exact_lf) in_cycle = 0;  // no jump from a factor without a finite log
+            else if (accel && in_cycle++ == 0) r = s.lf;
+        }
 
-            // hhmk: use last_F_metrics.errRp (accepted iterate) instead of removed
-            // r.err_rp fast-proxy. select_metric() honors cfg.metric.
-            const double sraa_metric_val = lbw::select_metric(st.convergence_cfg.metric, last_F_metrics);
-            res.base.max_error  = last_F_metrics.errRp;
-            res.base.iterations = f_evals_used;
-
-            // Best-iterate tracking (uses cfg-specified metric, not max_err proxy)
-            if (sraa_metric_val < best.best_metric) {
-                best.update(sraa_metric_val,
-                            lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_scratch.data(), kl_weight_scratch.data()),
-                            f_evals_used, X);
-            }
-
-            // Outer revert: if quality has degraded significantly, revert to best
-            {
-                double curr_quality_rk = sraa_metric_val;
-                if (curr_quality_rk > best.best_metric * (1.0 + lbw::kSRAAOuterSlack)) {
-                    if (++rk_outer_stall_count >= lbw::kSRAAOuterStallWindow) {
-                        X = best.best_weights;    // revert; no S_flat rebuild — F_eval handles it
-                        rk_sraa.clear();
-                        rk_outer_stall_count = 0;
-                    }
-                } else { rk_outer_stall_count = 0; }
-            }
-
-            // Convergence check
-            {
-                lbw::CellMetrics m_conv = last_F_metrics;
-                // m_conv.errRp already populated by F_eval (accepted iterate);
-                // no need to override with proxy.
-                if (lbw::check_convergence(st.convergence_cfg, m_conv,
-                                           prev_metric_for_rule, st.tol_abs)) {
-                    // CR-C5b (jy0m): same feasibility gate as the flat loop — a
-                    // scale-blind metric plateau is only RK_OK if margins are met
-                    // (errRp ≤ 1pp) or the user's explicit absolute tol is met.
-                    // A bounds-blocked plateau here does NOT mark_converged; the SRAA
-                    // loop then runs to f_evals exhaustion → BUDGET (this path has no
-                    // STALL emitter; promoting it to STALL(5) like the flat path is
-                    // tracked in jy0m.2). Either way the false RK_OK is removed.
-                    // PRE-EXISTING GAP (jy0m.3, NOT introduced here): m_conv=last_F_metrics
-                    // and compute_cell_metrics never writes .l1, so with metric="l1_weight"
-                    // (or "pct" alias) + absolute_tol>0, user_abs_met reads a phantom 0 and
-                    // is spuriously true — bypassing this gate. check_convergence's own
-                    // c_abs fires on the same phantom, so main already false-OK'd that
-                    // config; this gate is neutral, not a regression. Fixed via l1 in
-                    // last_F_metrics under jy0m.3. Flat site is immune (m_conv.l1 real).
-                    const bool user_abs_met =
-                        st.convergence_cfg.absolute_tol > 0.0 &&
-                        lbw::select_metric(st.convergence_cfg.metric, m_conv)
-                            < st.convergence_cfg.absolute_tol;
-                    // jy0m.1: a box-infeasible margin (target mass outside [ΣL,ΣU])
-                    // denies RK_OK even at errRp≤1pp — falls through to the SRAA STALL
-                    // detector (jy0m.2) as a constrained optimum.
-                    if ((last_F_metrics.errRp <= kRakingFeasTol || user_abs_met) && !any_box_infeasible) {
-                        lbw::mark_converged(res, st.convergence_cfg, f_evals_used, st.tol_abs);
-                        break;
-                    }
-                }
-            }
-
-            // jy0m.2 (CR-C5b.2): STALL detector for the SRAA path, mirroring the flat
-            // loop (:597-620). A bounds-blocked / box-infeasible plateau (metric frozen,
-            // margins unmet) exits STALL(5) — constrained optimum, weights valid —
-            // instead of running to f_evals exhaustion → BUDGET(4). mark_converged
-            // above fires first on genuine convergence (and breaks), so this only trips
-            // on real plateaus (no feasible-run regression). Reuses the function-scope
-            // min_loss_window/n_no_improve (init :121-122); the flat path is the sibling
-            // branch and never co-runs. Like the flat STALL, this suppresses the
-            // method="auto" newton_kl fallback (gated on NOCONV||BUDGET, not STALL):
-            // a box-infeasible / constrained-optimum plateau shares the same bounds, so
-            // newton_kl cannot recover — STALL best-effort weights are returned instead.
-            if (!std::isfinite(min_loss_window)) {
-                min_loss_window = sraa_metric_val; n_no_improve = 0;
-            } else if (sraa_metric_val < min_loss_window * (1.0 - st.convergence_cfg.pct_tol)) {
-                min_loss_window = sraa_metric_val; n_no_improve = 0;
-            } else {
-                n_no_improve++;
-            }
-            if (n_no_improve >= kMaxNoImprove) {
-                res.base.status     = RK_ERR_STALL;
-                res.base.stall_kind = 1;  // errRp/SRAA-path plateau (wchange family)
-                if (st.verbose >= 1) {
-                    char smsg[256];
-                    std::snprintf(smsg, 256,
-                        "raking[sraa]: stalled for %d consecutive checks "
-                        "(metric=%.2e); aborting at f_evals=%d.",
-                        n_no_improve, sraa_metric_val, f_evals_used);
-                    st.log(smsg);
-                }
-                break;
-            }
-
+        res.base.l1_weight_change = be.cm.l1;
+        const bool check = iter == 1 || iter % kCheck == 0 || iter == st.inner_max_iter;
+        if (check) {
+            res.base.max_error = be.cm.errRp;
             if (st.verbose >= 1) {
                 char msg[256];
-                std::snprintf(msg, 256, "raking[sraa] f_evals=%d errRp=%.2e aa=%d",
-                              f_evals_used, last_F_metrics.errRp, (int)r.aa_accepted);
+                std::snprintf(msg, sizeof(msg), "raking iter %d: errRp=%.2e", iter, be.cm.errRp);
                 st.log(msg);
             }
         }
-    } else {
-        for (int iter = 1; iter <= st.inner_max_iter; iter++) {
-            res.base.iterations = iter;
-
-            f_eval_full_metrics = (iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter);
-            double errRp = F_eval(X);
-
-            if (f_eval_full_metrics) {
-                res.base.max_error = errRp;
-
-                // 6uyk.2: compute wkl once per check iteration; reuse for best-iterate
-                // tracking (MAX_ERR and non-MAX_ERR branches) and KL stall detection.
-                const double wkl_flat = lbw::compute_weight_kl(X, X_init, ct.M_cell, st.n, kl_ratio_scratch.data(), kl_weight_scratch.data());
-
-                // Best-iterate tracking (MAX_ERR metric)
-                if (st.convergence_cfg.metric == lbw::CalibMetric::MAX_ERR) {
-                    if (errRp < best.best_metric) {
-                        best.update(errRp, wkl_flat, iter, X);
-                    }
-                }
-
-                // L1 weight change from previous check
-                double l1_weight = 0.0;
-                for (int c = 0; c < ct.M_cell; c++)
-                    l1_weight += std::fabs(X[c] - X_prev[c]);
-                l1_weight /= static_cast<double>(st.n);
-                for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-
-                // Extra metrics needed for: non-MAX_ERR convergence, OR final
-                // iter (full diagnostics), OR MAX_ERR with chi2 propagation
-                // (leafblower-a605: chi2 was stale on early-converged MAX_ERR
-                // when last_F_metrics-write iter ≠ converging iter).
-                const lbw::CalibMetric metric = st.convergence_cfg.metric;
-                double mean_err = 0.0, kl_max = 0.0, chi2_total = 0.0, grake_norm = 0.0;
-                double marginal_kl_sum = 0.0;
-                const bool need_extra = (metric == lbw::CalibMetric::MAX_ERR ||
-                                         metric == lbw::CalibMetric::MEAN_ERR ||
-                                         metric == lbw::CalibMetric::KL ||
-                                         metric == lbw::CalibMetric::MARGINAL_KL ||
-                                         metric == lbw::CalibMetric::CHI2 ||
-                                         metric == lbw::CalibMetric::GRAKE_NORM ||
-                                         iter == st.inner_max_iter);
-                if (need_extra) {
-                    // xc1s.4: reuse F_eval's full-metrics result instead of a second
-                    // O(K·M_cell) compute_cell_metrics pass. F_eval already computed
-                    // last_F_metrics for this same post-hyperplane X, normalized by
-                    // W=st.n — matching errRp's basis (the prior recompute used
-                    // W=ΣX≈n, a ~1e-13 inconsistency; max_error is unaffected).
-                    const lbw::CellMetrics& m = last_F_metrics;
-                    mean_err   = m.mean_err;
-                    kl_max     = m.kl;
-                    chi2_total = m.chi2;
-                    grake_norm = m.grake_norm;
-                    marginal_kl_sum = m.marginal_kl;
-                    if (metric != lbw::CalibMetric::MAX_ERR) {
-                        const double curr_best = lbw::select_metric(metric, m);
-                        if (std::isfinite(curr_best) && curr_best < best.best_metric) {
-                            best.update(curr_best, wkl_flat, iter, X);
-                        }
-                    }
-                }
-
-                res.base.mean_error       = mean_err;
-                res.base.kl               = kl_max;
-                res.base.chi2             = chi2_total;
-                res.base.grake_norm       = grake_norm;
-                res.base.l1_weight_change = l1_weight;
-
-                if (st.verbose >= 1) {
-                    char msg[256];
-                    std::snprintf(msg, 256, "raking iter %d: errRp=%.2e", iter, errRp);
-                    st.log(msg);
-                }
-
-                lbw::CellMetrics m_conv;
-                m_conv.errRp = errRp; m_conv.mean_err = mean_err;
-                m_conv.kl = kl_max; m_conv.chi2 = chi2_total;
-                m_conv.grake_norm = grake_norm; m_conv.l1 = l1_weight;
-                m_conv.marginal_kl = marginal_kl_sum;
-                if (lbw::check_convergence(st.convergence_cfg, m_conv,
-                                           prev_metric_for_rule, st.tol_abs)) {
-                    // CR-C5b (jy0m): the improvement/pct rule fires on a metric
-                    // PLATEAU, which is scale-blind — it cannot tell a feasibly-
-                    // converged run (margins met) from a bounds-blocked one whose
-                    // metric froze because weights are pinned at their bounds
-                    // (X≈X_init from iter 1, residual never falls). Mirroring the
-                    // logit eb79.22 fix: accepting the plateau as RK_OK requires
-                    // feasibility — the max abs marginal margin miss errRp within the
-                    // practical bar kRakingFeasTol (1pp). Feasible IPF plateaus with
-                    // margins met well inside 1pp (stepstone ≈2.3e-3, near-identity
-                    // ≈4e-4), so this never demotes a genuine convergence; a plateau
-                    // with materially unmet margins (errRp≫1pp, e.g. bounds-blocked at
-                    // 0.1–0.5) falls through to the STALL detector below (constrained
-                    // optimum, status=5), instead of a false RK_OK. user_abs_met: an
-                    // EXPLICIT user absolute tolerance that is genuinely met is the
-                    // user's own feasibility bar — respect it, do NOT override with 1pp
-                    // (else convergence=list(absolute=0.05) on errRp=0.03 wrongly STALLs).
-                    const bool user_abs_met =
-                        st.convergence_cfg.absolute_tol > 0.0 &&
-                        lbw::select_metric(st.convergence_cfg.metric, m_conv)
-                            < st.convergence_cfg.absolute_tol;
-                    // jy0m.1: box-infeasible margin denies RK_OK even at errRp≤1pp —
-                    // falls through to the STALL detector below (constrained optimum).
-                    if ((errRp <= kRakingFeasTol || user_abs_met) && !any_box_infeasible) {
-                        // Converged — do NOT override with INFEAS here. water_fill_cat may
-                        // transiently set is_infeasible when cells temporarily hit U_cell during
-                        // convergence. INFEAS only overrides on stall (post-loop check below).
-                        lbw::mark_converged(res, st.convergence_cfg, iter, st.tol_abs);
-                        break;
-                    }
-                    // else: metric plateaued but margins unmet — fall through to STALL.
-                    // prev_metric_for_rule is intentionally left frozen here: the STALL
-                    // detector below tracks its OWN independent min_loss_window/n_no_improve,
-                    // so termination does not depend on advancing the improvement-rule
-                    // baseline; the rule simply re-fires (≈0 improvement) each check and is
-                    // re-gated on errRp until n_no_improve trips.
-                }
-
-                // Stall detection: track the active convergence metric (not always wkl).
-                // wkl is monotone for KL-configured runs (Csiszar-Tusnady); for other metrics
-                // (MAX_ERR, MEAN_ERR, etc.) use select_metric so stall detection matches the
-                // user's convergence criterion.
-                // CR-C5 (kxna.5): removed the `metric==KL && wkl_flat <= tol_abs`
-                // RK_OK shortcut. wkl_flat = Σ X·log(X/X_init)/n measures distance
-                // FROM the design weights, not the achieved-margin KL, so when
-                // max_weight clamps bind (X ≈ X_init ⇒ wkl_flat ≈ 0) it declared
-                // RK_OK on grossly unmet margins and bypassed mark_converged. Real
-                // convergence is already caught by check_convergence above; unmet
-                // margins now correctly fall through to STALL detection below.
-                const double active_metric = lbw::select_metric(st.convergence_cfg.metric, m_conv);
-                if (!std::isfinite(min_loss_window)) {
-                    min_loss_window = active_metric; n_no_improve = 0;
-                } else if (active_metric < min_loss_window * (1.0 - st.convergence_cfg.pct_tol)) {
-                    min_loss_window = active_metric; n_no_improve = 0;
-                } else {
-                    n_no_improve++;
-                }
-
-                if (n_no_improve >= kMaxNoImprove) {
-                    res.base.status           = RK_ERR_STALL;
-                    res.base.stall_kind       = 2;  // kl: metric/loss plateau (plain-IPF path)
-                    // leafblower-8eod: stall_kind=2 (kl) on this !st.accelerate branch;
-                    // the SRAA path emits RK_ERR_STALL with stall_kind=1 (jy0m.2).
-                    if (st.verbose >= 1) {
-                        char msg[256];
-                        std::snprintf(msg, 256,
-                            "raking: stalled for %d consecutive checks "
-                            "(metric=%.2e); aborting at iter %d.",
-                            n_no_improve, active_metric, iter);
-                        st.log(msg);
-                    }
-                    break;
-                }
-            }
+        // Between the checks an accelerated run stops on success only: without a baseline no history rule fires.
+        double none = std::numeric_limits<double>::infinity();
+        if (check ? check_convergence(st, be.cm, prev, moving) : accel && check_convergence(st, be.cm, none)) {
+            mark_converged(res, iter);
+            break;
         }
-    }  // end else flat loop
-
-    // leafblower-236s: propagate chi2 from last full-metrics eval.
-    // leafblower-24f7 audit (false-positive): this assignment is always fresh.
-    //   Flat loop:   convergence is checked only inside the `if (f_eval_full_metrics)`
-    //     block, and on that same iter F_eval already refreshed last_F_metrics
-    //     (compute_cell_metrics over the current X). res.base.chi2 was also set just
-    //     above from chi2_total (the same compute_cell_metrics result), so this overwrite
-    //     is redundant but correct — both use the same X and W≈n.
-    //   SRAA loop:   f_eval_full_metrics is always true → F_eval refreshes last_F_metrics
-    //     every iter; this line is the ONLY chi2 assignment on the SRAA path.
-    // Test guard: test-raking-chi2-freshness.R verifies all scenarios.
-    if (best.has_best()) {
-        // CR-C6 (kxna.6): assign the full diagnostic set from last_F_metrics so the
-        // SRAA path returns the same completeness as the flat path (which sets these
-        // at :478-482). Redundant-but-equal for the flat path — same X, W≈n as the
-        // convergence-iter compute_cell_metrics (see chi2 audit above). l1_weight_change
-        // is set per-path (flat :482; SRAA in-loop, as last_F_metrics has no l1).
-        res.base.chi2       = last_F_metrics.chi2;
-        res.base.mean_error = last_F_metrics.mean_err;
-        res.base.kl         = last_F_metrics.kl;
-        res.base.grake_norm = last_F_metrics.grake_norm;
+        // A tolerance alone ends no run without a solution: stop when the fit is flat since the last
+        // check and the factors prove that the targets are out of reach, as greenkhorn does. The weight
+        // change of a sweep can still meet its tolerance then. Sweep 1 is too early to be a base.
+        if (!check || be.l1 || iter == 1) continue;
+        if (fit_flat(be) && (s.out_of_box || proven_out_of_reach(st, ct, s.off, s.lf, L, U))) break;
     }
-
-    // Water-filling detects partial infeasibility (some categories can't reach targets
-    // within bounds). With Dykstra this was silently masked by bound violations.
-    // For stalled iterations: return STALL (status=5) + best weights rather than
-    // hard-erroring — caller can use the best achievable calibration.
-
-    // Note: is_infeasible (water_fill_cat capacity exhaustion) is intentionally
-    // NOT promoted to RK_ERR_INFEAS here. Upper-bound capacity capping is normal
-    // bounded calibration — the solver returns the best achievable constrained
-    // optimum with binding capacity constraints, not an infeasibility error.
-    // True structural INFEAS (lower bounds exceed target) is caught at validation.
-
-    // Post-loop: normalize sum to n (water-filling already enforces bounds)
-    {
-        double s_post = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) s_post += X[c];
-        if (s_post > 0.0) {
-            const double sc_post = static_cast<double>(st.n) / s_post;
-            for (int c = 0; c < ct.M_cell; c++) X[c] *= sc_post;
-        }
-    }
-
-    // G8b: expand best.best_weights (cell-level X snapshot) to obs-level.
-    res.base.convergence_solver_objective = best.best_objective;
-    res.base.convergence_minimized_metric = static_cast<int>(st.convergence_cfg.metric);
-    res.base.best_error = best.best_metric;
-    res.base.best_iter  = best.best_iter;
-    if (best.has_best()) {
-        // Normalize cell snapshot, then expand to obs.
-        std::vector<double> w_snap = best.best_weights;  // copy — normalize in place
-        double s = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) s += w_snap[c];
-        if (s > 0.0) {
-            const double sc = static_cast<double>(st.n) / s;
-            for (int c = 0; c < ct.M_cell; c++) w_snap[c] *= sc;
-        }
-        res.base.best_weights.resize(st.n);
-        for (int i = 0; i < st.n; i++) {
-            int c = ct.cell_of[i];
-            double mult = (X_init[c] > 0.0) ? w_snap[c] / X_init[c] : 1.0;
-            res.base.best_weights[i] = st.weights[i] * mult;   // no per-obs clamp
-        }
-        // CR-D11 (j7x8.11): Σw=n + bounds_mode dispatch via the canonical
-        // finalize_weights contract (cell: count-only; unit: water-fill).
-        int b_nbv = 0, b_nbc = 0;
-        lbw::finalize_weights_buf(res.base.best_weights.data(), st.n, st, ct, b_nbv, b_nbc);
-    } else {
-        res.base.best_weights.assign(st.n, 0.0);
-    }
-
-    // CR-D11 (j7x8.11): obs expansion with NO per-obs clamp; finalize_weights
-    // enforces Σw=n and the bounds_mode contract (cell mode leaves per-obs
-    // violations as a diagnostic; clamping here distorts marginals — measured).
-    lbw::expand_obs(ct, X, X_init, st.n, st.weights);
-    lbw::finalize_weights(st, ct, res.n_bounds_violated, res.n_bounds_clamped);
-
+    if (res.base.status != RK_OK) res.base.status = unmet_status(res.base.iterations, st);
+    regate_on_selected_metric(res.base, st,
+        return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped), res.base.iterations);
     return res;
 }
-} // namespace lbw
+
+}  // namespace lbw

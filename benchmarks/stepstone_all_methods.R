@@ -33,8 +33,7 @@ fit_metrics <- function(w, df, tgt) {
     safe    <- tk > 0 & Sr > 0
     marg_kl <- marg_kl + sum(ifelse(safe, tk * log(tk / pmax(Sr, 1e-300)), 0))
   }
-  pos       <- w > 0
-  weight_kl <- sum(w[pos] * log(w[pos])) / n   # d_i=1 uniform start → log(w/d)=log(w)
+  weight_kl <- .Call("C_lbw_weight_kl", as.double(w), rep(1, n), as.integer(n), PACKAGE = "leafblower")   # d_i=1 uniform start → log(w/d)=log(w)
   list(max_err = max_err, L1 = L1, chi2 = chi2, marg_kl = marg_kl,
        weight_kl = weight_kl,
        DEFF = n * sum(w^2) / W^2, ESS = W^2 / sum(w^2),
@@ -80,8 +79,6 @@ run <- function(method, label = method, ...) {
 ITERS <- 5000L
 cat("=== leafblower methods ===\n")
 r_oris        <- run("oris",       max_iterations = ITERS)
-r_oris_greedy <- run("oris",       label = "oris+greedy",     max_iterations = ITERS, scheduler = "greedy")
-r_oris_soft   <- run("oris_soft",  max_iterations = ITERS)
 r_raking       <- run("raking",      max_iterations = ITERS)
 r_raking_sraa  <- run("raking",      label = "raking+sraa",      max_iterations = ITERS, accelerate = TRUE)
 r_raking_greedy <- run("raking",     label = "raking+greedy",    max_iterations = ITERS, scheduler = "greedy")
@@ -107,8 +104,6 @@ cat("\n=== autumn (reference — cached) ===\n")
 
 cat("\n=== Pearson r vs ORIS ===\n")
 pairs <- list(
-  oris_greedy  = "oris+greedy",
-  oris_soft    = "oris_soft",
   raking        = "raking",
   raking_sraa   = "raking+sraa",
   raking_greedy = "raking+greedy",

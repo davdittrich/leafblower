@@ -6,47 +6,36 @@
 // Created in leafblower-uu8r (cold-only monolith split): the hot oris_solve
 // stays in oris.cpp; only cold, once-per-solve helpers move out.
 
-#include <set>
+#include <algorithm>
+#include <cmath>
+#include <numeric>
 #include <utility>
 #include <vector>
 
 #include "oris.hpp"            // ORISResult
-#include "calib_dispatch.hpp"  // CalibState, BestIterTracker
+#include "calib_dispatch.hpp"  // CalibState, BestExit, kl_box_project
 #include "cell_table.hpp"      // CellTable
 
 namespace lbw {
+
+// The best cell masses of kl_refine (total n, inside the exit box), their margin KL, its tangent
+// bound, and the trials taken. out_of_reach: proven that no weights within the caps meet the targets.
+struct KlRefined { std::vector<double> X; double kl = 0.0, gap = 0.0; int steps = 0; bool out_of_reach = false; };
+KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>& X0, int max_steps);
 
 // Trajectory diagnostics (driven by LBW_TRAJECTORY_AT / LBW_TRAJECTORY_OUT env
 // vars). Definitions live in oris_trajectory.cpp (uu8r.1).
 std::vector<int> parse_trajectory_iters();
 void write_trajectory_csv(const std::vector<std::pair<int, double>>& samples);
 
-// Post-loop finalization — obs expansion, bounds enforcement, best-iterate
-// fallback. Called once per oris_solve() after the homotopy loop exits.
+// Post-loop finalization — returns the best candidate of `be` (return_best) and classifies the
+// status. Called once per oris_solve() after the sweep loop exits.
 // Definition in oris_finalize.cpp (uu8r.2).
 void oris_finalize(
     CalibState&                               st,
     ORISResult&                               res,
     const CellTable&                          ct,
-    std::vector<double>&                      X,
-    const std::vector<double>&                X_init,
-    const std::vector<double>&                L_cell,
-    const std::vector<double>&                U_cell,
-    bool                                      alm_active,
-    double                                    capacity_mu_adaptive,
-    const std::vector<double>&                lambda_cell,
-    const BestIterTracker&                    best,
-    bool                                      absolute_tol_fired,
-    const std::set<std::pair<int,int>>&       structural_infeas_pairs,
-    double                                    sor_min_omega,
-    int                                       sor_n_damped,
-    double                                    sor_omega_mean,
-    int                                       sor_any_latched,
-    int                                       sor_n_pinned_fb,
-    int                                       sor_n_warmup_fb,
-    int                                       sor_n_conv_fb,
-    int                                       sor_n_resid_grew,
-    int                                       sor_n_monotone_cd,
+    BestExit&                                 be,
     const std::vector<std::pair<int,double>>& probe_samples);
 
 }  // namespace lbw

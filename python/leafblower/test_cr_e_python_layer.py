@@ -32,15 +32,16 @@ def _patch_status(monkeypatch, code):
 def test_stall_base_warning(monkeypatch):
     df, tgts = _simple()
     _patch_status(monkeypatch, 5)
-    with pytest.warns(UserWarning, match="loss function plateau"):
+    with pytest.warns(UserWarning, match="stopped without progress at"):
         harvest(df, tgts, method="oris")
 
 
 def test_stall_accelerate_warning(monkeypatch):
     df, tgts = _simple()
     _patch_status(monkeypatch, 5)
-    with pytest.warns(UserWarning, match="SRAA-m weight-change plateau"):
-        harvest(df, tgts, method="oris", accelerate=True)
+    with pytest.warns(UserWarning, match="stopped without progress at"):
+        out = harvest(df, tgts, method="raking", accelerate=True, attach_weights=False)
+    assert out["result"]["convergence_used"]["convergence_reason"] == "stall"
 
 
 # ── 5ye4.4: unknown kwargs rejected (typos no longer swallowed) ─────────────
@@ -106,22 +107,23 @@ def test_add_na_proportion_disabled_values(val):
     assert out["weights"].shape[0] == 6
 
 
-# ── 5ye4.8: 6 previously-dropped result fields now marshalled ───────────────
-def test_marshalled_result_fields():
-    df, tgts = _simple()
-    out = harvest(df, tgts, attach_weights=False)
-    res = out["result"]
-    for f in ("homotopy_levels_used", "homotopy_final_factor", "greedy_sweeps_taken",
-              "eta_final", "min_alpha_seen", "final_alpha"):
-        assert f in res, f"missing marshalled field {f}"
-    # single-pass default n_levels=1 → homotopy_levels_used == 1 (NOT 0)
-    assert res["homotopy_levels_used"] == 1
-
-
 # ── 5ye4.9: pandas is now a hard requirement (no fiction) ────────────────────
 def test_pandas_available_flag_gone():
     assert not hasattr(H, "_PANDAS_AVAILABLE"), \
         "_PANDAS_AVAILABLE dead-fallback machinery should be removed"
+
+
+@pytest.mark.filterwarnings("ignore:leafblower")
+def test_collapse_vars_alone_collapses():
+    """GH1-F123: mirrors R (tests/testthat/test-autocollapse.R, dtkn.2)."""
+    df = pd.DataFrame({"age": ["a"] * 100 + ["b"] * 90 + ["y"] * 5 + ["z"] * 5})
+    tgt = {"age": {"a": .45, "b": .45, "y": .08, "z": .02}}
+    for one in (["age"], "age"):  # R accepts a single name too
+        out = harvest(df, tgt, collapse_vars=one)
+        assert set(out["age"]) == {"a", "b", "__other__"}
+    with pytest.warns(UserWarning, match="no target margin named 'typo'"):
+        out = harvest(df, tgt, collapse_vars=["typo"])
+    assert set(out["age"]) == {"a", "b", "y", "z"}
 
 
 # ── 5ye4.6: hoist value_counts in auto_collapse (behavior-identical) ─────────
@@ -147,8 +149,8 @@ def test_start_weights_wrong_length():
 
 def test_start_weights_all_zero():
     df, tgts = _simple()
-    # CR-E10b (5ye4.14): message aligned with R for parity ("must sum to a positive value").
-    with pytest.raises(ValueError, match="positive value"):
+    # GH1-F16: the core gives the message, the same one as in R.
+    with pytest.raises(ValueError, match="zero or negative"):
         harvest(df, tgts, start_weights=[0.0] * 6)
 
 
@@ -160,16 +162,13 @@ def test_start_weights_negative():
 
 def test_start_weights_nonfinite():
     df, tgts = _simple()
-    with pytest.raises(ValueError, match="non-finite"):
+    with pytest.raises(ValueError, match="NaN or Inf"):
         harvest(df, tgts, start_weights=[1.0, 1.0, float("nan"), 1.0, 1.0, 1.0])
 
 
 def test_start_weights_valid_unchanged():
     """Smoke test: a valid (positive, finite, right-length) start_weights passes
-    the new guards and still solves, preserving the Σw==n exit invariant. Note
-    finalize_weights enforces Σw=n at solver exit regardless of start scaling, so
-    this asserts the guards don't reject valid input — the rescale arithmetic
-    itself is unchanged by code identity (`w * len(w) / w_sum`, w_sum==w.sum())."""
+    the guards and still solves, preserving the Σw==n exit invariant."""
     import numpy as np
     df, tgts = _simple()  # n == 6
     out = harvest(df, tgts, start_weights=[2.0] * 6, attach_weights=False)

@@ -26,18 +26,20 @@ feasible_targets <- function() {
 }
 
 test_that("CXX.2: greenkhorn default-metric feasible problem converges (no regression)", {
-  # Default convergence metric for greenkhorn is "kl"; on a fully feasible problem
-  # KL -> 0 as it converges, so best_error/max_error collapse to ~0 regardless of
-  # scale. This is a no-regression smoke test (status 0, tiny residual).
+  # The default convergence metric of greenkhorn and sinkhorn is "marginal_kl"; on a
+  # feasible problem it goes to 0, so best_error/max_error collapse to ~0.
+  for (method in c("greenkhorn", "sinkhorn")) {
   w <- harvest(make_feasible_df(), feasible_targets(),
-    method = "greenkhorn", max_iterations = 500L, attach_weights = FALSE)
+    method = method, max_iterations = 500L, attach_weights = FALSE)
   r <- attr(w, "result")
   expect_equal(r$status, 0L)
+  expect_equal(r$convergence_used$metric, "marginal_kl")
   # On a converged feasible problem both the errRp (max_error) and the KL
   # (best_error) collapse to ~0; assert each is tiny rather than cross-equal
   # (kxna.3: they now live on different scales).
   expect_lt(r$max_error, 1e-3)
   expect_lt(r$best_error, 1e-3)
+  }
 })
 
 test_that("CXX.2: greenkhorn metric=kl reports best_error on the KL scale", {
@@ -58,11 +60,10 @@ test_that("CXX.2: greenkhorn metric=kl reports best_error on the KL scale", {
 })
 
 # Recompute the internal KL metric (compute_cell_metrics in calib_dispatch.hpp)
-# EXACTLY: m.kl = max_k Σ_j T_kj · log((T_kj + eps)/(S_p_kj + eps)), eps=1e-10,
+# EXACTLY: m.kl = max_k of the smoothed KL of margin k (gh1_kl),
 # S_p_kj = (Σ weights in bucket k,j) / Σ weights. This is the scale select_metric
 # returns for metric="kl"; the returned greenkhorn weights are the best-iterate
 # snapshot, so recomputing on them must reproduce r$best_error.
-kKlMetricEps <- 1e-10
 internal_kl_max <- function(weights, df, tgt) {
   W <- sum(weights)
   kl_max <- 0
@@ -72,8 +73,7 @@ internal_kl_max <- function(weights, df, tgt) {
     S[is.na(S)] <- 0
     tk <- unname(tgt[[nm]])
     Sr <- as.numeric(S / W)
-    kl_k <- sum(ifelse(tk > 0, tk * log((tk + kKlMetricEps) / (Sr + kKlMetricEps)), 0))
-    kl_max <- max(kl_max, kl_k)
+    kl_max <- max(kl_max, gh1_kl(tk, Sr))
   }
   kl_max
 }
@@ -108,7 +108,7 @@ test_that("CXX.2: NON-converging metric=kl reports best_error on KL scale, not e
   w <- suppressWarnings(harvest(df, tgt,
     method = "greenkhorn",
     convergence = list(metric = "kl", rule = "threshold", tol = 1e-12),
-    max_iterations = 4L, attach_weights = FALSE))
+    max_iterations = 2L, attach_weights = FALSE))
   r <- attr(w, "result")
   ww <- as.numeric(w)
 
@@ -129,6 +129,6 @@ test_that("CXX.2: NON-converging metric=kl reports best_error on KL scale, not e
   expect_gt(abs(r$best_error - errRp_ref), 1e-3)
   # kxna.3: max_error lives on the errRp (proportion) scale — it equals the max
   # marginal residual of the returned weights and does NOT equal the KL value.
-  expect_equal(r$max_error, errRp_ref, tolerance = 1e-12)
+  .expect_resid(r$max_error, errRp_ref)
   expect_gt(abs(r$max_error - kl_ref), 1e-3)
 })

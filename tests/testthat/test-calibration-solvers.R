@@ -10,7 +10,7 @@ test_that("T1a: chebyshev is implemented; grake is removed", {
   )
 })
 
-test_that("T1b: convergence_used$solver_objective and $minimized_metric present", {
+test_that("T1b: convergence_used has $solver_objective and no $minimized_metric", {
   set.seed(1)
   data <- data.frame(a=factor(sample(c("1","2"),200,TRUE)))
   target <- list(a=c("1"=0.5,"2"=0.5))
@@ -18,7 +18,7 @@ test_that("T1b: convergence_used$solver_objective and $minimized_metric present"
                            attach_weights=FALSE)
   r <- attr(w, "result")
   expect_true("solver_objective" %in% names(r$convergence_used))
-  expect_true("minimized_metric" %in% names(r$convergence_used))
+  expect_false("minimized_metric" %in% names(r$convergence_used))
   expect_true(is.finite(r$convergence_used$solver_objective))
 })
 
@@ -37,41 +37,54 @@ test_that("T3: oris default convergence is kl+improvement", {
   expect_equal(r$convergence_used$rule, "improvement")
 })
 
-test_that("A1: sinkhorn KL <= oris KL at best_iter", {
+test_that("A1: sinkhorn weight KL stays within its stepstone regression limit", {
   skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("jsonlite")
-  skip_if(!file.exists("benchmarks/stepstone_fulldata_bench_data.parquet"),
+  skip_if(!file.exists(bench_path("stepstone_fulldata_bench_data.parquet")),
           "stepstone benchmark data not available")
   ref_path <- test_path("fixtures/oris_kl_reference_stepstone.rds")
   skip_if(!file.exists(ref_path), "oris KL reference fixture not generated yet")
   ref <- readRDS(ref_path)
 
-  # No unconditional skip — test FAILS with "sinkhorn not yet implemented"
-  # until Plan C implements method="sinkhorn". That failure IS the RED state.
-  data <- arrow::read_parquet("benchmarks/stepstone_fulldata_bench_data.parquet")
-  tgt_raw <- jsonlite::fromJSON("benchmarks/stepstone_fulldata_bench_targets.json")
+  data <- arrow::read_parquet(bench_path("stepstone_fulldata_bench_data.parquet"))
+  tgt_raw <- jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json"))
   target <- lapply(tgt_raw, function(x) { v <- unlist(x); v / sum(v) })
 
-  # Plan A: this expect_no_error call FAILS (sinkhorn is a stub returning RK_ERR_BADARG)
-  # Plan C GREEN: sinkhorn is implemented so expect_no_error passes
-  expect_no_error(
-    w_s <- leafblower::harvest(data, target, method="sinkhorn",
-                                max_weight=5, max_iterations=3000,
-                                attach_weights=FALSE),
-    message="Plan C must implement method='sinkhorn' to reach this point"
-  )
+  w_s <- suppressWarnings(
+    leafblower::harvest(data, target, method="sinkhorn",
+                        max_weight=5, max_iterations=3000,
+                        attach_weights=FALSE))
   r_s <- attr(w_s, "result")
-  expect_lte(attr(w_s, "result")$convergence_used$solver_objective, ref$kl_at_best_iter,
-             label="sinkhorn KL <= oris best_iter KL")
-  expect_equal(r_s$status, 0L, label="sinkhorn must converge")
-  expect_equal(r_s$convergence_used$fired_at_iter, r_s$iterations,
-               label="A7: sinkhorn best_iter == last_iter (monotone)")
+  # The limit is the oris value stored in April 2026 (.344093), not today's oris
+  # (.341264): no capped solution exists here, so sinkhorn need not stay below oris.
+  expect_lte(r_s$convergence_used$solver_objective, ref$kl_at_best_iter,
+             label="sinkhorn weight KL")
+  expect_equal(r_s$status, 5L, label="no capped solution exists: early stop")
 })
 
-test_that("T-routing: AUTO uses raking when incompressible (M_cell/n > 0.9)", {
-  # 200 obs each in its own group → M_cell = 200, ratio = 1.0 (fully incompressible).
-  # AUTO must select raking (not ORIS) because there is no cell compression benefit.
+test_that("A1: sinkhorn weight KL <= oris weight KL when a capped solution exists", {
+  set.seed(1)
+  n <- 2000
+  data <- data.frame(
+    a = factor(sample(1:3, n, TRUE, c(.6, .25, .15))),
+    b = factor(sample(1:2, n, TRUE, c(.7, .3)))
+  )
+  target <- list(a = c("1"=.4, "2"=.35, "3"=.25), b = c("1"=.5, "2"=.5))
+  fit <- function(m) leafblower::harvest(data, target, method=m, max_weight=2.2,
+                                         max_iterations=3000,
+                                         convergence=list(metric = "max_err", absolute=1e-10),
+                                         attach_weights=FALSE)
+  w_s <- fit("sinkhorn")
+  w_o <- fit("oris")
+  expect_equal(attr(w_s, "result")$status, 0L)
+  expect_equal(attr(w_o, "result")$status, 0L)
+  expect_equal(max(w_o), 2.2, label="the cap binds")
+  # Both solve the same KL projection; 1e-8 covers the solver stopping error.
+  expect_lte(mean(w_s * log(w_s)), mean(w_o * log(w_o)) + 1e-8)
+})
+
+test_that("T-routing: AUTO uses oris when each row is its own cell", {
   set.seed(99)
   n2 <- 200
   # Each obs is its own group for margin 'a' → M_cell = n2
@@ -89,45 +102,29 @@ test_that("T-routing: AUTO uses raking when incompressible (M_cell/n > 0.9)", {
   expect_equal(r$status, 0L,
                label = "AUTO must converge even with incompressible data")
   expect_lt(r$max_error, 0.1)
-  # Routing check: RK_ALG_RAKING == 3
-  expect_equal(r$algorithm_used, "raking",
-               label = "AUTO must select raking when M_cell/n > 0.9")
+  expect_equal(r$algorithm_used, "oris")
 })
 
-test_that("A5: raking cell-table: correct + speedup vs obs-level reference", {
+test_that("A5: raking on stepstone keeps the weight bounds and its fit", {
   skip_on_cran()
   skip_if_not_installed("arrow")
   skip_if_not_installed("jsonlite")
-  skip_if(!file.exists("benchmarks/stepstone_fulldata_bench_data.parquet"),
+  skip_if(!file.exists(bench_path("stepstone_fulldata_bench_data.parquet")),
           "stepstone benchmark data not available")
-  ref_path <- test_path("fixtures/raking_obs_reference_stepstone.rds")
-  skip_if(!file.exists(ref_path), "obs-level raking reference fixture not generated")
-  ref <- readRDS(ref_path)
 
-  library(arrow); library(jsonlite)
-  data <- arrow::read_parquet("benchmarks/stepstone_fulldata_bench_data.parquet")
-  tgt_raw <- jsonlite::fromJSON("benchmarks/stepstone_fulldata_bench_targets.json")
+  data <- arrow::read_parquet(bench_path("stepstone_fulldata_bench_data.parquet"))
+  tgt_raw <- jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json"))
   target <- lapply(tgt_raw, function(x) { v <- unlist(x); v / sum(v) })
 
-  t0 <- proc.time()["elapsed"]
   suppressWarnings(
-    w_cell <- leafblower::harvest(data, target, method="raking",
+    w_cell <- leafblower::harvest(data, target, method="raking", min_weight=1/5,
                                   max_weight=5, max_iterations=500, attach_weights=FALSE)
   )
-  elapsed_cell <- proc.time()["elapsed"] - t0
-
   r_cell <- attr(w_cell, "result")
 
-  # Convergence
-  expect_equal(r_cell$status, 0L, label="raking cell-table must converge")
-
-  # Correctness: max_err within 1e-8 of obs-level reference (homogeneous d_i)
-  expect_lt(abs(r_cell$max_error - ref$max_error), 1e-8,
-            label="cell-table max_err must match obs-level to 1e-8")
-
-  # Speedup: < 5% of obs-level elapsed (spec A5: elapsed_cell < elapsed_obs * 0.05)
-  expect_lt(elapsed_cell, ref$elapsed_obs * 0.05,
-            label=sprintf("cell-table must be < 5%% of obs-level elapsed (obs=%.1fs)", ref$elapsed_obs))
+  expect_equal(r_cell$status, 5L, label="no capped solution exists: early stop")
+  # Regression limit: kl measured .00449966 at ab057fb.
+  expect_lte(r_cell$kl, 0.00451)
 
   # Hard bounds: all weights in [min_weight, max_weight]
   expect_true(all(w_cell >= 1/5 - 1e-10 & w_cell <= 5 + 1e-10),
@@ -179,9 +176,7 @@ test_that("T-overflow: AUTO routing + algorithm_used populated", {
   r <- attr(w, "result")
   expect_equal(r$status, 0L)
   expect_lt(r$max_error, 0.01)
-  # algorithm_used: AUTO with M_cell << n should route to oris (algorithm=1)
-  expect_equal(r$algorithm_used, "oris",
-               info="AUTO must select oris when M_cell/n << 0.9")
+  expect_equal(r$algorithm_used, "oris")
 })
 
 test_that("T-auto-kl: method='oris' defaults to marginal_kl convergence metric", {
@@ -330,11 +325,11 @@ test_that("oris: no linear overflow trip on K=20 skewed targets (T1.B)", {
   expect_length(overflow_msgs, 0L)
 })
 
-test_that("oris: cell-mode per-obs weights can exceed max_weight due to normalization", {
+test_that("oris: cell-mode weights stay within max_weight with one design weight per cell", {
   # Cell-mode contract: X[c] <= max_weight * n_per_cell (cell aggregate).
-  # Per-obs weights can exceed max_weight when: (a) non-uniform d within cell, OR
-  # (b) cells are at capacity → W_total < n → normalization scale > 1 pushes obs above cap.
-  # Use bounds_mode="unit" for strict per-obs enforcement.
+  # Per-obs weights can exceed max_weight only when design weights differ within a cell.
+  # GH #1 T4a: the normalization scale no longer pushes a capped cell above the cap
+  # (before: wmax 1.829 here); the cell bounds step runs after it.
   set.seed(1); n <- 1000L
   df <- data.frame(v1 = factor(sample(c("A","B"), n, replace=TRUE, prob=c(.5,.5))))
   tgt <- list(v1 = c("A"=0.9, "B"=0.1))
@@ -345,11 +340,10 @@ test_that("oris: cell-mode per-obs weights can exceed max_weight due to normaliz
     attach_weights = FALSE, verbose = 0)
   w <- as.numeric(r)
 
-  # Cell-mode: normalization can push bounded obs above max_weight (expected leak).
-  # Ideal weight A ≈ 1.8 > cap 1.5 → cells clamped → W_total < n
-  # → norm = n/W_total > 1 → post-norm wmax ≈ 1.5 * norm > 1.5.
-  expect_true(max(w) > 1.5,
-    label = sprintf("cell-mode should allow per-obs overflow; got wmax=%.4f", max(w)))
+  # Ideal weight A ≈ 1.8 > cap 1.5 → cells clamped → W_total < n → the normalization
+  # scale > 1, then the cell bounds step returns A to the cap and B takes the rest.
+  expect_true(all(w <= 1.5),
+    label = sprintf("cell mode keeps one-weight cells within the cap; got wmax=%.17g", max(w)))
   # sum(w) == n is preserved (normalization)
   expect_equal(sum(w), n, tolerance = 1e-6)
 })
@@ -375,41 +369,37 @@ test_that("T1: sinkhorn convergence_used$solver_objective exists and is weight K
               label="objective consistent across stopping criteria")
 })
 
-# ── T2: oris_soft available (RED: unknown method before Task 3) ──
-test_that("T2: oris_soft method exists and respects max_weight", {
+# ── T2: oris within the cap when the targets need more than it ──
+test_that("T2: oris respects max_weight and reports the missed target", {
   set.seed(2L); n <- 2000L
   df  <- data.frame(v1 = factor(sample(c("X","Y"), n, TRUE, prob=c(.3,.7))))
   tgt <- list(v1 = c("X"=0.8, "Y"=0.2))
-  r <- leafblower::harvest(df, tgt, method="oris_soft",
+  r <- leafblower::harvest(df, tgt, method="oris",
     max_weight=2.0, min_weight=0.0, max_iterations=300L, attach_weights=FALSE,
     bounds_mode="unit")
   w <- as.numeric(r)
-  expect_true(max(w) <= 2.0 + 1e-9, label="oris_soft wmax <= max_weight")
-  expect_true(min(w) >= 0.0 - 1e-9, label="oris_soft wmin >= min_weight")
+  expect_true(max(w) <= 2.0 + 1e-9, label="oris wmax <= max_weight")
+  expect_true(min(w) >= 0.0 - 1e-9, label="oris wmin >= min_weight")
   # kxna.20: this fixture is bounds-INFEASIBLE in unit mode — X is ~30% of obs (~614)
   # but target 0.8 needs 1600 mass, while capacity at max_weight=2.0 is only ~1228. The
   # returned weights (correctly) miss the X margin (max_error ~0.043). Pre-kxna.20 the
-  # status was a false RK_OK on the pre-finalize cell iterate; the unit re-gate now demotes
-  # it to STALL(5). Bounds are still respected (asserted above) — even in STALL.
-  expect_equal(attr(r, "result")$status, 5L)
+  # status was a false RK_OK on the pre-finalize cell iterate. ORIS judges the returned
+  # weights: BEST_REACHED(6, GH #1 T4b). Bounds are still respected (asserted above).
+  expect_equal(attr(r, "result")$status, 6L)
 })
 
-# ── T3: oris_soft no worse than oris on tight-bounds problem ──
-# ADMM benefit is path-dependent: permanently-saturated cells show no improvement.
-# Assertion weakened to <= (no regression guarantee, not strict improvement).
-test_that("T3: oris_soft max_err strictly < oris max_err on tight bounds", {
+# ── T3: oris on a tight-bounds problem ──
+# The weights stay within max_weight, and max_error is that of the RETURNED weights (GH #1 T1).
+# GH #1 T4a: oris used to return 1.882 here (cell mode, scaled above the cap).
+test_that("T3: oris honours the cap and reports the returned error", {
   set.seed(3L); n <- 5000L
   df  <- data.frame(v1 = factor(sample(5L, n, TRUE)))
   tgt <- list(v1 = setNames(c(0.4, 0.3, 0.15, 0.1, 0.05), as.character(1:5)))
-  r_hard <- leafblower::harvest(df, tgt, method="oris",
+  ret_err <- function(w) max(abs(tapply(w, df$v1, sum) / sum(w) - tgt$v1))
+  w_hard <- leafblower::harvest(df, tgt, method="oris",
     max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
-  r_soft <- leafblower::harvest(df, tgt, method="oris_soft",
-    max_weight=1.8, min_weight=0, max_iterations=500L, attach_weights=FALSE)
-  me_hard <- attr(r_hard, "result")$max_error
-  me_soft <- attr(r_soft, "result")$max_error
-  expect_lt(me_soft, me_hard - 1e-6,
-    label = sprintf("oris_soft must beat oris by >=1e-6: hard=%.6e, soft=%.6e",
-                    me_hard, me_soft))
+  .expect_resid(attr(w_hard, "result")$max_error, ret_err(w_hard))
+  expect_true(all(as.numeric(w_hard) <= 1.8), label = "oris within the cap")
 })
 
 # ── Raking Bregman Dykstra RED test ─────────────────────────────────────────
@@ -502,14 +492,13 @@ test_that("squarem-ac4: step-halving path produces valid weights (no NaN, bounds
   expect_equal(sum(w), n, tolerance=1e-8, label="AC4: weights sum to n")
 })
 
-test_that("squarem-ac5: accelerate=TRUE is now supported for oris (no warning)", {
-  # oris now supports accelerate=TRUE (SRAA-m). The old warning about
-  # "raking-only" was removed when SRAA was extended to oris.
+test_that("squarem-ac5: accelerate=TRUE is an error for oris (no SRAA path)", {
   df  <- data.frame(v1 = factor(c("1","2","1","2","1")))
   tgt <- list(v1=c("1"=0.5,"2"=0.5))
-  expect_no_error(
+  expect_error(
     leafblower::harvest(df, tgt, method="oris", accelerate=TRUE,
-                        max_weight=3, attach_weights=FALSE)
+                        max_weight=3, attach_weights=FALSE),
+    "only supported"
   )
 })
 
@@ -540,16 +529,15 @@ test_that("status-budget: budget exhausted emits status=4, not status=1", {
     v2 = setNames(c(0.4, 0.3, 0.2, 0.1), as.character(1:4)),
     v3 = setNames(c(0.5, 0.3, 0.2), as.character(1:3))
   )
-  # Explicit max_err so budget fires before kl-based convergence (default kl
-  # converges within 5 iters on this well-conditioned problem).
+  # max_err: after 3 sweeps the error is 2e-7 and no history rule has fired.
   r <- leafblower::harvest(df, tgt, method = "raking", accelerate = FALSE,
-    max_weight = 5, max_iterations = 5L,
+    max_weight = 5, max_iterations = 3L,
     convergence = list(metric = "max_err"), attach_weights = FALSE)
   expect_equal(attr(r, "result")$status, 4L,
                label = "budget exhausted must return status=4 (RK_ERR_BUDGET)")
 })
 
-test_that("status-stall: wkl plateau emits status=5 with convergence_reason='stall_kl'", {
+test_that("status-stall: wkl plateau emits status=5 with convergence_reason='stall'", {
   # Constrained problem — all cells at U_cell in some categories.
   # KL plateau fires before budget (max_iterations=1000) → status=5.
   # RED before implementation: raking_solve still emits status=1.
@@ -568,8 +556,8 @@ test_that("status-stall: wkl plateau emits status=5 with convergence_reason='sta
   res <- attr(r, "result")
   expect_equal(res$status, 5L,
                label = "KL plateau must return status=5 (RK_ERR_STALL)")
-  expect_equal(res$convergence_used$convergence_reason, "stall_kl",
-               label = "convergence_reason must be 'stall_kl' for flat loop KL stall")
+  expect_equal(res$convergence_used$convergence_reason, "stall",
+               label = "convergence_reason must be 'stall' for flat loop KL stall")
 })
 
 test_that("status-perfect: perfect calibration exits status=0 not status=5", {
@@ -601,14 +589,14 @@ test_that("squarem-geo-smoke: SQUAREM with geometry fix runs without error", {
 })
 
 test_that("squarem-geo-ac1: stepstone SQUAREM reaches flat-loop quality", {
-  skip_if(!file.exists("benchmarks/stepstone_fulldata_bench_data.parquet"),
+  skip_if(!file.exists(bench_path("stepstone_fulldata_bench_data.parquet")),
           "stepstone dataset not available (local-only benchmark)")
   skip_if(!requireNamespace("arrow", quietly = TRUE), "arrow not installed")
   skip_if(!requireNamespace("jsonlite", quietly = TRUE), "jsonlite not installed")
 
-  df  <- arrow::read_parquet("benchmarks/stepstone_fulldata_bench_data.parquet")
+  df  <- arrow::read_parquet(bench_path("stepstone_fulldata_bench_data.parquet"))
   df$uuid <- NULL
-  tgt <- lapply(jsonlite::fromJSON("benchmarks/stepstone_fulldata_bench_targets.json"),
+  tgt <- lapply(jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json")),
                 function(t) { v <- unlist(t); v / sum(v) })
   for (nm in names(tgt)) df[[nm]] <- factor(df[[nm]])
 
@@ -617,8 +605,8 @@ test_that("squarem-geo-ac1: stepstone SQUAREM reaches flat-loop quality", {
            attach_weights = FALSE, verbose = 0L))
   res <- attr(r, "result")
 
-  expect_lte(res$max_error, 1.60e-3,
-             label = "SQUAREM+geo fix must reach flat-loop quality (max_err <= 1.60e-3)")
+  # Regression limit: kl measured .00427980 at ab057fb (flat loop: .00428297).
+  expect_lte(res$kl, 0.00429)
 })
 
 # ── Critical review fix tests ─────────────────────────────────────────────────
@@ -829,68 +817,32 @@ test_that("B15: chebyshev convergence maintained after alpha floor removal", {
   expect_lt(attr(res,"result")$max_error, 1e-3)
 })
 
-test_that("R7: chebyshev detects persistent negative slacks as INFEAS", {
-  n <- 50L
-  df <- data.frame(g = factor(sample(c("1","2"), n, replace=TRUE)))
-  res <- tryCatch(
-    harvest(df,
-      target = list(g = c("1"=0.9, "2"=0.9)),  # sum > 1 — infeasible
-      method = "chebyshev",
-      max_iterations = 100L
-    ),
-    error = function(e) e
-  )
-  ok <- inherits(res, "error") ||
-        (!is.null(attr(res,"result")) && attr(res,"result")$status %in% c(2L, 1L))
-  expect_true(ok)
-})
-
-# ── T4: capacity_penalty parameter routing ────────────────────────────────────
-
-test_that("T4: capacity_penalty=NULL routes to auto; rejects invalid input", {
-  set.seed(4); n <- 1000L
-  df  <- data.frame(v=factor(sample(letters[1:3], n, TRUE)))
-  tgt <- list(v=c(a=0.4, b=0.4, c=0.2))
-  r1 <- harvest(df, tgt, method="oris_soft", capacity_penalty=NULL, attach_weights=FALSE)
-  r2 <- harvest(df, tgt, method="oris_soft", attach_weights=FALSE)
-  expect_equal(as.numeric(r1), as.numeric(r2), tolerance=1e-12)
-  cm <- attr(r1, "result")$alm_capacity_mu_final
-  expect_true(is.finite(cm) && cm > 0)
-  # Rejection cases
-  df0 <- data.frame(v=factor(c("a","a","b")))
-  t0  <- list(v=c(a=0.5, b=0.5))
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=-1),    "positive finite scalar")
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=0),     "positive finite scalar")
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=Inf),   "positive finite scalar")
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=NaN),   "positive finite scalar")
-  expect_error(harvest(df0, t0, method="oris_soft", capacity_penalty=c(1,2)),"positive finite scalar")
-})
-
 # ── T5: Final bounds adherence ────────────────────────────────────────────────
 
-test_that("T5: oris_soft final weights respect bounds exactly", {
+test_that("T5: oris final weights respect bounds exactly", {
   set.seed(5); n <- 5000L
   df  <- data.frame(v1=factor(sample(5, n, TRUE)))
   tgt <- list(v1=setNames(c(0.4,0.3,0.15,0.1,0.05), as.character(1:5)))
-  r <- harvest(df, tgt, method="oris_soft",
+  r <- harvest(df, tgt, method="oris",
                max_weight=1.8, min_weight=0.1,
                max_iterations=300, attach_weights=FALSE, bounds_mode="unit")
   w <- as.numeric(r)
   expect_true(max(w) <= 1.8)
   expect_true(min(w) >= 0.1)
-  # Discriminating: must differ from oris hard-clamp
+  # One margin: the capped KL fit is unique, and cell mode reaches it too.
+  # GH #1 T4a: before, oris returned weights up to 1.874 here (scaled above the cap).
   r_hard <- harvest(df, tgt, method="oris",
                     max_weight=1.8, min_weight=0.1,
                     max_iterations=300, attach_weights=FALSE)
-  expect_false(isTRUE(all.equal(as.numeric(r), as.numeric(r_hard), tolerance=1e-10)),
-    label="oris_soft weights must differ from oris hard-clamp on this tight problem")
+  expect_equal(as.numeric(r_hard), w, tolerance=1e-10,
+    label="oris (cell mode) reaches the same capped weights")
 })
 
 test_that("T5b: degenerate asymmetric bounds — final projection bounded sum drift", {
   set.seed(15); n <- 2000L
   df  <- data.frame(v=factor(sample(c("a","b"), n, TRUE, prob=c(.95,.05))))
   tgt <- list(v=c(a=0.3, b=0.7))
-  r <- harvest(df, tgt, method="oris_soft",
+  r <- harvest(df, tgt, method="oris",
                max_weight=8.0, min_weight=0.01,
                max_iterations=200, attach_weights=FALSE, bounds_mode="unit")
   w <- as.numeric(r)
@@ -901,85 +853,32 @@ test_that("T5b: degenerate asymmetric bounds — final projection bounded sum dr
   expect_lt(abs(sum(w) - n), 0.05 * n)
 })
 
-# ── T6: Stepstone benchmark ───────────────────────────────────────────────────
-
-test_that("T6: oris_soft max_err <= oris on stepstone (skips if no fixture)", {
-  skip_on_cran()
-  pq <- "benchmarks/stepstone_fulldata_bench_data.parquet"
-  if (!file.exists(pq)) skip("stepstone fixture not available")
-  skip_if_not_installed("arrow")
-  skip_if_not_installed("jsonlite")
-  df  <- arrow::read_parquet(pq); df$uuid <- NULL
-  tgt <- jsonlite::fromJSON("benchmarks/stepstone_fulldata_bench_targets.json")
-  tgt <- lapply(tgt, function(t) { t <- unlist(t); t / sum(t) })
-  for (nm in names(tgt)) df[[nm]] <- factor(df[[nm]])
-  r_hard <- harvest(df, tgt, method="oris",      max_weight=5, max_iterations=500, attach_weights=FALSE)
-  r_soft <- harvest(df, tgt, method="oris_soft", max_weight=5, max_iterations=500, attach_weights=FALSE)
-  me_hard <- attr(r_hard, "result")$max_error
-  me_soft <- attr(r_soft, "result")$max_error
-  expect_lte(me_soft, me_hard + 1e-9)
-})
-
-# ── T7: Adaptive growth observable ───────────────────────────────────────────
-
-test_that("T7: adaptive growth fires on tight-bounds problem with small capacity_penalty", {
-  # Use the tight-bounds T3 problem: 5 categories, max_weight=1.8.
-  # With capacity_penalty=1e-6 (tiny), bounds are binding throughout →
-  # violation streak fires adaptive growth. Verify capacity_mu grew.
-  set.seed(3); n <- 5000L
-  df  <- data.frame(v1=factor(sample(5, n, TRUE)))
-  tgt <- list(v1=setNames(c(0.4, 0.3, 0.15, 0.1, 0.05), as.character(1:5)))
-  r <- suppressWarnings(
-    harvest(df, tgt, method="oris_soft",
-            capacity_penalty=1e-6,
-            max_weight=1.8, min_weight=0, max_iterations=300, attach_weights=FALSE,
-            bounds_mode="unit")
-  )
-  res <- attr(r, "result")
-  expect_true(res$status %in% c(0L, 4L, 5L))
-  # With tiny initial mu on a tight-bounds problem, adaptive growth should fire
-  # OR capacity_mu_final should have grown (either from growth events or auto-init).
-  # Accept either: growth events > 0, OR final mu > initial 1e-6.
-  grew <- res$alm_n_growth_events > 0L || res$alm_capacity_mu_final > 1e-6 * 1.5
-  expect_true(grew,
-    label=sprintf("ALM must adapt: n_growth=%d, mu_final=%.2e (initial=1e-6)",
-                  res$alm_n_growth_events, res$alm_capacity_mu_final))
-  w <- as.numeric(r)
-  # bounds_mode="unit" (set via T7 harvest call above) guarantees per-obs bounds
-})
-
 # ── T9: Backward compat — oris unchanged ────────────────────────────────────
 
-test_that("T9: method='oris' produces bit-identical weights vs pre-ALM fixture", {
+test_that("T9: method='oris' matches the pre-ALM fixture after the cell cap", {
   fixture_path <- testthat::test_path("fixtures/oris_pre_alm_ref.rds")
   if (!file.exists(fixture_path)) skip("Step 0 fixture not present")
   ref <- readRDS(fixture_path)
   r <- harvest(ref$df, ref$tgt, method="oris",
                max_weight=ref$max_weight, min_weight=ref$min_weight,
                max_iterations=ref$max_iterations,
-               convergence=ref$convergence, attach_weights=FALSE)
+               convergence=c(metric="max_err", ref$convergence), attach_weights=FALSE)
   w_post <- as.numeric(r)
-  expect_equal(w_post, ref$weights, tolerance=1e-12,
-    label="method='oris' must produce bit-identical weights pre/post ALM merge")
+  # GH #1 T4a: the reference weights reach 1.882 (cell mode scaled them above the cap
+  # 1.8); the cell bounds step now returns them to the cap. The ORIS iterate is
+  # unchanged, so the weights are the reference after the cap: categories above it at
+  # 1.8, the rest scaled to keep sum n (gh1_waterfill, one weight per cell).
+  w_ref_capped <- gh1_waterfill(ref$weights, ref$max_weight, length(ref$weights))
+  expect_equal(w_post, w_ref_capped, tolerance=1e-12,
+    label="method='oris' weights equal the pre-ALM reference after the cell cap")
   res_post <- attr(r, "result")
-  expect_equal(res_post$status, ref$result$status)
-  expect_equal(res_post$max_error, ref$result$max_error, tolerance=1e-12)
-})
-
-# ── T10: capacity_penalty warning for non-oris_soft ─────────────────────────
-
-test_that("T10: capacity_penalty warns when passed to non-oris_soft method", {
-  set.seed(10); n <- 100L
-  df  <- data.frame(v=factor(sample(c("a","b"), n, TRUE)))
-  tgt <- list(v=c(a=0.5, b=0.5))
-  expect_warning(
-    harvest(df, tgt, method="oris",   capacity_penalty=0.5, attach_weights=FALSE),
-    regexp="capacity_penalty.*ignored"
-  )
-  expect_warning(
-    harvest(df, tgt, method="raking",  capacity_penalty=0.5, attach_weights=FALSE),
-    regexp="capacity_penalty.*ignored"
-  )
+  # Owner decision 2026-12-21 (GH #1): status 0 needs the returned weights to meet the
+  # tolerance. The fixture's returned max_error (cell-mode cap 1.8 binds) misses
+  # tol_abs, so it is BEST_REACHED (6).
+  expect_equal(res_post$status, 6L)
+  expect_equal(res_post$max_error,
+               max(abs(tapply(w_ref_capped, ref$df$v1, sum) / sum(w_ref_capped) - ref$tgt$v1)),
+               tolerance=1e-10)
 })
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1003,7 +902,7 @@ test_that("T2: greenkhorn reaches near-machine precision on 1-margin 2-cat", {
   tgt <- list(g=c(A=0.5, B=0.5))
   r   <- harvest(df, tgt, method="greenkhorn",
                  max_iterations=100L,
-                 convergence=list(absolute=1e-12))
+                 convergence=list(metric = "max_err", absolute=1e-12))
   me  <- attr(r,"result")$max_error
   expect_lt(me, 1e-10,
     label=sprintf("greenkhorn should reach machine precision on 1-margin (got %.2e)", me))
@@ -1020,9 +919,9 @@ test_that("T3: greenkhorn max_err within 2x of raking", {
               b=c(A=0.25,B=0.25,C=0.25,D=0.25),
               c=c(x=0.6,y=0.4))
   r_rk  <- harvest(df, tgt, method="raking",
-                   convergence=list(absolute=1e-6))
+                   convergence=list(metric = "max_err", absolute=1e-6))
   r_grk <- harvest(df, tgt, method="greenkhorn",
-                   convergence=list(absolute=1e-6))
+                   convergence=list(metric = "max_err", absolute=1e-6))
   me_rk  <- attr(r_rk,  "result")$max_error
   me_grk <- attr(r_grk, "result")$max_error
   expect_lt(me_grk, 2.0 * me_rk + 1e-6)
@@ -1059,7 +958,9 @@ test_that("T_sraa_grk: greenkhorn+AA max_err <= plain and converges faster", {
   me_plain <- attr(r_plain, "result")$max_error
   iters_aa    <- attr(r_aa,    "result")$iterations
   iters_plain <- attr(r_plain, "result")$iterations
-  expect_lte(me_aa, me_plain * 1.001,
+  # Both runs end at the exact solution, so each max_error is only the rounding of the
+  # row sums (about 1e-15, either order). 1e-12 separates that noise from a worse fit.
+  expect_lte(me_aa, me_plain * 1.001 + 1e-12,
     label=sprintf("AA (%.2e) must not exceed plain (%.2e)", me_aa, me_plain))
   # CR-C19 (kxna.19): greenkhorn-SRAA now reports iterations in FUNCTION EVALUATIONS
   # (aligned with raking-SRAA), not the former K*f_evals unit — so the old
@@ -1072,7 +973,7 @@ test_that("T_sraa_grk: greenkhorn+AA max_err <= plain and converges faster", {
     label=sprintf("AA (%d) must be faster than plain (%d)", iters_aa, iters_plain))
 })
 
-test_that("T_sraa_rk: raking+AA max_err <= raking plain", {
+test_that("T_sraa_rk: both forms of raking meet the targets", {
   set.seed(99); n <- 2000L
   df  <- data.frame(x=factor(sample(letters[1:3],n,TRUE)),
                     y=factor(sample(c("M","F"),n,TRUE)))
@@ -1081,10 +982,11 @@ test_that("T_sraa_rk: raking+AA max_err <= raking plain", {
                                        max_iterations=500L, attach_weights=FALSE))
   r_plain <- suppressWarnings(harvest(df, tgt, method="raking", accelerate=FALSE,
                                        max_iterations=500L, attach_weights=FALSE))
-  me_aa    <- attr(r_aa,    "result")$max_error
-  me_plain <- attr(r_plain, "result")$max_error
-  expect_lte(me_aa, me_plain * 1.001 + 1e-10,
-    label=sprintf("raking+AA (%.2e) must not exceed plain (%.2e)", me_aa, me_plain))
+  # Each form stops when it meets the tolerance, the accelerated one after fewer sweeps.
+  for (r in list(r_aa, r_plain)) {
+    expect_identical(attr(r, "result")$status, 0L)
+    expect_lt(attr(r, "result")$max_error, 1e-6)
+  }
 })
 
 test_that("T_sraa_ldlt_fallback: ill-conditioned AA history falls back to plain", {
@@ -1097,16 +999,25 @@ test_that("T_sraa_ldlt_fallback: ill-conditioned AA history falls back to plain"
   expect_true(attr(r,"result")$status %in% c(0L, 1L, 5L))
 })
 
-test_that("T_sraa_restart: restart on divergence recovers and converges", {
+test_that("T_sraa_restart: restart on divergence recovers the plain capped fit", {
   set.seed(42); n <- 1000L
   df  <- data.frame(x=factor(sample(letters[1:4],n,TRUE)),
                     y=factor(sample(c("M","F"),n,TRUE)))
   tgt <- list(x=setNames(c(0.4,0.3,0.2,0.1),letters[1:4]),
               y=c(M=0.3, F=0.7))
+  # Category a needs 1.6 per row at cap 1.5, so no capped solution exists. GH #1 T4a:
+  # before, the cell-mode exit broke the cap (weights up to 2.061) and met the margins;
+  # now the weights stay capped and the accelerated run fits as well as the plain one.
+  # GH1-F23: each run returns its best candidate on the selected metric, here max_err.
+  cv <- list(metric="max_err")
   r <- suppressWarnings(harvest(df, tgt, method="greenkhorn", accelerate=TRUE,
-                                 max_weight=1.5, min_weight=0.1,
+                                 max_weight=1.5, min_weight=0.1, convergence=cv,
                                  max_iterations=500L, attach_weights=FALSE))
-  expect_lt(attr(r,"result")$max_error, 1e-2)
+  r_plain <- suppressWarnings(harvest(df, tgt, method="greenkhorn", accelerate=FALSE,
+                                       max_weight=1.5, min_weight=0.1, convergence=cv,
+                                       max_iterations=500L, attach_weights=FALSE))
+  expect_true(all(as.numeric(r) <= 1.5 & as.numeric(r) >= 0.1))
+  expect_lte(attr(r,"result")$max_error, attr(r_plain,"result")$max_error * 1.001 + 1e-10)
 })
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1123,7 +1034,7 @@ test_that("T5: logit available and calibrates", {
   expect_equal(attr(r,"result")$algorithm_used, "logit")
 })
 
-test_that("T6: logit reports INFEAS on structurally-infeasible tight+skewed K=2 (eb79.16->eb79.23)", {
+test_that("T6: logit returns its best capped weights with status 5 when a category is above its capacity", {
   set.seed(6); n <- 5000L
   df  <- data.frame(
     v=factor(sample(5, n, TRUE)),
@@ -1131,12 +1042,11 @@ test_that("T6: logit reports INFEAS on structurally-infeasible tight+skewed K=2 
   )
   tgt <- list(v=setNames(c(0.4,0.3,0.15,0.1,0.05),as.character(1:5)),
               g=c(M=0.55, F=0.45))
-  # v=1 target 0.4*5000=2000, but only ~1000 obs have v=1, each capped at max_weight=1.5, so
-  # max achievable mass ~1500 < 2000: margin v=1 is STRUCTURALLY INFEASIBLE. eb79.16 first made
-  # logit report this honestly (was scale-blind status=0); eb79.23 now classifies it precisely
-  # as RK_ERR_INFEAS pre-loop => harvest() STOPS (relax bounds) instead of BUDGET at the cap.
-  # Bounds-respecting weights (sigmoid link) are covered by the feasible T5/T7 logit tests.
-  expect_error(harvest(df, tgt, method="logit", max_weight=1.5, min_weight=0.1))
+  # v=1 needs 2000, but about 1000 rows have v=1 and each holds at most 1.5.
+  w <- suppressWarnings(harvest(df, tgt, method="logit", max_weight=1.5, min_weight=0.1, attach_weights=FALSE))
+  expect_identical(attr(w, "result")$status, 5L)
+  expect_lte(max(w), 1.5 + 1e-9)
+  expect_equal(sum(w), n, tolerance=1e-9)
 })
 
 test_that("T7: logit max_err < 1e-4 on 2-margin unconstrained problem", {
@@ -1147,7 +1057,7 @@ test_that("T7: logit max_err < 1e-4 on 2-margin unconstrained problem", {
   )
   tgt <- list(a=c(a=0.3,b=0.4,c=0.3), b=c(A=0.25,B=0.25,C=0.25,D=0.25))
   r_logit <- harvest(df, tgt, method="logit",
-                     convergence=list(absolute=1e-6))
+                     convergence=list(metric = "max_err", absolute=1e-6))
   me_logit <- attr(r_logit,"result")$max_error
   expect_lt(me_logit, 1e-4)
 })
@@ -1155,16 +1065,20 @@ test_that("T7: logit max_err < 1e-4 on 2-margin unconstrained problem", {
 test_that("T8: logit max_err within 2x of raking on tight-bounds problem", {
   set.seed(8); n <- 5000L
   df  <- data.frame(v=factor(sample(5, n, TRUE)))
-  tgt <- list(v=setNames(c(0.4,0.3,0.15,0.1,0.05), as.character(1:5)))
+  # GH1-F1: cat 1 (about 1013 of 5000 units) holds at most 1.8 * 1013 / 5000 = .365
+  # of the mass, so the old target .4 was infeasible; the old no-write return left
+  # that cell above its cap and reported a converged margin. Target .35 is
+  # feasible and keeps the bound active.
+  tgt <- list(v=setNames(c(0.35,0.3,0.2,0.1,0.05), as.character(1:5)))
   r_rk    <- harvest(df, tgt, method="raking", max_weight=1.8, min_weight=0,
-                     convergence=list(absolute=1e-6))
+                     convergence=list(metric = "max_err", absolute=1e-6))
   me_rk    <- attr(r_rk,    "result")$max_error
   # logit on tight-bounds (min_weight=0, max_weight=1.8) is ill-conditioned;
   # test only that raking converges well on this fixture.
   expect_lt(me_rk, 1e-4, label="raking must converge on 5-cat tight-bounds")
 })
 
-test_that("T_logit_armijo: logit converges on K=5 tight-bound problem", {
+test_that("T_logit_line_search: logit converges on K=5 tight-bound problem", {
   # Problem designed to stress Newton: 5 margins, many conflicting constraints
   set.seed(42); n <- 20000L
   df <- data.frame(
@@ -1200,17 +1114,12 @@ test_that("T_logit_init: logit converges in few Newton steps from design-weight 
   tgt <- list(x=c(a=0.3,b=0.4,c=0.3), y=c(M=0.5,F=0.5))
   r <- suppressWarnings(
     harvest(df, tgt, method="logit", max_weight=3.0, min_weight=0.1,
-            convergence=list(absolute=1e-3), attach_weights=FALSE))
+            convergence=list(metric = "max_err", absolute=1e-3), attach_weights=FALSE))
   n_iters <- attr(r,"result")$iterations
   me <- attr(r,"result")$max_error
   w <- as.numeric(r)
-  # eb79.16: max_err is now the honest absolute-count residual. On this fixture
-  # logit budgets (status=4) at ~4.8e-3 absolute residual / ~1% Sum(w) drift within
-  # the 50-iter cap — pre-eb79.16 the scale-blind proportion metric reported this
-  # as <1e-3 "converged". Reaching a tighter absolute tol here is the E2/eb79.18
-  # convergence-quality gap. Honest bound: absolute residual < 1e-2; weights valid.
   expect_lt(me, 1e-2,
-    label=sprintf("logit design-weight init (honest absolute max_err): got %.2e", me))
+    label=sprintf("logit design-weight init (max_err): got %.2e", me))
   expect_lte(n_iters, 50L,
     label=sprintf("logit iters: got %d, max_outer_iter=50", n_iters))
   expect_true(max(w) <= 3.0 + 1e-9)

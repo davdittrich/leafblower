@@ -34,8 +34,8 @@
         },
         "method_class": {
           "type": "string",
-          "description": "Algorithm class (distinct axis from 'families'/objective distance): which leafblower-method-equivalent numerical mechanism this solver uses. The 6 kl-family classes (oris/oris_soft/raking/sinkhorn/greenkhorn/newton_kl) all converge to the same maximum-entropy/KL fixed point but differ in bounds-enforcement mechanism (finalize-only/finalize-only-soft/inline-water-fill/Dykstra/greedy-clamp/dual-Newton respectively, docs/methods/00-overview.md). greg/logit/chebyshev are each the sole method_class for their (1:1) chi2/logit/minimax family. 'dispatch' flags a solver whose adapter delegates to a genuinely different mechanism per objective family (e.g. WeightIt: ebal/newton_kl for kl, optweight/chebyshev conic-QP for minimax) -- a single non-dispatch value would misrepresent it. Optional: omitted where no adapter/doc evidence exists (e.g. gated solvers with no adapter).",
-          "enum": ["oris", "oris_soft", "raking", "sinkhorn", "greenkhorn", "newton_kl", "greg", "logit", "chebyshev", "dispatch"]
+          "description": "Algorithm class (distinct axis from 'families'/objective distance): which leafblower-method-equivalent numerical mechanism this solver uses. The 5 kl-family classes (oris/raking/sinkhorn/greenkhorn/newton_kl) all converge to the same maximum-entropy/KL fixed point but differ in bounds-enforcement mechanism (finalize-only/inline-water-fill/Dykstra/greedy-clamp/dual-Newton respectively, docs/methods/00-overview.md). greg/logit/chebyshev are each the sole method_class for their (1:1) chi2/logit/minimax family. 'dispatch' flags a solver whose adapter delegates to a genuinely different mechanism per objective family (e.g. WeightIt: ebal/newton_kl for kl, optweight/chebyshev conic-QP for minimax) -- a single non-dispatch value would misrepresent it. Optional: omitted where no adapter/doc evidence exists (e.g. gated solvers with no adapter).",
+          "enum": ["oris", "raking", "sinkhorn", "greenkhorn", "newton_kl", "greg", "logit", "chebyshev", "dispatch"]
         },
         "bounds": {
           "type": "string",

@@ -28,11 +28,11 @@ run_one <- function(skew_name, p_skew, n = 1e6L, K = 20L, nj = 5L,
   for (m in methods) {
     res <- bench::mark(
       run = harvest(df, tgt, method = m, max_weight = 3,
-                    max_iterations = 50, accelerate = (m == "oris")),
+                    max_iterations = 50),
       iterations = 2, check = FALSE, memory = FALSE, filter_gc = FALSE
     )
     r <- harvest(df, tgt, method = m, max_weight = 3,
-                 max_iterations = 50, accelerate = (m == "oris"))
+                 max_iterations = 50)
     R <- attr(r, "result")
     cat(sprintf("  %-12s wall=%6.2fs status=%d max_err=%.3e iters=%d\n",
                 m, as.numeric(res$median), R$status, R$max_error, R$iterations))

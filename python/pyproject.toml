@@ -7,7 +7,7 @@ name = "leafblower"
 # Version is hardcoded here and in DESCRIPTION; keep in sync on releases.
 # The ../DESCRIPTION relative path is fragile in sdist builds where the
 # directory layout differs from a local source tree.
-version = "0.1.1"
+version = "0.1.2"
 description = "High-performance survey calibration (ORIS, raking, Sinkhorn, Chebyshev IPM, GREG)"
 # python/README.md is a symlink to ../README.md (single source of truth) --
 # a real file/symlink here, not a force-include target, because scikit-build-core

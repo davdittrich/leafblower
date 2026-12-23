@@ -9,18 +9,17 @@
 #' where \eqn{\hat{u}_i = y_i - x_i^T \hat{\beta}} are the GREG residuals from a survey-
 #' weighted least-squares fit of \code{outcome} on the calibration covariate matrix
 #' \eqn{X} (built from \code{data} + \code{target}), and \eqn{\hat{\sigma}^2_u, \hat{\sigma}^2_y}
-#' are survey-weighted population unit variances per Eq 2.7. \eqn{X} is a constant column
-#' followed by reference-coded dummies (first level dropped per calibration margin): the
-#' constant is what makes \eqn{\hat{u}_i} a true GREG residual and bounds
-#' \eqn{deff_H \le deff_K(w)}, since the constant-only model is then nested in the
-#' calibration model. Falls back to \code{deff_K(w)}
-#' when \code{target} is empty, when \eqn{\hat{\sigma}^2_y} is zero, or when calibration
-#' margins are rank-deficient (with warning).
+#' are survey-weighted population unit variances per Eq 2.7. The fit is weighted least
+#' squares on the span of all margin indicators, with the same weights as both variances.
+#' That span contains the constant, so \eqn{deff_H \le deff_K(w)}. This bound comes from
+#' the fit, not from Eq 3.5. Returns \code{deff_K(w)} when \code{target} is empty or the
+#' outcome is constant on the rows with positive weight. Collinear and nested margins need
+#' no special treatment.
 #'
 #' All numerical computation is performed in C++17 via \code{.Call(C_rk_design_effect, ...)};
 #' R + Python wrappers produce byte-identical output by construction.
 #'
-#' @param weights Numeric vector of calibrated weights. Must be finite, no NA, sum > 0.
+#' @param weights Numeric vector of calibrated weights. Must be finite, no NA, each >= 0, sum > 0.
 #' @param outcome Numeric outcome vector (optional; 4-arg form only). Must match
 #'   \code{length(weights)}, no NA, all finite.
 #' @param data Data frame with the calibration covariate columns named in \code{target}.
@@ -37,17 +36,10 @@
 #'   Statistics Canada Catalogue No. 12-001-X. Equation 3.5.
 #' @export
 design_effect <- function(weights, outcome = NULL, data = NULL, target = NULL) {
-  # CR-F7 (dtkn.7): enforce the documented weight contract (roxygen: finite, no NA,
-  # sum > 0) for BOTH entry paths. Previously only the 1-arg path checked; the 4-arg
-  # path went straight to .Call, silently passing invalid weights to C.
+  # R keeps the type gate; design_effect_compute checks finite, sign and positivity on
+  # both entry paths (GH1-F16).
   if (!is.numeric(weights))
     stop("design_effect: weights must be a numeric vector")
-  if (anyNA(weights))
-    stop("design_effect: weights must not contain NA values")
-  if (!all(is.finite(weights)))
-    stop("design_effect: weights must all be finite")
-  if (sum(weights) <= 0)
-    stop("design_effect: sum(weights) must be positive")
   if (is.null(outcome)) {
     res <- .Call(C_rk_design_effect, as.double(weights), NULL, NULL, NULL, 0L)
     return(res$deff_K)
@@ -85,8 +77,6 @@ design_effect <- function(weights, outcome = NULL, data = NULL, target = NULL) {
   }
   res <- .Call(C_rk_design_effect, as.double(weights), as.double(outcome),
                data_codes, cat_counts, as.integer(K))
-  if (isTRUE(res$rank_def == 1L))
-    warning("design_effect: calibration margins rank-deficient; deff_H = deff_K")
   res$deff_H
 }
 
@@ -94,7 +84,7 @@ design_effect <- function(weights, outcome = NULL, data = NULL, target = NULL) {
 #'
 #' Computes \code{length(weights) / design_effect(weights)} (Kish 1965 form).
 #'
-#' @param weights Numeric vector of calibrated weights. Must be finite, no NA, sum > 0.
+#' @param weights Numeric vector of calibrated weights. Must be finite, no NA, each >= 0, sum > 0.
 #' @return Numeric scalar effective sample size.
 #' @references
 #'   Kish, L. (1965). \emph{Survey Sampling}. Wiley.

@@ -63,3 +63,6 @@ benchmarks/2apm/no_winner.toon
 benchmarks/study/rehearsal/
 benchmarks/study/results/
 
+
+# Survey respondents: never commit
+benchmarks/stepstone_fulldata_bench_data.parquet

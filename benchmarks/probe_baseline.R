@@ -8,7 +8,7 @@ withr::with_envvar(
     data, target, max_weight = 5,
     method = "oris",
     max_iterations = 3000,
-    convergence = list(absolute = 1e-12),
+    convergence = list(metric = "max_err", absolute = 1e-12),
     attach_weights = FALSE
   )
 )

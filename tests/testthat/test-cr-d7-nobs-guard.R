@@ -12,19 +12,17 @@ test_that("direct .Call with n_obs=-1 errors gracefully, no crash (CR-D7)", {
   run_bad_nobs <- function(bad_n) {
     callr::r(function(nbad) {
       library(leafblower)
-      # 39-arg C_rk_calibrate call mirroring R/harvest.R; only n_obs is invalid.
+      # 20-arg C_rk_calibrate call mirroring R/harvest.R; only n_obs is invalid.
       args <- list(
         list(as.integer(c(0L, 1L, 0L, 1L))),  # 1 group_ids: one margin, 4 obs
         2L,                                    # 2 cat_counts
         list(c(0.5, 0.5)),                     # 3 targets
         nbad,                                  # 4 n_obs  <-- invalid
         0.0, 5.0, "raking", 0L, 10L, NULL,     # 5..10 min/max/method/verbose/maxit/sw
-        -1.0, -1.0, 1e-6, 0L,                  # 11..14 capacity/alm/tol/bounds_mode
-        1L, 1.0, 1.0, 0.5,                     # 15..18 homotopy levels/start/end/budget
-        "round_robin", "fixed", 1.0, 1.0, 0.5, # 19..23 scheduler/eta*
-        0.001, 0.0, 0L, 1L, 0L,                # 24..28 pct/abs/metric/rule/stop_when
-        0L, 0L, 1.0, 0.3, 1.5, -1.0, 20L, 2L,  # 29..36 sor enabled/auto/omegas/burnin/mode
-        0L, 1e-8, 0.0)                         # 37..39 accelerate/tsvd/ridge
+        1e-6, 0L,                              # 11..12 tol/bounds_mode
+        "round_robin",                         # 13 scheduler
+        0.001, 0.0, 0L, 1L, 0L,                # 14..18 pct/abs/metric/rule/stop_when
+        0L, 0.0)                               # 19..20 accelerate/ridge
       tryCatch({
         do.call(function(...) .Call("C_rk_calibrate", ..., PACKAGE = "leafblower"), args)
         "NO_ERROR"

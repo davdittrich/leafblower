@@ -99,16 +99,12 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.max_weight = params_dict["max_weight"].cast<double>();
             if (params_dict.contains("inner_max_iter"))
                 p.inner_max_iter = params_dict["inner_max_iter"].cast<int>();
-            if (params_dict.contains("outer_max_iter"))
-                p.outer_max_iter = params_dict["outer_max_iter"].cast<int>();
             if (params_dict.contains("tol_abs"))
                 p.tol_abs = params_dict["tol_abs"].cast<double>();
             if (params_dict.contains("verbose"))
                 p.verbose = params_dict["verbose"].cast<int>();
             if (params_dict.contains("algorithm"))
                 p.algorithm = (rk_algorithm_t)params_dict["algorithm"].cast<int>();
-            if (params_dict.contains("epsilon"))
-                p.epsilon = params_dict["epsilon"].cast<double>();
             if (params_dict.contains("bounds_mode"))
                 p.bounds_mode = (rk_bounds_mode_t)params_dict["bounds_mode"].cast<int>();
             // Convergence config (WU-G)
@@ -122,55 +118,12 @@ PYBIND11_MODULE(_leafblower, m) {
                 p.rule = params_dict["rule"].cast<int>();
             if (params_dict.contains("stop_when"))
                 p.stop_when = params_dict["stop_when"].cast<int>();
-            // SOR config (WU-F)
-            if (params_dict.contains("sor_enabled"))
-                p.sor_enabled = params_dict["sor_enabled"].cast<int>();
-            if (params_dict.contains("sor_auto"))
-                p.sor_auto = params_dict["sor_auto"].cast<int>();
-            if (params_dict.contains("sor_omega_init"))
-                p.sor_omega_init = params_dict["sor_omega_init"].cast<double>();
-            if (params_dict.contains("sor_omega_min"))
-                p.sor_omega_min = params_dict["sor_omega_min"].cast<double>();
-            if (params_dict.contains("sor_omega_max"))
-                p.sor_omega_max = params_dict["sor_omega_max"].cast<double>();
-            if (params_dict.contains("sor_omega_fixed"))
-                p.sor_omega_fixed = params_dict["sor_omega_fixed"].cast<double>();
-            if (params_dict.contains("sor_burnin"))
-                p.sor_burnin = params_dict["sor_burnin"].cast<int>();
-            if (params_dict.contains("sor_omega_mode_id") &&
-                !params_dict["sor_omega_mode_id"].is_none()) {
-                p.sor_omega_mode_id = params_dict["sor_omega_mode_id"].cast<int>();
-            }
-            // Homotopy (PY-1)
-            if (params_dict.contains("homotopy_levels"))
-                p.homotopy.n_levels = params_dict["homotopy_levels"].cast<int>();
-            if (params_dict.contains("homotopy_start_factor"))
-                p.homotopy.start_factor = params_dict["homotopy_start_factor"].cast<double>();
-            if (params_dict.contains("homotopy_end_factor"))
-                p.homotopy.end_factor = params_dict["homotopy_end_factor"].cast<double>();
-            if (params_dict.contains("homotopy_budget_p"))
-                p.homotopy.budget_split_p = params_dict["homotopy_budget_p"].cast<double>();
-            // Scheduler / eta (PY-1)
+            // Scheduler (PY-1)
             if (params_dict.contains("scheduler"))
                 p.scheduler = (rk_scheduler_t)params_dict["scheduler"].cast<int>();
-            if (params_dict.contains("eta_mode"))
-                p.eta_mode = (rk_eta_mode_t)params_dict["eta_mode"].cast<int>();
-            if (params_dict.contains("eta_start"))
-                p.eta_start = params_dict["eta_start"].cast<double>();
-            if (params_dict.contains("eta_end"))
-                p.eta_end = params_dict["eta_end"].cast<double>();
-            if (params_dict.contains("eta_schedule_power"))
-                p.eta_schedule_power = params_dict["eta_schedule_power"].cast<double>();
-            // Method-specific (PY-1)
-            if (params_dict.contains("capacity_penalty"))
-                p.capacity_penalty = params_dict["capacity_penalty"].cast<double>();
-            if (params_dict.contains("newton_tsvd_ratio"))
-                p.newton_tsvd_ratio = params_dict["newton_tsvd_ratio"].cast<double>();
-            // SRAA / ALM (PY-2)
+            // SRAA (PY-2)
             if (params_dict.contains("accelerate"))
                 p.accelerate = params_dict["accelerate"].cast<int>();
-            if (params_dict.contains("alm_penalty"))
-                p.alm_penalty = params_dict["alm_penalty"].cast<double>();
             if (params_dict.contains("ridge_lambda"))
                 p.ridge_lambda = params_dict["ridge_lambda"].cast<double>();
 
@@ -184,7 +137,6 @@ PYBIND11_MODULE(_leafblower, m) {
 
             rk_result_t result;
             rk_result_init(&result);  // sets sentinel +Inf on best_error,
-                                      // sor_min_omega=1.0, prev_check_iter=-1,
                                       // convergence_tol=0.001 etc. Bare memset()
                                       // here would zero those — Python callers
                                       // saw best_error=0.0 on solver failure.
@@ -214,6 +166,7 @@ PYBIND11_MODULE(_leafblower, m) {
             // Extended result fields (WU-G)
             result_dict["mean_error"]          = result.mean_error;
             result_dict["kl"]                  = result.kl;
+            result_dict["margin_kl"]           = result.margin_kl;
             result_dict["chi2"]                = result.chi2;
             result_dict["l1_weight_change"]    = result.l1_weight_change;
             result_dict["grake_norm"]          = result.grake_norm;
@@ -222,37 +175,8 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["convergence_tol"]     = result.convergence_tol;
             result_dict["convergence_iter"]               = result.convergence_iter;
             result_dict["convergence_solver_objective"]   = result.convergence_solver_objective;
-            result_dict["convergence_minimized_metric"]   = result.convergence_minimized_metric;
             result_dict["best_error"]          = result.best_error;
             result_dict["best_iter"]           = result.best_iter;
-            result_dict["sor_min_omega"]       = result.sor_min_omega;
-            result_dict["sor_n_damped"]        = result.sor_n_damped;
-            result_dict["sor_omega_mean"]      = result.sor_omega_mean;
-            result_dict["sor_any_latched"]     = result.sor_any_latched;
-            result_dict["sor_n_pinned_fb"]     = result.sor_n_pinned_fb;
-            result_dict["sor_n_warmup_fb"]     = result.sor_n_warmup_fb;
-            result_dict["sor_n_conv_fb"]       = result.sor_n_conv_fb;
-            result_dict["sor_n_resid_grew"]    = result.sor_n_resid_grew;
-            result_dict["sor_n_monotone_cd"]   = result.sor_n_monotone_cd;
-            // ALM diagnostic fields (PYR-T2)
-            result_dict["alm_capacity_mu_final"] = result.alm_capacity_mu_final;
-            result_dict["alm_n_growth_events"]   = result.alm_n_growth_events;
-            result_dict["alm_max_dual_norm"]     = result.alm_max_dual_norm;
-            result_dict["alm_sum_drift"]         = result.alm_sum_drift;
-            // Convergence health check fields (PYR-T3)
-            result_dict["metric_first_check"]  = result.metric_first_check;
-            result_dict["metric_prev_check"]   = result.metric_prev_check;
-            result_dict["prev_check_iter"]     = result.prev_check_iter;
-            // CR-E8 (5ye4.8): solver-outcome fields present in R (r_bridge.cpp) but
-            // previously dropped by the Python binding, despite harvest() accepting
-            // homotopy_levels/scheduler/eta params that drive them. Flat rk_result_t
-            // fields (leafblower.h) — snake_case names match R's exposure.
-            result_dict["homotopy_levels_used"]  = result.homotopy_levels_used;
-            result_dict["homotopy_final_factor"] = result.homotopy_final_factor;
-            result_dict["greedy_sweeps_taken"]   = result.greedy_sweeps_taken;
-            result_dict["eta_final"]             = result.eta_final;
-            result_dict["min_alpha_seen"]        = result.min_alpha_seen;
-            result_dict["final_alpha"]           = result.final_alpha;
 
             return py::make_tuple(rc, weights_out, result_dict);
         },
@@ -300,13 +224,14 @@ PYBIND11_MODULE(_leafblower, m) {
 
             rk_design_effect_result_t out;
             const int status = rk_design_effect(w_ptr, y_ptr, dc_ptr, cc_ptr, n, K, &out);
+            if (status == RK_ERR_BADARG)
+                throw py::value_error(std::string("design_effect: ") + out.message);
             if (status != RK_OK)
                 throw std::runtime_error(std::string("design_effect: ") + out.message);
 
             py::dict result;
             result["deff_K"]   = out.deff_K;
             result["deff_H"]   = out.deff_H;
-            result["rank_def"] = out.rank_def;
             result["message"]  = std::string(out.message);
             return result;
         },
@@ -316,7 +241,7 @@ PYBIND11_MODULE(_leafblower, m) {
         py::arg("cat_counts") = py::none(),
         py::arg("K") = 0,
         "Compute Kish (1965) deff_K and H&V (2015) Eq 3.5 deff_H.\n"
-        "Returns dict with keys: deff_K, deff_H, rank_def, message.\n"
+        "Returns dict with keys: deff_K, deff_H, message.\n"
         "Henry, K.A. & Valliant, R. (2015) Survey Methodology 41(2), 315-331."
     );
 }
