@@ -14,6 +14,9 @@
 * Runs are faster, with the same weights. On 1.6 million rows in 9 factor columns, with one thread, `oris` takes .06
   seconds in place of .11 in R, `logit` .35 in place of .51, and the other methods 25% to 48% less time.
 
+* An R binary that was built with AVX2 now stops with an error when a CPU without AVX2 loads it. Before, the first run
+  ended the R session.
+
 * The help page of `harvest()` and the README say when the threads of the BLAS library help and how to limit them.
 
 * Error messages name the cause in the words of the call. A target that no row can fill gives the variable and the level,

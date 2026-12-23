@@ -22,7 +22,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     set(CMAKE_REQUIRED_FLAGS "-mavx2")
     set(CMAKE_REQUIRED_LIBRARIES "-lm" "-lmvec")
     check_cxx_source_runs(
-        "#include <immintrin.h>\nextern \"C\" __m256d _ZGVdN4v_exp(__m256d);\nint main(){__m256d x=_mm256_set1_pd(1.0);__m256d r=_ZGVdN4v_exp(x);volatile double s=((double*)&r)[0];return s>0.0?0:1;}"
+        "#include <immintrin.h>\nextern \"C\" __m256d _ZGVdN4v_exp(__m256d);\nint main(){if(!__builtin_cpu_supports(\"avx2\"))return 1;__m256d x=_mm256_set1_pd(1.0);__m256d r=_ZGVdN4v_exp(x);volatile double s=((double*)&r)[0];return s>0.0?0:1;}"
         LBW_MVEC_OK)
     unset(CMAKE_REQUIRED_FLAGS)
     unset(CMAKE_REQUIRED_LIBRARIES)

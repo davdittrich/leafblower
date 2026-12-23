@@ -72,7 +72,16 @@ extern "C" {
 
 SEXP C_rk_design_effect(SEXP, SEXP, SEXP, SEXP);  // defined below
 
+#if LBW_HAS_GLIBC_MVEC
+// configure built every file with -mavx2, and this binary can run on another computer. This function has no AVX
+// instruction, so it can report the missing CPU feature before a call reaches the solvers.
+__attribute__((target("no-avx")))
+#endif
 void R_init_leafblower(DllInfo* dll) {
+#if LBW_HAS_GLIBC_MVEC
+    if (!__builtin_cpu_supports("avx2"))
+        Rf_error("leafblower: this build needs a CPU with AVX2. Install the package from source on this computer.");
+#endif
     static const R_CallMethodDef call_methods[] = {
         {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       20},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},

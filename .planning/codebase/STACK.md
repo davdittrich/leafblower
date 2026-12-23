@@ -57,7 +57,7 @@
 
 **Development:** C++17 compiler, LAPACK/BLAS development files, R, Python, CMake.
 
-**Production:** a local library; no server. x86_64 builds with libmvec need a CPU with AVX2. The Python module reports this at import.
+**Production:** a local library; no server. x86_64 builds with libmvec need a CPU with AVX2. Both packages report this when they load.
 
 ## Special Notes
 

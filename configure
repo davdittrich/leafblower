@@ -44,6 +44,7 @@ cat > ${_lbw_tmp}/mvec_test.cpp << 'EOF'
 #include <immintrin.h>
 extern "C" __m256d _ZGVdN4v_exp(__m256d);
 int main() {
+    if (!__builtin_cpu_supports("avx2")) return 1;  // on such a CPU, glibc runs _ZGVdN4v_exp without AVX2
     __m256d x = _mm256_set1_pd(1.0);
     __m256d r = _ZGVdN4v_exp(x);
     (void)r; return 0;
