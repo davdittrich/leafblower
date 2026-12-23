@@ -3,36 +3,8 @@
 # / R session abort. The std::vector<double> weights(n) allocation sits outside the
 # solver try-block, so a negative/NA n would otherwise throw length_error/bad_alloc
 # uncaught. Unreachable via harvest() (it enforces nrow >= 1) — direct-.Call only.
-# Run in a subprocess so a regression (crash) surfaces as a distinct test failure
-# rather than aborting the whole test run.
+# In a subprocess: a regression is a crash.
 
 test_that("direct .Call with n_obs=-1 errors gracefully, no crash (CR-D7)", {
-  skip_if_not_installed("callr")
-
-  run_bad_nobs <- function(bad_n) {
-    callr::r(function(nbad) {
-      library(leafblower)
-      # 20-arg C_rk_calibrate call mirroring R/harvest.R; only n_obs is invalid.
-      args <- list(
-        list(as.integer(c(0L, 1L, 0L, 1L))),  # 1 group_ids: one margin, 4 obs
-        2L,                                    # 2 cat_counts
-        list(c(0.5, 0.5)),                     # 3 targets
-        nbad,                                  # 4 n_obs  <-- invalid
-        0.0, 5.0, "raking", 0L, 10L, NULL,     # 5..10 min/max/method/verbose/maxit/sw
-        1e-6, 0L,                              # 11..12 tol/bounds_mode
-        "round_robin",                         # 13 scheduler
-        0.001, 0.0, 0L, 1L, 0L,                # 14..18 pct/abs/metric/rule/stop_when
-        0L, 0.0)                               # 19..20 accelerate/ridge
-      tryCatch({
-        do.call(function(...) .Call("C_rk_calibrate", ..., PACKAGE = "leafblower"), args)
-        "NO_ERROR"
-      }, error = function(e) paste0("ERR:", conditionMessage(e)))
-    }, args = list(nbad = bad_n))
-  }
-
-  msg_neg <- run_bad_nobs(-1L)
-  expect_match(msg_neg, "n_obs must be a positive integer", fixed = TRUE)
-
-  msg_na <- run_bad_nobs(NA_integer_)
-  expect_match(msg_na, "n_obs must be a positive integer", fixed = TRUE)
+  for (n in c(-1L, NA)) expect_error(.rk_call_isolated(n_obs = n), "n_obs must be a positive integer")
 })

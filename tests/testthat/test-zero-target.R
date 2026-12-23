@@ -59,7 +59,7 @@ test_that("a zero-target level without rows is valid for every method", {
 })
 
 test_that("sinkhorn meets solvable capped targets with zero-target cells", {
-  g <- gh1_gen(2)
+  g <- gh1_gen(200000, 24, 1002)
   r <- .f17(g$d, gh1_targets_capped(g, 4), max_weight = 4, max_iterations = 2000,
             convergence = list(metric = "max_err", absolute = 1e-9))
   expect_identical(r$status, 0L)

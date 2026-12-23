@@ -5,34 +5,17 @@
 .methods <- c("raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
               "greg", "oris")
 
-.returned_resid <- function(w, df, tg) {
-  W <- sum(w)
-  max(vapply(names(tg), function(v) {
-    obs <- tapply(w, df[[v]], sum)[names(tg[[v]])]
-    obs[is.na(obs)] <- 0
-    max(abs(obs / W - tg[[v]]))
-  }, 0))
-}
-
-.skewed <- function() {
-  set.seed(7); n <- 60L
-  list(df = data.frame(a = factor(sample(c("p", "q", "r"), n, TRUE, c(.6, .3, .1))),
-                       b = factor(sample(c("s", "t"), n, TRUE, c(.8, .2)))),
-       d = rlnorm(n, 0, 1),
-       tg = list(a = c(p = .3, q = .4, r = .3), b = c(s = .5, t = .5)))
-}
-
 test_that("reported max_error equals the returned weights' residual, every method x mode", {
-  f <- .skewed()
+  f <- .br_skewed()
   n_checked <- 0L
   # cap 2: the caps bind.
   for (cap in c(4, 2)) for (mode in c("cell", "unit")) for (m in .methods) {
-    w <- suppressWarnings(harvest(f$df, f$tg, method = m, bounds_mode = mode,
-           design_weights = f$d, max_weight = cap, min_weight = 0,
+    w <- suppressWarnings(harvest(f$d, f$tg, method = m, bounds_mode = mode,
+           design_weights = f$dw, max_weight = cap, min_weight = 0,
            max_iterations = 500L, attach_weights = FALSE))
     lab <- sprintf("%s %s cap %g", m, mode, cap)
     r <- attr(w, "result")
-    .expect_resid(r$max_error, .returned_resid(as.numeric(w), f$df, f$tg), lab)
+    .expect_resid(r$max_error, gh1_mxe(as.numeric(w), f$d, f$tg), lab)
     # Owner decision 2026-12-21: no solver leaves status 0 above tol_abs on the default
     # max_error metric, in either mode.
     expect_true(r$status != 0L || r$max_error <= 1e-6, label = paste("status", lab))
@@ -51,7 +34,7 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
     r <- attr(w, "result")
     # GH1-F15: the zero row sits at 0, so x holds 1.5 of the 2 it needs and the problem is
     # infeasible in the box. Each solver reports its own best (no common value).
-    .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg), m)
+    .expect_resid(r$max_error, gh1_mxe(as.numeric(w), df, tg), m)
     expect_true(r$status %in% c(5L, 4L), label = paste(m, "status"))
     expect_lte(max(w), 1.5 + 1e-9, label = m)
     expect_equal(as.numeric(w)[2], 0, label = m)
@@ -87,7 +70,7 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
   d <- o$f$d
   expect_identical(o$r$status, 0L, label = paste(m, "status"))
   expect_lt(o$r$max_error, 1e-6, label = paste(m, "max_error"))
-  expect_lt(.returned_resid(o$w, o$f$df, o$f$tg), 1e-6, label = paste(m, "returned residual"))
+  expect_lt(gh1_mxe(o$w, o$f$df, o$f$tg), 1e-6, label = paste(m, "returned residual"))
   expect_lte(max(o$w), 3 + 1e-9, label = paste(m, "cap"))
   expect_equal(o$w[d == 0], rep(zero_at, sum(d == 0)), tolerance = 1e-9, label = paste(m, "zero rows"))
   expect_equal(sum(o$w), 20, tolerance = 1e-9, label = paste(m, "sum"))
@@ -106,12 +89,12 @@ test_that("1e unit mode: greenkhorn and greg keep the exit invariants", {
     o <- .run1e(m)
     expect_lte(max(o$w), 3 + 1e-9, label = m)
     expect_equal(o$w[o$f$d == 0], rep(0, 4), label = m)
-    .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg), m)
+    .expect_resid(o$r$max_error, gh1_mxe(o$w, o$f$df, o$f$tg), m)
   }
   expect_equal(sum(.run1e("greg")$w), 20, tolerance = 1e-9)
 })
 
-test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, seven methods meet the targets", {
+test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, the other methods meet the targets", {
   for (m in .met_methods) {
     o <- .run1e(m, lo = 0.2)
     .expect_1e_met(o, m, zero_at = 0.2)
@@ -119,10 +102,10 @@ test_that("1e unit mode, min_weight 0.2: zero rows end at the floor, seven metho
   }
   o <- .run1e("greenkhorn", lo = 0.2)
   expect_lte(max(o$w), 3 + 1e-9)
-  .expect_resid(o$r$max_error, .returned_resid(o$w, o$f$df, o$f$tg), "greenkhorn")
+  .expect_resid(o$r$max_error, gh1_mxe(o$w, o$f$df, o$f$tg), "greenkhorn")
 })
 
-test_that("a cell of design-weight-0 rows is a point box in both modes, all nine methods", {
+test_that("a cell of design-weight-0 rows is a point box in both modes, every method", {
   df <- data.frame(a = factor(rep(c("x", "y"), each = 10)),
                    b = factor(rep(rep(c("p", "q"), each = 5), 2)))
   d <- c(0.7, 1.3, 0.9, 1.8, 0.6, 1.1, 1.6, 1.2, 0.8, 1.4, 0.5, 1.9, 1.0, 0.75, 1.25, rep(0, 5))
@@ -180,7 +163,7 @@ test_that("xxyy unit cap 1.5: ORIS reports its best", {
   expect_true(r$status == 6L, label = paste(m, "status"))
   expect_lte(max(w), 1.5 + 1e-9, label = m)
   expect_equal(as.numeric(w)[2], 0, label = m)
-  .expect_resid(r$max_error, .returned_resid(as.numeric(w), df, tg), m)
+  .expect_resid(r$max_error, gh1_mxe(as.numeric(w), df, tg), m)
 })
 
 test_that("oris: a capacity below n at max_weight stops at preentry", {
@@ -207,9 +190,9 @@ test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentin
 # reject the metric (GH1-F23, test-best-reached-per-solver.R).
 # ---------------------------------------------------------------------------
 
-.f13 <- function(m, conv, cap = 5, it = 500L, f = .skewed(), ...) {
-  w <- suppressWarnings(harvest(f$df, f$tg, method = m, bounds_mode = "cell",
-         design_weights = f$d, max_weight = cap, min_weight = 0, max_iterations = it,
+.f13 <- function(m, conv, cap = 5, it = 500L, f = .br_skewed(), ...) {
+  w <- suppressWarnings(harvest(f$d, f$tg, method = m, bounds_mode = "cell",
+         design_weights = f$dw, max_weight = cap, min_weight = 0, max_iterations = it,
          convergence = conv, attach_weights = FALSE, ...))
   attr(w, "result")
 }

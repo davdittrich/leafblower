@@ -2,25 +2,19 @@
 # obs expansion, finalize_weights_buf), so a status-0 exit meets the
 # tolerance on the returned weights and best_error describes best_weights.
 
-max_err <- function(w, df, tg) {
-  W <- sum(w)
-  max(vapply(names(tg), function(v)
-    max(abs(tapply(w, df[[v]], sum)[names(tg[[v]])] / W - tg[[v]])), 0))
-}
-
 test_that("oris status-0 exit meets the absolute tolerance on the returned weights", {
   df <- data.frame(v = factor(c("x", "y", "y", "y")))
   tg <- list(v = c(x = .63, y = .37))
   r <- suppressWarnings(harvest(df, tg, method = "oris", max_weight = 2.5,
                                 convergence = list(metric = "max_err", absolute = .002)))
   a <- attr(r, "result")
-  ret <- max_err(r$weights, df, tg)
+  ret <- gh1_mxe(r$weights, df, tg)
   # x <= 2.5 of n = 4 caps its share at .625: no capped weights reach .002, so
   # the solver must not claim success (before S2b: status 0, returned .005).
   expect_true(a$status != 0L || ret <= .002,
               label = sprintf("status %d with returned max_err %.4g", a$status, ret))
   .expect_resid(a$max_error, ret)
-  .expect_resid(a$best_error, max_err(a$best_weights, df, tg))
+  .expect_resid(a$best_error, gh1_mxe(a$best_weights, df, tg))
   expect_true(all(a$best_weights <= 2.5 + 1e-12))
 })
 
@@ -44,9 +38,9 @@ test_that("unit mode, unequal design weights: reported errors equal the returned
     lab <- paste("min_weight", v$lo)
     # Reported max_error is the returned weights' (T1); best_error is the
     # returned best_weights' (before S2b: the unprojected iterate, 13% to 100% off).
-    .expect_resid(a$max_error, max_err(r$weights, df, tg), lab)
+    .expect_resid(a$max_error, gh1_mxe(r$weights, df, tg), lab)
     expect_gt(sum(a$best_weights), 0)
-    .expect_resid(a$best_error, max_err(a$best_weights, df, tg), lab)
+    .expect_resid(a$best_error, gh1_mxe(a$best_weights, df, tg), lab)
     expect_true(all(a$best_weights >= v$lo - 1e-12 & a$best_weights <= 4 + 1e-12), label = lab)
   }
 })
@@ -60,6 +54,6 @@ test_that("solvable capped oris still exits on the criterion within tolerance", 
   a <- attr(r, "result")
   expect_identical(a$status, 0L)
   expect_identical(a$convergence_used$convergence_reason, "criterion")
-  expect_lte(max_err(r$weights, df, tg), 1e-8)
+  expect_lte(gh1_mxe(r$weights, df, tg), 1e-8)
   expect_lte(max(r$weights), 1.48 + 1e-12)
 })

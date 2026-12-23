@@ -93,12 +93,7 @@ test_that("raking SRAA (accelerate=TRUE) returns real diagnostics, not zeros (CR
   w <- suppressWarnings(harvest(df, tg, method = "raking", accelerate = TRUE,
                                 max_iterations = 500L, attach_weights = FALSE))
   r <- attr(w, "result")
-  W <- sum(w)
-  kl_ref <- max(vapply(names(tg), function(v) {
-    Sp <- tapply(w, df[[v]], sum)[names(tg[[v]])] / W; T <- tg[[v]]
-    gh1_kl(T, Sp)
-  }, numeric(1)))
-  expect_equal(r$kl, kl_ref, tolerance = 1e-7)
+  expect_equal(r$kl, gh1_kl_max(w, df, tg), tolerance = 1e-7)
   expect_true(is.finite(r$mean_error) && is.finite(r$grake_norm) &&
               is.finite(r$l1_weight_change))
 })

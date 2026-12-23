@@ -28,9 +28,7 @@ test_that("oris reaches a capped solution whose cap binds hard", {
   expect_capped_fit(d, tg, 2, "2 x 2")
 })
 
-test_that("oris meets the gen(2) and gen(3) capped targets at cap 4", {
-  for (v in 2:3) {
-    g <- gh1_gen(v)
-    expect_capped_fit(g$d, gh1_targets_capped(g), 4, paste0("gen(", v, ")"))
-  }
+test_that("oris meets the capped targets of 200,000 and 400,000 rows at cap 4", {
+  for (g in list(gh1_gen(200000, 24, 1002), gh1_gen(400000, 40, 1003)))
+    expect_capped_fit(g$d, gh1_targets_capped(g), 4, paste("gen", nrow(g$d)))
 })

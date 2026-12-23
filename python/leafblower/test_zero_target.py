@@ -14,9 +14,8 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
+from leafblower.test_helpers import METHODS
 
-METHODS = ["oris", "raking", "greenkhorn", "sinkhorn", "chebyshev", "greg",
-           "logit", "newton_kl"]
 pytestmark = pytest.mark.parametrize("mode", ["cell", "unit"])
 
 

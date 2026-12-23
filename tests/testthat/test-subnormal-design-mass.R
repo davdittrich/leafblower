@@ -199,10 +199,7 @@ test_that("oris keeps a cell mass below exp(-700) exact (R28)", {
 })
 
 test_that("oris fits exactly with a zero-target category and min_weight 0 (D2p)", {
-  i <- 0:299
-  fx <- f6_two(i %% 3L, i %% 2L, .2 + (37 * i) %% 11,
-               list(a = c("0" = .6, "1" = .4, "2" = 0), b = c("0" = .5, "1" = .5)),
-               min_weight = 0, max_weight = 50)
+  fx <- c(gh1_d2p(), list(args = list(min_weight = 0, max_weight = 50)))
   m <- "oris"
   # max_err: a max_error of 1e-11 changes marginal_kl by about 1e-22, which cannot rank sweeps.
   r <- f6_run(fx, m, convergence = list(metric = "max_err"))

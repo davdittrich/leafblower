@@ -99,7 +99,7 @@ test_that("greg meets a tolerance at rounding level and reports its exit", {
 })
 
 test_that("greg reaches the optimum of a many-margin problem before the budget", {
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   for (cap in c(2, 4)) {
     r <- .gq(g$d, g$tg, cap = cap, it = 200L)
     expect_identical(r$status, 5L, label = paste("cap", cap))
@@ -110,7 +110,7 @@ test_that("greg reaches the optimum of a many-margin problem before the budget",
 })
 
 test_that("greg stops at the optimum when a zero target empties cells", {
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   w <- withr::with_seed(1, rlnorm(nrow(g$d), 0, 1.5))
   w[g$d$m_rwag %in% levels(g$d$m_rwag)[1:20]] <- 0
   w <- gh1_waterfill(w, 4, nrow(g$d))

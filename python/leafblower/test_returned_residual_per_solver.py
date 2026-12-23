@@ -17,22 +17,7 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
-
-METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-           "greg", "oris"]
-
-
-def _returned_resid(w, df, target):
-    W = float(np.sum(w))
-    worst = 0.0
-    for v, tv in target.items():
-        col = df[v].astype(str).to_numpy()
-        for c, t in tv.items():
-            obs = float(w[col == c].sum())
-            r = abs(obs / W - t)
-            worst = max(worst, r)
-    return worst
-
+from leafblower.test_helpers import METHODS, max_err
 
 def _fixture():
     rng = np.random.default_rng(7)
@@ -61,12 +46,10 @@ def test_reported_max_error_is_the_returned_residual(method, mode, cap):
     out = _run(df, target, method, mode, d, cap)
     w = np.asarray(out["weights"], dtype=np.float64)
     r = out["result"]
-    assert r["max_error"] == pytest.approx(_returned_resid(w, df, target),
+    assert r["max_error"] == pytest.approx(max_err(w, df, target),
                                            rel=1e-10, abs=1e-14)
-    # The re-gate (greenkhorn, logit) never leaves an OK status above tol_abs, in either
-    # mode (ORIS: GH1-T4b; the other solvers' status rules are unchanged).
-    if method in ("greenkhorn", "logit"):
-        assert r["status"] != 0 or r["max_error"] <= 1e-6
+    # No method leaves status 0 above the tolerance.
+    assert r["status"] != 0 or r["max_error"] <= 1e-6
 
 
 @pytest.mark.parametrize("method", ["raking", "greenkhorn", "sinkhorn", "chebyshev", "greg", "logit"])
@@ -77,7 +60,7 @@ def test_xxyy_probe_reports_the_returned_error(method):
     w = np.asarray(out["weights"], dtype=np.float64)
     # GH1-F15: the zero row sits at 0, so x holds 1.5 of the 2 it needs and the problem is
     # infeasible in the box. Each solver reports its own best (no common value).
-    assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, target),
+    assert out["result"]["max_error"] == pytest.approx(max_err(w, df, target),
                                                        rel=1e-10)
     assert out["result"]["status"] in (5, 4)
     assert w.max() <= 1.5 + 1e-9
@@ -115,7 +98,7 @@ def _expect_1e_met(o, m, zero_at):
     w, r, df, d, tg = o
     assert r["status"] == 0, m
     assert r["max_error"] < 1e-6, m
-    assert _returned_resid(w, df, tg) < 1e-6, m
+    assert max_err(w, df, tg) < 1e-6, m
     assert w.max() <= 3 + 1e-9, m
     np.testing.assert_allclose(w[d == 0], zero_at, atol=1e-9, rtol=0)
     assert abs(w.sum() - 20) < 20 * 1e-9, m
@@ -134,7 +117,7 @@ def test_1e_unit_exit_invariants(method):
     w, r, df, d, tg = _run1e(method)
     assert w.max() <= 3 + 1e-9
     np.testing.assert_allclose(w[d == 0], 0.0, atol=1e-12)
-    assert r["max_error"] == pytest.approx(_returned_resid(w, df, tg), rel=1e-10, abs=1e-14)
+    assert r["max_error"] == pytest.approx(max_err(w, df, tg), rel=1e-10, abs=1e-14)
     if method == "greg":
         assert abs(w.sum() - 20) < 1e-9
 
@@ -149,7 +132,7 @@ def test_1e_unit_min_weight_floor(method):
 def test_1e_greenkhorn_min_weight_invariants():
     w, r, df, d, tg = _run1e("greenkhorn", lo=0.2)
     assert w.max() <= 3 + 1e-9
-    assert r["max_error"] == pytest.approx(_returned_resid(w, df, tg), rel=1e-10, abs=1e-14)
+    assert r["max_error"] == pytest.approx(max_err(w, df, tg), rel=1e-10, abs=1e-14)
 
 
 @pytest.mark.parametrize("mode", ["cell", "unit"])
@@ -200,7 +183,7 @@ def test_xxyy_oris_reports_best():
     assert out["result"]["status"] == 6
     assert w.max() <= 1.5 + 1e-9
     assert w[1] == 0.0
-    assert out["result"]["max_error"] == pytest.approx(_returned_resid(w, df, tg),
+    assert out["result"]["max_error"] == pytest.approx(max_err(w, df, tg),
                                                        rel=1e-10, abs=1e-14)
 
 
