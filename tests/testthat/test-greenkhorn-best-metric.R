@@ -25,7 +25,7 @@ feasible_targets <- function() {
        b = c(x = 0.5, y = 0.5))
 }
 
-test_that("CXX.2: greenkhorn default-metric feasible problem converges (no regression)", {
+test_that("CXX.2: greenkhorn and sinkhorn meet a feasible problem at the default metric", {
   # The default convergence metric of greenkhorn and sinkhorn is "marginal_kl"; on a
   # feasible problem it goes to 0, so best_error/max_error collapse to ~0.
   for (method in c("greenkhorn", "sinkhorn")) {

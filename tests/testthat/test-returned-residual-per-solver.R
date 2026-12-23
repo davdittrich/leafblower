@@ -80,7 +80,7 @@ test_that("xxyy probe: start (2,0,1,1), unit cap 1.5 reports the returned error"
 
 .met_methods <- c("raking", "sinkhorn", "oris", "chebyshev", "logit", "newton_kl")
 
-test_that("1e unit mode: the cell box counts supported rows, seven methods meet the targets", {
+test_that("1e unit mode: the cell box counts supported rows, the other methods meet the targets", {
   for (m in .met_methods) .expect_1e_met(.run1e(m), m, zero_at = 0)
 })
 
@@ -123,7 +123,7 @@ test_that("a cell of design-weight-0 rows is a point box in both modes, every me
 
 # --- capacity verdicts (owner decision Q1) ---------------------------------
 
-test_that("unit capacity below n stops at entry for all nine methods; cell mode still runs", {
+test_that("unit capacity below n stops at entry for every method; cell mode still runs", {
   df <- data.frame(g = factor(c("x", "x", "y", "y")))
   tg <- list(g = c(x = .5, y = .5))
   d <- c(1, 0, 1, 0)

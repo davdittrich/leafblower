@@ -71,11 +71,9 @@ def _r_weights(data_csv, targets_json, method, out_csv, max_iter=1000):
     return pd.read_csv(out_csv)["weight"].to_numpy()
 
 
-# All eight non-AUTO rk_algorithm_t solvers (leafblower.h) on the shared
-# four-margin synthetic fixture at default bounds. chebyshev also has a
-# dedicated test further below in this file (test_chebyshev_default_tol_parity
-# asserts the warm-start floor mirror invariant); its entry here is additive
-# plain weight-vector coverage.
+# Every non-AUTO rk_algorithm_t solver (leafblower.h) on the shared
+# four-margin synthetic fixture at default bounds. chebyshev also has
+# test_chebyshev_default_tol_parity below, which compares status and iterations.
 # Slots 2 (removed lbfgsb), 7 (withdrawn Epic-K cp) and 8 (removed oris_soft)
 # are permanently reserved holes and intentionally absent; "auto" is not a solver.
 @pytest.mark.skipif(not RSCRIPT_AVAILABLE, reason="Rscript not found")
@@ -220,8 +218,7 @@ def test_chebyshev_default_tol_parity(tmp_path):
 
     # --- Identical iter count ---
     assert iters_r == iters_py, (
-        f"chebyshev: iter count mismatch — R={iters_r}, Python={iters_py} "
-        "(warm-start floor mismatch between r_bridge.cpp and c_api.cpp?)"
+        f"chebyshev: iter count mismatch — R={iters_r}, Python={iters_py}"
     )
 
     # --- Weight vector parity ---
@@ -232,7 +229,5 @@ def test_chebyshev_default_tol_parity(tmp_path):
     print(f"  chebyshev: max|w_R - w_Py| = {max_abs_diff:.2e}")
     assert max_abs_diff < 1e-6, (
         f"chebyshev parity FAIL: max|w_R - w_Py| = {max_abs_diff:.2e} >= 1e-6 "
-        f"(iters_R={iters_r}, iters_Py={iters_py}; "
-        "check warm-start floor in c_api.cpp:359 — must match r_bridge.cpp:648 floor=5; "
-        "see T4 fix b60a3fd)"
+        f"(iters_R={iters_r}, iters_Py={iters_py})"
     )
