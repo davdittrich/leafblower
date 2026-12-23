@@ -145,10 +145,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         }
         if (total_row) p.b[nct] = st.n - std::accumulate(p.w.begin(), p.w.end(), 0.0);
     };
-    auto dot = [](const std::vector<double>& x, const std::vector<double>& y) {
-        return std::inner_product(x.begin(), x.end(), y.begin(), 0.0);
-    };
-
     auto norm = [](const std::vector<double>& x) {  // the squares of a residual below 1e-162 are 0
         double top = 0.0, s = 0.0;
         for (double v : x) top = std::max(top, std::fabs(v));
@@ -164,7 +160,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     if (be.offer(at.w, 0)) best_z = at.z;  // no Newton step yet
     std::vector<double> d(nr), J(nr);
     const double damp = any_na ? std::max(0.25, std::sqrt(2.0 * K + 1.0) / 33.0) : 0.25;
-    double resid_sq = dot(at.b, at.b);
+    double resid_sq = std::inner_product(at.b.begin(), at.b.end(), at.b.begin(), 0.0);
     for (int iter = 0; iter < st.inner_max_iter; iter++) {
         res.base.iterations = iter + 1;
 
@@ -207,13 +203,13 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         // at its start. dw/dz changes by at most the factor exp(|dz|) along the step, and a step that
         // passes raises F when no z moves by more than 33. The squared residual is no merit function:
         // near a bound N is almost singular and |b|^2 is flat far from the solution, where F still rises.
-        const double slope = dot(at.b, d);
+        const double slope = std::inner_product(at.b.begin(), at.b.end(), d.begin(), 0.0);
         for (double alpha = 1.0;; alpha *= 0.5) {
             for (int j = 0; j < nr; j++) trial.lambda[j] = at.lambda[j] + alpha * d[j];
             evaluate(trial);
-            if (!(dot(trial.b, d) < -0.1 * slope)) break;  // also ends on NaN
+            if (!(std::inner_product(trial.b.begin(), trial.b.end(), d.begin(), 0.0) < -0.1 * slope)) break;  // also ends on NaN
         }
-        const double trial_sq = dot(trial.b, trial.b);
+        const double trial_sq = std::inner_product(trial.b.begin(), trial.b.end(), trial.b.begin(), 0.0);
         if (!std::isfinite(trial_sq)) {
             failed = "line search";
             break;
