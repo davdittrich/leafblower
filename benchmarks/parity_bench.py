@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # benchmarks/parity_bench.py
 # Python side of R-Python parity benchmark on stepstone fulldata.
-# All methods, defaults (per-method natural metric, mirrored from R harvest),
-# tol=1e-4. Saves per-method weights to feather for cross-language comparison.
+# All methods, tol=1e-4, the default metric of each method (src/calib_dispatch.hpp).
+# Saves per-method weights to feather for cross-language comparison.
 
 import sys, time, json, math, csv, statistics
 from pathlib import Path
@@ -24,7 +24,7 @@ MAX_IT  = 3000
 MAX_WT  = 5.0
 TOL     = 1e-4
 NREPS   = 3
-DEF     = {"tol": TOL}   # defaults: per-method natural metric (harvest.py switch)
+DEF     = {"tol": TOL}   # the default metric of each method
 
 WDIR.mkdir(parents=True, exist_ok=True)
 

@@ -221,6 +221,11 @@ struct RowBounds {
     }
 };
 
+/// The ONE grouping rule: rows with equal category tuples form a cell, and a missing category
+/// (-1) sorts after the last one. Fills cell_of and returns the number of cells.
+int group_rows(int n, int K, const int32_t* const* group_ids, const int* cat_counts,
+               std::vector<int>& cell_of);
+
 // Build cell table from group_ids. Returns 0 on success, -1 on invalid dims (K > 64, or K <= 0 / n <= 0).
 // Caller owns all input memory; function allocates output vectors.
 // NA (group_ids[k][i] = -1) forms its own cells and stays -1 in g_per_cell. Readers skip g < 0.

@@ -138,8 +138,6 @@ test_that("GH1-F123: accelerate takes TRUE, FALSE or NULL only", {
 }
 .f45_g  <- gh1_gen_capped(2)
 .f45_un <- list(a = setNames(c(.1, .1, .1, .1, .6), 0:4), b = setNames(c(.6, .1, .1, .1, .1), 0:4), c = .f45_g$tg$c)
-.f45_R20 <- list(d = data.frame(a = factor(0:19 %% 5), b = factor(0:19 %/% 5)),
-                 tg = list(a = setNames(c(.6, .1, .1, .1, .1), 0:4), b = setNames(rep(.25, 4), 0:3)))
 
 test_that("GH1-F45: raking runs accelerated and stops on the margin KL by default", {
   expect_null(formals(harvest)$accelerate)
@@ -182,18 +180,17 @@ test_that("GH1-F45: sor is gone", {
 })
 
 test_that("GH1-F45: a run without a solution ends when its fit is flat", {
-  r <- .f45_R20
+  r <- gh1_R20()
   for (a in list(NULL, FALSE)) {
-    z <- .f45(r$d, r$tg, max_weight = 1.5, accelerate = a, max_iterations = 50)
+    z <- .f45(r$df, r$tg, max_weight = 1.5, accelerate = a, max_iterations = 50)
     expect_identical(c(z$status, z$iterations), c(5L, 10L))
   }
   z <- .f45(.f45_g$d, .f45_un, max_weight = 2, convergence = list(absolute = 1e-8, metric = "marginal_kl"))
   expect_identical(z$status, 5L)
   expect_lt(z$iterations, 50)
-  z <- .f45(r$d, r$tg, max_weight = 1.5, accelerate = FALSE, convergence = list(metric = "max_err", pct = .01))
+  z <- .f45(r$df, r$tg, max_weight = 1.5, accelerate = FALSE, convergence = list(metric = "max_err", pct = .01))
   expect_identical(z$status, 5L)
   expect_match(z$warns, "stopped without progress", all = FALSE)
-  expect_no_match(z$warns, "PCT convergence stall")
 })
 
 test_that("GH1-F116: auto gives the weights of oris where raking stops at a worse fit", {

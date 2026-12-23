@@ -68,8 +68,7 @@ The unit is one sweep over all margins. \code{"raking"} also counts the sweeps t
 \code{accelerate} rejects. \code{"greenkhorn"} counts single margin steps, and with
 \code{accelerate = TRUE} evaluations of as many steps as there are margins.
 \code{"oris"} with the metric \code{marginal_kl} lowers the margin KL further when its
-sweeps stall. The sweeps and this refinement each count from the sweep where the refinement
-starts. If no proof ends the sweeps, both can use the rest of \code{max_iterations}.}
+sweeps stall. Sweeps and refinement steps count together.}
 
 \item{start_weights}{Starting weights vector or NULL (uniform). Any positive scale:
 the core scales them to sum n.}
@@ -129,11 +128,6 @@ the core scales them to sum n.}
   prove that no weights within the bounds meet the tolerance. The value of the metric can then be higher than
   after all of \code{max_iterations}. There is no such proof for \code{l1_weight}.
 
-  \strong{chi2 cross-solver note:} chi2 is not directly comparable
-  across methods. ORIS uses unnormalized cell mass as \code{W_total};
-  raking uses \code{n}. Use chi2 as a convergence criterion
-  within one method; do not compare values across methods.
-
   \strong{chebyshev note:} \code{method="chebyshev"} minimizes the largest margin error. Many
   weights can share the smallest such error; it returns those with (nearly) the lowest margin KL. This choice is
   made at the error that the first part of the run reached: a slightly larger error can allow a much lower KL, and
@@ -189,7 +183,8 @@ ordinary level.}
 
 \item{auto_collapse}{When \code{TRUE}, automatically merge rare categories
 (target proportion < 0.01 or fewer than 30 observations) into an
-\code{"__other__"} bin across all target variables. Default \code{FALSE}.}
+\code{"__other__"} bin across all target variables. The returned column keeps its
+values. Default \code{FALSE}.}
 
 \item{collapse_vars}{Optional character vector of target variable names to
 collapse. When supplied it \emph{always} takes effect (rare categories in
@@ -218,9 +213,7 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
         \item \code{status}: integer status code. 0=converged (RK_OK): the run's
           selected convergence metric, computed on the returned weights, meets its
           tolerance, and the \code{convergence} rule is met;
-          1=numerical failure or rejected result (RK_ERR_NOCONV). When a log-space
-          overflow stops \code{"oris"}, the best weights
-          reached before it are returned;
+          1=numerical failure or rejected result (RK_ERR_NOCONV);
           2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
           4=\code{max_iterations} spent before the convergence criterion was met
           (RK_ERR_BUDGET);
@@ -241,10 +234,8 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           scaled to mean 1.
         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
           With \code{metric = "l1_weight"} it is the change of the returned sweep and
-          equals \code{best_error}. With another metric it is measured over the last
-          convergence-check interval: sum|dX|/W_input (total input weight) for
-          \code{oris}, and sum|dw|/n for \code{sinkhorn}. For \code{raking} it is the
-          change sum|dw|/n of the last sweep that counts.
+          equals \code{best_error}. With another metric it is the change of the last sweep of
+          \code{oris} and \code{sinkhorn}, and of the last one that counts of \code{raking}.
           Computed start-to-final (calibrated minus input,
           sum|dw|/n) for \code{logit}. Reported as \code{0} for \code{greg},
           \code{chebyshev}, \code{newton_kl}, and \code{greenkhorn} (not tracked
@@ -266,10 +257,11 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           (\code{convergence_used$metric}) for the returned weights. Every method
           scores the start weights and its iterates on the weights it
           would return at that point (\code{sum(w)=n}, then the bounds step) and returns
-          the best one. \code{best_iter} is its iteration (0 = the start weights), and a
+          the best one. \code{best_iter} is its iteration (0 = the start or design weights), and a
           larger \code{max_iterations} never returns a worse value. Exception: \code{"oris"} stops when it proves that
           no weights within the caps meet the targets, and can then return a margin KL up to
-          about .1% higher. \code{"sinkhorn"} and
+          about .1% higher. Its sweeps also win over weights with a lower margin KL once they meet the tolerance.
+          \code{"sinkhorn"} and
           \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
           other methods every iteration. For \code{"l1_weight"} it is the smallest weight
           change of one sweep, not a property of \code{best_weights}.

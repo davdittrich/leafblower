@@ -12,7 +12,7 @@
 # One margin a with rows x, z (, z) and no fit: the target of z is 0.
 .f20_a <- function(...) data.frame(a = factor(c(...), levels = c("x", "z")))
 
-test_that("T1: a feasible unit-mode 2x2 table with unequal design keeps total n, all nine methods", {
+test_that("T1: a feasible unit-mode 2x2 table with unequal design keeps total n, every method", {
   df <- data.frame(A = factor(c("a1", "a1", "a2", "a2")), B = factor(c("b1", "b2", "b1", "b2")))
   tg <- list(A = c(a1 = .625, a2 = .375), B = c(b1 = .625, b2 = .375))
   for (m in .f20_methods)
@@ -25,8 +25,7 @@ test_that("T2: a zero-target cell beside full cells takes the rest of n; no run 
              b1 = data.frame(m1 = c("zero", "one", "one", "one"), m2 = c("one", "zero", "one", "one")))
   for (f in names(df)) for (mode in .f20_modes) for (m in .f20_methods) {
     lab <- paste(f, m, mode)
-    w <- tryCatch(.f20_run(df[[f]], tg, m, mode), error = function(e) NULL)
-    if (is.null(w)) next
+    w <- .f20_run(df[[f]], tg, m, mode)
     .expect_total_n(w, 4, lab)
     expect_false(.f20_status(w) == 0L, label = lab)
   }
@@ -57,7 +56,7 @@ test_that("T5: a cap below the target share keeps total n in unit mode", {
                              max_weight = 2), 3, m)
 })
 
-test_that("T6: a capacity 3e-7 below n stops at entry, both modes, all nine methods", {
+test_that("T6: a capacity 3e-7 below n stops at entry, both modes, every method", {
   df <- data.frame(a = factor(c("x", "y", "y")))
   for (mode in .f20_modes) for (m in .f20_methods)
     expect_error(.f20_run(df, list(a = c(x = 1 / 3, y = 2 / 3)), m, mode, max_weight = .9999999),

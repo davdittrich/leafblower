@@ -9,9 +9,9 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
-from leafblower.test_budget_status_per_solver import _capped, _r20
+from leafblower.test_helpers import capped, unmet_r20
 
-(G, TG, _), _, _ = _capped(2.)
+(G, TG, _), _, _ = capped(2.)
 UNMET = {"a": dict(zip("01234", (.1, .1, .1, .1, .6))), "b": dict(zip("01234", (.6, .1, .1, .1, .1))),
          "c": TG["c"]}
 
@@ -55,7 +55,7 @@ def test_sor_is_gone():
 
 @pytest.mark.parametrize("accelerate", [None, False])
 def test_a_run_without_a_solution_ends_when_its_fit_is_flat(accelerate):
-    df, tg, _ = _r20()
+    df, tg, _ = unmet_r20()
     r = _fit(df, tg, 1.5, accelerate=accelerate, max_iterations=50)[1]
     assert (r["status"], r["iterations"]) == (5, 10)
 

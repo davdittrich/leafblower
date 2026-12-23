@@ -42,7 +42,7 @@ test_that("oris reaches the lowest margin KL within the caps (S)", {
 })
 
 test_that("oris fits survey-like margins better than its sweeps alone (gen_small)", {
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   expect_lte(.rf_kl(.rf_run(g, 4), g), .0175767)
 })
 
@@ -100,4 +100,27 @@ test_that("a larger budget never raises the margin KL (gh1_k5)", {
   k <- gh1_k5(1)
   s <- vapply(20:40, function(b) .rf_kl(.rf_run(k, 10, b), k), 0)
   expect_lte(max(diff(s)), gh1_slack(300, 5))
+})
+
+test_that("sweeps and refinement steps share max_iterations", {
+  d <- data.frame(p = c("a", "b", "a", "b"), q = c("x", "y", "y", "z"))
+  f <- list(d = d, tg = list(p = c(a = .75, b = .25), q = c(x = .5, y = .375, z = .125)))
+  # The answer needs 100 sweeps and 46 refinement steps.
+  r <- attr(harvest(d, f$tg, method = "oris", design_weights = c(1, 1, 1e-40, 1e-40), max_weight = 20,
+                    max_iterations = 200, attach_weights = FALSE), "result")
+  expect_identical(c(r$status, r$iterations), c(0L, 146L))
+})
+
+test_that("auto starts no newton_kl run when oris proves with its last step that the targets are out of reach", {
+  f <- .rf_U()
+  run <- function(method, budget) {
+    log <- capture.output(w <- suppressWarnings(harvest(f$d, f$tg, method = method, max_weight = 1.5, max_iterations = budget,
+                                                        verbose = 1, attach_weights = FALSE)))
+    list(log = log, r = attr(w, "result"))
+  }
+  steps <- run("oris", 1000)$r$iterations
+  a <- run("auto", steps)
+  expect_identical(a$r$status, 4L)
+  expect_true(any(grepl("AUTO->ORIS", a$log)))
+  expect_false(any(grepl("newton_kl", a$log)))
 })

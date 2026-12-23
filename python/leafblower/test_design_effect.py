@@ -41,3 +41,29 @@ def test_design_effect_4arg_r_parity():
     # constant in the column space the calibration model reproduces every group mean
     # exactly, so u = [0, 0, 0] (perfect fit) and sigma2_u = 0 -> deff_H = 0.
     assert abs(d) < 1e-12
+
+
+def test_levels_without_rows_and_one_level_margins():
+    """Only the names of the levels count; the values of the target are not read."""
+    rng = np.random.default_rng(6)
+    n = 60
+    df = pd.DataFrame({"a": rng.integers(1, 4, n), "b": rng.choice(["p", "q"], n), "one": "k"})
+    w, y = rng.uniform(.5, 2, n), rng.normal(size=n)
+    tg = {"a": {1: 1, 2: 1, 3: 1}, "b": {"p": 1, "q": 1}}
+    want = design_effect(w, y, df, tg)
+    assert design_effect(w, y, df, {"a": {0: 1, 1: 1, 9: 1, 2: 1, 3: 1}, "b": tg["b"]}) == want
+    many = {"a": {**tg["a"], **{f"e{i}": 0 for i in range(50000)}}, "b": tg["b"]}  # level x level: 10 GB
+    assert design_effect(w, y, df, many) == want
+    assert design_effect(w, y, df, {**tg, "one": {"k": 1}}) == pytest.approx(want, rel=1e-12)
+    # integer codes that pandas stores as floats match integer keys
+    assert design_effect(w, y, df.astype({"a": float}), tg) == want
+
+
+def test_the_binding_rejects_short_vectors():
+    from leafblower._leafblower import _design_effect as raw
+    w, ids = np.ones(4), np.array([0, 1, 0, 1], dtype=np.int32)
+    for args in ((np.ones(3), [ids], [2]), (np.ones(4), [ids[:3]], [2]), (np.ones(4), [ids], [])):
+        with pytest.raises(ValueError, match="length"):
+            raw(w, *args)
+    with pytest.raises(ValueError, match=r"group_ids\[0\]\[1\]=1 out of range"):
+        raw(w, np.ones(4), [ids], [1])

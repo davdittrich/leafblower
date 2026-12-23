@@ -62,20 +62,6 @@ if (!exists("margin_stats", mode = "function")) {
   stop(cond)
 }
 
-# ---- peak RSS -----------------------------------------------------------
-
-#' High-water-mark RSS in bytes (contract.md Section 2.7), Linux
-#' /proc/self/status:VmHWM. Returns NA_real_ if unavailable (non-Linux).
-.comp_peak_rss_bytes <- function() {
-  path <- "/proc/self/status"
-  if (!file.exists(path)) return(NA_real_)
-  lines <- readLines(path, warn = FALSE)
-  hwm <- grep("^VmHWM:", lines, value = TRUE)
-  if (length(hwm) == 0) return(NA_real_)
-  kb <- as.numeric(regmatches(hwm, regexpr("[0-9]+", hwm)))
-  kb * 1024
-}
-
 # ---- weights_ref parquet convention ------------------------------------
 
 #' weights/<solver>__<problem>__t<thread>__<build>.parquet (matches
@@ -197,6 +183,24 @@ if (!exists("margin_stats", mode = "function")) {
   list(X = X, X_all = X_all, treat = c(rep(0, n), 1))
 }
 
+# ---- weight bounds ----------------------------------------------------------
+# problem$bounds are bounds on the weight w (.comp_run checks them so), but the
+# packages bound the ratio w / d. One ratio box states them only for a constant d;
+# `on_weights` is for a package that takes bounds on the weight itself.
+.comp_bounds <- function(problem, adapter, on_weights = FALSE) {
+  b <- c(low = problem$bounds$min, upp = problem$bounds$max)
+  if (!all(is.finite(b))) {
+    .comp_bad_arg(sprintf("%s: logit requires finite bounds on both sides", adapter))
+  }
+  if (on_weights) return(b)
+  d <- unique(problem$design_weights)
+  if (length(d) != 1L) {
+    .comp_bad_arg(sprintf("%s: bounds on w / d cannot express bounds on w for unequal design weights",
+                          adapter))
+  }
+  b / d
+}
+
 # ---- family -> native-method dispatch ------------------------------------
 # icarus/laeken/ReGenesees/GECal(entropy)/WeightIt(delegate method) each wrap
 # THREE (or two) distance families behind ONE registry id + a native
@@ -236,9 +240,13 @@ if (!exists("margin_stats", mode = "function")) {
 
   result <- tryCatch({
     r <- solve_fn(problem)
-    if (length(r$weights) != n) {
-      stop(sprintf("adapter '%s' returned weights of length %d, expected n=%d",
-                    solver_id, length(r$weights), n))
+    # No usable weights is a hard failure (contract.md Section 2.4); a package
+    # signals it with NULL, NA or Inf.
+    if (length(r$weights) != n ||
+        (!r$status %in% c("bad_arg", "infeasible") && !all(is.finite(r$weights)))) {
+      stop(paste(c(sprintf("adapter '%s' returned no usable weights (%d finite of n=%d)",
+                            solver_id, sum(is.finite(r$weights)), n),
+                   r$error_message), collapse = ": "))
     }
     r
   }, comp_bad_arg_error = function(e) {
@@ -263,13 +271,11 @@ if (!exists("margin_stats", mode = "function")) {
   status <- result$status
   error_message <- result$error_message
 
-  hard_failure <- all(is.na(w))
   # bound-violation upgrade (unbounded competitor on a bounded problem): a solver
   # that self-reports "converged" but returns weights outside [L,U] is re-tagged.
-  if (!hard_failure && identical(status, "converged")) {
+  if (identical(status, "converged")) {
     eps <- 1e-8
-    viol <- any(w < problem$bounds$min - eps, na.rm = TRUE) ||
-      any(w > problem$bounds$max + eps, na.rm = TRUE)
+    viol <- any(w < problem$bounds$min - eps) || any(w > problem$bounds$max + eps)
     if (viol) status <- "bound_violation"
   }
   # converged = ALGORITHMIC convergence (the solver reached its fixed point / the
@@ -278,9 +284,9 @@ if (!exists("margin_stats", mode = "function")) {
   # no absolute target to reach: margin_linf is a FIT metric (reported with
   # marg_kl/ess/deff in the scored-run metrics phase), and solvers are compared
   # RELATIVELY (is leafblower/oris better than the competitors).
-  converged <- !hard_failure && identical(status, "converged")
+  converged <- identical(status, "converged")
 
-  peak_rss_bytes <- .comp_peak_rss_bytes()
+  peak_rss_bytes <- study_peak_rss_bytes()
 
   weights_ref <- .comp_weights_path(solver_id, problem$id, thread = thread, build = build,
                                      out_dir = out_dir)
@@ -300,7 +306,8 @@ if (!exists("margin_stats", mode = "function")) {
 # =============================================================================
 # survey::calibrate -- raking / linear / logit
 # hyperparams.json: maxit=50, epsilon=1e-7, force=FALSE; bounds required
-# (and problem-supplied) only for calfun="logit".
+# (and problem-supplied) only for calfun="logit", as bounds on the weight
+# (bounds.const=TRUE).
 # =============================================================================
 
 .comp_survey_solve <- function(problem, calfun) {
@@ -313,10 +320,8 @@ if (!exists("margin_stats", mode = "function")) {
   args <- list(design = des, formula = form, population = reg$totals,
                calfun = calfun, maxit = 50, epsilon = 1e-7, force = FALSE)
   if (calfun == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("survey::calibrate calfun='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(problem$bounds$min, problem$bounds$max)
+    args$bounds <- .comp_bounds(problem, "survey::calibrate", on_weights = TRUE)
+    args$bounds.const <- TRUE
   }
 
   warned <- character(0)
@@ -347,26 +352,16 @@ run_survey_calibrate_logit <- function(problem) {
 # =============================================================================
 # sampling::calib -- linear / logit
 # hyperparams.json: max_iter=500; bounds c(low,upp) required (problem-supplied)
-# only for method="logit". NA in the returned g-weight vector signals
-# non-convergence (package convention, not an exception).
+# only for method="logit". A NULL return signals non-convergence (package
+# convention, not an exception).
 # =============================================================================
 
 .comp_sampling_solve <- function(problem, method) {
   fd <- .comp_fulldummy(problem)
   args <- list(Xs = fd$X, d = problem$design_weights, total = fd$totals,
                method = method, max_iter = 500)
-  if (method == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("sampling::calib method='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(low = problem$bounds$min, upp = problem$bounds$max)
-  }
+  if (method == "logit") args$bounds <- .comp_bounds(problem, "sampling::calib")
   g <- do.call(sampling::calib, args)
-  if (any(is.na(g))) {
-    return(list(weights = rep(NA_real_, length(g)), iterations = NA_integer_,
-                status = "no_conv",
-                error_message = "sampling::calib returned NA g-weight(s) (package's own non-convergence signal)"))
-  }
   list(weights = problem$design_weights * g, iterations = NA_integer_,
        status = "converged", error_message = NULL)
 }
@@ -506,6 +501,19 @@ run_ebal <- function(problem) .comp_run("ebal", problem, .comp_ebal_solve)
 # collinear-but-consistent system directly, unlike ebal).
 # =============================================================================
 
+# Outcome of an optweight fit, from the info of the solver that ran it: HiGHS
+# has `status_message`, SCS (entropy) and OSQP (l2) have `status`.
+.comp_optweight_status <- function(info) {
+  highs <- !is.null(info$status_message)
+  st <- if (highs) info$status_message else info$status
+  it <- suppressWarnings(as.integer(if (highs) info$info$simplex_iteration_count else info$iter))
+  status <- if (st %in% c("solved", "Optimal")) "converged"
+  else if (grepl("infeasible", st, ignore.case = TRUE)) "infeasible"
+  else "no_conv"
+  list(iterations = if (length(it) && !is.na(it)) it else NA_integer_, status = status,
+       error_message = if (status != "converged") paste0("optweight solver status: ", st))
+}
+
 .comp_optweight_solve <- function(problem, norm) {
   ph <- .comp_phantom(problem)
   treat <- factor(ifelse(ph$treat == 1, "target", "sample"), levels = c("sample", "target"))
@@ -515,23 +523,7 @@ run_ebal <- function(problem) .comp_run("ebal", problem, .comp_ebal_solve)
                                focal = "target", norm = norm, min.w = 1e-8)
   w <- as.numeric(fit$weights[treat == "sample"])
 
-  if (norm == "entropy") {
-    st <- fit$info$status
-    it <- suppressWarnings(as.integer(fit$info$iter))
-    status <- if (identical(st, "solved")) "converged"
-    else if (grepl("infeasible", st, fixed = TRUE)) "infeasible"
-    else "no_conv"
-    msg <- if (status != "converged") paste0("optweight (SCS) status: ", st) else NULL
-  } else {
-    st <- fit$info$status_message
-    it <- suppressWarnings(as.integer(fit$info$info$simplex_iteration_count))
-    status <- if (identical(st, "Optimal")) "converged"
-    else if (grepl("infeasible", st, ignore.case = TRUE)) "infeasible"
-    else "no_conv"
-    msg <- if (status != "converged") paste0("optweight (HiGHS) status: ", st) else NULL
-  }
-  list(weights = w, iterations = if (length(it) && !is.na(it)) it else NA_integer_,
-       status = status, error_message = msg)
+  c(list(weights = w), .comp_optweight_status(fit$info))
 }
 
 run_optweight_entropy <- function(problem) {
@@ -556,9 +548,16 @@ run_optweight_linf <- function(problem) {
   ph <- if (method == "ebal") .comp_phantom_kminus1(problem) else .comp_phantom(problem)
   dfall <- data.frame(treat = ph$treat, ph$X_all, check.names = FALSE)
   form <- stats::as.formula(paste("treat ~", paste0("`", colnames(ph$X_all), "`", collapse = " + ")))
-  fit <- WeightIt::weightit(form, data = dfall, method = method, estimand = "ATT")
+  fit <- WeightIt::weightit(form, data = dfall, method = method, estimand = "ATT", include.obj = TRUE)
   w <- as.numeric(fit$weights[ph$treat == 0])
-  list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
+  if (method == "optweight") return(c(list(weights = w), .comp_optweight_status(fit$obj$info)))
+  # optim() reports 0 also when the dual has no minimum. WeightIt then compares the
+  # gradient (the imbalance) with 1e-4 and only warns; this is the same check.
+  opt <- fit$obj[[1]]$opt.out
+  status <- if (opt$convergence != 0) "budget"
+  else if (all(abs(opt$gradient) <= 1e-4)) "converged"
+  else "no_conv"
+  list(weights = w, iterations = NA_integer_, status = status, error_message = NULL)
 }
 
 run_weightit <- function(problem) .comp_run("weightit", problem, .comp_weightit_solve)
@@ -584,15 +583,14 @@ run_weightit <- function(problem) .comp_run("weightit", problem, .comp_weightit_
   }
   args <- list(design = des, df.population = poptot, calmodel = form, partition = FALSE,
                calfun = calfun, maxit = 50, epsilon = 1e-7, force = TRUE)
-  if (calfun == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("ReGenesees::e.calibrate calfun='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(problem$bounds$min, problem$bounds$max)
-  }
+  if (calfun == "logit") args$bounds <- .comp_bounds(problem, "ReGenesees::e.calibrate")
   cal <- do.call(ReGenesees::e.calibrate, args)
   w <- as.numeric(stats::weights(cal))
-  list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
+  # 0 for each calibration task that converged; force = TRUE returns the weights of the others too.
+  rc <- attr(cal, "ecal.status")$return.code
+  list(weights = w, iterations = NA_integer_,
+       status = if (length(rc) && isTRUE(all(rc == 0))) "converged" else "no_conv",
+       error_message = NULL)
 }
 
 run_regenesees <- function(problem) {
@@ -622,12 +620,7 @@ run_regenesees <- function(problem) {
   args <- list(data = df, marginMatrix = mm, colWeights = ".comp_w", method = method,
                popTotal = N, pct = TRUE, maxIter = 2500, calibTolerance = 1e-6,
                description = FALSE)
-  if (method == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("icarus::calibration method='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(low = problem$bounds$min, upp = problem$bounds$max)
-  }
+  if (method == "logit") args$bounds <- .comp_bounds(problem, "icarus::calibration")
   w <- as.numeric(do.call(icarus::calibration, args))
   list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
 }
@@ -652,20 +645,8 @@ run_icarus <- function(problem) {
   fd <- .comp_fulldummy(problem)
   args <- list(X = fd$X, d = problem$design_weights, totals = fd$totals, method = method,
                maxit = 500, tol = 1e-6, eps = .Machine$double.eps)
-  if (method == "logit") {
-    if (!is.finite(problem$bounds$min) || !is.finite(problem$bounds$max)) {
-      .comp_bad_arg("laeken::calibWeights method='logit' requires finite bounds on both sides")
-    }
-    args$bounds <- c(problem$bounds$min, problem$bounds$max)
-  } else {
-    args$bounds <- c(0, 10)
-  }
+  args$bounds <- if (method == "logit") .comp_bounds(problem, "laeken::calibWeights") else c(0, 10)
   g <- do.call(laeken::calibWeights, args)
-  if (any(is.na(g))) {
-    return(list(weights = rep(NA_real_, length(g)), iterations = NA_integer_,
-                status = "no_conv",
-                error_message = "laeken::calibWeights returned NA g-weight(s) (package's own non-convergence signal)"))
-  }
   list(weights = problem$design_weights * g, iterations = NA_integer_,
        status = "converged", error_message = NULL)
 }
@@ -713,6 +694,7 @@ run_laeken <- function(problem) {
                            weight.scale = 1, G.scale = 1, allowSingular = TRUE)
   }
   w <- as.numeric(fit$w)
+  # NA weights are GECal's only signal of a failed solve; .comp_run reports them.
   list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
 }
 
@@ -874,9 +856,7 @@ run_sbw <- function(problem) .comp_run("sbw", problem, .comp_sbw_solve)
 # (nonprobsvy's own bundled admin/jvs job-vacancy pair, n=9344) this same
 # invocation produces nleqslv's own "Ill-conditioned Jacobian"/"Jacobian is
 # singular" warnings and returns weights that do NOT hit the declared
-# pop_totals -- that fit miss surfaces in the reported FIT metrics
-# (margin_linf/marg_kl), NOT in `converged` (which is algorithmic and may still
-# read status=="converged"); the relative fit comparison exposes it. The
+# pop_totals: status "no_conv". The
 # home-turf golden below uses the well-conditioned K=3
 # apistrat fixture (shared with the survey::calibrate goldens above), where
 # the GEE solve is exact to machine precision.
@@ -897,7 +877,12 @@ run_sbw <- function(problem) .comp_run("sbw", problem, .comp_sbw_solve)
       est_method = "gee", gee_h_fun = 1, epsilon = 1e-4, maxit = 500),
     se = FALSE, verbose = FALSE)
   w <- as.numeric(stats::weights(fit))
-  list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
+  # nonprob() does not return the code of nleqslv, only the equations at the root.
+  # nleqslv converges when the largest is at most its ftol, 1e-8.
+  residual <- max(abs(fit$selection$gradient))
+  list(weights = w, iterations = NA_integer_,
+       status = if (is.finite(residual) && residual <= 1e-8) "converged" else "no_conv",
+       error_message = NULL)
 }
 
 run_nonprobsvy <- function(problem) .comp_run("nonprobsvy", problem, .comp_nonprobsvy_solve)

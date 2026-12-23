@@ -11,7 +11,7 @@ extern "C" {
 /* Bounds enforcement mode (appended field in rk_params_t; default RK_BOUNDS_CELL) */
 typedef enum {
     RK_BOUNDS_CELL = 0,  /* cell-aggregate bounds (current default; may violate per-obs) */
-    RK_BOUNDS_UNIT = 1   /* per-observation strict bounds via intra-cell water-filling; the cell box counts only design-weight>0 rows at max_weight (cell_box) */
+    RK_BOUNDS_UNIT = 1   /* per-observation strict bounds: kl_box_project fills each cell; the cell box counts only design-weight>0 rows at max_weight (cell_box) */
 } rk_bounds_mode_t;
 
 /* ── Overlay enums ── */
@@ -49,9 +49,8 @@ typedef struct {
     double          min_weight;      /* default 0.0; must be finite and >= 0 */
     double          max_weight;      /* default 5.0 */
     int             inner_max_iter;  /* step cap of every solver, the oris warm-start sweeps of
-                                       * chebyshev included; >= 1, default 500. oris with
-                                       * marginal_kl: the sweeps and the refinement each count
-                                       * from the sweep where the refinement starts */
+                                       * chebyshev and the refinement steps of oris included;
+                                       * >= 1, default 500 */
     double          tol_abs;         /* convergence tolerance, default 1e-6.
                                        * ORIS: max absolute primal error max_k max_j |S_kj/W - tau_kj|. */
     rk_algorithm_t  algorithm;       /* default RK_ALG_AUTO */
@@ -88,7 +87,7 @@ typedef struct {
     double mean_error;       /* L1-over-margins */
     double kl;               /* max KL across margins */
     double chi2;             /* total chi-square */
-    double l1_weight_change;   /* L1 normalized weight change Σ|Δw|/n (renamed from pct_change) */
+    double l1_weight_change;   /* sum|dX|/n of the last sweep, of the returned one with the metric l1_weight; logit: from the design */
     double grake_norm;         /* survey::grake normalized residual max_k|misfit|/(1+|pop|) */
     int    convergence_metric; /* CalibMetric at exit (0=MAX_ERR...) */
     int    convergence_rule;   /* CalibRule at exit (0=THRESHOLD...) */
@@ -118,9 +117,9 @@ typedef struct {
  * weights[n]       Calibrated weights. All-finite, no NA, each >= 0, sum > 0.
  * outcome[n]       Outcome variable. All-finite, no NA. Pass NULL for Kish-only.
  *                  out->deff_H = NaN.
- * data_codes[n*K]  Row-major integer-coded categorical (0-based level indices).
+ * group_ids[K][n]  group_ids[k][i] in 0..cat_counts[k]-1, as for rk_calibrate but without -1.
  *                  Pass NULL when K=0 or outcome=NULL.
- * cat_counts[K]    Number of levels per margin (>= 2). Pass NULL when K=0.
+ * cat_counts[K]    Number of levels per margin (>= 1); a level can have no rows. Pass NULL when K=0.
  * n                Number of observations (>= 1).
  * K                Number of calibration margins (>= 0).
  *
@@ -129,7 +128,7 @@ typedef struct {
 int rk_design_effect(
     const double* weights,
     const double* outcome,           /* nullable */
-    const int*    data_codes,        /* nullable when outcome=NULL or K=0 */
+    const int32_t* const* group_ids, /* nullable when outcome=NULL or K=0 */
     const int*    cat_counts,        /* nullable when outcome=NULL or K=0 */
     int n, int K,
     rk_design_effect_result_t* out

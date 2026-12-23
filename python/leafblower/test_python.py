@@ -1,5 +1,13 @@
-import pytest
+import re
+import warnings
+
 import numpy as np
+import pandas as pd
+import pytest
+
+from leafblower import harvest
+from leafblower.test_helpers import METHODS, unmet_r20
+
 
 def test_harvest_returns_copy():
     """weights_out must be a copy, not a view into input."""
@@ -472,12 +480,35 @@ def test_harvest_rejects_nan_bounds():
         harvest(df, tg, min_weight=float("nan"))
 
 
-def test_warnings_advise_no_method():
+@pytest.mark.parametrize("max_iterations", [1, 500])
+@pytest.mark.parametrize("method", METHODS)
+def test_status_warnings_name_no_other_method(method, max_iterations):
     # GH #1 T4b: the status 4, 5 and 6 warnings state facts and name no other method.
     # CR-F3b (dtkn.14): the text once suggested method='oris+accel', which harvest() rejects.
     # Mirror of R dtkn.3 (test-budget-advice.R).
-    import inspect
-    import leafblower._harvest as H
-    src = inspect.getsource(H)
-    assert "oris+accel" not in src
-    assert "Try: method=" not in src
+    df, tg, _ = unmet_r20()
+    with pytest.warns(UserWarning) as caught:
+        r = harvest(df, tg, method=method, max_weight=1.5, max_iterations=max_iterations, attach_weights=False)["result"]
+    text = " ".join(str(c.message) for c in caught)
+    # The warning of the status itself: the sparseness warning also starts with "leafblower".
+    assert {4: "budget exhausted", 5: "stopped without progress", 6: "best reached"}[r["status"]] in text, text
+    others = "|".join(m for m in METHODS if m != method)
+    assert not re.search(rf"\b({others})\b|method ?=|accel", text), text
+
+
+def test_sparseness_table_lists_a_level_below_the_share_or_the_row_count():
+    # v is at both limits, y is below the share .01, z is below 30 rows.
+    df = pd.DataFrame({"a": np.repeat(list("vwyz"), [30, 500, 441, 29])})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = harvest(df, {"a": {"v": .01, "w": .6, "y": .0099, "z": .3801}}, max_weight=50., attach_weights=False)["result"]
+    assert r["diagnostics"]["sparseness"]["sparse_categories"] == {
+        "a": [{"level": "y", "T_kj": .0099, "n_kj": 441}, {"level": "z", "T_kj": .3801, "n_kj": 29}]}
+
+
+@pytest.mark.parametrize("bad", [float("nan"), None])
+def test_a_target_with_nan_names_its_variable(bad):
+    import pandas as pd
+    from leafblower import harvest
+    with pytest.raises(ValueError, match="target of variable 'a' does not sum to 1"):
+        harvest(pd.DataFrame({"a": ["x", "y"]}), {"a": {"x": bad, "y": 1.0}})

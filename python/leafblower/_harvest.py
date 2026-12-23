@@ -23,26 +23,76 @@ _METRIC_NAMES = ["max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight",
 _RULE_NAMES   = ["threshold", "improvement", "plateau"]
 
 
-def _margin_view(df, targets):
-    """Per target variable: the 0-based category of every row (-1 for a missing value), the
-    levels and the targets. A value without a target is an error."""
-    margins = {}
+def _text(x):
+    """Text of a value. A whole float has no ".0": pandas stores integer codes as floats when the
+    column has a missing value, and R prints them without it."""
+    return str(int(x)) if isinstance(x, (float, np.floating)) and float(x).is_integer() else str(x)
+
+
+def _level_ids(df, targets):
+    """Per target variable: the 0-based category of every row (-1 for a missing value), matched by
+    the text of the level. A value without a target is an error. The targets' values are not read."""
+    out = {}
     for v, tgt in targets.items():
         if v not in df.columns:
             raise ValueError(f"leafblower: variable(s) not found in data: {v}")
-        t = np.array(list(tgt.values()), dtype=np.float64)
-        na = pd.isna(df[v])
-        text = df[v].astype(str).where(~na, other=np.nan)
-        ids = pd.Categorical(text, categories=[str(lv) for lv in tgt]).codes.astype(np.int32)
-        bad = text[(ids < 0) & ~na.to_numpy()]
-        if len(bad):
-            raise ValueError(f"leafblower: variable '{v}': {len(bad)} row(s) have a value without a target: "
-                             + ", ".join(f"'{x}'" for x in bad.unique()[:5]))
+        index = {_text(lv): j for j, lv in enumerate(tgt)}
+        if len(index) < len(tgt):
+            raise ValueError(f"leafblower: the target of variable '{v}' names a level twice")
+        col = df[v]
+        if col.dtype == object and pd.api.types.infer_dtype(col, skipna=True) != "string":
+            # factorize would merge values that compare equal, such as 1 and True
+            col = pd.Series([None if na else _text(x) for x, na in zip(col, pd.isna(col))], dtype=object)
+        codes, values = pd.factorize(col)  # one text per distinct value, not per row; -1: missing
+        values = pd.Series(values)
+        text = [_text(x) if isinstance(x, (float, np.floating)) else s for x, s in zip(values, values.astype(str))]
+        slot = np.array([index.get(x, -1) for x in text] + [-1], dtype=np.int32)
+        ids = slot[codes]
+        bad = int(((ids < 0) & (codes >= 0)).sum())
+        if bad:
+            raise ValueError(f"leafblower: variable '{v}': {bad} row(s) have a value without a target: "
+                             + ", ".join([f"'{x}'" for x, j in zip(text, slot) if j < 0][:5]))
+        out[v] = ids
+    return out
+
+
+def _margin_view(df, targets):
+    """Per target variable: the category of every row (_level_ids), the levels and the targets."""
+    margins = {}
+    for v, ids in _level_ids(df, targets).items():
+        t = np.array(list(targets[v].values()), dtype=np.float64)
         if not (np.all(t >= 0) and abs(t.sum() - 1.0) <= _TARGET_SUM_TOL):
             raise ValueError(f"leafblower: the target of variable '{v}' does not sum to 1 (within 1e-6) "
                              "or has a negative value")
-        margins[v] = (ids, list(tgt), t)
+        margins[v] = (ids, list(targets[v]), t)
     return margins
+
+
+# Which categories of a margin are rare: a target below "target" or fewer rows than "obs".
+_RARE = {"target": 0.01, "obs": 30}
+
+
+def _rare(ids, t):
+    """(flag, number of rows) per category."""
+    counts = np.bincount(ids[ids >= 0], minlength=len(t))
+    return (t < _RARE["target"]) | (counts < _RARE["obs"]), counts
+
+
+def _collapse_rare(ids, levels, t):
+    """auto_collapse: the rare categories become one category "__other__": the kept level of that
+    name, or a new last one."""
+    rare, _ = _rare(ids, t)
+    if not rare.any():
+        return ids, levels, t
+    total = t[rare].sum()
+    kept = [lv for lv, r in zip(levels, rare) if not r]
+    t = t[~rare]
+    if "__other__" not in kept:
+        kept, t = kept + ["__other__"], np.append(t, 0.0)
+    other = kept.index("__other__")
+    t[other] += total
+    slot = np.append(np.where(rare, other, np.cumsum(~rare) - 1), -1).astype(np.int32)
+    return slot[ids], kept, t
 
 
 def _pin_missing(margins, w):
@@ -67,14 +117,13 @@ def _pin_missing(margins, w):
     return pinned
 
 
-def _compute_sparseness_diag(margins, cat_threshold=0.01, obs_threshold=30):
-    """Flag categories where T_kj < cat_threshold or n_kj < obs_threshold."""
+def _compute_sparseness_diag(margins):
+    """The rare categories (_rare) of each margin."""
     sparse_cats = {}
     for v, (ids, levels, t) in margins.items():
-        counts = np.bincount(ids[ids >= 0], minlength=len(t))
+        rare, counts = _rare(ids, t)
         flagged = [{"level": lv, "T_kj": float(T_kj), "n_kj": int(n_kj)}
-                   for lv, T_kj, n_kj in zip(levels, t, counts)
-                   if T_kj < cat_threshold or n_kj < obs_threshold]
+                   for lv, T_kj, n_kj, r in zip(levels, t, counts, rare) if r]
         if flagged:
             sparse_cats[v] = flagged
     return sparse_cats
@@ -230,8 +279,7 @@ def harvest(
         interior-point steps; the "oris" warm start of "chebyshev" counts toward it. A run
         that spends it without meeting its tolerance returns status 4 (default 500).
         "oris" with the metric "marginal_kl" lowers the margin KL further when its sweeps
-        stall. The sweeps and this refinement each count from the sweep where the refinement
-        starts. If no proof ends the sweeps, both can use the rest of max_iterations.
+        stall. Sweeps and refinement steps count together.
     start_weights : optional 1D float64 array of initial weights (any positive
         scale; the core scales them to sum n)
     attach_weights : if True, return DataFrame with weights column appended
@@ -247,7 +295,8 @@ def harvest(
             Every method returns the best candidate of this metric, so a
             larger max_iterations never returns a worse value. Exception: "oris" stops when
             it proves that no weights within the caps meet the targets, and can then return a
-            margin KL up to about .1% higher.
+            margin KL up to about .1% higher. Its sweeps also win over weights with a lower
+            margin KL once they meet the tolerance.
         "rule" (str) — one of "improvement" (default), "threshold", "plateau".
             "improvement" and "plateau" do not end a run that misses its tolerance while its
             factors still move the weights toward the targets. They also end a run whose fit
@@ -297,6 +346,11 @@ def harvest(
         weight, and their total share is free. True: their share is held at their share of the
         design weights, and the targets are met among the other rows. A margin with no row with
         a value raises ValueError. A level with the name "NA" is an ordinary level.
+    auto_collapse : bool, default False. True: the rare categories (target below .01 or fewer than
+        30 rows) of every target variable count as one category "__other__" in the fit. The
+        returned column keeps its values.
+    collapse_vars : name or list of names of target variables to collapse in this way, also
+        without auto_collapse. None (default): all of them when auto_collapse is True.
     scheduler : order of the margins in a sweep of "raking": "round_robin" (default) or "greedy"
         (largest error first). With accelerate the order changes only between two extrapolations.
         "greedy" with any other method raises ValueError.
@@ -313,8 +367,7 @@ def harvest(
     pd.DataFrame (if attach_weights=True, diagnostics in .attrs) or a dict with
     "weights" (np.ndarray) and "result". result["status"]:
         0 = the convergence criterion is met on the returned weights;
-        1 = numerical failure or rejected result (a log-space overflow of "oris"
-            returns the best weights reached before it);
+        1 = numerical failure or rejected result;
         4 = max_iterations spent before the criterion was met;
         5 = stopped early without progress, the metric misses its tolerance;
         6 = best reached ("oris"): stopped before max_iterations, the
@@ -420,19 +473,11 @@ def harvest(
     if isinstance(collapse_vars, str):
         collapse_vars = [collapse_vars]
     if bool(auto_collapse) or collapse_vars is not None:
-        data = data.copy()  # avoid mutating caller's DataFrame
         for v in targets if collapse_vars is None else collapse_vars:
             if v not in targets:
                 warnings.warn(f"collapse_vars: no target margin named '{v}'; ignored", UserWarning, stacklevel=2)
                 continue
-            ids, levels, t = margins[v]
-            rare = (t < 0.01) | (np.bincount(ids[ids >= 0], minlength=len(t)) < 30)
-            if not rare.any():
-                continue
-            kept = {lv: float(x) for lv, x, r in zip(levels, t, rare) if not r}
-            kept["__other__"] = kept.get("__other__", 0.0) + float(t[rare].sum())
-            data[v] = data[v].astype(object).where((ids < 0) | ~rare[ids], other="__other__")
-            margins.update(_margin_view(data, {v: kept}))
+            margins[v] = _collapse_rare(*margins[v])
 
     # Build initial weights
     if start_weights is not None:
@@ -462,7 +507,7 @@ def harvest(
         n_flagged = sum(len(v) for v in _sparse_diag.values())
         warnings.warn(
             f"leafblower: {n_flagged} sparse categories detected "
-            f"(T_kj < 1% or n_kj < 30); see result['diagnostics']['sparseness']",
+            f"(T_kj < {_RARE['target']:.0%} or n_kj < {_RARE['obs']}); see result['diagnostics']['sparseness']",
             UserWarning, stacklevel=2,
         )
 
@@ -514,14 +559,14 @@ def harvest(
         }.get(result_dict["status"]),
     }
 
-    if result_dict["status"] == 1:
-        native = result_dict.get("message", "")
-        warnings.warn(
-            f"leafblower: {native}" if native.startswith(("chebyshev: numerical failure", "logit: numerical failure",
-                                                   "non-finite weights:")) else
-            f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",
-            UserWarning, stacklevel=2
-        )
+    # The core owns the text of every status (rk_calibrate).
+    status, text = result_dict["status"], result_dict["message"]
+    if status == 2:
+        raise RuntimeError(f"leafblower: {text}")
+    if status == 3:
+        raise ValueError(f"leafblower: invalid arguments — {text}")
+    if status != 0:
+        warnings.warn(f"leafblower: {text}", UserWarning, stacklevel=2)
     if result_dict.get("n_bounds_violated", 0) > 0:
         warnings.warn(
             f"cell-mode bounds: {result_dict['n_bounds_violated']} weights fell outside "
@@ -530,44 +575,11 @@ def harvest(
     if result_dict.get("n_bounds_clamped", 0) > 0:
         warnings.warn(
             f"unit-mode bounds: {result_dict['n_bounds_clamped']} weights clamped "
-            f"to [{min_weight:.3f}, {max_weight:.3f}] during per-cell water-filling.",
+            f"to [{min_weight:.3f}, {max_weight:.3f}].",
             UserWarning, stacklevel=2)
-    if result_dict["status"] == 2:
-        # eb79.23: surface the solver's own message (naming the infeasible margin, e.g.
-        # logit's structural pre-check), matching R harvest.R:645 and the status==3 branch
-        # below. Fall back to a generic string only when the solver set no message (sinkhorn/
-        # oris currently leave it empty on INFEAS — behavior unchanged for them).
-        msg = result_dict.get("message") or ""
-        raise RuntimeError(
-            f"leafblower: {msg}" if msg else "leafblower: infeasible problem"
-        )
-    elif result_dict["status"] == 3:
-        raise ValueError(f"leafblower: invalid arguments — {result_dict['message']}")
-    e_final = result_dict.get("best_error", float("nan"))
-    b_iter  = result_dict.get("best_iter", 0)
-    iters   = result_dict.get("iterations", 0)
-    mstr    = result_dict["convergence_used"]["metric"]
-    if result_dict["status"] == 4:  # RK_ERR_BUDGET
-        warnings.warn(
-            f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-            f"at {iters} iters; the convergence criterion is not met.",
-            UserWarning, stacklevel=2)
-    if result_dict["status"] == 5:  # RK_ERR_STALL
-        warnings.warn(
-            f"leafblower: stopped without progress at {iters} iterations; "
-            f"{mstr}={e_final:.2e} misses the tolerance",
-            UserWarning, stacklevel=2)
-    if result_dict["status"] == 6:  # RK_ERR_BEST_REACHED (oris)
-        warnings.warn(
-            f"leafblower: oris best reached in {iters} iterations "
-            f"(best at iteration {b_iter}); {mstr}={e_final:.2e} misses the tolerance",
-            UserWarning, stacklevel=2)
-
     # Solver returns sum(weights) = n (enforced at exit by
     # lbw::finalize_weights_buf and checked by lbw::dispatch_solver, status 2 otherwise).
-    # No wrapper-level
-    # normalization — removing it preserves the bounds_mode="unit" strict-bounds
-    # guarantee (oris's water-fill clamps are final; not re-pushed by post-scale).
+    # No wrapper-level normalization — a scale here would push weights at a bound outside it.
 
     # NOTE: No post-normalization clamp to [min_weight, max_weight]. Clamping
     # here would break sum(weights * d) == target totals when per-cell mixing
@@ -583,7 +595,7 @@ def harvest(
             "sparse_categories":  _sparse_diag,
             "pct_bounds_clamped": (result_dict.get("n_bounds_clamped", 0) / n
                                    if n > 0 else 0.0),
-            "thresholds": {"target": 0.01, "obs": 30},
+            "thresholds": dict(_RARE),
         }
     }
 
@@ -633,8 +645,8 @@ def diagnose_weights(data, targets, weights):
     ----------
     data : pd.DataFrame
     targets : dict of dicts, e.g. {"age": {"18-34": 0.3, "35+": 0.7}}
-    weights : 1D array-like of calibrated weights, length len(data); each >= 0
-        (a negative weight raises ValueError)
+    weights : 1D array-like of calibrated weights, length len(data); each finite
+        and >= 0
 
     Returns
     -------
@@ -651,15 +663,18 @@ def diagnose_weights(data, targets, weights):
     weights = np.asarray(weights, dtype=float)
     if len(weights) != len(data):
         raise ValueError("weights length must equal len(data)")
-    if (weights < 0).any():
-        raise ValueError("diagnose_weights: weights must be non-negative")
+    if not np.all((weights >= 0) & np.isfinite(weights)):
+        raise ValueError("diagnose_weights: weights must be finite and non-negative")
 
     frames = []
     for v, (ids, levels, t) in _margin_view(data, targets).items():
         t = t / t.sum()
         total = _pow2_sum(weights[ids >= 0])
-        orig = np.bincount(ids[ids >= 0], minlength=len(t)) / max(int((ids >= 0).sum()), 1)
-        wtd = np.array([_pow2_share(_pow2_sum(weights[ids == j]), total) for j in range(len(t))])
+        # One stable sort of the rows by category; part 0 holds the missing ones.
+        counts = np.bincount(ids + 1, minlength=len(t) + 1)
+        parts = np.split(weights[np.argsort(ids, kind="stable")], np.cumsum(counts)[:-1])[1:]
+        orig = counts[1:] / max(int(counts[1:].sum()), 1)
+        wtd = np.array([_pow2_share(_pow2_sum(x), total) for x in parts])
         frames.append(pd.DataFrame({
             "variable": v, "level": levels, "prop_original": orig, "prop_weighted": wtd,
             "target": t, "error_original": orig - t, "error_weighted": wtd - t}))

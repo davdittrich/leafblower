@@ -77,7 +77,7 @@ LBW_METHODS = [
 # codes harvest() RETURNS normally (0,1,4,5,6). 6 (best reached) is a stall: stopped
 # early, valid weights, tolerance missed. Codes 2 (infeasible) and 3
 # (bad_arg) are ONLY ever raised (RuntimeError / ValueError respectively,
-# python/leafblower/_harvest.py:658-668) -- they never reach this map.
+# python/leafblower/_harvest.py) -- they never reach this map.
 _LBW_STATUS_MAP = {0: "converged", 1: "no_conv", 4: "budget", 5: "stall", 6: "stall"}
 
 
@@ -151,14 +151,14 @@ def run_leafblower(problem: dict, method: str, build: str, thread: Optional[int]
                 attach_weights=False,
             )
         except RuntimeError as e:
-            # status==2 (infeasible) -- python/leafblower/_harvest.py:658-664
+            # status==2 (infeasible) -- python/leafblower/_harvest.py
             wall = time.perf_counter() - t0
             ref = _nan_sentinel(n, solver_id, problem["id"], thread, build)
             return dict(weights_ref=ref, iterations=None, status="infeasible",
                         converged=False, error_message=str(e),
                         wall_time_s=float(wall), peak_rss_bytes=_peak_rss_bytes())
         except ValueError as e:
-            # status==3 (bad_arg) AND all pre-validation errors -- _harvest.py:667-668
+            # status==3 (bad_arg) AND all pre-validation errors -- _harvest.py
             wall = time.perf_counter() - t0
             ref = _nan_sentinel(n, solver_id, problem["id"], thread, build)
             return dict(weights_ref=ref, iterations=None, status="bad_arg",

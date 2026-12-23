@@ -14,7 +14,7 @@ library(leafblower)
 #
 # This task proves the call shape, result-field access, and assertion on
 # ONE dataset / ONE solver end to end. Task 2 generalizes this into a
-# fixed 50-dataset stratified sweep across the eight bounds-enforcing
+# fixed 50-dataset stratified sweep across the bounds-enforcing
 # solvers.
 
 # A skewed-category / heavy-tailed-design-weight fixture measured during
@@ -103,7 +103,7 @@ test_that("bound invariant holds end to end: one dataset, one solver (KPI-02 tra
   list(df = data.frame(x = x, y = y), dw = dw, target = list(x = x_probs, y = y_probs))
 }
 
-# All nine solvers (D-01).
+# Every solver (D-01).
 .bp_solvers <- c("oris", "raking", "sinkhorn", "chebyshev", "greg",
                   "greenkhorn", "logit", "newton_kl")
 .bp_min_weight <- 0.2
@@ -169,7 +169,7 @@ set.seed(4017L); .bp_datasets[[length(.bp_datasets) + 1]] <- list(stratum = "bot
 
 stopifnot(length(.bp_datasets) == 50L)
 
-test_that("bound invariant holds across 50 fixed stratified datasets and 9 solvers (KPI-02)", {
+test_that("bound invariant holds across 50 fixed stratified datasets and every solver (KPI-02)", {
   n_engaged <- 0L
   for (ds in .bp_datasets) {
     f <- ds$data

@@ -81,8 +81,8 @@ X ← project( X · exp(−η·s) )        s[c] = Σ_k ∂KL_k/∂X[c] · n
 - *Zero targets:* the refinement can give weight to rows of a category with target 0 when that lowers the margin KL. The bound covers such weights too. In a margin without missing rows, the share of these rows is one term of the margin KL. The other terms are not negative, so the share is at most the margin KL. Refined weights that meet the tolerance thus leave less than the tolerance there. With another metric than `marginal_kl` there is no refinement, and these rows stay at `min_weight` unless all other rows are full. When every row lies in such a category, ORIS starts from the design weights.
 - *Sweeps win:* when the sweeps meet the tolerance, their weights are returned, because they are the closest to the design weights. So the sweeps go on after the refined weights meet the tolerance, as long as they still move cells. The refined weights are the fallback.
 - *Status:* refined weights that meet the tolerance give status 0 only when the convergence rule accepts them. With `improvement` or `plateau` as the only criterion, the rule must have fired in or after the check in which the refinement started. With `stop_when = "all"`, the sweeps themselves must meet the tolerance.
-- *Budget:* the sweeps and the refinement each count from the sweep where the refinement starts; `iterations` is the larger count. If no proof ends the sweeps, both can use the rest of `max_iterations`.
-- *Larger budget:* the proof can end a run at a margin KL up to about .1% above the one that more sweeps would reach.
+- *Budget:* sweeps and refinement steps share `max_iterations`, and `iterations` counts both. The refinement takes the steps that it needs, and the sweeps get the rest.
+- *Larger budget:* the proof can end a run at a margin KL up to about .1% above the one that more sweeps would reach. A larger budget can also end higher when its sweeps then meet the tolerance: they win over refined weights with a lower margin KL.
 
 ## Architecture
 

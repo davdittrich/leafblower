@@ -22,6 +22,7 @@
 #include <limits>
 #include <numeric>
 #include <type_traits>
+#include <utility>
 #include "cell_table.hpp"
 #include "calib_validate.hpp"
 #include "calib_linalg.hpp"
@@ -41,28 +42,6 @@
 #include "newton_calib.hpp"
 
 namespace lbw {
-
-// The one table of algorithm names, indexed by rk_algorithm_t; both bridges read it. Slots 2, 7 and 8 stay empty.
-// The names are the values of algorithm_used in the R result.
-inline constexpr const char* kAlgNames[] = {
-    "",           // 0 = RK_ALG_AUTO
-    "oris",       // 1 = RK_ALG_ORIS
-    "",           // 2 = (removed lbfgsb slot)
-    "raking",     // 3 = RK_ALG_RAKING
-    "sinkhorn",   // 4 = RK_ALG_SINKHORN
-    "chebyshev",  // 5 = RK_ALG_CHEBYSHEV
-    "greg",       // 6 = RK_ALG_GREG
-    "",           // 7 = deprecated GRAKE
-    "",           // 8 = (removed oris_soft slot)
-    "greenkhorn", // 9 = RK_ALG_GREENKHORN
-    "logit",      // 10 = RK_ALG_LOGIT
-    "newton_kl",  // 11 = RK_ALG_NEWTON_KL
-};
-inline constexpr int kAlgNamesLen = 12;
-static_assert(RK_ALG_NEWTON_KL == 11,
-    "lbw::kAlgNames table needs update on enum change");
-static_assert(sizeof(kAlgNames) / sizeof(kAlgNames[0]) == 12,
-    "lbw::kAlgNames must cover all 12 enum slots 0..11");
 
 /// The one owner of the default metric of a method; harvest() in R and Python and the C API send
 /// CalibMetric::METHOD_DEFAULT when the user names none. AUTO resolves with oris.
@@ -393,42 +372,70 @@ inline void row_multipliers(const CalibState& st, const CellTable& ct, const int
     }
 }
 
+/// out[c] = the sum of v over the slots of cell b0 + c, c < m. Margin k has the slots off[k] + j, the last one for
+/// "missing".
+inline void slot_sums(const CalibState& st, const CellTable& ct, const int* off, const double* v, int b0, int m,
+                      double* out) noexcept {
+    std::fill(out, out + m, 0.0);
+    for (int k = 0; k < st.K; k++) {
+        const int* g = ct.g_per_cell[k].data() + b0;
+        const double* vk = v + off[k];
+        const unsigned na = static_cast<unsigned>(st.cat_counts[k]);
+#pragma omp simd
+        for (int c = 0; c < m; c++) out[c] += vk[std::min(static_cast<unsigned>(g[c]), na)];  // missing is -1
+    }
+}
+
 /// N = A diag(D) A' of the categories to P N P', the matrix of the rows S_j - t_j D, for the margins
 /// with missing rows. e: A D 1 on entry, P A D 1 on return. v (optional, size nn): there the
 /// diagonal of P N P' - e e' / d0 as a sum of non-negative terms (d0 = sum D). It needs the missing
 /// mass of margin k in e[nn + k]: d0 - e_i would lose a rest far below e_i.
 inline void normal_rows(const CalibState& st, const CellTable& ct, const int* off, double* N,
                         std::size_t nn, double* e, double* v, double d0) {
-    std::vector<double> s(nn);
+    constexpr std::size_t kCols = 16;  // columns per block; with 2 or more, the scratch also holds two sums per category
+    std::vector<double> scratch(kCols * (st.K ? *std::max_element(st.cat_counts, st.cat_counts + st.K) : 0));
     for (int k = 0; k < st.K; k++) {
         if (!ct.has_na[k]) continue;
         const int nj = st.cat_counts[k];
         const std::size_t a0 = off[k];
         const double* t = st.targets[k];
-        double E = 0.0;
-        for (int j = 0; j < nj; j++) E += e[a0 + j];
-        std::fill(s.begin(), s.end(), 0.0);
-        for (int j = 0; j < nj; j++) for (std::size_t b = 0; b < nn; b++) s[b] += N[(a0 + j) * nn + b];
-        for (int j = 0; j < nj; j++) for (std::size_t b = 0; b < nn; b++) N[(a0 + j) * nn + b] -= t[j] * s[b];
-        for (std::size_t a = 0; a < nn; a++) {
-            if (a >= a0 && a < a0 + nj) continue;
-            for (int j = 0; j < nj; j++) N[a * nn + a0 + j] = N[(a0 + j) * nn + a];
-        }
+        double* p = e + a0;
+        // The other margins: x_j <- (1 - t_j) x_j - t_j (the sum of the others). x_j - t_j (the sum of all) would cancel.
+        for (auto [from, to] : {std::pair<std::size_t, std::size_t>{0, a0}, {a0 + nj, nn}})
+            for (; from < to; from += kCols) {
+                const std::size_t m = std::min(kCols, to - from);
+                double sum[kCols] = {};
+                for (int j = 0; j < nj; j++) {
+                    const double* x = N + (a0 + j) * nn + from;
+                    double* before = scratch.data() + j * kCols;
+                    for (std::size_t b = 0; b < m; b++) { before[b] = sum[b]; sum[b] += x[b]; }
+                }
+                std::fill(sum, sum + kCols, 0.0);
+                for (int j = nj; j-- > 0;) {
+                    double* x = N + (a0 + j) * nn + from;
+                    const double *before = scratch.data() + j * kCols, u = 1.0 - t[j];
+                    for (std::size_t b = 0; b < m; b++) {
+                        const double x0 = x[b];
+                        x[b] = N[(from + b) * nn + a0 + j] = u * x0 - t[j] * (before[b] + sum[b]);
+                        sum[b] += x0;
+                    }
+                }
+            }
+        // Its own margin, where N = diag(p). before, after: the weight of the categories below and above j.
+        double *before = scratch.data(), *after = before + nj;
+        before[0] = after[nj - 1] = 0.0;
+        for (int j = 1; j < nj; j++) before[j] = before[j - 1] + p[j - 1];
+        for (int j = nj - 1; j-- > 0;) after[j] = after[j + 1] + p[j + 1];
         for (int i = 0; i < nj; i++) {
-            double o = 0.0;
-            for (int j = 0; j < nj; j++) if (j != i) o += e[a0 + j];
-            const double u = 1.0 - t[i], p = e[a0 + i];
-            for (int j = 0; j < nj; j++)
-                N[(a0 + i) * nn + a0 + j] = i == j ? u * u * p + t[i] * t[i] * o
-                                                   : t[i] * t[j] * E - t[j] * p - t[i] * e[a0 + j];
-            if (v) v[a0 + i] = d0 > 0.0 ? u * u * p * ((o + e[nn + k]) / d0) + t[i] * t[i] * o * ((p + e[nn + k]) / d0) + 2.0 * t[i] * u * p * (o / d0) : 0.0;
+            const double u = 1.0 - t[i], o = before[i] + after[i];
+            N[(a0 + i) * nn + a0 + i] = u * u * p[i] + t[i] * t[i] * o;
+            double between = 0.0;
+            for (int j = i + 1; j < nj; between += p[j++])
+                N[(a0 + i) * nn + a0 + j] = N[(a0 + j) * nn + a0 + i] =
+                    t[i] * t[j] * (before[i] + between + after[j]) - t[j] * u * p[i] - t[i] * (1.0 - t[j]) * p[j];
+            if (v) v[a0 + i] = d0 > 0.0 ? u * u * p[i] * ((o + e[nn + k]) / d0) + t[i] * t[i] * o * ((p[i] + e[nn + k]) / d0) + 2.0 * t[i] * u * p[i] * (o / d0) : 0.0;
         }
-        for (int j = 0; j < nj; j++) s[j] = e[a0 + j];
-        for (int j = 0; j < nj; j++) {
-            double o = 0.0;
-            for (int i = 0; i < nj; i++) if (i != j) o += s[i];
-            e[a0 + j] = (1.0 - t[j]) * s[j] - t[j] * o;
-        }
+        for (int j = 0; j < nj; j++) p[j] = (1.0 - t[j]) * p[j] - t[j] * (before[j] + after[j]);
     }
 }
 
@@ -481,10 +488,6 @@ inline void aggregate_all_margins(const CalibState& st, const CellTable& ct,
     }
 }
 
-/// NaN-sticky maximum: once m is NaN it stays NaN, so a non-finite residual is never
-/// hidden behind a finite one.
-inline void max_nan(double& m, double v) noexcept { if (v > m || std::isnan(v)) m = v; }
-
 constexpr double kMetricEps = 1e-10;
 
 /// h(x) = x - log(1 + x) for -0.2929 < x < 0.4142 without cancellation (fdlibm log kernel).
@@ -513,6 +516,7 @@ inline double weight_kl_term(double X, double D, double d) noexcept {
 /// for T * W in the normal range (fma: S - T * W has one rounding).
 /// The sum of T * log(t / s) has terms of both signs that cancel near a fit.
 inline double kl_bin(double S, double W, double T) noexcept {
+    if (W < 0x1p-900) { S *= 0x1p200; W *= 0x1p200; }  // exact; S - T W rounds near the smallest double
     if (!(T > 0.0)) return S / W;
     const double t = T + kMetricEps, d = std::fma(-T, W, S) / W, x = d / t;
     if (x > -0.2929 && x < 0.4142) return t * x_minus_log1p(x);
@@ -528,20 +532,21 @@ inline double kl_bin(double S, double W, double T) noexcept {
 // 0: errRp, mean_err, kl and marginal_kl come from the same single aggregation.
 // A non-finite cell mass, or a W that is not finite and above 0, makes every metric NaN.
 // The test is on entry because a NaN in an NA cell never reaches a bin.
+// A margin whose categories hold no weight has no shares: every metric is then Inf.
 inline CellMetrics compute_cell_metrics(
     const CalibState& st, const CellTable& ct,
     const std::vector<double>& X, double W,
     std::vector<double>& bucket, bool extra = true, MarginGroups* sum_A = nullptr)
 {
     CellMetrics m;
+    const auto no_metrics = [&m](double v) {
+        m.errRp = m.mean_err = m.kl = m.marginal_kl = m.chi2 = m.grake_norm = v;
+        return m;
+    };
     bool finite = std::isfinite(W) && W > 0.0;
     const double* x = X.data();
     for (int c = 0; c < ct.M_cell; c++) finite &= std::isfinite(x[c]);
-    if (!finite) {
-        m.errRp = m.mean_err = m.kl = m.marginal_kl = m.chi2 = m.grake_norm =
-            std::numeric_limits<double>::quiet_NaN();
-        return m;
-    }
+    if (!finite) return no_metrics(std::numeric_limits<double>::quiet_NaN());
     std::size_t n_bins = 0;
     for (int k = 0; k < st.K; k++) n_bins += static_cast<std::size_t>(st.cat_counts[k]);
     if (bucket.size() < n_bins + st.K) bucket.resize(n_bins + st.K);
@@ -551,6 +556,8 @@ inline CellMetrics compute_cell_metrics(
     const double* S = bucket.data();
     for (int k = 0; k < st.K; S += st.cat_counts[k], k++) {
         const int nj = st.cat_counts[k];
+        if (ct.has_na[k] && std::none_of(S, S + nj, [](double s) { return s > 0.0; }))
+            return no_metrics(std::numeric_limits<double>::infinity());
         const double tot = margin_total(ct, k, S, nj, W);
         double max_k = 0.0, kl_k = 0.0;
         for (int j = 0; j < nj; j++) {
@@ -560,7 +567,8 @@ inline CellMetrics compute_cell_metrics(
             if (err > m.errRp)      m.errRp = err;
             kl_k += kl_bin(S[j], tot, T);
             if (!extra) continue;
-            double obs = S[j], pop = T * tot;
+            // On the scale of the total W: a margin counts by its shares, however little non-missing weight it has.
+            double obs = ct.has_na[k] ? S_p * W : S[j], pop = T * W;
             // Pearson chi2: (obs - pop)^2 / pop. Skip bins with pop <= kMetricEps:
             // T_j = 0 means the bin is not part of the test (no expected count), and the
             // chi2 contribution is undefined under standard Pearson semantics. Prior
@@ -696,7 +704,7 @@ inline double resolve_hi(const CalibState& st) noexcept {
 /// Exact KL box projection: x_i <- clamp(g * v_i, lo_i, hi_i) with sum x = S,
 /// where v_i = x_i on entry. The ONE owner of every "fixed total under box
 /// bounds" projection (cell-mass bound (bound_cell_mass), unit-mode finalize, raking
-/// category fill, sinkhorn capacity step, Chebyshev warm start). Variable fixing (Bitran-Hax
+/// category fill, sinkhorn capacity step). Variable fixing (Bitran-Hax
 /// 1981; Kiwiel 2008, JOTA 136): per pass the trial is t_i = g * v_i with g = (S - C) / sum v (multiply
 /// only); only when sum v or g is not finite, or |g| < DBL_MIN, the free set is scaled
 /// by its max v, t_i = g' * (v_i / vmax), g' = (S - C) / sum(v_i / vmax). The
@@ -812,6 +820,8 @@ inline int kl_box_project(double* x, int* idx, int m, double S, LoF lo, HiF hi,
         }
         const bool scaled = (vs != 1.0);
         auto trial = [&](double v) { return scaled ? mp * (v / vs) : mp * v; };
+        // A free mass stays above 0, unless its cap is 0: one that rounds to 0 would never come back.
+        auto kept = [&](int i) { return std::min(std::max(trial(x[i]), DBL_TRUE_MIN), hi(i)); };
         double up = 0.0, dn = 0.0;
         for (int t = 0; t < nf; ++t) {
             const int i = idx[t];
@@ -821,16 +831,13 @@ inline int kl_box_project(double* x, int* idx, int m, double S, LoF lo, HiF hi,
         }
         if (up == 0.0 && dn == 0.0) {
             int on = mult ? 0 : nf + 1;  // the free entries that land exactly on a bound
-            while (on < nf && (trial(x[idx[on]]) == lo(idx[on]) || trial(x[idx[on]]) == hi(idx[on]))) ++on;
+            while (on < nf && (kept(idx[on]) == lo(idx[on]) || kept(idx[on]) == hi(idx[on]))) ++on;
             if (on == nf) {
-                for (int t = 0; t < nf; ++t) pin(t, trial(x[idx[t]]));
+                for (int t = 0; t < nf; ++t) pin(t, kept(idx[t]));
                 pinned_mult();
                 return n_clamp;
             }
-            for (int t = 0; t < nf; ++t) {
-                const int i = idx[t];
-                x[i] = trial(x[i]);
-            }
+            for (int t = 0; t < nf; ++t) x[idx[t]] = kept(idx[t]);
             // Rounding can leave no mass for the free entries: the smallest multiplier that keeps the
             // others on hi, not 0, whose log is not finite.
             if (mult) *mult = mp / vs >= DBL_MIN ? mp / vs : std::max(g_lo, DBL_MIN);
@@ -1039,9 +1046,8 @@ inline void finalize_weights_buf(const double* X, const double* D, const double*
 
 /// GH #1 S2c: report the cell-metric fields (max_error, mean_error, kl, chi2,
 /// grake_norm) from the RETURNED obs weights `w` (aggregated to cell masses, W = sum w),
-/// so a solver whose iterate differs from what finalize_weights_buf returns (unit
-/// water-fill, cell-mode pre-bounds scale, best-iterate expansion) never reports the
-/// iterate. This is the proportion-space residual of compute_cell_metrics, for every
+/// so a solver whose iterate differs from what finalize_weights_buf returns (scale,
+/// bounds, expansion) never reports the iterate. This is the proportion-space residual of compute_cell_metrics, for every
 /// solver. Zero returned mass: every
 /// achieved proportion is 0, so the honest max_error is the largest target (the other
 /// fields are left unchanged). Non-finite returned mass: every field and the return
@@ -1112,8 +1118,8 @@ inline void regate_on_selected_metric(CalibResult& base, const CalibState& st,
     if (criterion_met(st.convergence_cfg, st.tol_abs, returned, base.status == RK_OK)) {
         if (base.status != RK_OK) base.convergence_iter = base.best_iter;
         base.status = RK_OK;
-    } else if (base.status == RK_OK) {
-        base.status           = unmet_status(steps, st);
+    } else {
+        if (base.status == RK_OK) base.status = unmet_status(steps, st);
         base.convergence_iter = -1;
     }
 }
@@ -1327,7 +1333,7 @@ inline double tangent_gap(int M, const double* s, const double* X, const double*
     return std::min(gap1, gap2) / n;
 }
 
-/// The run stopped at `iter` because its criterion fired. return_best reports the rule and its tolerance.
+/// The run stopped at `iter` because its criterion fired.
 template <typename ResT>
 inline void mark_converged(ResT& res, int iter) noexcept {
     res.base.status           = RK_OK;
@@ -1444,26 +1450,31 @@ struct BestExit {
     const CalibMetric metric;
     const bool l1, extra;
     std::vector<double> L, U;    // the exit box
-    std::vector<double> X_prev;  // l1_weight only: X one sweep before the next kept candidate
+    std::vector<double> X_prev;  // the X where the last sweep started; the solver sets it before change()
     std::vector<double> bucket;  // scratch of compute_cell_metrics
     CellMetrics cm;              // of the last score; NaN when it could not be scaled to n
     double W = 0.0;              // total of the last score; 0 when it could not be scaled to n
     BestIterTracker best;
     double v_min = std::numeric_limits<double>::infinity(), v_win = v_min, kl_win = v_min;
+    bool design_left;            // return_best still has to offer D; a solver that must not return D clears it
 
     BestExit(const CalibState& st, const CellTable& ct_, const std::vector<double>& D_,
              const std::vector<double>* start = nullptr, MarginGroups* sum_A = nullptr)
         : ct(ct_), D(D_), metric(st.convergence_cfg.metric), l1(metric == CalibMetric::L1_WEIGHT),
-          extra(metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM),
+          extra(metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM), design_left(start && !l1),
           st_(st), sum_A_(sum_A), Y_(ct_.M_cell), idx_(ct_.M_cell) {
         compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
-        const std::vector<double>& X = start ? *start : D;
-        score(X);
+        const std::vector<double>* X = start ? start : &D;
+        score(*X);
+        if (start && std::isinf(cm.errRp)) {  // a start without weight in a margin gives way to the design weights
+            X = &D;
+            score(D);
+            design_left = false;
+        }
         best.best_iter    = 0;
-        best.best_weights = X;
+        best.best_weights = *X;
         const double v = select_metric(metric, cm);
         if (!l1 && W > 0.0 && std::isfinite(v) && wins(v)) best.best_metric = v;
-        if (l1) X_prev = D;
     }
 
     /// Scores X into cm and W. False: the exit cannot scale X to total n (bound_cell_mass), so X
@@ -1497,24 +1508,30 @@ struct BestExit {
         return win;
     }
 
-    /// Keeps the X that score() just scored when it wins, and says so.
-    bool keep(const std::vector<double>& X, int step) {
+    /// The metric l1_weight, in its one definition: the change of the cell masses in the sweep from X_prev to X, over n.
+    double change(const std::vector<double>& X) const noexcept {
         double v = 0.0;
-        if (l1) {
-            for (int c = 0; c < ct.M_cell; c++) v += std::fabs(X[c] - X_prev[c]);
-            v /= static_cast<double>(st_.n);
-            X_prev = X;
-        } else {
-            v = select_metric(metric, cm);
-        }
-        if (!(W > 0.0 && std::isfinite(v) && wins(v))) return false;
+#pragma omp simd reduction(+:v)
+        for (int c = 0; c < ct.M_cell; c++) v += std::fabs(X[c] - X_prev[c]);
+        return v / static_cast<double>(st_.n);
+    }
+
+    /// Keeps the X of the present cm when it wins, and says so.
+    bool keep(const std::vector<double>& X, int step) {
+        const double v = select_metric(metric, cm);
+        // errRp: weights without shares in a margin never win, also when the metric is l1_weight.
+        if (!(W > 0.0 && std::isfinite(v) && std::isfinite(cm.errRp) && wins(v))) return false;
         best.best_metric = v;  // no second comparison: a tie can win with a larger v
         best.best_iter    = step;
         best.best_weights = X;
         return true;
     }
 
-    bool offer(const std::vector<double>& X, int step) { score(X); return keep(X, step); }
+    bool offer(const std::vector<double>& X, int step) {
+        score(X);
+        if (l1) cm.l1 = change(X);
+        return keep(X, step);
+    }
 
     /// The cell masses of the last score: total n, inside the box.
     const std::vector<double>& exit_cells() const noexcept { return Y_; }
@@ -1546,16 +1563,20 @@ struct FlatFit {
 /// mode (that distorts the margins). Returns the run's selected metric on the returned weights
 /// (report_returned_metrics), the value for regate_on_selected_metric. On every exit it reports the rule of the run
 /// and one tolerance: the one that ended the run, or the one it misses. history = false: the solver tests the
-/// absolute tolerance only.
-inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
-                          int& n_bounds_violated, int& n_bounds_clamped, bool history = true) {
+/// absolute tolerance only. design_out receives the design weights of the rows (empty in cell mode).
+inline double return_best(CalibState& st, BestExit& be, CalibResult& base,
+                          int& n_bounds_violated, int& n_bounds_clamped, bool history = true,
+                          std::vector<double>* design_out = nullptr) {
+    // A run that misses its tolerance returns no worse fit than the design weights.
+    if (be.design_left && !(be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)))
+        be.offer(be.D, 0);
     const std::vector<double>& X = be.best.best_weights;
     base.best_error         = be.best.best_metric;
     base.best_iter          = be.best.best_iter;
     base.convergence_metric = static_cast<int>(be.metric);  // best_error is on this scale
     if (be.l1) base.l1_weight_change = be.best.best_metric;
     const bool unit = st.bounds_mode == RK_BOUNDS_UNIT;
-    const std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
+    std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
     finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
                          n_bounds_violated, n_bounds_clamped);
     base.best_weights.assign(st.weights, st.weights + st.n);
@@ -1565,6 +1586,7 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     const bool rows = unit && n_bounds_clamped > 0;
     base.convergence_solver_objective =
         rows ? compute_weight_kl(base.best_weights, design, st.n) : compute_weight_kl(mass, be.D, st.n);
+    if (design_out) design_out->swap(design);
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
     // The relative tolerance of a history rule: alone, with "any" when the absolute one is missed, with "all" when
     // only the rule has not fired (status 0 on entry: the criterion fired).
@@ -1576,9 +1598,20 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     return v;
 }
 
+/// The exit of the Newton-type methods after `step` steps, which test the absolute tolerance only: status 0 when a
+/// candidate meets it, 1 after a numerical failure (base.failed), else 4 or 5. design: see return_best.
+template <typename ResT>
+inline void newton_exit(CalibState& st, BestExit& be, ResT& res, int step, std::vector<double>* design = nullptr) {
+    CalibResult& base = res.base;
+    base.iterations = step;
+    if (be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)) mark_converged(res, step);
+    else base.status = base.failed ? RK_ERR_NOCONV : unmet_status(step, st);
+    regate_on_selected_metric(base, st, return_best(st, be, base, res.n_bounds_violated, res.n_bounds_clamped, false, design), step);
+}
+
 // ── Shared solver dispatch ─────────────────────────────────────────────────
 
-/// The result of dispatch_solver: the CalibResult part of the solver plus what both bridges report.
+/// The result of dispatch_solver: the CalibResult part of the solver plus what the bridges report.
 /// best_weights is on the heap: release it before a call of Rf_error.
 struct DispatchResult : CalibResult {
     rk_algorithm_t alg_used            = RK_ALG_ORIS;
@@ -1588,19 +1621,6 @@ struct DispatchResult : CalibResult {
     bool           auto_retry          = false;  // status 1, 4 or 6 before the returned-total check (auto_solve)
     double         lm_mu_final         = 0.0;    // newton_kl only
 };
-
-/// Prefixes of the messages that name their cause: chebyshev's and logit's numerical failure,
-/// and the validator's. The R bridge surfaces a status-0
-/// or status-1 message that starts with one of them, and harvest() (R and Python) turns a
-/// status-1 one into the warning.
-inline constexpr char kIpmFailTag[]          = "chebyshev: numerical failure";
-inline constexpr char kLogitFailTag[]        = "logit: numerical failure";
-inline constexpr char kNonFiniteWeightsTag[] = "non-finite weights:";
-inline bool names_noconv_cause(const char* msg) noexcept {
-    return std::strncmp(msg, kIpmFailTag, sizeof(kIpmFailTag) - 1) == 0 ||
-           std::strncmp(msg, kLogitFailTag, sizeof(kLogitFailTag) - 1) == 0 ||
-           std::strncmp(msg, kNonFiniteWeightsTag, sizeof(kNonFiniteWeightsTag) - 1) == 0;
-}
 
 struct BufScan { int nonfinite = 0; bool all_zero = true; double total = 0.0; };
 
@@ -1643,16 +1663,16 @@ inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
     out.convergence_iter = -1;
     if (have_snap)
         std::snprintf(out.solver_message, sizeof(out.solver_message),
-            "%s %d of %d returned weights and %d of %d best_weights are NaN or Inf; "
+            "non-finite weights: %d of %d returned weights and %d of %d best_weights are NaN or Inf; "
             "they are not valid calibration weights",
-            kNonFiniteWeightsTag, ret.nonfinite, st.n, snap.nonfinite, st.n);
+            ret.nonfinite, st.n, snap.nonfinite, st.n);
     else
         std::snprintf(out.solver_message, sizeof(out.solver_message),
-            "%s %d of %d returned weights are NaN or Inf; they are not valid calibration weights",
-            kNonFiniteWeightsTag, ret.nonfinite, st.n);
+            "non-finite weights: %d of %d returned weights are NaN or Inf; they are not valid calibration weights",
+            ret.nonfinite, st.n);
 }
 
-/// The CalibState of a validated call; both bridges use it.
+/// The CalibState of a validated call.
 inline void init_calib_state(CalibState& st, int n, int K, const rk_params_t& p, double* weights,
                              const int32_t** group_ids, const int* cat_counts, const double** targets) {
     st.n = n; st.K = K;
@@ -1678,9 +1698,14 @@ inline void init_calib_state(CalibState& st, int n, int K, const rk_params_t& p,
     st.ridge_lambda  = p.ridge_lambda;
 }
 
+/// The one path of both bridges: checks the input, solves, and fills *result with its text (rk_calibrate). dres holds
+/// what the C result has no field for: the best_weights snapshot (empty or all 0 without one) and lm_mu_final.
+int calibrate(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
+              const double** targets, const rk_params_t* params, rk_result_t* result, DispatchResult& dres);
+
 inline void auto_solve(CalibState& st, DispatchResult& out);
 
-/// The one solver dispatch of the R and the C bridge. RK_ALG_AUTO goes to auto_solve, which calls
+/// The one solver dispatch. RK_ALG_AUTO goes to auto_solve, which calls
 /// back with oris and newton_kl.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
     if (alg == RK_ALG_AUTO) return auto_solve(st, out);
@@ -1723,6 +1748,9 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
         }
         default: break;  // unreachable: both bridges reject a number that names no method
     }
+    if (out.failed && out.status == RK_ERR_NOCONV)
+        std::snprintf(out.solver_message, sizeof(out.solver_message), "%s: numerical failure, %s at step %d",
+                      kAlgNames[alg], out.failed, out.iterations);
     // every exit of a solver, the early ones too, reports the metric of this run
     out.convergence_metric = static_cast<int>(st.convergence_cfg.metric);
     check_returned_weights(st, out);
@@ -1766,7 +1794,7 @@ inline void auto_solve(CalibState& st, DispatchResult& out) {
     const std::vector<double> design(st.weights, st.weights + st.n);
     st.oris_auto_selected = true;
     dispatch_solver(RK_ALG_ORIS, st, out);
-    if (!out.auto_retry || (out.status == RK_ERR_BEST_REACHED &&
+    if (!out.auto_retry || out.out_of_reach || (out.status == RK_ERR_BEST_REACHED &&
                             st.convergence_cfg.metric == CalibMetric::MARGINAL_KL)) return;
 
     if (st.verbose >= 1) st.log("auto: oris did not meet its criterion; retrying with newton_kl");

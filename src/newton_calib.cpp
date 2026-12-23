@@ -71,7 +71,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         for (int i = 0; i < m; i++) Y[ct.cell_of[i]] += y[i];
     };
 
-    // rest_a = the sum of the other entries of the margin of a, missing part (v[nc + k]) included.
+    // rest[a] = the sum of the other entries of the margin of a, missing part (v[nc + k]) included.
     auto outside = [&](const std::vector<double>& v, std::vector<double>& rest) {
         for (int k = 0; k < K; k++) {
             double r = v[nc + k];
@@ -121,7 +121,6 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     int idle = 0;
     double mu = kDamp0;
     int step = 0;
-    bool failed = false;
     while (!(be.best.best_metric < tol && be.cm.errRp < st.tol_abs) && step < st.inner_max_iter) {
         for (int k = 0; k < K; k++) {
             const double tot = margin_total(ct, k, S + off[k], st.cat_counts[k], n_d);
@@ -166,6 +165,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         normal_rows(st, ct, off.data(), H.data(), nn, f.data(), var.data(), W);
         for (int k = 0; k < K; k++) for (int a = off[k]; a < off[k + 1]; a++)
             sc[a] = 1.0 / std::sqrt((has_na[k] ? var[a] : W > 0.0 ? f[a] * (f_rest[a] / W) : 0.0) + st.ridge_lambda + P[a]);
+        // The differences below can cancel. H only steers the steps, and a form without them was 10 to 17% slower.
         for (int k = 0; k < K; k++) for (int a = off[k]; a < off[k + 1]; a++) {
             double* Ha = H.data() + a * nn;
             const double fa = W > 0.0 ? f[a] / W : 0.0;
@@ -175,13 +175,13 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
             dl[a] = G[a] * sc[a];
         }
         step++;
-        if (cholesky_factor_shifted(H.data(), nn) != RK_OK) { failed = true; break; }
+        if (cholesky_factor_shifted(H.data(), nn) != RK_OK) { res.base.failed = "Cholesky factorization"; break; }
         cholesky_solve(H.data(), nn, dl.data());
         double gd = 0.0, s_min = DBL_MAX, s_max = -DBL_MAX;
         for (int a = 0; a < nc; a++) { dl[a] *= sc[a]; gd += G[a] * dl[a]; }
         sum_A.spread(0.0, dl.data(), s.data());
         for (int c = 0; c < M; c++) if (D[c] > 0.0) { s_min = std::min(s_min, s[c]); s_max = std::max(s_max, s[c]); }
-        if (!std::isfinite(gd) || !std::isfinite(s_max - s_min)) { failed = true; break; }
+        if (!std::isfinite(gd) || !std::isfinite(s_max - s_min)) { res.base.failed = "Newton direction"; break; }
 
         double al = std::min(1.0, kMove / (s_max - s_min)), B = 0.0;
         bool accepted = false;
@@ -206,17 +206,15 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
             // gives B / n up to about the KL rounding level: a B below it cannot refuse the step.
             accepted = B / n_d <= (1.0 - 1e-4) * al * gd || (any_na && B / n_d <= step_level);
         }
-        if (!accepted) { failed = !std::isfinite(B); break; }
+        if (!accepted) { if (!std::isfinite(B)) res.base.failed = "line search"; break; }
         lam = trial;
         std::swap(p, q);
+        be.X_prev.swap(q.X);  // the point before this step; project() writes q anew
         be.offer(p.X, step);
         mu *= al == 1.0 ? 1.0 / 3.0 : std::min(1.0 / al, 10.0);
     }
     res.lm_mu_final = mu;
-    res.base.iterations = step;
-    if (be.best.best_metric < tol) mark_converged(res, step);
-    else if (!failed) res.base.status = unmet_status(step, st);
-    regate_on_selected_metric(res.base, st, return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false), step);
+    newton_exit(st, be, res, step);
     return res;
 }
 

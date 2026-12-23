@@ -9,7 +9,7 @@ namespace lbw {
 int design_effect_compute(
     const double* weights,
     const double* outcome,        // nullable
-    const int*    data_codes,     // nullable
+    const int32_t* const* group_ids,  // nullable
     const int*    cat_counts,     // nullable
     int n, int K,
     rk_design_effect_result_t* out

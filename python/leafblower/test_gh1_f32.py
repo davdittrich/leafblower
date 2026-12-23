@@ -15,9 +15,8 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
+from leafblower.test_helpers import METHODS
 
-METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-           "greg", "oris"]
 MODES = ["cell", "unit"]
 
 

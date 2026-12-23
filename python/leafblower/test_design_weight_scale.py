@@ -17,11 +17,10 @@ import pytest
 
 from leafblower import diagnose_weights, harvest
 from leafblower._leafblower import _design_effect, calibrate
+from leafblower.test_helpers import ALG
 
 TINY = 2.0 ** -1074
 BIG = np.finfo(float).max
-ALG = {"auto": 0, "oris": 1, "raking": 3, "sinkhorn": 4, "chebyshev": 5, "greg": 6,
-       "greenkhorn": 9, "logit": 10, "newton_kl": 11}
 
 _rng = np.random.default_rng(1)
 N = 300
@@ -146,10 +145,10 @@ def test_harvest_scale_free(v, exact):
 # ── design_effect ────────────────────────────────────────────────────────────
 def _deff(w, y=None, codes=None, cats=None):
     if y is None:
-        return _design_effect(np.asarray(w, dtype=float), None, None, None, 0)
+        return _design_effect(np.asarray(w, dtype=float))
     codes = np.asarray(codes, dtype=np.int32)
     return _design_effect(np.asarray(w, dtype=float), np.asarray(y, dtype=float),
-                          codes.ravel(), np.asarray(cats, dtype=np.int32), len(cats))
+                          list(codes.reshape(len(w), -1).T), [int(c) for c in cats])
 
 
 @pytest.mark.parametrize("c", [1e-310, 1e-15, 1e300, 2.0 ** -1000])

@@ -99,7 +99,7 @@ test_that("greg meets a tolerance at rounding level and reports its exit", {
 })
 
 test_that("greg reaches the optimum of a many-margin problem before the budget", {
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   for (cap in c(2, 4)) {
     r <- .gq(g$d, g$tg, cap = cap, it = 200L)
     expect_identical(r$status, 5L, label = paste("cap", cap))
@@ -110,7 +110,7 @@ test_that("greg reaches the optimum of a many-margin problem before the budget",
 })
 
 test_that("greg stops at the optimum when a zero target empties cells", {
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   w <- withr::with_seed(1, rlnorm(nrow(g$d), 0, 1.5))
   w[g$d$m_rwag %in% levels(g$d$m_rwag)[1:20]] <- 0
   w <- gh1_waterfill(w, 4, nrow(g$d))
@@ -148,7 +148,7 @@ test_that("greg returns the smallest reported chi2 when a margin has missing row
       convergence = list(metric = "chi2", absolute = 1e-18)))
     r <- attr(w, "result")
     expect_identical(r$status, 5L, label = mode)
-    expect_lte(r$chi2, 21.18510875 * 1.001, label = mode)  # reference: Clarabel, cone program
+    expect_lte(r$chi2, 31.36109588 * 1.001, label = mode)  # reference: Nelder-Mead from 200 starts
     expect_lte(max(w), 2 * (1 + 1e-12), label = mode)
     expect_gte(min(w), .5 * (1 - 1e-12), label = mode)
     expect_equal(sum(w), 17, tolerance = 1e-12, label = mode)
@@ -166,4 +166,33 @@ test_that("greg aims at the reported chi2 as soon as the targets are proved out 
   w <- suppressWarnings(harvest(df, tg, method = "greg", min_weight = 0, max_weight = 5, attach_weights = FALSE))
   expect_identical(attr(w, "result")$status, 5L)
   expect_lt(attr(w, "result")$iterations, 45L)
+})
+
+test_that("greg does not empty a margin with missing rows when no weights meet the targets", {
+  # The rows with a value share both margins: the chi2 is smallest, 4 * (.4^2 / .9 + .4^2 / .1) * 2 = 128 / 9, at half each
+  # in the first two rows.
+  df <- data.frame(a = c("0", "1", "1", NA), b = c("0", "1", "0", NA))
+  tg <- list(a = c("0" = .9, "1" = .1), b = c("0" = .1, "1" = .9))
+  for (mode in c("cell", "unit")) for (metric in c("chi2", "kl")) {
+    r <- attr(w <- suppressWarnings(harvest(df, tg, method = "greg", design_weights = c(.1, 2, 2, 1), max_weight = 4,
+      bounds_mode = mode, max_iterations = 300L, attach_weights = FALSE,
+      convergence = list(metric = metric, absolute = 1e-8))), "result")
+    expect_identical(r$status, 5L, label = paste(mode, metric))
+    expect_lte(r$chi2, 128 / 9 * 1.001, label = paste(mode, metric))
+    expect_gt(sum(w[1:3]), 1, label = paste(mode, metric))
+  }
+})
+
+test_that("greg has no numerical failure at a min_weight near the smallest double", {
+  # The rows with a value in a stay at min_weight: they belong to the category of b with target 0.
+  df <- data.frame(a = c("0", "1", NA, NA, NA, NA), b = c("0", "0", "1", "1", "1", "1"),
+                   c = c("0", "0", "0", "1", "1", "1"))
+  tg <- list(a = c("0" = .3, "1" = .7), b = c("0" = 0, "1" = 1), c = c("0" = .5, "1" = .5))
+  for (mn in c(1e-310, 5e-324, 1e-20)) for (mode in c("cell", "unit")) {
+    r <- attr(w <- suppressWarnings(harvest(df, tg, method = "greg", min_weight = mn, max_weight = 2, bounds_mode = mode,
+      max_iterations = 300L, attach_weights = FALSE, convergence = list(metric = "max_err", absolute = 1e-6))), "result")
+    expect_identical(r$status, 5L, label = paste(mn, mode))
+    expect_equal(as.numeric(w), c(mn, mn, 2, 4 / 3, 4 / 3, 4 / 3), tolerance = 1e-12, label = paste(mn, mode))
+    expect_equal(r$max_error, .2, tolerance = 1e-12, label = paste(mn, mode))
+  }
 })

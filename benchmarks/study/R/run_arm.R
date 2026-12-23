@@ -26,6 +26,7 @@
 
 .RUN_ARM_REPO_ROOT <- normalizePath(getwd())
 source(file.path(.RUN_ARM_REPO_ROOT, "benchmarks", "study", "common", "run_matrix.R"))
+source(file.path(.RUN_ARM_REPO_ROOT, "benchmarks", "study", "common", "metrics.R"))
 
 RUN_ARM_PATH <- file.path(STUDY_DIR, "R", "run_arm.R")
 
@@ -49,13 +50,6 @@ RUNS_ROW_KEYS <- c("solver", "problem", "thread", "build", "rep",
   Sys.setenv(OMP_NUM_THREADS = as.character(thread),
              OPENBLAS_NUM_THREADS = as.character(thread),
              MKL_NUM_THREADS = as.character(thread))
-}
-
-.peak_rss_bytes <- function() {
-  lines <- tryCatch(readLines("/proc/self/status"), error = function(e) character(0))
-  hwm <- grep("^VmHWM:", lines, value = TRUE)
-  if (length(hwm) == 0L) return(NA_real_)
-  as.numeric(sub("^VmHWM:\\s*([0-9]+)\\s*kB.*$", "\\1", hwm[1])) * 1024
 }
 
 .get <- function(r, k, default = NULL) {
@@ -155,7 +149,7 @@ run_worker <- function(cell_path, result_path) {
   }
 
   peaks <- vapply(timed, function(r) { v <- .get(r, "peak_rss_bytes", NA_real_); as.numeric(v) }, double(1))
-  cell_peak_rss <- if (all(is.na(peaks))) .peak_rss_bytes() else max(peaks, na.rm = TRUE)
+  cell_peak_rss <- if (all(is.na(peaks))) study_peak_rss_bytes() else max(peaks, na.rm = TRUE)
 
   rows <- vector("list", length(timed))
   for (i in seq_along(timed)) {
@@ -194,7 +188,7 @@ run_baseline_worker <- function(solver_id, result_path) {
   load_problem_spec(file.path(STUDY_DIR, "spec", "toy_inline.json"))
   load_s <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
   jsonlite::write_json(
-    list(solver = solver_id, load_time_s = load_s, peak_rss_bytes = .peak_rss_bytes()),
+    list(solver = solver_id, load_time_s = load_s, peak_rss_bytes = study_peak_rss_bytes()),
     result_path, auto_unbox = TRUE, null = "null"
   )
 }

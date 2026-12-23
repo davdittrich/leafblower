@@ -36,11 +36,11 @@ test_that("AUTO path completes quickly on hard input (no lbfgsb hang)", {
   )
   elapsed <- proc.time()["elapsed"] - t0
   expect_lt(elapsed, 15.0)
-  alg     <- attr(r, "result")$algorithm
+  alg     <- attr(r, "result")$algorithm_used
   expect_true(alg %in% c("oris", "newton_kl", "raking"))
 })
 
-test_that("unknown method rejected by R layer (C++ kAlgMap fallback not reachable via harvest)", {
+test_that("unknown method rejected by the R layer", {
   # harvest.R validates method via match.arg before reaching C++.
   # This test confirms the R-level guard works (catching unknown methods with
   # "must be exactly one of" error). The C++ RK_ALG_RAKING fallback is a safety net

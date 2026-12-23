@@ -43,7 +43,7 @@ def test_every_bounded_solver_calls_shared_finalize():
     missing = []
     for name in sorted(_SOLVERS_EXPECTED_TO_CALL_FINALIZE):
         text = (SRC / name).read_text()
-        if "return_best(st, be" not in text:
+        if "return_best(st, be" not in text and "newton_exit(st, be" not in text:
             missing.append(name)
     assert not missing, (
         f"solver(s) stopped delegating to the shared finalize helper: {missing}"

@@ -11,8 +11,8 @@ def test_trajectory_csv_smoke(tmp_path):
 
     Before leafblower-9nuo (WU-1), `write_trajectory_csv` in
     src/oris_trajectory.cpp used std::ofstream/iostream, which SIGSEGVs in
-    std::codecvt do_unshift when driven from the module-side _leafblower.so
-    (it static-links libstdc++). This test drives that exact code path (an
+    std::codecvt do_unshift when a toolchain links libstdc++ statically into
+    _leafblower.so. This test drives that exact code path (an
     ORIS solve with LBW_TRAJECTORY_AT/LBW_TRAJECTORY_OUT set) and asserts the
     process does NOT segfault, and that the writer actually produced a
     non-vacuous CSV (header + >=1 data row).

@@ -45,7 +45,7 @@ test_that("a larger budget never gives oris a worse fit", {
     p <- withr::with_seed(s, {
       n <- sample(60:400, 1); K <- sample(2:4, 1); z <- rnorm(n); cap <- c(1.5, 2, 3, 1e6)[s %% 4 + 1]
       d <- as.data.frame(lapply(seq_len(K), function(k)
-        factor(as.integer(cut(rank(z * runif(1, 0, 2) + rnorm(n), ties = "first"), sample(2:6, 1))))))
+        factor(as.integer(cut(rank(z * runif(1, 0, 2) + rnorm(n), ties.method = "first"), sample(2:6, 1))))))
       names(d) <- paste0("m", seq_len(K))
       w <- exp(rowSums(sapply(d, function(f) rnorm(nlevels(f), 0, .7)[f])))
       for (i in 1:300) w <- pmin(w / mean(w), cap)
@@ -63,4 +63,13 @@ test_that("a larger budget never gives oris a worse fit", {
     expect_lte(max(diff(kl)), p$slack, label = paste("largest rise, problem", s))
     if (s %% 2) expect_lte(kl[9], 1e-12, label = paste("final KL, problem", s))
   }
+})
+
+test_that("oris reports the weight change of its last sweep when its proof ends the sweeps", {
+  d  <- data.frame(a = strsplit("00100", "")[[1]], b = strsplit("01011", "")[[1]], c = strsplit("10010", "")[[1]])
+  tg <- lapply(c(a = .6, b = .2, c = .6), function(p) c("0" = p, "1" = 1 - p))
+  run <- function(b) .br_run(d, tg, "oris", b, design_weights = c(.1, 2, 2, .1, 2), max_weight = 2, min_weight = 0,
+                             convergence = list(metric = "marginal_kl", absolute = 1e-8))$r$l1_weight_change
+  expect_gt(abs(run(1L) - run(2L)), .1)
+  expect_equal(run(30L), run(2L), tolerance = 1e-12)
 })

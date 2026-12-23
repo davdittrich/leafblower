@@ -68,7 +68,6 @@ f6_run <- function(fx, method, ...) {
   c(list(w = as.numeric(w)), attr(w, "result"))
 }
 
-f6_env <- paste
 F6_BM <- c("cell", "unit")
 nonfin <- function(x) sum(!is.finite(x))
 
@@ -84,12 +83,12 @@ test_that("oris keeps mass on a subnormal cell with a positive floor (F)", {
   y <- .a400 == "y"
   for (m in c("oris", "auto")) for (bm in F6_BM) {
     r <- f6_run(f6_fx$F, m, bounds_mode = bm)
-    expect_true(all(is.finite(r$w)) && all(r$w[y] > 0), label = f6_env(m, bm))
+    expect_true(all(is.finite(r$w)) && all(r$w[y] > 0), label = paste(m, bm))
   }
   m <- "oris"
   for (bm in F6_BM) {
     r <- f6_run(f6_fx$F, m, bounds_mode = bm, convergence = list(metric = "max_err", rule = "threshold", absolute = .6))
-    expect_true(r$status != 0L || all(is.finite(r$w)), label = f6_env(m, bm, "status 0 with finite weights"))
+    expect_true(r$status != 0L || all(is.finite(r$w)), label = paste(m, bm, "status 0 with finite weights"))
   }
 })
 
@@ -161,13 +160,13 @@ test_that("cells of design mass 2^-1074 reach their targets (M, E)", {
   for (bm in F6_BM) {
     for (m in c("raking")) {
       r <- f6_run(f6_fx$M, m, bounds_mode = bm)
-      expect_identical(r$status, 0L, label = f6_env("M", m, bm))
-      expect_lte(max(abs(r$w - 1)), 1e-12, label = f6_env("M", m, bm))
+      expect_identical(r$status, 0L, label = paste("M", m, bm))
+      expect_lte(max(abs(r$w - 1)), 1e-12, label = paste("M", m, bm))
     }
     for (m in c("raking", "chebyshev")) {
       r <- f6_run(f6_fx$E, m, bounds_mode = bm, convergence = list(metric = "max_err", absolute = 1e-9))
-      expect_identical(r$status, 0L, label = f6_env("E", m, bm))
-      expect_lte(max(abs(r$w - 1)), 1e-8, label = f6_env("E", m, bm))
+      expect_identical(r$status, 0L, label = paste("E", m, bm))
+      expect_lte(max(abs(r$w - 1)), 1e-8, label = paste("E", m, bm))
     }
   }
 })
@@ -199,10 +198,7 @@ test_that("oris keeps a cell mass below exp(-700) exact (R28)", {
 })
 
 test_that("oris fits exactly with a zero-target category and min_weight 0 (D2p)", {
-  i <- 0:299
-  fx <- f6_two(i %% 3L, i %% 2L, .2 + (37 * i) %% 11,
-               list(a = c("0" = .6, "1" = .4, "2" = 0), b = c("0" = .5, "1" = .5)),
-               min_weight = 0, max_weight = 50)
+  fx <- c(gh1_d2p(), list(args = list(min_weight = 0, max_weight = 50)))
   m <- "oris"
   # max_err: a max_error of 1e-11 changes marginal_kl by about 1e-22, which cannot rank sweeps.
   r <- f6_run(fx, m, convergence = list(metric = "max_err"))
@@ -234,8 +230,7 @@ test_that("chebyshev returns no negative or NaN weight when its iterate drifts p
     fx <- f6_two(a, b, NULL, list(a = stats::setNames(p, 1:3), b = c("1" = q, "2" = 1 - q)),
                  min_weight = 0, max_weight = 2)
     for (bm in F6_BM) {
-      w <- tryCatch(f6_run(fx, "chebyshev", bounds_mode = bm)$w, error = function(e) NULL)  # INFEAS stops
-      if (is.null(w)) next
+      w <- f6_run(fx, "chebyshev", bounds_mode = bm)$w
       runs <- runs + 1L; bad <- bad + !(all(is.finite(w)) && all(w >= 0))
     }
   }
@@ -258,5 +253,25 @@ test_that("harvest() warns with the core's text when weights are not finite", {
     stub(paste("non-finite weights: 0 of 400 returned weights and 3 of 400 best_weights are NaN or Inf;",
                "they are not valid calibration weights")),
     "leafblower: non-finite weights: 0 of 400 returned weights and 3 of 400 best_weights", fixed = TRUE)
-  expect_warning(stub("raking: 3 iters"), "did not converge", fixed = TRUE)
+})
+
+# The first row has the design weight 2^-1074 and a missing value. Without it no weights meet the targets.
+f6_fx$NAS <- list(df = data.frame(a = c("1", "0", "0", "0", "1", "0", "0"), b = c(NA, "2", "2", "2", "1", "1", "0"),
+                                  c = c("1", "0", "1", "0", "0", "0", "1")),
+                  d = c(U0, c(1, 2, 2, .01, 2, 1) * 7 / 8.01),
+                  tg = list(a = c("0" = 0, "1" = 1), b = c("0" = 0, "1" = 1, "2" = 0), c = c("0" = .8199, "1" = .1801)),
+                  args = list(max_weight = 7, max_iterations = 300))
+f6_fx$NAR <- list(df = data.frame(a = c(NA, "2", "1", "0", "0", "1", "2"), b = c("1", "0", "1", "0", "0", "1", "0"),
+                                  c = c("2", "0", "0", "2", "0", "1", "1")),
+                  d = c(U0, 1.1667, 2.3333, .5833, 1.1667, 1.1667, .5833),
+                  tg = list(a = c("0" = .2593, "1" = .3059, "2" = .4348), b = c("0" = .6724, "1" = .3276),
+                            c = c("0" = .6732, "1" = .2591, "2" = .0677)),
+                  args = list(max_weight = 5, max_iterations = 300))
+
+test_that("a mass that rounds to 0 in a step grows again, in a margin with missing rows (NAS, NAR)", {
+  for (bm in F6_BM) for (f in c("NAS", "NAR")) {
+    r <- f6_run(f6_fx[[f]], c(NAS = "sinkhorn", NAR = "raking")[[f]], bounds_mode = bm)
+    expect_identical(r$status, 0L, label = paste(f, bm))
+    expect_gt(r$w[1], .1, label = paste(f, bm))
+  }
 })

@@ -29,9 +29,6 @@ cannot detect that divergence by itself.
 greenkhorn/sinkhorn: sum(w) = n at the exit, as for every solver.
 Parity assertion is still valid: both sides call the same C++ core.
 
-greg is a one-shot linear solver (1 iter regardless); max_error ~0.005 is the
-chi2-scaled residual, not a non-convergence; _CONV_TOL=0.01 covers it.
-
 Optimization-level asymmetry (phase-02 SC2, leafblower-qzto, distinct from
 this file's own SC2 above): the R binary under comparison here builds at
 whatever -O level the user's toolchain/Makevars supplies (R sets none of its
@@ -104,30 +101,9 @@ _TARGETS = {
 _CONV_PY = {"rule": "improvement", "tol": 0.001}
 _CONV_R  = 'list(rule="improvement", tol=0.001)'
 
-# Precheck tolerance: max_error must be below this before asserting parity.
-# The precheck is an `assert` (see _assert_parity) — a too-tight tol FAILS the
-# test LOUDLY, it never silently skips the np.allclose parity assertion.
-#
-# A single global tol is correct here because every solver's measured fixture
-# max_error sits far below 0.01. The binding (largest) case is greg, whose
-# ~0.005 is the chi2-scaled one-shot residual, not a convergence failure;
-# the entropic/Newton solvers are orders of magnitude tighter. Measured on
-# this fixture (R == Python, conv = {rule="improvement", tol=0.001}; greg
-# one-shot; logit on default-rule path):
-#   greg        max_error = 4.956e-03   (binding case; ~2x headroom under 0.01)
-#   newton_kl   max_error = 4.34e-09
-#   logit       max_error = 2.22e-16
-#   chebyshev   max_error = 1.74e-13
-#   greenkhorn  max_error = 0.0         (exact marginal match; NOT > 0.01)
-#   raking      max_error = 5.551e-17
-#   sinkhorn    max_error = 1.110e-16
-# greenkhorn's max_error is the marginal-residual metric (not chi2/KL); it
-# converges the marginals exactly on this fixture, so 0.01 has full headroom.
-# raking and sinkhorn are the two tightest of every solver in this file;
-# greg remains the binding case and 0.01 needs no change.
-# If any of these regresses past 0.01 the precheck assert fires loudly,
-# surfacing a fixture/convergence regression rather than masking it.
-_CONV_TOL = 0.01
+# Every method must meet this max_error before the weights are compared. It is the default absolute
+# tolerance of the solvers. The largest value on this fixture is 2.9e-8 (newton_kl).
+_CONV_TOL = 1e-6
 
 
 def _make_py_df():
@@ -215,11 +191,7 @@ def _assert_parity(method: str, conv_py: dict = _CONV_PY, conv_r: str = _CONV_R)
 # ---------------------------------------------------------------------------
 
 def test_greg_parity():
-    """greg: R↔Python weights match to rtol=1e-6.
-
-    greg is a one-shot linear solver (1 iter); max_error ~0.005 is the
-    chi2-scaled residual. _CONV_TOL=0.01 covers it.
-    """
+    """greg: R↔Python weights match to rtol=1e-6."""
     _assert_parity("greg")
 
 

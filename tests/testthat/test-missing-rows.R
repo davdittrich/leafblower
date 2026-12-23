@@ -92,13 +92,18 @@ test_that("the order of the margins does not change the status, nor the closest 
   }
 })
 
-test_that("a margin whose rows with a value have no weight is not met", {
+test_that("a margin whose rows with a value have almost no weight is met only when its shares fit", {
   # The only weights that meet x put all weight on the missing row of a, up to the tolerance.
   d <- data.frame(a = c("a", "b", NA), x = c("x", "x", "y"))
-  tg <- list(a = c(a = .5, b = .5), x = c(x = 0, y = 1))
-  for (m in .na_methods) for (metric in c("max_err", "chi2", "marginal_kl")) {
+  tg <- list(a = c(a = .3, b = .7), x = c(x = 0, y = 1))
+  miss <- list(max_err = gh1_mxe, marginal_kl = gh1_mkl_solver)
+  for (m in .na_methods) for (metric in c(names(miss), "chi2")) {
     x <- .na_fit(d, tg, m, max_weight = 3, max_iterations = 500L, conv = list(metric = metric, absolute = 1e-6))
-    if (sum(x$w[1:2]) == 0) expect_gt(x$status, 0L, label = paste(m, metric))
+    if (metric != "chi2")
+      # NaN (no weight on the rows with a value) is not met.
+      expect_identical(x$status == 0L, isTRUE(miss[[metric]](x$w, d, tg) <= 1e-6), label = paste(m, metric))
+    else if (sum(x$w[1:2]) == 0)  # chi2 scales a margin by the weight of its rows with a value
+      expect_gt(x$status, 0L, label = paste(m, metric))
   }
 })
 
@@ -282,4 +287,25 @@ test_that("newton_kl meets the targets next to light rows", {
                min_weight = 1e-322, design_weights = c(1e-323, 1e-323, 3))
   expect_lte(x$r$max_error, .02)
   expect_equal(sum(x$w), 3, tolerance = 1e-12)
+})
+
+test_that("no method takes all weight from the rows with a value in a margin", {
+  shares <- function(w, d, tg) max(vapply(names(tg), function(v) {
+    s <- tapply(w, factor(d[[v]], names(tg[[v]])), sum, default = 0); max(abs(s / sum(s) - tg[[v]])) }, 0))
+  d1 <- data.frame(a = c("0", "1", "1", NA), b = c("0", "1", "0", NA))
+  t1 <- list(a = c("0" = .9, "1" = .1), b = c("0" = .1, "1" = .9))
+  # The only rows with a value in a belong to a category of b with target 0.
+  d2 <- data.frame(a = c("0", "1", NA, NA, NA, NA), b = c("0", "0", "1", "1", "1", "1"),
+                   c = c("0", "0", "0", "1", "1", "1"))
+  t2 <- list(a = c("0" = .3, "1" = .7), b = c("0" = 0, "1" = 1), c = c("0" = .5, "1" = .5))
+  for (m in .na_methods) for (metric in c("chi2", "max_err")) {
+    x <- .na_fit(d1, t1, m, max_weight = 4, design_weights = c(.1, 2, 2, 1), max_iterations = 300L,
+                 conv = list(metric = metric, absolute = 1e-8))
+    expect_gt(sum(x$w[1:3]), 0, label = paste(m, metric))
+    expect_equal(x$r$max_error, shares(x$w, d1, t1), tolerance = 1e-9, label = paste(m, metric))
+    expect_equal(x$r$best_error, x$r[[if (metric == "chi2") "chi2" else "max_error"]], tolerance = 1e-9, label = paste(m, metric))
+    x <- .na_fit(d2, t2, m, max_weight = 2, max_iterations = 300L, conv = list(metric = metric, absolute = 1e-8))
+    expect_gt(sum(x$w[1:2]), 0, label = paste(m, metric, "target 0"))
+    expect_true(is.finite(x$r$best_error), label = paste(m, metric, "target 0"))
+  }
 })

@@ -4,6 +4,7 @@
 
 #include "design_effect.hpp"
 #include "calib_linalg.hpp"
+#include "cell_table.hpp"
 #include "lbw_math.hpp"
 
 #include <algorithm>
@@ -67,40 +68,6 @@ double split(const std::vector<double>& r, const std::vector<double>& y,
     return ss.value();
 }
 
-// Gives rows with equal codes one id and sets first[id] to the first such row.
-// Returns the index in codes of the first code out of range, or -1.
-std::ptrdiff_t find_cells(const int* codes, const int* counts, int n, int K,
-                          std::vector<int>& id, std::vector<int>& first) {
-    std::vector<std::uint64_t> key(n, 0);
-    std::uint64_t span = 1;                       // key < span
-    for (int k0 = 0, k1; k0 < K; k0 = k1) {
-        for (k1 = k0; k1 < K && span <= UINT64_MAX / counts[k1]; ++k1) span *= counts[k1];
-        for (int i = 0; i < n; ++i) {
-            const int* row = codes + static_cast<std::size_t>(i) * K;
-            std::uint64_t x = key[i];
-            for (int k = k0; k < k1; ++k) {
-                if (row[k] < 0 || row[k] >= counts[k]) return row + k - codes;
-                x = x * counts[k] + row[k];
-            }
-            key[i] = x;
-        }
-        // Hash the keys to ids, so that the next margins have room for theirs.
-        int bits = 1;
-        while ((std::uint64_t{1} << bits) < 2 * std::min<std::uint64_t>(span, n)) ++bits;
-        std::vector<int> slot(std::size_t{1} << bits, -1);
-        first.clear();
-        for (int i = 0; i < n; ++i) {
-            std::size_t h = (key[i] * 0x9E3779B97F4A7C15u) >> (64 - bits);
-            while (slot[h] >= 0 && key[first[slot[h]]] != key[i]) h = (h + 1) & (slot.size() - 1);
-            if (slot[h] < 0) { slot[h] = static_cast<int>(first.size()); first.push_back(i); }
-            id[i] = slot[h];
-        }
-        std::copy(id.begin(), id.end(), key.begin());
-        span = first.size();
-    }
-    return -1;
-}
-
 // Independence of 0/1 rows with one 1 per margin, in exact integers modulo 2^31 - 1.
 // Independent modulo a prime implies independent. The converse holds with two margins
 // (every minor is 0, 1 or -1) and, by Hadamard's bound K^(rank/2) < 2^31, up to rank 39
@@ -109,22 +76,25 @@ std::ptrdiff_t find_cells(const int* codes, const int* counts, int n, int K,
 class RowSpace {
     static constexpr std::uint64_t P = 2147483647;
     std::size_t p;
+    int K;
     std::vector<int> free;              // columns without a pivot
     std::vector<char> pivot;
     std::vector<std::uint32_t> E;       // row j: the reduced row with pivot j
     std::vector<std::uint64_t> v;
 public:
     // The first level of a later margin is 1 minus its other levels: never a pivot.
-    RowSpace(const int* counts, int K, std::size_t p_) : p(p_), pivot(p), E(p * p), v(p) {
+    RowSpace(const std::vector<int>& counts, std::size_t p_)
+        : p(p_), K(static_cast<int>(counts.size())), pivot(p), E(p * p), v(p) {
         for (int k = 0, j = 0; k < K; ++k)
             for (int c = 0; c < counts[k]; ++c, ++j)
                 if (k == 0 || c > 0) free.push_back(j);
     }
     bool full() const { return free.empty(); }
-    // Reduces the row with ones in the columns col; true if it is independent of the rows added.
-    bool independent(const std::vector<int>& col) {
+    // Reduces the row with ones in the K columns col; true if it is independent of the rows added.
+    bool independent(const int* col) {
         for (int j : free) v[j] = 0;
-        for (int c : col) {
+        for (int k = 0; k < K; ++k) {
+            const int c = col[k];
             if (!pivot[c]) { v[c] += 1; continue; }
             const std::uint32_t* e = &E[c * p];
             for (int j : free) v[j] += P - e[j];
@@ -152,31 +122,35 @@ public:
 };
 
 // Sum of squares that the margins leave in t (one entry per cell, weight included).
-double unexplained(const int* codes, const int* counts, int K, const std::vector<int>& first,
+double unexplained(const int32_t* const* ids, const int* counts, int K, const std::vector<int>& first,
                    const std::vector<double>& root, const std::vector<double>& t) {
-    std::size_t levels = 0;
-    for (int k = 0; k < K; ++k) levels += counts[k];
-    if (levels > INT_MAX) throw std::bad_alloc();
-    const int p = static_cast<int>(levels);
-    std::vector<int> off(K, 0);
-    for (int k = 1; k < K; ++k) off[k] = off[k - 1] + counts[k - 1];
-    std::vector<int> col(K);
-    const auto columns = [&](int cell) -> const std::vector<int>& {
-        const int* row = codes + static_cast<std::size_t>(first[cell]) * K;
-        for (int k = 0; k < K; ++k) col[k] = off[k] + row[k];
-        return col;
-    };
     // Basis: walk the cells from the heaviest and keep each one whose row is independent of
     // the rows kept before. order holds a heap of the cells left, then the cells taken, last
     // one first. After many misses take all dependent cells at once: they stay dependent.
     std::vector<int> order;
     for (std::size_t c = 0; c < root.size(); ++c) if (root[c] > 0.0) order.push_back(static_cast<int>(c));
+    // code: the K columns of each cell. A level without weight gets no column: it adds nothing to the fit, and the
+    // basis takes the square of the column count.
+    std::size_t levels = 0;
+    std::vector<int> used(K, 0), code(root.size() * K), column;
+    for (int k = 0; k < K; ++k) {
+        column.assign(counts[k], -1);
+        for (std::size_t c = 0; c < order.size() && used[k] < counts[k]; ++c) {
+            int& j = column[ids[k][first[order[c]]]];
+            if (j < 0) { j = 0; ++used[k]; }
+        }
+        for (int& j : column) if (j == 0) j = static_cast<int>(levels++);
+        for (int c : order) code[static_cast<std::size_t>(c) * K + k] = column[ids[k][first[c]]];
+    }
+    if (levels > INT_MAX) throw std::bad_alloc();
+    const int p = static_cast<int>(levels);
+    const auto columns = [&](int cell) { return &code[static_cast<std::size_t>(cell) * K]; };
     const auto lighter = [&](int a, int b) { return root[a] != root[b] ? root[a] < root[b] : a > b; };
     std::make_heap(order.begin(), order.end(), lighter);
     const std::size_t C = order.size();
     std::vector<std::size_t> at;        // how many cells were taken before each basis cell
     std::vector<double> Q;
-    RowSpace space(counts, K, p);
+    RowSpace space(used, p);
     for (std::size_t left = C, misses = 0; left > 0 && !space.full();) {
         if (misses > left / 16) {
             const auto end = std::partition(order.begin(), order.begin() + left,
@@ -187,11 +161,12 @@ double unexplained(const int* codes, const int* counts, int K, const std::vector
             continue;
         }
         std::pop_heap(order.begin(), order.begin() + left, lighter);
-        if (!space.independent(columns(order[--left]))) { ++misses; continue; }
+        const int* col = columns(order[--left]);
+        if (!space.independent(col)) { ++misses; continue; }
         space.add();
         at.push_back(C - 1 - left);
         Q.resize(Q.size() + p, 0.0);
-        for (int j : col) Q[Q.size() - p + j] = 1.0;
+        for (int k = 0; k < K; ++k) Q[Q.size() - p + col[k]] = 1.0;
     }
     std::reverse(order.begin(), order.end());
     const int r = static_cast<int>(at.size());
@@ -207,8 +182,8 @@ double unexplained(const int* codes, const int* counts, int K, const std::vector
     for (std::size_t c0 = 0; c0 < C; c0 += block) {
         const int m = static_cast<int>(std::min<std::size_t>(block, C - c0));
         for (int i = 0; i < m; ++i) {
-            columns(order[c0 + i]);
-            std::copy(col.begin(), col.end(), cc.begin() + static_cast<std::size_t>(i) * K);
+            const int* col = columns(order[c0 + i]);
+            std::copy(col, col + K, cc.begin() + static_cast<std::size_t>(i) * K);
         }
         for (int l = 0; l <= r; ++l) {
             double* a = &A[static_cast<std::size_t>(l) * rows + r + 1];
@@ -216,9 +191,10 @@ double unexplained(const int* codes, const int* counts, int K, const std::vector
             if (l == r) { for (int i = 0; i < m; ++i) a[i] = t[order[c0 + i]]; break; }
             const double* q = &Q[static_cast<std::size_t>(l) * p];
             const double inv = 1.0 / root[order[at[l]]];
-            for (int i = static_cast<int>(std::min<std::size_t>(std::max(at[l], c0) - c0, m)); i < m; ++i) {
+            int i = static_cast<int>(std::min<std::size_t>(std::max(at[l], c0) - c0, m));
+            for (const int* col = cc.data() + static_cast<std::size_t>(i) * K; i < m; ++i, col += K) {
                 double s = 0.0;
-                for (int k = 0; k < K; ++k) s += q[cc[static_cast<std::size_t>(i) * K + k]];
+                for (int k = 0; k < K; ++k) s += q[col[k]];
                 a[i] = s * (root[order[c0 + i]] * inv);
             }
         }
@@ -233,7 +209,7 @@ double unexplained(const int* codes, const int* counts, int K, const std::vector
 int design_effect_compute(
     const double* weights,
     const double* outcome,
-    const int*    data_codes,
+    const int32_t* const* group_ids,
     const int*    cat_counts,
     int n, int K,
     rk_design_effect_result_t* out
@@ -287,38 +263,36 @@ int design_effect_compute(
     if (K <= 0) { out->deff_H = out->deff_K; return RK_OK; }
 
     // ---- K-margin validation ----
-    if (data_codes == nullptr || cat_counts == nullptr) {
+    if (group_ids == nullptr || cat_counts == nullptr) {
         std::snprintf(out->message, sizeof(out->message),
-            "K=%d requires non-null data_codes + cat_counts", K);
+            "K=%d requires non-null group_ids + cat_counts", K);
         return RK_ERR_BADARG;
     }
     for (int k = 0; k < K; ++k) {
-        if (cat_counts[k] < 2) {
+        if (cat_counts[k] < 1) {
             std::snprintf(out->message, sizeof(out->message),
-                "cat_counts[%d]=%d must be >= 2", k, cat_counts[k]);
+                "cat_counts[%d]=%d must be >= 1", k, cat_counts[k]);
             return RK_ERR_BADARG;
         }
-        // CR-D14: cap cat_counts at n (regression columns).
-        if (cat_counts[k] > n) {
+        if (group_ids[k] == nullptr) {
+            std::snprintf(out->message, sizeof(out->message), "group_ids[%d] is NULL", k);
+            return RK_ERR_BADARG;
+        }
+        for (int i = 0; i < n; ++i) {
+            const int g = group_ids[k][i];
+            if (g >= 0 && g < cat_counts[k]) continue;
             std::snprintf(out->message, sizeof(out->message),
-                "cat_counts[%d]=%d > n=%d: more categories than observations", k, cat_counts[k], n);
+                "group_ids[%d][%d]=%d out of range [0,%d)", k, i, g, cat_counts[k]);
             return RK_ERR_BADARG;
         }
     }
-    // CR-D14 (j7x8.14): guard n*K (data_codes index) against size_t overflow before any
-    // indexing, mirroring validation.cpp's overflow guard.
-    if (static_cast<std::size_t>(n) > SIZE_MAX / static_cast<std::size_t>(K)) {
-        std::snprintf(out->message, sizeof(out->message),
-            "n=%d * K=%d overflows size_t: problem too large for platform", n, K);
-        return RK_ERR_BADARG;
-    }
-    std::vector<int> cell(n), first;
-    const std::ptrdiff_t bad = find_cells(data_codes, cat_counts, n, K, cell, first);
-    if (bad >= 0) {
-        std::snprintf(out->message, sizeof(out->message),
-            "data_codes[%d,%d]=%d out of range [0,%d)", static_cast<int>(bad / K),
-            static_cast<int>(bad % K), data_codes[bad], cat_counts[bad % K]);
-        return RK_ERR_BADARG;
+    // Cells numbered in the order of their first rows: the loops over rows then walk the cells almost in order.
+    std::vector<int> cell, first;
+    std::vector<int> number(group_rows(n, K, group_ids, cat_counts, cell), -1);
+    for (int i = 0; i < n; ++i) {
+        int& c = number[cell[i]];
+        if (c < 0) { c = static_cast<int>(first.size()); first.push_back(i); }
+        cell[i] = c;
     }
 
     // ---- Root weights and outcome differences ----
@@ -349,7 +323,7 @@ int design_effect_compute(
     if (K > 1) {
         for (std::size_t c = 0; c < mean.size(); ++c) mean[c] = root[c] * (mean[c] - center[0]) * scale;
         // The span contains the constant, so left <= between; min removes rounding only.
-        left = std::min(between, unexplained(data_codes, cat_counts, K, first, root, mean));
+        left = std::min(between, unexplained(group_ids, cat_counts, K, first, root, mean));
     }
     out->deff_H = out->deff_K * ((within + left) / (within + between));
     return RK_OK;

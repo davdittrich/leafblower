@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
-from leafblower.test_oris_best_reached import _kl
+from leafblower.test_helpers import solver_kl
 
 _A = {"a1": .3, "a2": .2, "a3": .5}
 
@@ -35,7 +35,7 @@ def _run(d, tg, cap, budget=1000, **kw):
     kl = 0.
     for v, t in tg.items():
         s = pd.Series(w).groupby(d[v].to_numpy()).sum()  # a missing value belongs to no group
-        kl += _kl(np.array(list(t.values())), np.array([s[c] for c in t]) / s.sum())
+        kl += solver_kl(np.array(list(t.values())), np.array([s[c] for c in t]) / s.sum())
     return w, r["result"], kl
 
 

@@ -13,12 +13,7 @@ import numpy as np
 import pandas as pd
 
 from leafblower import harvest
-
-
-def _max_err(w, df, tg):
-    W = w.sum()
-    return max(abs(w[(df[v] == c).to_numpy()].sum() / W - t)
-               for v, cats in tg.items() for c, t in cats.items())
+from leafblower.test_helpers import max_err
 
 
 def _run(df, tg, **kw):
@@ -31,7 +26,7 @@ def test_oris_status0_meets_tolerance_on_returned_weights():
     df = pd.DataFrame({"v": ["x", "y", "y", "y"]})
     tg = {"v": {"x": .63, "y": .37}}
     r = _run(df, tg, method="oris", max_weight=2.5, convergence={"metric": "max_err", "absolute": .002})
-    ret = _max_err(r["weights"], df, tg)
+    ret = max_err(r["weights"], df, tg)
     # x <= 2.5 of n = 4 caps its share at .625: no capped weights reach .002.
     assert r["result"]["status"] != 0 or ret <= .002, (r["result"]["status"], ret)
     np.testing.assert_allclose(r["result"]["max_error"], ret, rtol=0, atol=1e-11)
@@ -53,7 +48,7 @@ def test_unit_unequal_design_weights_reported_equals_returned():
                  bounds_mode="unit", max_iterations=2000,
                  convergence={"metric": "max_err", "absolute": 1e-12})
         np.testing.assert_allclose(r["result"]["max_error"],
-                                   _max_err(r["weights"], df, tg),
+                                   max_err(r["weights"], df, tg),
                                    rtol=0, atol=1e-11, err_msg=f"min_weight {lo}")
 
 
@@ -64,5 +59,5 @@ def test_solvable_capped_oris_exits_on_criterion():
     r = _run(df, tg, method="oris", max_weight=1.48, convergence={"metric": "max_err", "absolute": 1e-8},
              max_iterations=2000)
     assert r["result"]["status"] == 0
-    assert _max_err(r["weights"], df, tg) <= 1e-8
+    assert max_err(r["weights"], df, tg) <= 1e-8
     assert r["weights"].max() <= 1.48 + 1e-12

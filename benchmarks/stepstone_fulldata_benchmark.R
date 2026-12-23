@@ -8,7 +8,7 @@
 # then measures autumn::harvest vs leafblower::harvest on the exact same
 # n~1.25M dataset and 9-margin target list.
 #
-# Saves calibration-ready data for the Python companion script.
+# Saves calibration-ready data and targets, which parity_bench and the gate read.
 
 suppressPackageStartupMessages({
   library(tidyverse)
@@ -336,9 +336,9 @@ for (nm in names(target_anes)) {
   }
 }
 
-# ── 6. Save for Python benchmark ──────────────────────────────────────────
-cat("Saving calibration-ready data for Python...\n")
-# Keep only the columns Python needs: the 9 rk_* interaction columns + uuid
+# ── 6. Save ───────────────────────────────────────────────────────────────
+cat("Saving calibration-ready data...\n")
+# Keep only the calibration columns: the 9 rk_* interaction columns + uuid
 col_keep <- c("uuid", names(target_anes))
 stepstone_imputed |>
   select(any_of(col_keep)) |>
@@ -398,7 +398,7 @@ w_lb <- r_lb$result$weights
 
 cat(sprintf("  time:     %.0f ms (%.1f s)\n", r_lb$ms, r_lb$ms/1000))
 cat(sprintf("  weights:  min=%.3f  med=%.3f  max=%.3f\n", min(w_lb), median(w_lb), max(w_lb)))
-cat(sprintf("  w > 5:    0 (strict Dykstra box)\n"))
+cat(sprintf("  w > 5:    %d (%.2f%%)\n", sum(w_lb > 5), 100*mean(w_lb > 5)))
 cat(sprintf("  DEFF:     %.3f  |  ESS: %s\n\n",
     leafblower::design_effect(w_lb),
     format(round(leafblower::effective_sample_size(w_lb)), big.mark=",")))
@@ -415,4 +415,3 @@ cat(sprintf("  autumn:       %6.0f ms (%4.1f s)  |  strict box: NO\n",
 cat(sprintf("  R leafblower: %6.0f ms (%4.1f s)  |  strict box: YES\n",
     r_lb$ms, r_lb$ms/1000))
 cat(sprintf("  Speedup:      %.1fx\n", speedup))
-cat("\nRun benchmarks/stepstone_fulldata_benchmark.py for Python comparison.\n")

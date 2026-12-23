@@ -41,7 +41,7 @@ struct DualSweep {
     std::vector<double> X;                     // D exp(sum lf) before the bounds; 0 for a held cell
     bool in_range = true;                      // every live X of the last sweep lies in [kMinLive, kMaxLive]
     bool unreachable = false;                  // proven: no masses within the box meet the targets
-    int kp = -1;                               // margin whose factors f still wait for X
+    int waiting = -1;                          // margin whose factors f still wait for X
     std::vector<double> f, sums, log_D, y, d;  // scratch
     std::vector<double> ends, steps;           // rings of the last kHist + 1 sweep ends and sweep steps
     int n_hist = 0;
@@ -93,25 +93,13 @@ struct DualSweep {
     }
 };
 
-/// out[c] = the sum of v over the slots of cell b0 + c, c < m.
-inline void slot_sums(const DualSweep& s, const double* v, int b0, int m, double* out) noexcept {
-    std::fill(out, out + m, 0.0);
-    for (int k = 0; k < s.st.K; k++) {
-        const int* g = s.ct.g_per_cell[k].data() + b0;
-        const double* vk = v + s.off[k];
-        const unsigned na = static_cast<unsigned>(s.st.cat_counts[k]);
-#pragma omp simd
-        for (int c = 0; c < m; c++) out[c] += vk[std::min(static_cast<unsigned>(g[c]), na)];  // missing is -1
-    }
-}
-
 /// Applies the waiting factors to the block of cells at b0.
 inline void apply_factors(DualSweep& s, int b0, int m) noexcept {
-    if (s.kp < 0) return;
+    if (s.waiting < 0) return;
     double* x = s.X.data() + b0;
     const double* f = s.f.data();
-    const int* g = s.ct.g_per_cell[s.kp].data() + b0;
-    const unsigned na = static_cast<unsigned>(s.st.cat_counts[s.kp]);
+    const int* g = s.ct.g_per_cell[s.waiting].data() + b0;
+    const unsigned na = static_cast<unsigned>(s.st.cat_counts[s.waiting]);
 #pragma omp simd
     for (int c = 0; c < m; c++) {
         const double v = x[c] * f[std::min(static_cast<unsigned>(g[c]), na)];
@@ -139,7 +127,7 @@ inline void margin_sums(DualSweep& s, int k) noexcept {
             for (int i = 0; i < kLanes; i++) lane[i][std::min(static_cast<unsigned>(g[c + i]), na)] += yb[c + i];
         for (; c < m; c++) lane[0][std::min(static_cast<unsigned>(g[c]), na)] += yb[c];
     }
-    s.kp = -1;
+    s.waiting = -1;
     for (int j = 0; j <= nj; j++) lane[0][j] = (lane[0][j] + lane[1][j]) + (lane[2][j] + lane[3][j]);
 }
 
@@ -170,7 +158,7 @@ inline void margin_step(DualSweep& s, int k) {
         s.lf[a0 + j] += dj;
         s.f[j] = std::exp(dj);
     }
-    s.kp = k;
+    s.waiting = k;
 }
 
 /// X from lf. A mass without a cap cannot overflow: a margin step leaves it at or below the
@@ -183,7 +171,7 @@ inline void rebuild(DualSweep& s) {
     double e[DualSweep::kBlock];
     for (int b = 0; b < s.M; b += DualSweep::kBlock) {
         const int m = std::min(DualSweep::kBlock, s.M - b);
-        slot_sums(s, s.lf.data(), b, m, e);
+        slot_sums(s.st, s.ct, s.off.data(), s.lf.data(), b, m, e);
         for (int c = 0; c < m; c++) e[c] += s.log_D[b + c];
         bulk_exp_clipped(e, s.X.data() + b, m, 700.0);
     }
@@ -209,7 +197,7 @@ inline void end_sweep(DualSweep& s, std::vector<double>& Y) {
                 hi = std::max(hi, v);
             }
         }
-        s.kp = -1;
+        s.waiting = -1;
         s.in_range = pos == s.n_live && lo >= DualSweep::kMinLive && hi <= DualSweep::kMaxLive;
         if (s.in_range || rebuilt) return;
         rebuild(s);
@@ -241,7 +229,7 @@ inline bool dual_move(DualSweep& s, bool take) {
     for (int b = 0; b < M; b += DualSweep::kBlock) {
         const int m = std::min(DualSweep::kBlock, M - b);
         const double *x = s.X.data() + b, *l = s.L.data() + b, *h = s.U.data() + b;
-        slot_sums(s, s.d.data(), b, m, e);
+        slot_sums(s.st, s.ct, s.off.data(), s.d.data(), b, m, e);
 #pragma omp simd reduction(+:r1, r1size, Lsum, Le, Lesize) reduction(max:emax)
         for (int c = 0; c < m; c++) {
             const double v = e[c] * (e[c] > 0.0 ? h[c] : l[c]);
@@ -317,7 +305,7 @@ inline bool over_relax(DualSweep& s) {
         b[a] = 0.0;
         for (int i = 0; i < C; i++) b[a] += s.t[i] * (fp[a][i] - fp[a + 1][i]) * fp[0][i];
     }
-    // The factorization adds 2 sqrt(eps) = 3e-8 times the largest diagonal entry: the ridge of this problem.
+    // The factorization adds at least 2 sqrt(eps) = 3e-8 times the largest diagonal entry: the ridge of this problem.
     if (cholesky_factor_inplace(A, q) != RK_OK) return false;
     cholesky_solve(A, q, b);
     std::fill(s.d.begin(), s.d.end(), 0.0);

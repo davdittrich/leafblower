@@ -4,8 +4,8 @@
 #'
 #' @param data Data frame used in calibration.
 #' @param target Named list of target proportions (same format as harvest()).
-#' @param weights Numeric vector of calibrated weights, length nrow(data). Must be >= 0
-#'   (a negative weight is an error).
+#' @param weights Numeric vector of calibrated weights, length nrow(data).
+#'   Each must be finite and >= 0.
 #' @return Data frame with columns: variable, level, prop_original, prop_weighted,
 #'   target, error_original, error_weighted.
 #' @details All proportions of a variable are shares of the rows without a missing value in that

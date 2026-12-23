@@ -387,9 +387,11 @@ GreenkhornResult greenkhorn_solve(CalibState& st) {
         const bool proof = !met && !last_steps && (accel || flat) &&
                            lbw::proven_out_of_reach(st, ct, cat_offset, lam, L_cell, U_cell);
         if (!met && !last_steps && !proof) continue;
-        if (met || be.best.best_metric < tol)
-            lbw::mark_converged(res, steps);
-        if (!accel || be.best.best_metric < tol) break;
+        const bool fits = be.best.best_metric < tol;
+        if (!accel || fits) {
+            if (met || fits) lbw::mark_converged(res, steps);
+            break;
+        }
         // The accelerated run ends without a fit: the first plain steps from the start weights are
         // candidates too, so it does not end at a worse fit than they do.
         accel = false;
@@ -397,7 +399,6 @@ GreenkhornResult greenkhorn_solve(CalibState& st) {
         prev_metric = std::numeric_limits<double>::infinity();
         fit_flat = {};
         std::fill(lam_check.begin(), lam_check.end(), 0.0);
-        res.base.status = RK_ERR_NOCONV;
         std::fill(lam.begin(), lam.end(), 0.0);
         rebuild();
         iter = 0;
@@ -407,11 +408,6 @@ GreenkhornResult greenkhorn_solve(CalibState& st) {
         lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
     // GH1-F14: 4 when the step counter is spent, 5 when the proof ended the run before that.
     if (res.base.status == RK_ERR_NOCONV) res.base.status = lbw::unmet_status(res.base.iterations, st);
-    if (res.base.status == RK_ERR_BUDGET) {
-        std::snprintf(res.message, sizeof(res.message),
-            "greenkhorn: budget exhausted after %d steps; best err=%.4e",
-            res.base.iterations, res.base.best_error);
-    }
     // Status 0 only when the selected metric on the returned weights meets its tolerance.
     lbw::regate_on_selected_metric(res.base, st, selected_ret, res.base.iterations);
 

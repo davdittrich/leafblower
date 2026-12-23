@@ -105,8 +105,9 @@ test_that("survey_calibrate_linear/logit home-turf golden: pkg:survey::apistrat/
 
   # logit calfun requires finite bounds -- apistrat spec ships max=null/Inf,
   # so build a bounded variant inline (bad_arg is exercised separately below).
+  # Bounds are on the weight: the design weights of apistrat are 15.1 to 44.2.
   bounded <- APISTRAT
-  bounded$bounds <- list(min = 0, max = 5)
+  bounded$bounds <- list(min = 0, max = 50)
   res_logit <- run_survey_calibrate_logit(bounded)
   expect_true(res_logit$converged)
 })
@@ -190,6 +191,94 @@ test_that("sampling_calib_logit / laeken / icarus reject infinite bounds as bad_
   unbounded$bounds <- list(min = 0, max = Inf)
   res_unb <- run_sampling_calib_logit(unbounded)
   expect_equal(res_unb$status, "bad_arg")
+})
+
+# ---- convergence status -------------------------------------------------------
+
+# Two margins that agree on 95 % of the rows, with sample shares of about
+# .9/.08/.02 and targets close to the reverse for one of them. Each of the nine
+# cells holds a row, so the targets can be met, but only slowly.
+.two_margins <- function(id, x, y, every_cell = TRUE) {
+  set.seed(1)
+  n <- 400L; lv <- c("a", "b", "c")
+  a <- sample(lv, n, TRUE, c(.9, .08, .02))
+  b <- ifelse(runif(n) < .95, a, sample(lv, n, TRUE))
+  if (every_cell) { a[1:9] <- rep(lv, 3); b[1:9] <- rep(lv, each = 3) }
+  list(id = id, data = data.frame(x = factor(a, lv), y = factor(b, lv)), design_weights = rep(1, n),
+       margins = c("x", "y"), targets = list(x = setNames(x, lv), y = setNames(y, lv)),
+       bounds = list(min = 0, max = Inf), tol = 1e-6, objective_families = "kl", K = 2L)
+}
+EASY <- .two_margins("easy", c(.85, .10, .05), c(.84, .11, .05))
+SLOW <- .two_margins("slow", c(.001, .200, .799), c(.799, .200, .001))
+# No row has x = c with y = a or b, so the target of x = c cannot be met.
+CONFLICT <- .two_margins("conflict", c(.001, .200, .799), c(.799, .200, .001), every_cell = FALSE)
+
+run_minimax <- function(problem) { problem$objective_families <- "minimax"; run_weightit(problem) }
+
+test_that("a run that converged is converged", {
+  for (fn in list(run_regenesees, run_weightit, run_minimax, run_gecal))
+    expect_equal(suppressWarnings(fn(EASY))$status, "converged")
+})
+
+test_that("a run that did not converge is not converged", {
+  status <- function(fn, problem) {
+    res <- suppressWarnings(fn(problem))
+    expect_contract_shape(res, problem)
+    res$status
+  }
+  expect_equal(status(run_regenesees, SLOW), "no_conv")
+  expect_equal(status(run_nonprobsvy, SLOW), "no_conv")
+  expect_equal(status(run_weightit, CONFLICT), "no_conv")
+  expect_equal(status(run_minimax, CONFLICT), "infeasible")
+  # GECal gives NA weights when its solver fails: no usable weights, so a hard failure.
+  expect_equal(status(run_gecal, CONFLICT), "error")
+})
+
+# ---- bounds are on the weight, not on w / d -------------------------------------
+
+LOGIT_ADAPTERS <- list(survey = run_survey_calibrate_logit, sampling = run_sampling_calib_logit,
+                       regenesees = run_regenesees, icarus = run_icarus, laeken = run_laeken)
+# The ratios w / d of the unbounded solution are at most 2.6, so `max` as a bound on them never binds.
+.boxed <- function(d, max) {
+  p <- EASY
+  p$design_weights <- d
+  p$bounds <- list(min = 0, max = max)
+  p$objective_families <- "logit"
+  p
+}
+expect_in_box <- function(res, p) {
+  expect_equal(res$status, "converged")
+  w <- arrow::read_parquet(res$weights_ref)$weight
+  expect_true(all(w >= p$bounds$min & w <= p$bounds$max))
+  expect_lt(margin_stats(w, .comp_groups(p), p$targets)$margin_linf, 1e-5)
+}
+
+test_that("every logit adapter keeps the weights in the bounds when d is 2", {
+  p <- .boxed(rep(2, 400), 4.6)
+  for (fn in LOGIT_ADAPTERS) expect_in_box(fn(p), p)
+})
+
+test_that("unequal design weights: survey keeps the bounds, the other packages cannot express them", {
+  p <- .boxed(rep(c(1, 3), 200), 6)
+  expect_in_box(run_survey_calibrate_logit(p), p)
+  for (fn in LOGIT_ADAPTERS[-1]) expect_equal(fn(p)$status, "bad_arg")
+})
+
+# ---- no usable weights ----------------------------------------------------------
+
+test_that("a solve without usable weights is a hard failure", {
+  for (w in list(rep(NA_real_, 4), c(1, 1, 1, Inf), NULL)) {
+    res <- .comp_run("fake", TOY, function(p)
+      list(weights = w, iterations = NA_integer_, status = "no_conv", error_message = "why"))
+    expect_equal(res$status, "error")
+    expect_match(res$error_message, "why")
+    expect_true(all(is.na(arrow::read_parquet(res$weights_ref)$weight)))
+  }
+  p <- CONFLICT
+  p$bounds <- list(min = 0, max = 50)
+  p$objective_families <- "logit"
+  for (fn in list(run_sampling_calib_logit, run_laeken))
+    expect_equal(suppressWarnings(fn(p))$status, "error")
 })
 
 cat("\nAll test_competitors.R suites completed.\n")

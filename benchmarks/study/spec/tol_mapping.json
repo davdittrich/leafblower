@@ -3,45 +3,45 @@
   "$id": "https://leafblower.local/benchmarks/study/spec/tol_mapping.json",
   "schema_version": "1.0.0",
   "description": "WU-9T (leafblower-2ouc.17): per-solver map from the harness's shared problem.tol scalar to each solver's native stopping parameter, and the QUANTITY that parameter bounds (margin L-infinity proportion error / duality-gap-like dual stationarity / KL / chi2 / none). Diagnostic only, per contract.md #2.4 -- runs.parquet's `converged` field is ALGORITHMIC (converged == (status=='converged') from the harmonized status enum, after the bound-violation upgrade); this mapping does NOT gate it, and margin_linf is a reported FIT metric with no absolute target to reach. Top-level leafblower_solvers keys are algorithm-level (arm-agnostic, since R and Python arms wrap the identical C++ core -- see registry_schema.json comment 'leafblower has one entry per arm, both point at the same C++ core'); each entry's 'registry_ids' field gives the exact per-arm keys as actually written to benchmarks/study/registry.json by WU-10 (leafblower_<method>_r / leafblower_<method>_py), which is the id convention runs.parquet's 'solver' column actually uses.",
-  "harness_translation_note": "Per docs/benchmark/DESIGN.md Section 5 the harness passes one scalar `tol` per problem spec. For leafblower's own solvers the mapping assumed here is the harvest()/rk_calibrate() 'absolute' convergence shorthand with the metric named: convergence=list(metric='max_err', absolute=tol) at the R/C-API level, i.e. C API fields metric=RK_METRIC_MAX_ERR(0), rule=RK_RULE_THRESHOLD(2 in enum order THRESHOLD/IMPROVEMENT/PLATEAU -- see leafblower.h CalibRule; C API rk_params_t.rule=0), absolute_tol=tol, tol_abs left at its harvest()-computed fallback (see R/harvest.R:613, 'legacy tol_abs' = absolute_tol if set else 1e-6). This is the harness-side design choice that makes leafblower's reported max_error directly comparable in units to the shared tol and to the reported margin-L-infinity FIT metric. WITHOUT this explicit override, leafblower's own R-level default (R/harvest.R:46-56,416-434) is rule='improvement', tol=0.001, on a PER-METHOD metric (oris/auto/newton_kl/greenkhorn/sinkhorn -> marginal_kl; raking -> kl; greg -> chi2; chebyshev/logit -> max_err) -- a materially different semantic (relative-improvement on a KL/chi2 quantity, not an absolute margin-L-infinity threshold). Both the assumed-override semantics and the un-overridden default are recorded per solver below so the WU-implementing adapter can verify which one the driver actually wires.",
+  "harness_translation_note": "Per docs/benchmark/DESIGN.md Section 5 the harness passes one scalar `tol` per problem spec. For leafblower's own solvers the mapping assumed here is the harvest()/rk_calibrate() 'absolute' convergence shorthand with the metric named: convergence=list(metric='max_err', absolute=tol) at the R/C-API level, i.e. C API fields metric=RK_METRIC_MAX_ERR(0), rule=RK_RULE_THRESHOLD(2 in enum order THRESHOLD/IMPROVEMENT/PLATEAU -- see leafblower.h CalibRule; C API rk_params_t.rule=0), absolute_tol=tol, tol_abs left at its harvest()-computed fallback (absolute_tol if set, else 1e-6). This is the harness-side design choice that makes leafblower's reported max_error directly comparable in units to the shared tol and to the reported margin-L-infinity FIT metric. WITHOUT this explicit override, leafblower's own default (the metric is resolved by default_metric() in src/calib_dispatch.hpp) is rule='improvement', tol=0.001, on a PER-METHOD metric (oris/auto/raking/newton_kl/greenkhorn/sinkhorn -> marginal_kl; greg -> chi2; chebyshev/logit -> max_err) -- a materially different semantic (relative-improvement on a KL/chi2 quantity, not an absolute margin-L-infinity threshold). Both the assumed-override semantics and the un-overridden default are recorded per solver below so the WU-implementing adapter can verify which one the driver actually wires.",
   "leafblower_solvers": {
     "leafblower_oris": {
       "registry_ids": ["leafblower_oris_r", "leafblower_oris_py"],
-      "native_param": "rk_params_t.absolute_tol (via CalibConvergenceCfg.absolute_tol), consumed by lbw::check_convergence()/apply_rule() -- flat-loop and SRAA/accelerate paths both call it (SRAA site: src/oris.cpp:1183)",
-      "bounded_quantity": "margin L-infinity proportion error (CellMetrics.errRp from compute_cell_metrics(), src/calib_dispatch.hpp:247-282), THRESHOLD rule: errRp < tol",
-      "default_if_tol_not_overridden": "R/harvest.R metric default for method='oris'/'auto' is 'marginal_kl' (SUM over margins of per-margin KL, src/calib_dispatch.hpp CellMetrics.marginal_kl), rule='improvement', tol=0.001 -- a relative-improvement KL criterion, not an absolute margin bound. src/oris.cpp:1170-1181 comment (CR-B3/y2ks.3) confirms select_metric/check_convergence read cm.marginal_kl directly with no remap, so SRAA (accelerate=TRUE) and flat (accelerate=FALSE) paths rank convergence on the identical objective.",
+      "native_param": "rk_params_t.absolute_tol (via CalibConvergenceCfg.absolute_tol), consumed by lbw::check_convergence()/apply_rule()",
+      "bounded_quantity": "margin L-infinity proportion error (CellMetrics.errRp from compute_cell_metrics(), src/calib_dispatch.hpp), THRESHOLD rule: errRp < tol",
+      "default_if_tol_not_overridden": "the metric default of method='oris'/'auto' is 'marginal_kl' (SUM over margins of per-margin KL, src/calib_dispatch.hpp CellMetrics.marginal_kl), rule='improvement', tol=0.001 -- a relative-improvement KL criterion, not an absolute margin bound.",
       "caveat": "oris runs one loop at max_weight, so the shared tol applies to the whole run.",
-      "citation": "src/oris.cpp:1183,1192-1193,1255,580,1170-1181; src/calib_dispatch.hpp:204-226 (check_convergence); R/harvest.R:426-434"
+      "citation": "src/oris.cpp; src/calib_dispatch.hpp (check_convergence, default_metric)"
     },
     "leafblower_raking": {
       "registry_ids": ["leafblower_raking_r", "leafblower_raking_py"],
-      "native_param": "rk_params_t.absolute_tol via check_convergence()/apply_rule(), src/raking.cpp:452,475 (inner IPF loop) and :600,627 (outer Dykstra loop)",
+      "native_param": "rk_params_t.absolute_tol via check_convergence()/apply_rule(), src/raking.cpp",
       "bounded_quantity": "margin L-infinity proportion error (errRp), THRESHOLD rule: errRp < tol",
-      "default_if_tol_not_overridden": "R/harvest.R metric default for method='raking' is 'kl' (MAX over margins of per-margin KL, monotone by Csiszar-Tusnady per harvest.R:431-433 comment), rule='improvement', tol=0.001",
-      "caveat": "src/raking.cpp:50 comment explicitly warns against wiring tol_abs=1e-6 directly to the fallback path because bounds-blocked plateaus stall at errRp of 0.1-0.5 -- i.e. a raw threshold read is a KNOWN non-convergence hazard on bounded problems; the improvement/plateau rule exists specifically to avoid an infinite loop in that regime. On unbounded problems (bounds='unbounded' in registry) this caveat does not apply.",
-      "citation": "src/raking.cpp:50,452,475,600,627"
+      "default_if_tol_not_overridden": "the metric default of method='raking' is 'marginal_kl', rule='improvement', tol=0.001",
+      "caveat": "A tolerance alone ends no run whose targets cannot be met within the bounds: such a run stops when the fit is flat and the factors prove that the targets are out of reach, or when max_iterations is spent. It never has status 0.",
+      "citation": "src/raking.cpp (sweep loop)"
     },
     "leafblower_sinkhorn": {
       "registry_ids": ["leafblower_sinkhorn_r", "leafblower_sinkhorn_py"],
-      "native_param": "rk_params_t.absolute_tol via check_convergence()/apply_rule(), src/sinkhorn.cpp:260,261",
+      "native_param": "rk_params_t.absolute_tol via check_convergence()/apply_rule(), src/sinkhorn.cpp",
       "bounded_quantity": "margin L-infinity proportion error (errRp), THRESHOLD rule: errRp < tol",
-      "default_if_tol_not_overridden": "R/harvest.R metric default for method='sinkhorn' is 'marginal_kl', rule='improvement', tol=0.001",
+      "default_if_tol_not_overridden": "the metric default of method='sinkhorn' is 'marginal_kl', rule='improvement', tol=0.001",
       "caveat": "Entropic-regularized (Sinkhorn scaling); tol governs the SAME cell-metric convergence dispatch as oris/raking/greenkhorn -- no solver-specific override.",
-      "citation": "src/sinkhorn.cpp:76,81,260,261"
+      "citation": "src/sinkhorn.cpp"
     },
     "leafblower_greenkhorn": {
       "registry_ids": ["leafblower_greenkhorn_r", "leafblower_greenkhorn_py"],
-      "native_param": "rk_params_t.absolute_tol via check_convergence()/apply_rule(), src/greenkhorn.cpp:292,293",
+      "native_param": "rk_params_t.absolute_tol via check_convergence()/apply_rule(), src/greenkhorn.cpp",
       "bounded_quantity": "margin L-infinity proportion error (errRp), THRESHOLD rule: errRp < tol",
-      "default_if_tol_not_overridden": "R/harvest.R metric default for method='greenkhorn' is 'marginal_kl', rule='improvement', tol=0.001",
+      "default_if_tol_not_overridden": "the metric default of method='greenkhorn' is 'marginal_kl', rule='improvement', tol=0.001",
       "caveat": "Greedy-coordinate Sinkhorn variant; iterations counted as single greedy margin steps (not full sweeps like other solvers, R/harvest.R doc note) -- affects iteration-count comparability but not the tol-bounded quantity itself.",
-      "citation": "src/greenkhorn.cpp:292,293"
+      "citation": "src/greenkhorn.cpp"
     },
     "leafblower_logit": {
       "registry_ids": ["leafblower_logit_r", "leafblower_logit_py"],
       "native_param": "the configured tolerance (lbw::convergence_abs_tol on convergence_cfg, the shared tol under convergence=list(metric='max_err', absolute=tol)) on the selected metric -- src/logit_calib.cpp, the Newton loop stops when be.best.best_metric < tol",
       "bounded_quantity": "the selected metric (convergence_cfg.metric) of the best weights so far, inside the weight bounds.",
-      "default_if_tol_not_overridden": "R/harvest.R metric default for method='logit' is 'max_err'; without a set tolerance the loop uses rk_params_t.tol_abs. The solver ignores the relative (history) part of the rule",
+      "default_if_tol_not_overridden": "the metric default of method='logit' is 'max_err'; without a set tolerance the loop uses rk_params_t.tol_abs. The solver ignores the relative (history) part of the rule",
       "caveat": "A run that does not meet tol also stops on a flat step (the squared margin residual falls by less than 1e-6 of itself) when proven_out_of_reach shows that the targets cannot be met. status 0 only when the selected metric of the returned weights meets its tolerance; 4 when max_iterations is spent; 5 for the other unmet stops. res.base.convergence_solver_objective is a separate quantity: the logit distance of the returned cell masses, sum a log(a/a0) + b log(b/b0) with a = w - L, b = U - w and a0, b0 their values at the start point; reported, never used to stop. (Amendment 2026-12-22, leafblower-5gyp.91: this entry replaces the one for the loop that stopped on the count-scale margin residual. Stored logit runs come from that loop.)",
       "citation": "src/logit_calib.cpp (variables tol, be, flat, solver_obj; exit through return_best and regate_on_selected_metric)"
     },
@@ -49,7 +49,7 @@
       "registry_ids": ["leafblower_newton_kl_r", "leafblower_newton_kl_py"],
       "native_param": "the configured tolerance (lbw::convergence_abs_tol on convergence_cfg, the shared tol under convergence=list(metric='max_err', absolute=tol)) on the selected metric AND rk_params_t.tol_abs on the largest share error; it does not call check_convergence() -- src/newton_calib.cpp, condition of the step loop",
       "bounded_quantity": "the selected metric (convergence_cfg.metric) of the weights the solver returns, inside the weight bounds. Under convergence=list(metric='max_err', absolute=tol) this is the margin L-infinity proportion error: max_error < tol. A run also stops, with status 5, when a tangent bound proves that no weights within the bounds have a marginal_kl more than 1% lower, when marginal_kl is below its rounding level, or when no step length lowers the dual.",
-      "default_if_tol_not_overridden": "R/harvest.R metric default for method='newton_kl' is 'marginal_kl', rule='improvement', tol=0.001; the solver ignores the rule and the relative tolerance and uses the absolute fallback 1e-6",
+      "default_if_tol_not_overridden": "the metric default of method='newton_kl' is 'marginal_kl', rule='improvement', tol=0.001; the solver ignores the rule and the relative tolerance and uses the absolute fallback 1e-6",
       "caveat": "status 0 only when the selected metric of the returned weights meets its tolerance; 4 when max_iterations is spent, 5 for every other stop, 1 for a numerical failure. Weights never leave the bounds, so no share of violating rows changes the status. (Amendment 2026-12-22, leafblower-5gyp.77: this entry replaces the one for the unbounded solver, which halted on the dual gradient alone and returned status 1 when more than 5% of the rows broke a bound. Stored newton_kl runs come from that solver.)",
       "citation": "src/newton_calib.cpp (step loop, tangent bound, exit through return_best and regate_on_selected_metric)"
     },
@@ -57,17 +57,17 @@
       "registry_ids": ["leafblower_greg_r", "leafblower_greg_py"],
       "native_param": "the configured tolerance (lbw::convergence_abs_tol on convergence_cfg, the shared tol under convergence=list(metric='max_err', absolute=tol)) on the selected metric -- src/greg.cpp, exit of the step loop",
       "bounded_quantity": "the selected metric (convergence_cfg.metric) of the weights the solver returns, inside the weight bounds. The tolerance decides the status. It does not stop the run at the first step that meets it: the run continues to the exact weights, where a bound proves that the chi2 of the margins is within 1e-9 of the smallest one or at rounding level.",
-      "default_if_tol_not_overridden": "R/harvest.R metric default for method='greg' is 'chi2'; the solver ignores the rule and the relative tolerance",
+      "default_if_tol_not_overridden": "the metric default of method='greg' is 'chi2'; the solver ignores the rule and the relative tolerance",
       "caveat": "Different values of tol give the same weights unless tol is near rounding level. status 0 only when the selected metric of the returned weights meets its tolerance; 5 when the targets cannot be met, 4 when max_iterations is spent. (Amendment 2026-12-22, leafblower-siv1: this entry replaces the one for the active-set loop, which ignored the tolerance. Stored greg runs come from that solver.)",
       "citation": "src/greg.cpp (variables bound, exact, flat, met; exit through return_best and regate_on_selected_metric)"
     },
     "leafblower_chebyshev": {
       "registry_ids": ["leafblower_chebyshev_r", "leafblower_chebyshev_py"],
-      "native_param": "PRIMARILY a hardcoded constant kTolMu=1e-6 (complementarity-gap threshold), NOT the shared tol. Secondary/fallback paths DO read cfg.absolute_tol / cfg.pct_tol (NOT tol_abs) if the harness sets convergence=list(metric='max_err', absolute=tol): converged_abs = curr(errRp) < cfg.absolute_tol, OR'd into the overall converged test. Also a hardcoded machine-precision escape: best_errRp < kPrimalMachinePrecConv=1e-8.",
-      "bounded_quantity": "PRIMARY: mu (Mehrotra IPM complementarity/duality measure, mu = sum(y_i*s_i)/n_comp over all primal-dual slack pairs) -- a genuine interior-point duality-gap-like quantity, but its threshold (1e-6) is a FIXED CONSTANT independent of the harness tol. SECONDARY (only reached if the harness wires convergence.absolute=tol): margin L-infinity proportion error errRp < tol.",
-      "default_if_tol_not_overridden": "R/harvest.R roxygen (harvest.R:85-89) documents this explicitly: method='chebyshev' IGNORES the rule/metric/stop_when convergence keys entirely; it always uses its own complementarity-gap criterion, falling back to the pct/absolute tolerance on max marginal error only as a secondary/OR condition, never as the primary gate.",
-      "caveat": "FLAG: even under the assumed convergence=list(metric='max_err', absolute=tol) harness translation, chebyshev's HARD-CODED mu<1e-6 (or best_errRp<1e-8) will typically fire before or independent of a user-supplied tol -- so sweeping the shared tol across problem specs may have LITTLE OR NO effect on leafblower_chebyshev's actual halting iteration/accuracy unless tol > kPrimalMachinePrecConv=1e-8. This should be called out in the measurement-protocol writeup, not silently treated as a normal tol-controlled solver.",
-      "citation": "src/chebyshev.cpp (kTolMu=1e-6, kPrimalMachinePrecConv=1e-8 constexpr; convergence dispatch block: 'IPM convergence: mu -> 0 is the correct criterion'); R/harvest.R:85-89"
+      "native_param": "the configured tolerance (lbw::convergence_abs_tol on convergence_cfg, the shared tol under convergence=list(metric='max_err', absolute=tol)) on the selected metric -- src/chebyshev.cpp. The interior-point steps run only while the best weights miss it.",
+      "bounded_quantity": "the selected metric (convergence_cfg.metric) of the best weights so far. Under convergence=list(metric='max_err', absolute=tol) this is the margin L-infinity proportion error: max_error < tol. The steps also stop when the gap between that error and its lower bound is at most the constant kGap = 1e-6 of the error (kGapNa with missing rows), or when they make no progress.",
+      "default_if_tol_not_overridden": "the metric default of method='chebyshev' is 'max_err'; without a set tolerance the solver uses rk_params_t.tol_abs. It ignores the relative (history) part of the rule",
+      "caveat": "status 0 only when the selected metric of the returned weights meets its tolerance. When the smallest possible error is above tol, the gap ends the run, so tol does not change the weights.",
+      "citation": "src/chebyshev.cpp (variables tol, gap, idle; exit through return_best and regate_on_selected_metric)"
     }
   },
   "competitor_solvers": {

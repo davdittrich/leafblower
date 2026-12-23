@@ -18,9 +18,15 @@ export LBW_BENCH_GATE=1
 # rather than a no-op.
 export NOT_CRAN=true
 
+# Judge this checkout, not the build in the user library.
+lib=$(mktemp -d)
+trap 'rm -rf "$lib"' EXIT
+echo '=== install this checkout ===' && R CMD INSTALL --preclean --clean --library="$lib" .
+export R_LIBS="$lib"
+
 echo '=== oris vs survey::calibrate (medium_100k_5margins) ===' && Rscript benchmarks/oris_vs_competitors.R
 # The bench-gate tests read the CSV of the step above, so they run after it.
-echo '=== stepstone regression gate ===' && Rscript -e "testthat::test_dir('tests/testthat', filter='bench-gate', stop_on_failure=TRUE)"
+echo '=== stepstone regression gate ===' && Rscript -e "cat(find.package('leafblower'), '\\n'); testthat::test_dir('tests/testthat', filter='bench-gate', stop_on_failure=TRUE)"
 echo '=== greenkhorn/sinkhorn vs POT (k2_margin_pot_equiv) ===' && python/.venv/bin/python benchmarks/greenkhorn_sinkhorn_vs_pot.py
 
 echo "Wrote benchmarks/results/oris_vs_competitors.csv and benchmarks/results/oris_vs_competitors_env.txt"

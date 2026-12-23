@@ -36,8 +36,8 @@ test_that("raking/oris happy path still converges after the pre-entry check (CR-
   df <- data.frame(a = factor(sample(c("x", "y"), n, TRUE)),
                    b = factor(sample(c("p", "q"), n, TRUE)))
   tgt <- list(a = c(x = 0.5, y = 0.5), b = c(p = 0.5, q = 0.5))
-  rk <- attr(suppressWarnings(harvest(df, tgt, method = "raking", max_iter = 200)), "result")
-  or <- attr(suppressWarnings(harvest(df, tgt, method = "oris",   max_iter = 200)), "result")
+  rk <- attr(suppressWarnings(harvest(df, tgt, method = "raking", max_iterations = 200)), "result")
+  or <- attr(suppressWarnings(harvest(df, tgt, method = "oris",   max_iterations = 200)), "result")
   expect_equal(rk$status, 0L)   # RK_OK — feasible problem unaffected by the guard
   expect_equal(or$status, 0L)
 })

@@ -5,22 +5,6 @@
 .f14_methods <- c("raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
                   "greg", "oris")
 
-# Infeasible: category t of b occurs only with p.
-.f14_P <- function() {
-  i <- 0:59
-  list(df = data.frame(a = factor(ifelse(i %% 10 < 6, "p", ifelse(i %% 10 < 9, "q", "r"))),
-                       b = factor(ifelse(i %% 5 == 0, "t", "s"))),
-       tg = list(a = c(p = .3, q = .4, r = .3), b = c(s = .5, t = .5)),
-       d = 0.5 + ((7 * i) %% 11) / 4)
-}
-.f14_G <- function() list(
-  df = data.frame(a = factor(rep(c("1", "2"), each = 50)), b = factor(rep(c("x", "y"), each = 50))),
-  tg = list(a = c("1" = .5, "2" = .5), b = c(x = .8, y = .2)))
-.f14_R20 <- function() {
-  j <- 0:19
-  list(df = data.frame(a = factor(j %% 5), b = factor(j %/% 5)),
-       tg = list(a = setNames(c(.6, .1, .1, .1, .1), 0:4), b = setNames(rep(.25, 4), 0:3)))
-}
 .f14_run <- function(f, method, B, ..., max_weight = 4,
                      convergence = list(metric = "max_err", absolute = 1e-12)) {
   w <- suppressWarnings(harvest(f$df, f$tg, method = method, max_iterations = B,
@@ -28,11 +12,8 @@
     convergence = convergence, attach_weights = FALSE, ...))
   attr(w, "result")
 }
-.f14_resid <- function(f, w) max(vapply(names(f$tg), function(m)
-  max(abs(tapply(w, f$df[[m]], sum)[names(f$tg[[m]])] / sum(w) - f$tg[[m]])), 0))
-
-test_that("T1: one allowed step is one step and status 4 in all nine methods", {
-  f <- .f14_P()
+test_that("T1: one allowed step is one step and status 4 in every method", {
+  f <- gh1_P()
   for (mode in c("cell", "unit")) for (m in .f14_methods) {
     r <- .f14_run(f, m, 1L, bounds_mode = mode)
     expect_identical(c(r$status, r$iterations), c(4L, 1L), label = paste(m, mode))
@@ -41,8 +22,8 @@ test_that("T1: one allowed step is one step and status 4 in all nine methods", {
 })
 
 test_that("T2: no solver has a step cap of its own", {
-  f <- .f14_P()
-  # logit stops before 60 steps here: test-logit.R has its case ("a long flat phase").
+  f <- gh1_P()
+  # logit is absent: it stops before 60 steps here.
   # GH1-F21: chebyshev stops when it reaches the minimax optimum.
   r <- .f14_run(f, "chebyshev", 501L)
   expect_identical(r$status, 5L, label = "chebyshev")
@@ -62,11 +43,11 @@ test_that("T2: no solver has a step cap of its own", {
 })
 
 test_that("T3: the oris warm start of chebyshev spends the same max_iterations", {
-  f <- .f14_P()
+  f <- gh1_P()
   # GH1-F23: a budget that ends inside the warm start gives that run's own best weights.
   r <- .f14_run(f, "chebyshev", 1L)
   expect_equal(r$max_error, .f14_run(f, "oris", 1L)$max_error, tolerance = 1e-9)
-  expect_lt(r$max_error, .f14_resid(f, f$d))
+  expect_lt(r$max_error, gh1_mxe(f$d, f$df, f$tg))
   for (B in c(1L, 5L, 30L, 37L)) {
     r <- .f14_run(f, "chebyshev", B)
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("chebyshev", B))
@@ -74,12 +55,12 @@ test_that("T3: the oris warm start of chebyshev spends the same max_iterations",
 })
 
 test_that("T4: accelerated runs never exceed max_iterations evaluations", {
-  f <- .f14_R20()
+  f <- gh1_R20()
   for (B in 1:10) {
     r <- .f14_run(f, "raking", B, accelerate = TRUE, max_weight = 1.5, convergence = list())
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("raking", B))
   }
-  f <- .f14_P()
+  f <- gh1_P()
   for (B in 1:12) {
     r <- .f14_run(f, "greenkhorn", B, accelerate = TRUE, max_weight = 20,
                   convergence = list(metric = "max_err", absolute = 1e-4))
@@ -98,7 +79,7 @@ test_that("T5: accelerated greenkhorn scores the step that spends the budget", {
 })
 
 test_that("T6: greenkhorn returns 5 only when it stops before the budget", {
-  run <- function(B) .f14_run(.f14_G(), "greenkhorn", B, max_weight = 5,
+  run <- function(B) .f14_run(gh1_G(), "greenkhorn", B, max_weight = 5,
                               convergence = list(metric = "max_err", improvement = 1e-15))
   for (B in c(5L, 20L)) {
     r <- run(B)
@@ -110,7 +91,7 @@ test_that("T6: greenkhorn returns 5 only when it stops before the budget", {
 })
 
 test_that("T7: a raking stall on the last allowed sweep is a spent budget", {
-  run <- function(B) .f14_run(.f14_R20(), "raking", B, max_weight = 1.5, convergence = list())
+  run <- function(B) .f14_run(gh1_R20(), "raking", B, max_weight = 1.5, convergence = list())
   for (B in 9:10) expect_identical(run(B)$status, 4L, label = paste("B", B))
   r <- run(11L)
   expect_identical(c(r$status, r$iterations), c(5L, 10L))
@@ -126,11 +107,23 @@ test_that("T8: logit without progress on its one step returns 4", {
 })
 
 test_that("T12: AUTO is never worse than raking on a small budget", {
-  f <- .f14_R20()
+  f <- gh1_R20()
   for (B in 9:10) {
     rk <- .f14_run(f, "raking", B, max_weight = 1.5, convergence = list())
     au <- .f14_run(f, "auto", B, max_weight = 1.5, convergence = list())
     expect_identical(au$status, 6L, label = paste("B", B))
     expect_lte(au$margin_kl, rk$margin_kl * (1 + 1e-9))  # both reach the same optimum
   }
+})
+
+test_that("fired_at_iter is -1 when the status is not 0", {
+  set.seed(34)
+  d  <- data.frame(a = sample(c("x", "y", "z"), 200, TRUE, c(.6, .3, .1)), b = sample(c("s", "t", "u"), 200, TRUE, c(.5, .3, .2)),
+                   c = sample(c("p", "q"), 200, TRUE, c(.7, .3)))
+  tg <- lapply(d, function(v) { q <- rexp(length(unique(v))) + .05; setNames(q / sum(q), sort(unique(v))) })
+  # The accelerated part ends by its rule without a fit, and the plain steps after it spend the budget.
+  r <- attr(suppressWarnings(harvest(d, tg, method = "greenkhorn", accelerate = TRUE, max_weight = 2, max_iterations = 200,
+    convergence = list(metric = "max_err", rule = "improvement", tol = 1e-3), attach_weights = FALSE)), "result")
+  expect_gt(r$status, 0L)
+  expect_identical(r$convergence_used$fired_at_iter, -1L)
 })

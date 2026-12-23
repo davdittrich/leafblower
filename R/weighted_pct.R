@@ -1,7 +1,7 @@
 #' Weighted proportions
 #'
 #' @param x Factor or character vector.
-#' @param weights Numeric weights, same length as x. Must be >= 0 (a negative weight is an error).
+#' @param weights Numeric weights, same length as x. Each must be finite and >= 0.
 #' @return Named numeric vector of weighted proportions summing to 1.
 #' @export
 weighted_pct <- function(x, weights) {
@@ -15,10 +15,10 @@ weighted_pct <- function(x, weights) {
   stats::setNames(vapply(s, .pow2_share, numeric(1), total_w), lvls)
 }
 
-# Shared sign guard of the standalone aggregators (NA weights stay out of scope).
+# The one check of the weights of the standalone aggregators.
 .check_nonneg_weights <- function(weights, fn) {
-  if (any(weights < 0, na.rm = TRUE))
-    stop(sprintf("%s: weights must be non-negative", fn), call. = FALSE)
+  if (!isTRUE(all(weights >= 0 & weights < Inf)))
+    stop(sprintf("%s: weights must be finite and non-negative", fn), call. = FALSE)
   invisible(weights)
 }
 

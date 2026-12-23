@@ -99,7 +99,7 @@ struct Raker {
             rows.project(z.data(), v.data(), m, t, y.data(), g);
             for (int i = 0; i < m; i++) x[v[i]] = y[i];
             if (&x == &X) for (int i = 0; i < m; i++)
-                if (z[i] > 0.0) Z[v[i]] = std::min(std::max(g * z[i], rows.low(v[i])), rows.high(v[i]));
+                if (z[i] > 0.0) Z[v[i]] = std::min(std::max({g * z[i], rows.low(v[i]), g > 0.0 ? DBL_TRUE_MIN : 0.0}), rows.high(v[i]));
             return g;
         }
         std::copy(v.begin(), v.end(), idx.begin());
@@ -116,8 +116,9 @@ struct Raker {
         NamedMass m{};
         if (!named_mass(t, S.data(), nj, S[nj], n, m)) return false;
         const auto at = [&](double u) {
-            for (int j = 0; j < nj; j++) T[j] = t[j] * (n * odds_share(u));
-            T[nj] = n * odds_share(-u);
+            // A group with mass keeps some (kl_box_project).
+            for (int j = 0; j < nj; j++) T[j] = std::max(t[j] * (n * odds_share(u)), std::min(t[j], DBL_TRUE_MIN));
+            T[nj] = std::max(n * odds_share(-u), std::min(S[nj], DBL_TRUE_MIN));
         };
         if (!range[k].empty()) {
             const auto odds = [&](double c) { return std::log(c) - std::log(n - c); };
@@ -194,14 +195,7 @@ struct Raker {
         double e[kBlock], z[kBlock];
         for (int b = 0; b < ct.M_cell; b += kBlock) {
             const int m = std::min(kBlock, ct.M_cell - b);
-            std::fill(e, e + m, 0.0);
-            for (int k = 0; k < st.K; k++) {
-                const int* q = ct.g_per_cell[k].data() + b;
-                const double* v = d.data() + off[k];
-                const unsigned na = static_cast<unsigned>(st.cat_counts[k]);
-#pragma omp simd
-                for (int c = 0; c < m; c++) e[c] += v[std::min(static_cast<unsigned>(q[c]), na)];
-            }
+            slot_sums(st, ct, off.data(), d.data(), b, m, e);
             bulk_exp_clipped(e, z, m, 700.0);
             if (rows.on) {
                 for (int c = 0; c < m; c++) {
@@ -306,12 +300,10 @@ RakingResult raking_solve(CalibState& st) {
         be.X_prev = s.X;
         s.sweep(order, greedy ? &err : nullptr);
         be.score(s.X);
-        double l1 = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) l1 += std::fabs(s.X[c] - be.X_prev[c]);
-        be.cm.l1 = l1 / s.n;
-        be.keep(s.X, iter);
-
+        be.cm.l1 = be.change(s.X);
         const bool rejected = jumped && !(be.cm.marginal_kl <= kept.marginal_kl);
+        // The run does not go on from a rejected jump: its masses can win by their fit, not by how little they moved.
+        if (!(rejected && be.l1)) be.keep(s.X, iter);
         if (rejected) {
             s.X.swap(X_kept);
             s.Z.swap(Z_kept);

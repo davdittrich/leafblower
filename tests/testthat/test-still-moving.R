@@ -115,12 +115,12 @@ test_that("F106: subnormal masses next to a missing row", {
   expect_equal(sum(o$w), 3, tolerance = 1e-12)
 })
 
-test_that("F106: RS at 1e-300 needs at most 850 sweeps", {
+test_that("F106: RS at 1e-300 needs at most 900 steps", {
   df <- data.frame(p = c("a", "b", "a", "b"), q = c("x", "y", "y", "z"))
   o  <- .f38("oris", df, list(p = c(a = .75, b = .25), q = c(x = .5, y = .375, z = .125)), c(1e-300, 1e-300, 3, 1),
              20, 3000L, convergence = list(metric = "marginal_kl", rule = "threshold", tol = 1e-12))
   expect_identical(o$r$status, 0L)
-  expect_lte(o$r$iterations, 850)
+  expect_lte(o$r$iterations, 900)
 })
 
 test_that("F106: a mass that rounds to 0 within a sweep comes back", {

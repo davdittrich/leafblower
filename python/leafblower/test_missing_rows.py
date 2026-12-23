@@ -16,8 +16,8 @@ import pandas as pd
 import pytest
 
 from leafblower import diagnose_weights, harvest
+from leafblower.test_helpers import METHODS
 
-METHODS = ["oris", "raking", "sinkhorn", "greenkhorn", "newton_kl", "logit", "chebyshev", "greg"]
 
 
 def _fit(df, tg, method="oris", tol=1e-8, **kw):
@@ -74,8 +74,7 @@ def test_a_level_named_na_is_an_ordinary_level():
 def test_a_missing_value_does_not_become_the_text_nan():
     df = pd.DataFrame({"a": ["x"] * 100 + ["y"] * 100 + ["nan"] * 5 + [np.nan] * 50})
     out = harvest(df, {"a": {"x": .5, "y": .4, "nan": .1}}, auto_collapse=True)
-    assert out["a"].isna().sum() == 50
-    assert (out["a"] == "__other__").sum() == 5
+    pd.testing.assert_series_equal(out["a"], df["a"])
     np.testing.assert_allclose(out["weights"][200:205].sum() / out["weights"][:205].sum(), .1, rtol=1e-6)
 
 
@@ -152,3 +151,57 @@ def test_newton_kl_meets_the_targets_next_to_light_rows(dw, light):
     want = np.sqrt(2) * dw[0] if light == 2 else w[2] * np.sqrt(dw[0])
     np.testing.assert_allclose(w[:2], [want, want], rtol=1e-6)
     assert w.sum() == pytest.approx(3, rel=1e-12)
+
+
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("key", [int, str, float])
+def test_integer_codes_match_with_and_without_missing_rows(key, missing):
+    """pandas stores the codes as floats when a row is missing; the weights are those of text codes."""
+    codes = [1] * 60 + [2] * 40 + [None if missing else 1] * 10
+    tg = {"g": {"1": .5, "2": .5}}
+    want, _ = _fit(pd.DataFrame({"g": [None if c is None else str(c) for c in codes]}), tg)
+    # the text "1.0" is not the level 1, as in R
+    got, _ = _fit(pd.DataFrame({"g": codes}), {"g": {key(j): t for j, t in tg["g"].items()}})
+    np.testing.assert_array_equal(got, want)
+
+
+@pytest.mark.parametrize("column, keys, ids", [
+    ([1, True, "1"], ["1", "True"], [0, 1, 0]),            # 1 == True, but the levels differ
+    ([9007199254740993, 9007199254740992], [9007199254740993, 9007199254740992], [0, 1]),
+    ([1.5, 2.0, None], [2, 1.5], [1, 0, -1]),
+    (np.array([1, .5], dtype="float32"), [1, .5], [0, 1]),
+    (pd.array([1, None], dtype="Int64"), ["1"], [0, -1]),
+    (pd.Categorical([2.0, 1.0, None]), [1, 2], [1, 0, -1]),
+    (pd.to_datetime(["2020-01-02", None]), ["2020-01-02"], [0, -1]),
+])
+def test_values_match_the_text_of_the_level(column, keys, ids):
+    from leafblower._harvest import _level_ids
+    assert _level_ids(pd.DataFrame({"g": column}), {"g": dict.fromkeys(keys, .5)})["g"].tolist() == ids
+
+
+def test_two_keys_with_one_text_are_an_error():
+    with pytest.raises(ValueError, match="the target of variable 'g' names a level twice"):
+        harvest(pd.DataFrame({"g": [1, 2]}), {"g": {1: .5, "1": .5}})
+
+
+@pytest.mark.parametrize("metric", ["chi2", "max_err"])
+@pytest.mark.parametrize("method", METHODS)
+def test_no_method_takes_all_weight_from_the_rows_with_a_value(method, metric):
+    def run(columns, targets, **kw):
+        d = pd.DataFrame({v: [None if x == "-" else x for x in s] for v, s in zip("abc", columns)})
+        tg = {v: {str(j): t for j, t in enumerate(q)} for v, q in zip("abc", targets)}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            out = harvest(d, tg, method=method, attach_weights=False, max_iterations=300,
+                          convergence={"metric": metric, "absolute": 1e-8}, **kw)
+        return out["weights"], out["result"]
+
+    w, r = run(["011-", "010-"], [(.9, .1), (.1, .9)], design_weights=np.array([.1, 2, 2, 1]), max_weight=4)
+    named = w[:3].sum()
+    assert named > 0
+    err = max(abs(w[0] / named - .9), abs((w[0] + w[2]) / named - .1))
+    np.testing.assert_allclose(r["max_error"], err, rtol=1e-9)
+    # The only rows with a value in a belong to a category of b with target 0.
+    w, r = run(["01----", "001111", "000111"], [(.3, .7), (0, 1), (.5, .5)], max_weight=2)
+    assert w[:2].sum() > 0
+    assert np.isfinite(r["best_error"])

@@ -9,7 +9,7 @@ struct RakingResult {
     // +inf sentinel — every real KL objective is finite, so first-iter values
     // strictly improve the sentinel. 0.0 was a footgun for non-negative metrics.
     // CR-D11 (j7x8.11): cell-mode per-obs bound-violation diagnostic (count-only;
-    // no clamp) / unit-mode water-fill clamp count.
+    // no clamp) / unit-mode count of rows moved to a bound.
     int    n_bounds_violated            = 0;
     int    n_bounds_clamped             = 0;
     // ── End extras ──

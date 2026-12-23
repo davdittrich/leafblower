@@ -20,6 +20,10 @@ test_that("default routing selects ORIS for large complexity", {
   # oris is the default; no method arg needed
   result <- harvest(df, tgt, convergence = list(metric = "max_err", absolute = 1e-6))
   expect_identical(attr(result, "algorithm"), "oris")
+  # Without a cap and with an explicit metric too.
+  result <- harvest(df, tgt, max_weight = Inf, min_weight = 0,
+                    convergence = list(metric = "max_err", absolute = 1e-3))
+  expect_identical(attr(result, "algorithm"), "oris")
 })
 
 test_that("convergence$absolute is forwarded to solver", {
@@ -92,8 +96,7 @@ test_that("K > 64 rejected with informative error", {
                regexp = "K.*64|too many margin", ignore.case = TRUE)
 })
 
-test_that("cat_counts <= 0 rejected", {
-  # Empty target list for a column — degenerate
+test_that("a margin without a target is rejected", {
   n <- 100
   data <- data.frame(a = sample(c("x", "y"), n, replace = TRUE))
   tgt <- list(a = setNames(numeric(0), character(0)))
@@ -170,4 +173,41 @@ test_that("R4: AUTO on 9 margins with 2 categories returns oris", {
   alg <- attr(result, "algorithm")
   expect_true(grepl("oris", alg, ignore.case=TRUE),
     info = paste("Expected oris but got", alg))
+})
+
+test_that("a target with NA stops with the name of its variable", {
+  d <- data.frame(a = c("x", "y"))
+  for (t in list(c(x = NA, y = 1), c(x = NaN, y = 1)))
+    expect_error(harvest(d, list(a = t)), "target of variable 'a' does not sum to 1")
+})
+
+test_that("a tolerance that is negative or not finite is an error", {
+  d <- data.frame(a = c("x", "y"))
+  for (bad in c(-1, NA, NaN, Inf))
+    for (cv in list(list(absolute = bad), list(improvement = bad), list(tol = bad, rule = "threshold"), list(tol = bad)))
+      expect_error(suppressWarnings(harvest(d, list(a = c(x = .5, y = .5)), convergence = cv)),
+                   "convergence tolerances must be finite and >= 0")
+})
+
+test_that("an infeasible problem stops with a condition of its own class", {
+  d <- data.frame(a = c("x", "y"))
+  expect_error(suppressWarnings(harvest(d, list(a = c(x = .5, y = .4, z = .1)))), "structurally infeasible",
+               class = "leafblower_infeasible")
+  e <- tryCatch(suppressWarnings(harvest(d, list(a = c(x = .5, y = .5)), max_weight = -1)), error = identity)
+  expect_false(inherits(e, "leafblower_infeasible"))
+})
+
+test_that("a run that meets its absolute tolerance gives no warning about its error", {
+  d <- data.frame(a = rep(c("x", "y"), c(80, 40)))
+  expect_no_warning(r <- harvest(d, list(a = c(x = .4, y = .6)), max_weight = 1.2, attach_weights = FALSE,
+    convergence = list(metric = "max_err", improvement = .001, absolute = .3, stop_when = "any")))
+  expect_identical(attr(r, "result")$status, 0L)
+  expect_gt(attr(r, "result")$max_error, .1)
+})
+
+test_that("a ridge_lambda that is negative or not finite is an error", {
+  d <- data.frame(a = c("x", "y"))
+  for (bad in c(-1, NA, NaN, Inf))
+    expect_error(suppressWarnings(harvest(d, list(a = c(x = .5, y = .5)), method = "newton_kl", ridge_lambda = bad)),
+                 "ridge_lambda must be finite and >= 0")
 })

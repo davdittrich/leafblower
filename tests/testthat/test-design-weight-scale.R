@@ -5,15 +5,9 @@
 TINY <- 2^-1074
 BIG  <- .Machine$double.xmax
 
-# 20-argument C_rk_calibrate payload (mirrors R/harvest.R; see test-cr-wave10-call-guards.R).
-.call_solve <- function(method, d, cap, gid, cats, tgt, max_iter = 500L) {
-  .Call(leafblower:::C_rk_calibrate, gid, cats, tgt, length(d),
-        0.0, cap, method, 0L, max_iter, d,
-        1e-6, 0L,
-        "round_robin",
-        0.001, 0.0, 0L, 1L, 0L,
-        0L, 0.0)
-}
+.call_solve <- function(method, d, cap, gid, cats, tgt)
+  .rk_call(method = method, start_weights = d, n_obs = length(d), max_weight = cap, group_ids = gid,
+           cat_counts = cats, targets = tgt, max_iterations = 500L)
 
 test_that("GH1-F16: d and 2d give one result for every method", {
   set.seed(1); n <- 300L
@@ -28,14 +22,12 @@ test_that("GH1-F16: d and 2d give one result for every method", {
   }
 })
 
-test_that("GH1-F16: a solver's own BADARG return is on the n scale", {
+test_that("GH1-F16: a solver's own BADARG is an error at any scale of d", {
   n <- 2100L; d <- rep(c(1, 3), n / 2)  # over the solvers' limit of 2048 categories
   for (m in c("chebyshev", "logit")) {
-    a <- .call_solve(m, d, 5, list(seq_len(n) - 1L), n, list(rep(1 / n, n)))
-    b <- .call_solve(m, 2 * d, 5, list(seq_len(n) - 1L), n, list(rep(1 / n, n)))
-    expect_identical(a$result$status, 3L, label = m)
-    expect_identical(b$result$status, 3L, label = m)
-    expect_identical(b$weights, a$weights, label = m)
+    for (s in 1:2)
+      expect_error(.call_solve(m, s * d, 5, list(seq_len(n) - 1L), n, list(rep(1 / n, n))),
+                   "invalid arguments . n_cats_total=2100 exceeds limit 2048")
   }
 })
 

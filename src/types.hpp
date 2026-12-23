@@ -11,6 +11,28 @@
 
 namespace lbw {
 
+// The one table of algorithm names, indexed by rk_algorithm_t; both bridges read it. Slots 2, 7 and 8 stay empty.
+// The names are the values of algorithm_used in the R result.
+inline constexpr const char* kAlgNames[] = {
+    "",           // 0 = RK_ALG_AUTO
+    "oris",       // 1 = RK_ALG_ORIS
+    "",           // 2 = (removed lbfgsb slot)
+    "raking",     // 3 = RK_ALG_RAKING
+    "sinkhorn",   // 4 = RK_ALG_SINKHORN
+    "chebyshev",  // 5 = RK_ALG_CHEBYSHEV
+    "greg",       // 6 = RK_ALG_GREG
+    "",           // 7 = deprecated GRAKE
+    "",           // 8 = (removed oris_soft slot)
+    "greenkhorn", // 9 = RK_ALG_GREENKHORN
+    "logit",      // 10 = RK_ALG_LOGIT
+    "newton_kl",  // 11 = RK_ALG_NEWTON_KL
+};
+inline constexpr int kAlgNamesLen = 12;
+static_assert(RK_ALG_NEWTON_KL == 11,
+    "lbw::kAlgNames table needs update on enum change");
+static_assert(sizeof(kAlgNames) / sizeof(kAlgNames[0]) == 12,
+    "lbw::kAlgNames must cover all 12 enum slots 0..11");
+
 // ── Overlay config ──────────────────────────────────────────────────
 enum class SchedulerMode : int { ROUND_ROBIN = 0, GREEDY = 1 };
 // ── End overlay config ─────────────────────────────────────────────
@@ -25,6 +47,9 @@ enum class CalibMetric : int {
     L1_WEIGHT    = 5,
     MARGINAL_KL  = 6    // Σ_k Σ_j t_kj log(t_kj / achieved_kj) — calibration quality
 };
+
+// Names of CalibMetric, in enum order, as in harvest().
+inline constexpr const char* kMetricNames[] = {"max_err", "mean_err", "kl", "chi2", "grake_norm", "l1_weight", "marginal_kl"};
 
 enum class CalibRule : int {
     THRESHOLD   = 0,
@@ -63,6 +88,8 @@ struct CalibResult {
     int    best_iter           = 0;
     std::vector<double> best_weights;
     double convergence_solver_objective = std::numeric_limits<double>::infinity();
+    bool   out_of_reach        = false;    // oris: proven that no weights within the caps meet the targets
+    const char* failed         = nullptr;  // the part of a step that failed numerically; dispatch_solver writes the text
 };
 // ── End CalibResult ───────────────────────────────────────────────────────────
 

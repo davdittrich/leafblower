@@ -18,9 +18,8 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
+from leafblower.test_helpers import METHODS
 
-METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "newton_kl",
-           "oris", "greg", "logit"]
 ORDERS = ["first", "middle", "last"]
 
 

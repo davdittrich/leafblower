@@ -24,12 +24,6 @@
   list(df = df, tg = tg, n = n)
 }
 
-.gk_marg <- function(w, df, tg) {
-  W <- sum(w)
-  max(vapply(names(tg), function(v)
-    max(abs(tapply(w, df[[v]], sum)[names(tg[[v]])] / W - tg[[v]])), numeric(1)))
-}
-
 test_that("greenkhorn enforces Sum(w)=n at exit even when bounds clamp (CR-C1)", {
   f <- .gk_fix()
   w <- suppressWarnings(harvest(f$df, f$tg, method = "greenkhorn",

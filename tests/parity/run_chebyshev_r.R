@@ -2,8 +2,6 @@
 # run_chebyshev_r.R — T5 parity helper: chebyshev at tol=1e-4, max_weight=5
 # Args: <data_csv> <targets_json> <out_csv>
 # out_csv columns: weight, iterations, status
-# Divergence signal for chebyshev: the warm-start floor (c_api.cpp vs r_bridge.cpp).
-# See benchmarks/2apm/winner.toon.
 
 # Enforce single-thread BLAS before any library load so that thread count is
 # locked before OpenBLAS / MKL / OpenMP initialise their thread pools.
