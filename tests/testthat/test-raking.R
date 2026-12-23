@@ -230,12 +230,13 @@ test_that("GH1-F45: auto gives the weights of raking with its default when it pi
       s <- m[k] / t[k]; u <- sum(t[k] * log(s)) - log(sum(x[na]))
       l <- lo * c(table(g)[names(t)], sum(na)); h <- hi * c(table(g)[names(t)], sum(na))
       rng <- c(max(n - h[length(h)], l[-length(l)][k] / t[k]), min(n - l[length(l)], h[-length(h)][k] / t[k]))
-      if (rng[1] <= rng[2] && !any(l[-length(l)][!k] > 0)) {
+      share <- any(l[-length(l)][!k] > 0) || (rng[1] > rng[2] && any(!k))
+      if (rng[1] <= rng[2] && !share) {
         q <- qlogis(rng / n); u <- min(max(u, q[1]), q[2])
         if (abs(slope(u)) > 1e-12) for (i in 1:200) { u <- mean(q); if (slope(u) > 0) q[2] <- u else q[1] <- u }
       }
       S <- split(u)
-      if (any(l[-length(l)][!k] > 0)) S <- .f45_fill(S, l, h, n, c(m, sum(x[na])))
+      if (share) S <- .f45_fill(S, l, h, n, c(m, sum(x[na])))
     }
     for (j in names(t)) { i <- !na & g == j; x[i] <- .f45_fill(x[i], rep(lo, sum(i)), rep(hi, sum(i)), S[[j]]) }
     if (any(na)) x[na] <- .f45_fill(x[na], rep(lo, sum(na)), rep(hi, sum(na)), S[[length(S)]])
@@ -251,7 +252,8 @@ test_that("GH1-F45: one sweep is the scale-and-trim step of its definition", {
   tg <- list(a = c(u = .5, v = .3, w = .2), b = c(p = .7, q = .3))
   z0 <- list(a = c(u = 0, v = .7, w = .3), b = tg$b)
   cases <- list(plain = list(p$d, tg, 0, 1.3), floor = list(p$d, tg, .4, 2), missing = list(dn, tg, 0, 3),
-                missing_cap = list(dn, tg, .3, 1.4), zero_floor = list(dn, z0, .3, 2), zero_tight = list(dn, z0, .3, 1.2))
+                missing_cap = list(dn, tg, .3, 1.4), zero_floor = list(dn, z0, .3, 2), zero_tight = list(dn, z0, .3, 1.2),
+                zero_open = list(dn, z0, 0, 1.2))
   for (nm in names(cases)) for (mode in c("cell", "unit")) {
     q <- cases[[nm]]
     z <- .f45(q[[1]], q[[2]], min_weight = q[[3]], max_weight = q[[4]], max_iterations = 1, bounds_mode = mode)
@@ -265,9 +267,19 @@ test_that("GH1-F45: one sweep is the scale-and-trim step of its definition", {
 test_that("GH1-F45: a sweep keeps the total when only a category with target 0 has room", {
   d  <- data.frame(g = c("A", "A", "B", "B", NA, NA), h = c("x", "y"))
   tg <- list(g = c(A = 0, B = 1), h = c(x = .7, y = .3))
-  z  <- .f45(d, tg, min_weight = .2, max_weight = 1.2, max_iterations = 1)
   # g: B and the missing rows at 1.2, A takes the other 1.2. h: scale to 4.2 and 1.8. Then to total 6.
-  expect_equal(z$w, c(1.2, .48, 1.2, .96, 1.2, .96), tolerance = 1e-12)
+  for (lo in c(0, .2)) expect_equal(.f45(d, tg, min_weight = lo, max_weight = 1.2, max_iterations = 1)$w,
+                                    c(1.2, .48, 1.2, .96, 1.2, .96), tolerance = 1e-12, label = paste("min", lo))
+})
+
+test_that("GH1-F45: a run out of reach goes on while its margin KL falls", {
+  # The minimum weight keeps the targets of 0 out of reach. The KL rises until sweep 10 and then falls from 1.7e-3 to 4e-9.
+  N <- c(15, 5, 21, 3, 1, 1, 9, 3, 6, 0, 0, 1, 2, 1, 6, 29, 1, 28, 5, 4, 4, 0, 0, 0, 2, 0, 1, 0, 0, 1,
+         3, 2, 4, 6, 3, 5, 28, 2, 22, 2, 0, 3, 4, 0, 3, 1, 0, 0, 4, 2, 2, 24, 5, 26)
+  g <- expand.grid(a = c("1", "2", NA), b = c(1:5, NA), c = c("1", "2", NA), stringsAsFactors = FALSE)
+  tg <- list(a = c("1" = 0, "2" = 1), b = c("1" = .65, "2" = .11, "3" = 0, "4" = .01, "5" = .23), c = c("1" = 0, "2" = 1))
+  for (a in c(TRUE, FALSE))
+    expect_lt(.f45(g[rep(seq_along(N), N), ], tg, min_weight = 1e-9, max_weight = 5, max_iterations = 3000, accelerate = a)$margin_kl, 1e-8)
 })
 
 test_that("GH1-F45: a cycle with a factor that is not finite makes no jump", {

@@ -18,8 +18,8 @@
     the caps meet the targets. On random data with 100,000 rows the default call took 30% less time on
     average, and none of 12 calls took longer. With `accelerate = TRUE`, a run without a solution can take twice
     the time of before; its margin KL was then 3% to 4% lower.
-  - With missing values, a positive `min_weight` and a target of 0, a sweep now keeps the total weight when only
-    rows with target 0 have room for it.
+  - With missing values and a target of 0, a sweep now keeps the total weight when only rows with target 0 have
+    room for it.
 
 * `"greenkhorn"` with `accelerate = TRUE` now solves problems that it could miss although the plain method solves
   them, mostly with tiny design weights. An accelerated step could undo earlier progress while the metric did not
