@@ -1480,9 +1480,11 @@ struct BestExit {
     }
 
     /// Scores X into cm and W. False: the exit cannot scale X to total n (bound_cell_mass), so X
-    /// has no score (cm NaN, W 0) and never wins.
-    bool score(const std::vector<double>& X) {
+    /// has no score (cm NaN, W 0) and never wins. g0 > 0 starts the multiplier search there
+    /// (kl_box_project_all), for a caller that knows it better than the last score does.
+    bool score(const std::vector<double>& X, double g0 = 0.0) {
         const int M = ct.M_cell;
+        if (g0 > 0.0) g_ = g0;
         const bool scaled = bound_cell_mass(X.data(), D.data(), M, st_.n, L.data(), U.data(),
                                             idx_, g_, Y_.data());
         const double* y = Y_.data();

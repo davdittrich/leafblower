@@ -17,11 +17,10 @@ namespace lbw {
 
 /// Lowers the margin KL inside the exit box, from the cell masses X0, by entropic mirror descent:
 /// X <- the exit projection of X exp(-eta s), s = margin_kl_slope. A step is kept only when it lowers
-/// the KL. be: a copy, its box is changed. Ends at the tolerance, at a tangent bound of kGap KL, or
+/// the KL. be: a copy, for its scores. Ends at the tolerance, at a tangent bound of kGap KL, or
 /// after max_steps trials.
-/// A cell of a zero-target category that lies at its minimum stays there, as in the sweeps. The bound
-/// covers the weights that do the same. An exact solution has no weight there, so out_of_reach is a
-/// complete proof that the targets cannot be met; a lower KL with weight there can exist.
+/// The bound covers every weight in the box, also in the cells of a zero-target category, which the
+/// sweeps hold at their minimum.
 KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>& X0, int max_steps) {
     constexpr double kGap = 1e-3, kGrow = 1.5, kShrink = 0.3, kEtaMin = 1e-12;
     const CellTable& ct = be.ct;
@@ -34,19 +33,21 @@ KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>
     r.X  = be.exit_cells();
     r.kl = be.cm.marginal_kl;
     bool any_na = false;
-    for (int k = 0; k < st.K; k++) {
-        any_na |= ct.has_na[k] != 0;
-        for (int c = 0; c < M; c++) {
-            const int j = ct.g_per_cell[k][c];
-            if (j >= 0 && !(st.targets[k][j] * ct.W_input > 0.0) && r.X[c] <= be.L[c]) be.U[c] = be.L[c];
-        }
-    }
+    for (int k = 0; k < st.K; k++) any_na |= ct.has_na[k] != 0;
     std::vector<int> off;
     const int nc = build_cat_offset(st.K, st.cat_counts, off);
     std::vector<double> dl(nc), s(M), y(M), step(M), S, s0, x0;
+    double mean = 0.0;  // of the slope over the free cells
     const auto gap = [&](bool level) {
         margin_kl_slope(st, ct, off.data(), S.data(), n, level, dl.data(), s.data());
-        for (int c = 0; c < M; c++) y[c] = r.X[c] > be.L[c] && r.X[c] < be.U[c] ? r.X[c] : 0.0;
+        double F = 0.0, Fs = 0.0;
+#pragma omp simd reduction(+:F, Fs)
+        for (int c = 0; c < M; c++) {
+            y[c] = r.X[c] > be.L[c] && r.X[c] < be.U[c] ? r.X[c] : 0.0;
+            F += y[c];
+            Fs += y[c] * s[c];
+        }
+        mean = F > 0.0 ? Fs / F : 0.0;
         return tangent_gap(M, s.data(), r.X.data(), y.data(), be.L.data(), be.U.data(), n);
     };
     // Missing rows: the KL is not convex, so its bound proves nothing. The convex form weighs KL_k by
@@ -82,12 +83,22 @@ KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>
         }
         if (r.steps == max_steps || eta < kEtaMin) break;
         r.steps++;
-        for (int c = 0; c < M; c++) step[c] = -eta * s[c];
+        // Counted from the mean, the step keeps the free cells near their mass, so the multiplier that restores
+        // the total is near 1. The search for it starts there; from far away it often fails, and the
+        // fallback of kl_box_project_all is slow.
+        for (int c = 0; c < M; c++) step[c] = -eta * (s[c] - mean);
         bulk_exp_clipped(step.data(), y.data(), M, 600.0);
         // The floor lets a cell at 0 come back. The KL does not show the growth of a cell below the rounding of
         // n, so with a smaller floor such a step would count as a failure.
-        for (int c = 0; c < M; c++) y[c] *= be.D[c] > 0.0 ? std::max(r.X[c], DBL_EPSILON * n) : 0.0;
-        moved = be.score(y) && be.W > 0.0 && be.cm.marginal_kl < r.kl;
+        // The first trial fills an empty cell to its design mass, which saves the steps of the growth from there.
+        double Y = 0.0;
+#pragma omp simd reduction(+:Y)
+        for (int c = 0; c < M; c++) {
+            const double x = r.steps == 1 && r.X[c] == 0.0 ? be.D[c] : std::max(r.X[c], DBL_EPSILON * n);
+            y[c] = be.D[c] > 0.0 ? y[c] * x : 0.0;
+            Y += y[c];
+        }
+        moved = be.score(y, Y / n) && be.W > 0.0 && be.cm.marginal_kl < r.kl;
         eta *= moved ? kGrow : kShrink;
         if (moved) { x0 = r.X; r.X = be.exit_cells(); r.kl = be.cm.marginal_kl; }
     }

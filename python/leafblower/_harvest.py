@@ -230,7 +230,9 @@ def harvest(
     targets : dict of dicts, e.g. {"age": {"18-34": 0.3, "35+": 0.7}}. A target is a share of
         the weight of the rows without a missing value in that variable. The proportions of a
         variable must sum to 1 within 1e-6; they are divided by their sum. A value in the data
-        without a target raises ValueError. Use a target of 0 for a level that must get no weight.
+        without a target raises ValueError. Use a target of 0 for a level that should get no
+        weight. When no weights within the bounds meet the targets, rows of such a level can still
+        get weight, because this can fit the other targets better.
     min_weight : float, lower bound on weights (default 0 = no bound). Must be finite
         and >= 0; a negative value raises ValueError for every method.
     max_weight : float, upper bound on weights (default 5)

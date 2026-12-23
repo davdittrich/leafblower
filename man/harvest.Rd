@@ -35,8 +35,9 @@ harvest(
 \item{target}{A named list of named numeric vectors (variable -> proportions). A target is a
 share of the weight of the rows without a missing value in that variable. The proportions of
 a variable must sum to 1 within 1e-6; they are divided by their sum. Every value in the data
-needs a target: a value without one is an error. Use a target of 0 for a level that must get
-no weight.}
+needs a target: a value without one is an error. Use a target of 0 for a level that should
+get no weight. When no weights within the bounds meet the targets, rows of such a level can
+still get weight, because this can fit the other targets better.}
 
 \item{min_weight}{Lower bound on weights. Default 0 (no lower bound). Must be finite
 and at least 0; a negative value stops with an error for every method.}
