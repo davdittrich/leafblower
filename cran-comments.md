@@ -18,7 +18,7 @@ not just the one genuinely-unresolvable entry (`autumn (>= 0.2.0)`, a
 GitHub-only package at v0.1 this repository never actually calls -- only
 roxygen prose and `.Rbuildignore`d `benchmarks/` reference it) the override
 was added to route around. That configuration produced a green
-`R CMD check` result without PracTools, survey, arrow or DiceKriging ever
+`R CMD check` result without PracTools, survey or arrow ever
 being installed, so the ~25 tests those packages guard never ran in CI even
 though the run reported success.
 
@@ -29,7 +29,7 @@ settings, restoring `R CMD check`'s default Suggests-required behavior: an
 unavailable Suggests package now fails the check instead of silently
 widening the skip set. The results below are from that corrected
 configuration -- GitHub Actions run **32080650203** is the first CI run
-under it, and its log confirms PracTools 1.7.5, DiceKriging 1.6.1,
+under it, and its log confirms PracTools 1.7.5,
 arrow 25.0.0 and survey 4.5 installing, and the testthat run completing
 with 0 skips attributable to any missing Suggests package
 (`FAIL 0 | WARN 130 | SKIP 31 | PASS 1794`; all 31 skips are `On CRAN`
@@ -39,8 +39,8 @@ uninstalled package).
 ## Test environments
 
 * R 4.6.1, x86_64-pc-linux-gnu (Arch Linux), local build, `g++ (GCC) 16.2.1`,
-  compiled with `--as-cran`, full Suggests set installed (all 12 declared
-  Suggests packages, including PracTools, survey, arrow and DiceKriging --
+  compiled with `--as-cran`, full Suggests set installed (including
+  PracTools, survey and arrow --
   no dependency-resolution override, `checkbashisms`/`pandoc` installed):
   **0 errors, 0 warnings, 3 NOTEs**.
 * R 4.6.1, x86_64-pc-linux-gnu (Ubuntu 24.04, GitHub Actions `ubuntu-latest`),
@@ -146,8 +146,7 @@ actually runs, not a weakened one.
   manual); this developer's local machine currently lacks the V8 R package.
 
 No dependency-resolution override is set in either environment: every
-declared Suggests package (`testthat`, `bench`, `lhs`, `DiceKriging`,
-`ggplot2`, `rprojroot`, `survey`, `PracTools`, `arrow`, `callr`, `jsonlite`,
+declared Suggests package (`testthat`, `bench`, `survey`, `PracTools`, `arrow`, `callr`, `jsonlite`,
 `withr`) is installed and its guarded tests execute for real in both
 environments -- see "Suggests availability correction" above.
 
