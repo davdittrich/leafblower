@@ -36,6 +36,7 @@ SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
 SEXP C_lbw_distinct(SEXP);
+SEXP C_lbw_recode(SEXP, SEXP);
 SEXP C_lbw_chebyshev_warm(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 }
 
@@ -81,6 +82,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   6},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
         {"C_lbw_distinct",       (DL_FUNC)&C_lbw_distinct,       1},
+        {"C_lbw_recode",         (DL_FUNC)&C_lbw_recode,         2},
         {"C_lbw_chebyshev_warm", (DL_FUNC)&C_lbw_chebyshev_warm, 6},
         {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           4},
         {NULL, NULL, 0}
@@ -110,6 +112,24 @@ SEXP C_lbw_distinct(SEXP x) {
     SET_VECTOR_ELT(out, 1, Rf_allocVector(INTSXP, size));
     int* first = INTEGER(VECTOR_ELT(out, 1));
     for (int i = 0, k = 0; k < size; ++i) if (code[i] == k + 1) first[k++] = i + 1;
+    UNPROTECT(1);
+    return out;
+}
+
+// ids[code], and -1 where the code or its id is NA. Any other code outside 1..length(ids) is an error: a corrupt factor.
+SEXP C_lbw_recode(SEXP ids, SEXP code) {
+    if (TYPEOF(ids) != INTSXP || TYPEOF(code) != INTSXP) Rf_error("leafblower: ids and code must be integer vectors");
+    const int n = Rf_length(code);
+    const unsigned size = Rf_length(ids);
+    const int *id = INTEGER_RO(ids), *from = INTEGER_RO(code);
+    SEXP out = PROTECT(Rf_allocVector(INTSXP, n));
+    int* to = INTEGER(out);
+    for (int i = 0; i < n; ++i) {
+        const unsigned at = static_cast<unsigned>(from[i]) - 1u;
+        if (at < size) to[i] = id[at] == NA_INTEGER ? -1 : id[at];
+        else if (from[i] == NA_INTEGER) to[i] = -1;
+        else Rf_error("leafblower: row %d has the factor code %d, but the factor has %u levels", i + 1, from[i], size);
+    }
     UNPROTECT(1);
     return out;
 }

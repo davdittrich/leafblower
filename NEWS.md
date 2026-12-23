@@ -14,7 +14,8 @@
 * Runs are faster, with the same weights. On 1.6 million rows in 9 factor columns, with one thread, `oris` takes .06
   seconds in place of .11 in R, `logit` .35 in place of .51, and the other methods 25% to 48% less time.
 
-* The columns of a run are read faster in R: a text column in about a tenth of the time, a factor in about a third.
+* The columns of a run are read faster in R: a text column in about a tenth of the time, a factor in about a sixth.
+  A corrupt factor with a code outside its levels stops the call. Before, its rows could count as missing.
   The codes of a labelled column of the package `haven` now match as numbers, so the code `100000` matches the target
   name `"100000"`.
 

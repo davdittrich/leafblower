@@ -48,6 +48,14 @@ test_that("every column type gets the category of its value, and -1 where it is 
   expect_error(ids(addNA(factor(c("a", "q", NA, "q"))), ab), "2 row(s) have a value without a target: 'q'", fixed = TRUE)
 })
 
+test_that("a corrupt factor stops the call", {
+  for (bad in c(0L, 3L, -1L)) {
+    f <- structure(c(1L, bad, 2L, NA), levels = c("a", "b"), class = "factor")
+    expect_error(.level_ids(data.frame(row = 1:4, v = I(f)), list(v = c(a = .5, b = .5))),
+                 sprintf("row 2 has the factor code %d, but the factor has 2 levels", bad))
+  }
+})
+
 test_that("a column of any type gives the ids that a lookup of every row gives", {
   each_row <- function(col, levs) {  # the rule, one lookup per row
     x <- if (inherits(col, "haven_labelled")) unclass(col) else col

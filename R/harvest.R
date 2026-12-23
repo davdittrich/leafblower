@@ -546,9 +546,7 @@ harvest <- function(
         stop(sprintf("leafblower: variable '%s': %d row(s) have a value without a target: %s", v, length(out),
                      paste0("'", utils::head(unique(text[code[out]]), 5L), "'", collapse = ", ")), call. = FALSE)
     }
-    ids <- ids[code]
-    if (anyNA(ids)) ids[is.na(ids)] <- -1L
-    ids
+    .Call(C_lbw_recode, ids, code)
   })
 }
 
