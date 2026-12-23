@@ -152,6 +152,8 @@ int validate_calibrate_inputs(int n, int K,
 
     if (!(p->pct_tol >= 0.0 && std::isfinite(p->pct_tol) && p->absolute_tol >= 0.0 && std::isfinite(p->absolute_tol)))
         return err("the convergence tolerances must be finite and >= 0");
+    if (!(p->ridge_lambda >= 0.0 && std::isfinite(p->ridge_lambda)))
+        return err("ridge_lambda must be finite and >= 0");
     if (!std::isfinite(p->tol_abs) || p->tol_abs <= 0.0)
         return err("tol_abs must be finite and positive");
     if (p->inner_max_iter < 1)

@@ -200,3 +200,10 @@ test_that("a run that meets its absolute tolerance gives no warning about its er
   expect_identical(attr(r, "result")$status, 0L)
   expect_gt(attr(r, "result")$max_error, .1)
 })
+
+test_that("a ridge_lambda that is negative or not finite is an error", {
+  d <- data.frame(a = c("x", "y"))
+  for (bad in c(-1, NA, NaN, Inf))
+    expect_error(suppressWarnings(harvest(d, list(a = c(x = .5, y = .5)), method = "newton_kl", ridge_lambda = bad)),
+                 "ridge_lambda must be finite and >= 0")
+})

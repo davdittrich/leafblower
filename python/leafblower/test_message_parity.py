@@ -84,3 +84,10 @@ def test_a_tolerance_that_is_negative_or_not_finite_is_an_error():
         for c in ({"absolute": bad}, {"improvement": bad}, {"tol": bad, "rule": "threshold"}, {"tol": bad}):
             with pytest.raises(ValueError, match="convergence tolerances must be finite and >= 0"):
                 harvest(df, tg, convergence=c)
+
+
+@pytest.mark.parametrize("bad", [-1., np.nan, np.inf])
+def test_a_ridge_lambda_that_is_negative_or_not_finite_is_an_error(bad):
+    df, tg = unmet_r20()[:2]
+    with pytest.raises(ValueError, match="ridge_lambda must be finite and >= 0"):
+        harvest(df, tg, method="newton_kl", ridge_lambda=bad)
