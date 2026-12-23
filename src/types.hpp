@@ -93,6 +93,24 @@ struct CalibResult {
 };
 // ── End CalibResult ───────────────────────────────────────────────────────────
 
+/// The result of dispatch_solver: the CalibResult part of the solver plus what the bridges report.
+struct DispatchResult : CalibResult {
+    rk_algorithm_t alg_used            = RK_ALG_ORIS;
+    int            n_bounds_violated   = 0;
+    int            n_bounds_clamped    = 0;
+    char           solver_message[256] = {};
+    bool           auto_retry          = false;  // status 1, 4 or 6 before the returned-total check (auto_solve)
+    double         lm_mu_final         = 0.0;    // newton_kl only
+};
+
+/// The one path of both bridges: checks the input, solves, and fills *result with its text (rk_calibrate). dres holds
+/// what the C result has no field for: lm_mu_final. category_rows, when given: K arrays that get the number of rows of
+/// each category, unless the status is RK_ERR_BADARG.
+int calibrate(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts, const double** targets,
+              const rk_params_t* params, rk_result_t* result, DispatchResult& dres, int* const* category_rows = nullptr);
+
+struct CellTable;
+
 /// Thrown by CalibState::poll, caught by lbw::calibrate only.
 struct Interrupted {};
 
@@ -103,6 +121,7 @@ struct CalibState {
     const int32_t** group_ids;        // caller-owned, K pointers to n int32_t elements
     const int* cat_counts;            // caller-owned, K elements
     const double** targets;           // caller-owned, K pointers to cat_counts[k] doubles
+    const CellTable* cells = nullptr; // of group_ids and the design weights, one table for all solvers of a run
     double min_weight;
     double max_weight;
     double tol_abs;

@@ -241,9 +241,9 @@ RakingResult raking_solve(CalibState& st) {
     RakingResult res;
     res.base.status    = RK_ERR_NOCONV;
     res.base.max_error = 1.0;
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     std::vector<double> D, L, U;
-    if (solver_setup_cells(st, ct, D, 0, res) != RK_OK) return res;
+    if (solver_setup_cells(st, D, 0, res) != RK_OK) return res;
     compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
 
     Raker s(st, ct, D, L, U);

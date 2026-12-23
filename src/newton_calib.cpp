@@ -26,12 +26,12 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     constexpr double kTiny  = std::numeric_limits<double>::denorm_min();
     NewtonCalibResult res;
     res.base.status = RK_ERR_NOCONV;
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     std::vector<double> D, L, U;
     std::vector<int> off;
     double hi_eff = 0.0;
     int nc = 0;
-    if (solver_setup_ct(st, ct, D, hi_eff, L, U, off, nc, res) != RK_OK) return res;
+    if (solver_setup_ct(st, D, hi_eff, L, U, off, nc, res) != RK_OK) return res;
     off.push_back(nc);
     const int M = ct.M_cell, K = st.K;
     const double n_d = st.n;

@@ -29,9 +29,9 @@ ORISResult oris_solve(CalibState& st) {
     res.n_bounds_violated = 0;
     res.n_bounds_clamped  = 0;
 
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     std::vector<double> X_init;
-    if (solver_setup_cells(st, ct, X_init, 0, res) != RK_OK) return res;
+    if (solver_setup_cells(st, X_init, 0, res) != RK_OK) return res;
 
     DualSweep s(st, ct, X_init);
     std::vector<double> X(X_init);

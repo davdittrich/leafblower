@@ -123,8 +123,8 @@ void rk_result_init(rk_result_t* r) {
 // doing so silently invalidates bounds_mode="unit" strict-bounds guarantees,
 // because it would push weights at max_weight above it.
 // On RK_ERR_INFEAS / RK_ERR_BADARG / RK_ERR_INTERRUPTED the output weights are undefined.
-// Input design weights may have any positive scale: dispatch_solver scales them to
-// sum n at entry; a return before the solve leaves the buffer as passed.
+// Input design weights may have any positive scale: lbw::calibrate scales them to
+// sum n after the checks of the arguments.
 LBW_NODISCARD int rk_calibrate(int n, int K,
                                 double* weights,
                                 const int32_t** group_ids,
@@ -151,7 +151,8 @@ int rk_design_effect(
 } // extern "C"
 
 int lbw::calibrate(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
-                   const double** targets, const rk_params_t* params, rk_result_t* result, DispatchResult& dres) {
+                   const double** targets, const rk_params_t* params, rk_result_t* result, DispatchResult& dres,
+                   int* const* category_rows) {
     rk_params_t defaults;
     rk_params_init(&defaults);
     const rk_params_t* p = params ? params : &defaults;
@@ -177,8 +178,30 @@ int lbw::calibrate(int n, int K, double* weights, const int32_t** group_ids, con
     std::vector<std::vector<double>> target_store;
     std::vector<const double*> target_ptrs = lbw::targets_over_sum(K, cat_counts, targets, target_store);
 
+    lbw::normalize_to_sum_n(weights, n);  // GH1-F16: the solve is scale-free in d
+    lbw::CellTable cells;
+    lbw::build_cell_table(n, K, group_ids, cat_counts, weights, cells);  // the validation owns its limits
+    std::vector<int> rows;
+    int status = RK_OK;
+    for (int k = 0; k < K; k++) {
+        rows.assign(cat_counts[k], 0);
+        for (int c = 0; c < cells.M_cell; c++) if (const int g = cells.g_per_cell[k][c]; g >= 0) rows[g] += cells.n_per_cell[c];
+        if (category_rows) std::copy(rows.begin(), rows.end(), category_rows[k]);
+        // B13: no weights give a category without rows its target.
+        for (int j = 0; j < cat_counts[k] && status == RK_OK; j++) if (rows[j] == 0 && targets[k][j] > 1e-12) {
+            status = RK_ERR_INFEAS;
+            if (!result) continue;
+            result->status = status;
+            std::snprintf(result->message, sizeof(result->message),
+                          "margin %d, category %d: target=%.6g but 0 observations assigned "
+                          "(all NA or missing); structurally infeasible problem", k, j, targets[k][j]);
+        }
+    }
+    if (status != RK_OK) return status;
+
     lbw::CalibState st;
     lbw::init_calib_state(st, n, K, *p, weights, group_ids, cat_counts, target_ptrs.data());
+    st.cells = &cells;
     try {
         lbw::dispatch_solver(p->algorithm, st, dres);
     } catch (const lbw::Interrupted&) {

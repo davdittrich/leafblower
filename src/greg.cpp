@@ -46,12 +46,12 @@ GregResult greg_solve(CalibState& st) {
     GregResult res;
     res.base.status = RK_ERR_NOCONV;
     const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     std::vector<double> d, L, U;
     double hi_eff;
     std::vector<int> off;
     int nct;
-    if (solver_setup_ct(st, ct, d, hi_eff, L, U, off, nct, res) != RK_OK) return res;
+    if (solver_setup_ct(st, d, hi_eff, L, U, off, nct, res) != RK_OK) return res;
     const int M = ct.M_cell, K = st.K;
     const size_t nn = static_cast<size_t>(nct);
     const double n = st.n;

@@ -16,13 +16,13 @@ GreenkhornResult greenkhorn_solve(CalibState& st) {
     GreenkhornResult res;
     res.base.status = RK_ERR_NOCONV;
 
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     std::vector<double> X_init;
     double hi_eff;
     std::vector<double> L_cell, U_cell;
     std::vector<int> cat_offset;
     int n_cats_total;
-    if (lbw::solver_setup_ct(st, ct, X_init, hi_eff, L_cell, U_cell,
+    if (lbw::solver_setup_ct(st, X_init, hi_eff, L_cell, U_cell,
                               cat_offset, n_cats_total, res) != RK_OK)
         return res;
 

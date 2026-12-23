@@ -2,6 +2,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 #include "leafblower.h"
+#include "types.hpp"
 #include <vector>
 #include <string>
 #include <cstring>
@@ -138,14 +139,19 @@ PYBIND11_MODULE(_leafblower, m) {
                                       // convergence_tol=0.001 etc. Bare memset()
                                       // here would zero those — Python callers
                                       // saw best_error=0.0 on solver failure.
+            py::list rows;  // per margin the number of rows of each category
+            std::vector<int*> row_ptrs;
+            for (int count : cat_counts_list) {
+                py::array_t<int> r(count);
+                row_ptrs.push_back(r.mutable_data());
+                rows.append(r);
+            }
+            lbw::DispatchResult dres;
             int rc;
             {
                 py::gil_scoped_release release;
-                rc = rk_calibrate(n, K, weights_copy.data(),
-                                  gid_ptrs.data(),
-                                  cat_counts_list.data(),
-                                  tgt_ptrs.data(),
-                                  &p, &result);
+                rc = lbw::calibrate(n, K, weights_copy.data(), gid_ptrs.data(), cat_counts_list.data(),
+                                    tgt_ptrs.data(), &p, &result, dres, row_ptrs.data());
             }
             if (PyErr_Occurred()) throw py::error_already_set();
 
@@ -179,6 +185,8 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["convergence_solver_objective"]   = result.convergence_solver_objective;
             result_dict["best_error"]          = result.best_error;
             result_dict["best_iter"]           = result.best_iter;
+            result_dict["lm_mu_final"]         = dres.lm_mu_final;
+            result_dict["category_rows"]       = rows;
 
             return py::make_tuple(rc, weights_out, result_dict);
         },

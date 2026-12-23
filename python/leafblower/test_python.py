@@ -506,6 +506,18 @@ def test_sparseness_table_lists_a_level_below_the_share_or_the_row_count():
         "a": [{"level": "y", "T_kj": .0099, "n_kj": 441}, {"level": "z", "T_kj": .3801, "n_kj": 29}]}
 
 
+def test_an_infeasible_run_still_gives_the_sparseness_warning():
+    df = pd.DataFrame({"a": ["x"] * 100 + ["y"] * 20 + [None] * 15})
+    with pytest.warns(UserWarning, match="2 sparse categories detected"), pytest.raises(RuntimeError, match="0 observations"):
+        harvest(df, {"a": {"x": .5, "y": .4, "z": .1}})
+
+
+def test_newton_kl_reports_its_final_damping():
+    r = harvest(pd.DataFrame({"a": ["x"] * 60 + ["y"] * 40}), {"a": {"x": .5, "y": .5}}, method="newton_kl",
+                attach_weights=False)["result"]
+    assert r["lm_mu_final"] > 0 and "category_rows" not in r
+
+
 @pytest.mark.parametrize("bad", [float("nan"), None])
 def test_a_target_with_nan_names_its_variable(bad):
     import pandas as pd

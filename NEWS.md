@@ -6,6 +6,11 @@
 * The Python result has `weight_kl`, `design_effect` and `effective_observations`, as the R result does. The core
   computes them for both.
 
+* The Python result has `lm_mu_final`, as the R result does. The warning about sparse categories comes after the solve,
+  so a call that stops at a wrong argument no longer gives it.
+
+* A run that has too little memory for its setup stops with an error. Before, it ended the R or Python session.
+
 * The columns of a run are read faster in R: a factor in about a third of the time, a numeric column in 60%, and a
   labelled column of the package `haven` in about an eighth. The codes of a labelled column now match as numbers, so
   the code `100000` matches the target name `"100000"`.

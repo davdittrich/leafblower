@@ -19,13 +19,13 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     res.base.status               = RK_ERR_NOCONV;
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
 
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     std::vector<double> X_init;
     double hi_eff;
     std::vector<double> L_cell, U_cell;
     std::vector<int> cat_offset;
     int n_cats_total;
-    if (lbw::solver_setup_ct(st, ct, X_init, hi_eff, L_cell, U_cell,
+    if (lbw::solver_setup_ct(st, X_init, hi_eff, L_cell, U_cell,
                               cat_offset, n_cats_total, res) != RK_OK)
         return res;
     RowBounds rows;  // shortcut: q holds at most kQmax, so a row lighter than 1 / kQmax of its cell counts as that heavy

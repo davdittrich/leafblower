@@ -154,8 +154,8 @@ void rk_result_init(rk_result_t* r);
  *   K          : number of calibration margins
  *   weights    : [n] on input = design weights, each finite and >= 0 (a negative
  *                weight returns RK_ERR_BADARG naming the first such row). Any
- *                positive scale is valid: the solve scales them to sum n at entry;
- *                a return before the solve leaves the buffer as passed.
+ *                positive scale is valid: the run scales them to sum n after the
+ *                checks of the arguments.
  *                on output = calibrated weights. They sum to n within rounding
  *                (n * gamma_{4n+17}, gamma_k = k u / (1 - k u), u = 2^-53) for every
  *                status except RK_ERR_INFEAS, RK_ERR_BADARG, RK_ERR_INTERRUPTED and

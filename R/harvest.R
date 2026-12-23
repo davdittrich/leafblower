@@ -362,7 +362,7 @@ harvest <- function(
     stop("accelerate must be TRUE, FALSE or NULL; got: ", deparse1(accelerate), call. = FALSE)
   accelerate_int <- if (is.null(accelerate)) -1L else as.integer(accelerate)
 
-  # design_weights: used as start_weights when supplied (any positive scale; dispatch_solver scales to sum n)
+  # design_weights: used as start_weights when supplied (any positive scale; the core scales to sum n)
   if (!is.null(design_weights)) {
     if (!is.null(start_weights))
       warning("leafblower: both design_weights and start_weights supplied; design_weights ignored")
@@ -371,15 +371,6 @@ harvest <- function(
   }
   sw_vec  <- as_start_weights(start_weights, nrow(data))
   if (add_na_proportion) margins <- .pin_missing(margins, sw_vec)
-
-  # --- c8w1: sparseness diagnostic (pre-solve) ---
-  sparse_diag <- compute_sparseness_diag(margins)
-  if (length(sparse_diag) > 0) {
-    n_flagged <- sum(vapply(sparse_diag, length, FUN.VALUE = integer(1)))
-    warning(sprintf(
-      "leafblower: %d sparse categories detected (T_kj < %g%% or n_kj < %d); see result$diagnostics$sparseness",
-      n_flagged, 100 * .RARE$target, .RARE$obs), call. = FALSE)
-  }
 
   # parse_bounds_mode() is match.arg-based over c("cell","unit"), so it either
   # returns one of those or errors -- bounds_mode_int can never be NA (CR-H13(d):
@@ -419,6 +410,14 @@ harvest <- function(
                accelerate_int,
                ## Tikhonov ridge on dual lambda (default 0.0 = off)
                as.double(ridge_lambda))
+
+  sparse_diag <- compute_sparseness_diag(margins, raw$rows)
+  if (length(sparse_diag) > 0) {
+    n_flagged <- sum(vapply(sparse_diag, length, FUN.VALUE = integer(1)))
+    warning(sprintf(
+      "leafblower: %d sparse categories detected (T_kj < %g%% or n_kj < %d); see result$diagnostics$sparseness",
+      n_flagged, 100 * .RARE$target, .RARE$obs), call. = FALSE)
+  }
 
   weights <- raw$weights
   calib_result    <- raw$result
@@ -559,11 +558,11 @@ harvest <- function(
 
 # Which categories of a margin are rare: a target below .RARE$target or fewer rows than .RARE$obs.
 .RARE <- list(target = 0.01, obs = 30L)
-.rare <- function(m, n_kj = tabulate(m$ids + 1L, length(m$t))) m$t < .RARE$target | n_kj < .RARE$obs
+.rare <- function(m, n_kj) m$t < .RARE$target | n_kj < .RARE$obs
 
 # auto_collapse: the rare categories of a margin become one category "__other__", with a level of that name.
 .collapse_rare <- function(m) {
-  into <- .rare(m)
+  into <- .rare(m, tabulate(m$ids + 1L, length(m$t)))
   if (!any(into)) return(m)
   into  <- into | names(m$t) == "__other__"
   slot  <- ifelse(into, sum(!into), cumsum(!into) - 1L)
@@ -592,12 +591,10 @@ harvest <- function(
   })
 }
 
-compute_sparseness_diag <- function(margins) {
-  sparse <- lapply(margins, function(m) {
-    n_kj <- tabulate(m$ids + 1L, length(m$t))
-    lapply(which(.rare(m, n_kj)),
-           function(j) list(level = names(m$t)[j], T_kj = m$t[[j]], n_kj = n_kj[j]))
-  })
+# The rare categories of each margin. rows: per margin the number of rows of each category.
+compute_sparseness_diag <- function(margins, rows) {
+  sparse <- Map(function(m, n_kj) lapply(which(.rare(m, n_kj)),
+    function(j) list(level = names(m$t)[j], T_kj = m$t[[j]], n_kj = n_kj[j])), margins, rows)
   lapply(sparse[lengths(sparse) > 0L], unname)
 }
 

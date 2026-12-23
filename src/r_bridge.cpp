@@ -90,10 +90,10 @@ void R_init_leafblower(DllInfo* dll) {
 // Every C++ object of a run lives here, and R allocates and stops only outside: Rf_error and a failed allocation jump
 // over destructors (R-exts 5.5).
 static bool run_core(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
-                     const double** targets, const rk_params_t& p, rk_result_t& r, double& lm_mu_final, char (&failure)[512]) {
+                     const double** targets, const rk_params_t& p, rk_result_t& r, double& lm_mu_final, int** rows, char (&failure)[512]) {
     try {
         lbw::DispatchResult d;
-        if (lbw::calibrate(n, K, weights, group_ids, cat_counts, targets, &p, &r, d) == RK_ERR_BADARG) {
+        if (lbw::calibrate(n, K, weights, group_ids, cat_counts, targets, &p, &r, d, rows) == RK_ERR_BADARG) {
             std::snprintf(failure, sizeof(failure), "leafblower: invalid arguments \342\200\224 %s", r.message);
             return false;
         }
@@ -112,7 +112,8 @@ static bool run_core(int n, int K, double* weights, const int32_t** group_ids, c
 // cat_counts_sexp: INTSXP of length K (category counts)
 // targets_sexp: VECSXP of K REALSXP (proportions)
 // n_obs_sexp: INTSXP scalar (number of observations)
-// Returns: list(weights=double[n], result=list(status, iterations, max_error, algorithm_used, message))
+// Returns: list(weights=double[n], result=list(status, iterations, max_error, algorithm_used, message, ...),
+//               rows=list of K integer vectors: the number of rows of each category)
 SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
                     SEXP targets_sexp,   SEXP n_obs_sexp,
                     SEXP min_weight_sexp, SEXP max_weight_sexp,
@@ -191,7 +192,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     p.algorithm = (rk_algorithm_t) alg;
 
     // out owns wts and res; each scalar below is adopted by res before the next allocation.
-    const char* out_names[] = {"weights", "result", ""};
+    const char* out_names[] = {"weights", "result", "rows", ""};
     SEXP out = PROTECT(Rf_mkNamed(VECSXP, out_names));
     SEXP wts = Rf_allocVector(REALSXP, n);
     SET_VECTOR_ELT(out, 0, wts);
@@ -202,6 +203,13 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         "lm_mu_final", "margin_kl", "weight_kl", "design_effect", "effective_observations", ""};
     SEXP res = Rf_mkNamed(VECSXP, names);
     SET_VECTOR_ELT(out, 1, res);
+    SEXP rows_sexp = Rf_allocVector(VECSXP, K);
+    SET_VECTOR_ELT(out, 2, rows_sexp);
+    int** rows = (int**) R_alloc(K, sizeof(int*));
+    for (int k = 0; k < K; k++) {
+        SET_VECTOR_ELT(rows_sexp, k, Rf_allocVector(INTSXP, cat_counts[k]));
+        rows[k] = INTEGER(VECTOR_ELT(rows_sexp, k));
+    }
 
     // The core replaces the start weights (any positive scale) by the result.
     if (Rf_isNull(start_weights_sexp)) std::fill_n(REAL(wts), n, 1.0);
@@ -210,7 +218,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     rk_result_init(&r);
     double lm_mu_final = 0.0;
     char failure[512];
-    const bool ok = run_core(n, K, REAL(wts), group_ids, cat_counts, targets, p, r, lm_mu_final, failure);
+    const bool ok = run_core(n, K, REAL(wts), group_ids, cat_counts, targets, p, r, lm_mu_final, rows, failure);
     if (calls.jumped) R_ContinueUnwind(calls.token);
     if (!ok) Rf_error("%s", failure);
 
@@ -356,6 +364,7 @@ struct HookState {
     std::vector<const double*>  tgt;
     std::vector<int>            cats;
     std::vector<double>         w;
+    lbw::CellTable              cells;
     lbw::CalibState             st{};
     HookState(SEXP group_ids, SEXP targets, SEXP weights)
         : w(REAL(weights), REAL(weights) + Rf_length(weights)) {
@@ -374,6 +383,8 @@ struct HookState {
         st.max_weight = std::numeric_limits<double>::max();
         st.tol_abs    = 1e-6;
         st.inner_max_iter = 500;
+        lbw::build_cell_table(st.n, K, gid.data(), cats.data(), w.data(), cells);
+        st.cells = &cells;
     }
 };
 } // namespace

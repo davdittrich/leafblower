@@ -80,3 +80,12 @@ test_that("the sparseness table lists a level below the target share or the row 
                    list(a = list(list(level = "y", T_kj = .0099, n_kj = 441L),
                                  list(level = "z", T_kj = .3801, n_kj = 29L))))
 })
+
+test_that("the sparseness table leaves out missing rows, and an infeasible run still gives its warning", {
+  d <- data.frame(a = rep(c("x", "y", NA), c(100, 20, 15)))
+  r <- .muffle_sparse_category_diag(harvest(d, list(a = c(x = .5, y = .5)), attach_weights = FALSE))
+  expect_identical(attr(r, "result")$diagnostics$sparseness$sparse_categories,
+                   list(a = list(list(level = "y", T_kj = .5, n_kj = 20L))))
+  expect_warning(expect_error(harvest(d, list(a = c(x = .5, y = .4, z = .1))), class = "leafblower_infeasible"),
+                 "2 sparse categories detected")
+})

@@ -44,12 +44,12 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     static constexpr int    kPatience = 8;      // steps without progress; 2 once the gap is below 1e-4
     ChebyshevResult res;
     res.base.status = RK_ERR_STALL;
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     std::vector<double> X_init, L, U;
     double hi_eff;
     std::vector<int> off;
     int nct;
-    if (solver_setup_ct(st, ct, X_init, hi_eff, L, U, off, nct, res) != RK_OK) return res;
+    if (solver_setup_ct(st, X_init, hi_eff, L, U, off, nct, res) != RK_OK) return res;
     const int K = st.K;
     int M = ct.M_cell;            // number of cells of the steps
     const CellTable* tab = &ct;   // and their table. The KL part has only the cells that can move:

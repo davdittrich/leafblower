@@ -127,9 +127,12 @@ int build_cell_table(int n, int K,
         for (int g : out.g_per_cell[k]) if (g < 0) { out.has_na[k] = 1; break; }
     out.W_input = 0.0;
     out.n_supported_per_cell.assign(out.M_cell, 0);
+    out.mass.assign(out.M_cell, 0.0);
     for (int i = 0; i < n; i++) {
+        const int c = out.cell_of[i];
         out.W_input += weights[i];
-        if (row_has_support(weights[i])) ++out.n_supported_per_cell[out.cell_of[i]];
+        out.mass[c] += weights[i];
+        out.n_supported_per_cell[c] += row_has_support(weights[i]);
     }
     return 0;
 }

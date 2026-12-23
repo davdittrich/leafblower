@@ -1,6 +1,6 @@
 # GH1-F16 (leafblower-9lj1): results do not depend on the scale of the design weights.
 # Owner of the rule: lbw::normalize_to_sum_n (src/lbw_math.hpp), called at the head of
-# dispatch_solver; design_effect_compute takes relative weights and each aggregator sum scales itself.
+# lbw::calibrate; design_effect_compute takes relative weights and each aggregator sum scales itself.
 
 TINY <- 2^-1074
 BIG  <- .Machine$double.xmax

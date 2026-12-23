@@ -1340,20 +1340,14 @@ inline void mark_converged(ResT& res, int iter) noexcept {
     res.base.convergence_iter = iter;
 }
 
-/// The one entry of every solver: the cell table, the design mass X_init of each cell and the entry check.
+/// The one entry of every solver: the design mass X_init of each cell of st.cells and the entry check.
 /// n_cats_total = 0: no limit on the number of categories (oris and raking factor no matrix). An error sets the
 /// status and the message of res and is returned.
 template <typename ResT>
-inline int solver_setup_cells(CalibState& st, CellTable& ct, std::vector<double>& X_init, int n_cats_total,
-                              ResT& res) {
-    if (build_cell_table(st.n, st.K, st.group_ids, st.cat_counts, st.weights, ct) != 0) {
-        std::snprintf(res.message, sizeof(res.message), "build_cell_table failed");
-        return res.base.status = RK_ERR_BADARG;
-    }
-    X_init.assign(ct.M_cell, 0.0);
-    for (int i = 0; i < st.n; i++) X_init[ct.cell_of[i]] += st.weights[i];
+inline int solver_setup_cells(CalibState& st, std::vector<double>& X_init, int n_cats_total, ResT& res) {
+    X_init = st.cells->mass;
     rk_result_t tmp = {};
-    if (calib_validate_preentry(ct, st, &tmp, X_init.data(), n_cats_total) != RK_OK) {
+    if (calib_validate_preentry(*st.cells, st, &tmp, X_init.data(), n_cats_total) != RK_OK) {
         std::snprintf(res.message, sizeof(res.message), "%s", tmp.message);
         return res.base.status = tmp.status;
     }
@@ -1362,13 +1356,13 @@ inline int solver_setup_cells(CalibState& st, CellTable& ct, std::vector<double>
 
 /// solver_setup_cells with the category offsets, the category limit and the cell bounds.
 template <typename ResT>
-inline int solver_setup_ct(CalibState& st, CellTable& ct, std::vector<double>& X_init, double& hi_eff,
+inline int solver_setup_ct(CalibState& st, std::vector<double>& X_init, double& hi_eff,
                            std::vector<double>& L_cell, std::vector<double>& U_cell, std::vector<int>& cat_offset,
                            int& n_cats_total, ResT& res) {
     n_cats_total = build_cat_offset(st.K, st.cat_counts, cat_offset);
     hi_eff = resolve_hi(st);
-    const int rc = solver_setup_cells(st, ct, X_init, n_cats_total, res);
-    if (rc == RK_OK) compute_cell_bounds(ct, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
+    const int rc = solver_setup_cells(st, X_init, n_cats_total, res);
+    if (rc == RK_OK) compute_cell_bounds(*st.cells, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
     return rc;
 }
 
@@ -1563,16 +1557,6 @@ inline void newton_exit(CalibState& st, BestExit& be, ResT& res, int step, std::
 
 // ── Shared solver dispatch ─────────────────────────────────────────────────
 
-/// The result of dispatch_solver: the CalibResult part of the solver plus what the bridges report.
-struct DispatchResult : CalibResult {
-    rk_algorithm_t alg_used            = RK_ALG_ORIS;
-    int            n_bounds_violated   = 0;
-    int            n_bounds_clamped    = 0;
-    char           solver_message[256] = {};
-    bool           auto_retry          = false;  // status 1, 4 or 6 before the returned-total check (auto_solve)
-    double         lm_mu_final         = 0.0;    // newton_kl only
-};
-
 /// GH1-F6: the ONE check of the weights a run returns (owner decision 2026-12-21: non-finite
 /// weights give status 1 and a message that names them). INFEAS and BADARG return no weights.
 /// GH1-F20: a total that is not n (total_off_n; finite entries can still overflow it) gives
@@ -1629,18 +1613,12 @@ inline void init_calib_state(CalibState& st, int n, int K, const rk_params_t& p,
     st.ridge_lambda  = p.ridge_lambda;
 }
 
-/// The one path of both bridges: checks the input, solves, and fills *result with its text (rk_calibrate). dres holds
-/// what the C result has no field for: lm_mu_final.
-int calibrate(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
-              const double** targets, const rk_params_t* params, rk_result_t* result, DispatchResult& dres);
-
 inline void auto_solve(CalibState& st, DispatchResult& out);
 
 /// The one solver dispatch. RK_ALG_AUTO goes to auto_solve, which calls
-/// back with oris and newton_kl.
+/// back with oris and newton_kl. st.weights are the design weights with sum n, st.cells is their cell table.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
     if (alg == RK_ALG_AUTO) return auto_solve(st, out);
-    normalize_to_sum_n(st.weights, st.n);   // GH1-F16: the solve is scale-free in d
     if (st.convergence_cfg.metric == CalibMetric::METHOD_DEFAULT)
         st.convergence_cfg.metric = default_metric(alg);
     auto take = [&out](auto res) {
@@ -1734,9 +1712,8 @@ inline void auto_solve(CalibState& st, DispatchResult& out) {
     DispatchResult retry;
     dispatch_solver(RK_ALG_NEWTON_KL, st, retry);
 
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     bool keep = (retry.status == RK_OK || retry.status == RK_ERR_BUDGET || retry.status == RK_ERR_STALL) &&
-                build_cell_table(st.n, st.K, st.group_ids, st.cat_counts, design.data(), ct) == 0 &&
                 weights_usable(st, ct, st.weights);
     if (keep && weights_usable(st, ct, w_oris.data())) {
         CalibState rank = st;

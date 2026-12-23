@@ -72,16 +72,14 @@ def _margin_view(df, targets):
 _RARE = {"target": 0.01, "obs": 30}
 
 
-def _rare(ids, t):
-    """(flag, number of rows) per category."""
-    counts = np.bincount(ids[ids >= 0], minlength=len(t))
-    return (t < _RARE["target"]) | (counts < _RARE["obs"]), counts
+def _rare(t, counts):
+    return (t < _RARE["target"]) | (counts < _RARE["obs"])
 
 
 def _collapse_rare(ids, levels, t):
     """auto_collapse: the rare categories become one category "__other__": the kept level of that
     name, or a new last one."""
-    rare, _ = _rare(ids, t)
+    rare = _rare(t, np.bincount(ids[ids >= 0], minlength=len(t)))
     if not rare.any():
         return ids, levels, t
     total = t[rare].sum()
@@ -117,13 +115,12 @@ def _pin_missing(margins, w):
     return pinned
 
 
-def _compute_sparseness_diag(margins):
-    """The rare categories (_rare) of each margin."""
+def _compute_sparseness_diag(margins, rows):
+    """The rare categories (_rare) of each margin. rows: per margin the number of rows of each category."""
     sparse_cats = {}
-    for v, (ids, levels, t) in margins.items():
-        rare, counts = _rare(ids, t)
+    for (v, (_, levels, t)), counts in zip(margins.items(), rows):
         flagged = [{"level": lv, "T_kj": float(T_kj), "n_kj": int(n_kj)}
-                   for lv, T_kj, n_kj, r in zip(levels, t, counts, rare) if r]
+                   for lv, T_kj, n_kj, r in zip(levels, t, counts, _rare(t, counts)) if r]
         if flagged:
             sparse_cats[v] = flagged
     return sparse_cats
@@ -484,7 +481,7 @@ def harvest(
         w = np.atleast_1d(np.ascontiguousarray(start_weights, dtype=np.float64))
         # CR-E10b (5ye4.14): a length-1 start_weights broadcasts to n (parity with R).
         # Value checks (finite, >= 0, one > 0) belong to validate_calibrate_inputs, the
-        # scale to dispatch_solver (GH1-F16).
+        # scale to the core (GH1-F16).
         if w.ndim != 1:
             raise ValueError("start_weights must be a 1-D array")
         if w.shape[0] == 1:
@@ -499,16 +496,6 @@ def harvest(
 
     if add_na_proportion:
         margins = _pin_missing(margins, w)
-
-    # c8w1: sparseness diagnostic (pre-solve)
-    _sparse_diag = _compute_sparseness_diag(margins)
-    if _sparse_diag:
-        n_flagged = sum(len(v) for v in _sparse_diag.values())
-        warnings.warn(
-            f"leafblower: {n_flagged} sparse categories detected "
-            f"(T_kj < {_RARE['target']:.0%} or n_kj < {_RARE['obs']}); see result['diagnostics']['sparseness']",
-            UserWarning, stacklevel=2,
-        )
 
     params = {
         "min_weight":     min_weight,
@@ -551,10 +538,18 @@ def harvest(
 
     # The core owns the text of every status (rk_calibrate).
     status, text = result_dict["status"], result_dict["message"]
-    if status == 2:
-        raise RuntimeError(f"leafblower: {text}")
     if status == 3:
         raise ValueError(f"leafblower: invalid arguments — {text}")
+    _sparse_diag = _compute_sparseness_diag(margins, result_dict.pop("category_rows"))
+    if _sparse_diag:
+        n_flagged = sum(len(v) for v in _sparse_diag.values())
+        warnings.warn(
+            f"leafblower: {n_flagged} sparse categories detected "
+            f"(T_kj < {_RARE['target']:.0%} or n_kj < {_RARE['obs']}); see result['diagnostics']['sparseness']",
+            UserWarning, stacklevel=2,
+        )
+    if status == 2:
+        raise RuntimeError(f"leafblower: {text}")
     if status != 0:
         warnings.warn(f"leafblower: {text}", UserWarning, stacklevel=2)
     if result_dict.get("n_bounds_violated", 0) > 0:

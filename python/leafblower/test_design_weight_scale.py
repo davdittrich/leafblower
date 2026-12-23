@@ -1,6 +1,6 @@
 """GH1-F16 (leafblower-9lj1): results do not depend on the scale of the design weights.
 Owner of the rule: lbw::normalize_to_sum_n (src/lbw_math.hpp), called at the head of
-dispatch_solver; design_effect_compute takes relative weights and the aggregator scales each sum itself."""
+lbw::calibrate; design_effect_compute takes relative weights and the aggregator scales each sum itself."""
 
 import os
 

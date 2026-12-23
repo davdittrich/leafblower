@@ -35,13 +35,13 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         return res;
     }
 
-    CellTable ct;
+    const CellTable& ct = *st.cells;
     std::vector<double> X_init;
     double hi_eff;
     std::vector<double> L_cell, U_cell;
     std::vector<int> cat_offset;
     int nct;
-    if (lbw::solver_setup_ct(st, ct, X_init, hi_eff, L_cell, U_cell,
+    if (lbw::solver_setup_ct(st, X_init, hi_eff, L_cell, U_cell,
                               cat_offset, nct, res) != RK_OK)
         return res;
 

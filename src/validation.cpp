@@ -1,5 +1,6 @@
 #include "validation.hpp"
 #include "types.hpp"
+#include <algorithm>
 #include <cstddef>
 #include <cmath>
 #include <cstdio>
@@ -114,39 +115,17 @@ int validate_calibrate_inputs(int n, int K,
             return err("targets[k] does not sum to 1 (within 1e-6)");
     }
 
-    // group_ids range validation fused with the B13 seen-bitmap — one O(n*K)
-    // pass. CR-H12: was a k-outer sequential range scan followed by a separate
-    // i-outer STRIDED bitmap pass; the strided pass is folded into the
-    // sequential one (same (k,g) set marked, so verdicts are byte-identical).
-    // B13: NA-only category with positive target → structural INFEAS.
-    std::vector<std::vector<bool>> seen(K);
-    for (int k = 0; k < K; k++) seen[k].assign(cat_counts[k], false);
     for (int k = 0; k < K; k++) {
         if (!group_ids[k]) return err("group_ids[k] is NULL");
-        for (int i = 0; i < n; i++) {
-            int g = group_ids[k][i];
+        int lo = 0, hi = 0;
+#pragma omp simd reduction(min:lo) reduction(max:hi)
+        for (int i = 0; i < n; i++) { lo = std::min(lo, group_ids[k][i]); hi = std::max(hi, group_ids[k][i]); }
+        if (lo < -1 || hi >= cat_counts[k]) for (int i = 0; i < n; i++) {  // the first bad row names the error
+            const int g = group_ids[k][i];
             if (g < -1)
                 return err("group_ids[k][i] < -1: only -1 (NA) is valid");
             if (g >= cat_counts[k])
                 return err("group_ids[k][i] >= cat_counts[k]");
-            if (g >= 0) seen[k][g] = true;  // g in [0, cat_counts): B13 mark
-        }
-    }
-    // B13 check: targeted but not-in-data categories — O(K×max_cats)
-    for (int k = 0; k < K; k++) {
-        for (int j = 0; j < cat_counts[k]; j++) {
-            if (!seen[k][j] && targets[k][j] > 1e-12) {
-                char msg[256];
-                std::snprintf(msg, sizeof(msg),
-                    "margin %d, category %d: target=%.6g but 0 observations assigned "
-                    "(all NA or missing); structurally infeasible problem",
-                    k, j, targets[k][j]);
-                if (result) {
-                    result->status = RK_ERR_INFEAS;
-                    std::snprintf(result->message, 256, "%s", msg);
-                }
-                return RK_ERR_INFEAS;
-            }
         }
     }
 
