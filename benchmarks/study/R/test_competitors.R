@@ -264,4 +264,21 @@ test_that("unequal design weights: survey keeps the bounds, the other packages c
   for (fn in LOGIT_ADAPTERS[-1]) expect_equal(fn(p)$status, "bad_arg")
 })
 
+# ---- no usable weights ----------------------------------------------------------
+
+test_that("a solve without usable weights is a hard failure", {
+  for (w in list(rep(NA_real_, 4), c(1, 1, 1, Inf), NULL)) {
+    res <- .comp_run("fake", TOY, function(p)
+      list(weights = w, iterations = NA_integer_, status = "no_conv", error_message = "why"))
+    expect_equal(res$status, "error")
+    expect_match(res$error_message, "why")
+    expect_true(all(is.na(arrow::read_parquet(res$weights_ref)$weight)))
+  }
+  p <- CONFLICT
+  p$bounds <- list(min = 0, max = 50)
+  p$objective_families <- "logit"
+  for (fn in list(run_sampling_calib_logit, run_laeken))
+    expect_equal(suppressWarnings(fn(p))$status, "error")
+})
+
 cat("\nAll test_competitors.R suites completed.\n")

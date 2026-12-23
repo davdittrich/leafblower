@@ -240,9 +240,13 @@ if (!exists("margin_stats", mode = "function")) {
 
   result <- tryCatch({
     r <- solve_fn(problem)
-    if (length(r$weights) != n) {
-      stop(sprintf("adapter '%s' returned weights of length %d, expected n=%d",
-                    solver_id, length(r$weights), n))
+    # No usable weights is a hard failure (contract.md Section 2.4); a package
+    # signals it with NULL, NA or Inf.
+    if (length(r$weights) != n ||
+        (!r$status %in% c("bad_arg", "infeasible") && !all(is.finite(r$weights)))) {
+      stop(paste(c(sprintf("adapter '%s' returned no usable weights (%d finite of n=%d)",
+                            solver_id, sum(is.finite(r$weights)), n),
+                   r$error_message), collapse = ": "))
     }
     r
   }, comp_bad_arg_error = function(e) {
@@ -267,13 +271,11 @@ if (!exists("margin_stats", mode = "function")) {
   status <- result$status
   error_message <- result$error_message
 
-  hard_failure <- all(is.na(w))
   # bound-violation upgrade (unbounded competitor on a bounded problem): a solver
   # that self-reports "converged" but returns weights outside [L,U] is re-tagged.
-  if (!hard_failure && identical(status, "converged")) {
+  if (identical(status, "converged")) {
     eps <- 1e-8
-    viol <- any(w < problem$bounds$min - eps, na.rm = TRUE) ||
-      any(w > problem$bounds$max + eps, na.rm = TRUE)
+    viol <- any(w < problem$bounds$min - eps) || any(w > problem$bounds$max + eps)
     if (viol) status <- "bound_violation"
   }
   # converged = ALGORITHMIC convergence (the solver reached its fixed point / the
@@ -282,7 +284,7 @@ if (!exists("margin_stats", mode = "function")) {
   # no absolute target to reach: margin_linf is a FIT metric (reported with
   # marg_kl/ess/deff in the scored-run metrics phase), and solvers are compared
   # RELATIVELY (is leafblower/oris better than the competitors).
-  converged <- !hard_failure && identical(status, "converged")
+  converged <- identical(status, "converged")
 
   peak_rss_bytes <- study_peak_rss_bytes()
 
@@ -350,8 +352,8 @@ run_survey_calibrate_logit <- function(problem) {
 # =============================================================================
 # sampling::calib -- linear / logit
 # hyperparams.json: max_iter=500; bounds c(low,upp) required (problem-supplied)
-# only for method="logit". NA in the returned g-weight vector signals
-# non-convergence (package convention, not an exception).
+# only for method="logit". A NULL return signals non-convergence (package
+# convention, not an exception).
 # =============================================================================
 
 .comp_sampling_solve <- function(problem, method) {
@@ -360,11 +362,6 @@ run_survey_calibrate_logit <- function(problem) {
                method = method, max_iter = 500)
   if (method == "logit") args$bounds <- .comp_bounds(problem, "sampling::calib")
   g <- do.call(sampling::calib, args)
-  if (any(is.na(g))) {
-    return(list(weights = rep(NA_real_, length(g)), iterations = NA_integer_,
-                status = "no_conv",
-                error_message = "sampling::calib returned NA g-weight(s) (package's own non-convergence signal)"))
-  }
   list(weights = problem$design_weights * g, iterations = NA_integer_,
        status = "converged", error_message = NULL)
 }
@@ -650,11 +647,6 @@ run_icarus <- function(problem) {
                maxit = 500, tol = 1e-6, eps = .Machine$double.eps)
   args$bounds <- if (method == "logit") .comp_bounds(problem, "laeken::calibWeights") else c(0, 10)
   g <- do.call(laeken::calibWeights, args)
-  if (any(is.na(g))) {
-    return(list(weights = rep(NA_real_, length(g)), iterations = NA_integer_,
-                status = "no_conv",
-                error_message = "laeken::calibWeights returned NA g-weight(s) (package's own non-convergence signal)"))
-  }
   list(weights = problem$design_weights * g, iterations = NA_integer_,
        status = "converged", error_message = NULL)
 }
@@ -702,8 +694,7 @@ run_laeken <- function(problem) {
                            weight.scale = 1, G.scale = 1, allowSingular = TRUE)
   }
   w <- as.numeric(fit$w)
-  # NA weights are GECal's only signal of a failed solve: no usable weights, a hard failure.
-  if (anyNA(w)) stop("GECal::GEcalib did not converge (NA weights)")
+  # NA weights are GECal's only signal of a failed solve; .comp_run reports them.
   list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
 }
 
