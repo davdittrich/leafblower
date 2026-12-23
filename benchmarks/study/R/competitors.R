@@ -62,20 +62,6 @@ if (!exists("margin_stats", mode = "function")) {
   stop(cond)
 }
 
-# ---- peak RSS -----------------------------------------------------------
-
-#' High-water-mark RSS in bytes (contract.md Section 2.7), Linux
-#' /proc/self/status:VmHWM. Returns NA_real_ if unavailable (non-Linux).
-.comp_peak_rss_bytes <- function() {
-  path <- "/proc/self/status"
-  if (!file.exists(path)) return(NA_real_)
-  lines <- readLines(path, warn = FALSE)
-  hwm <- grep("^VmHWM:", lines, value = TRUE)
-  if (length(hwm) == 0) return(NA_real_)
-  kb <- as.numeric(regmatches(hwm, regexpr("[0-9]+", hwm)))
-  kb * 1024
-}
-
 # ---- weights_ref parquet convention ------------------------------------
 
 #' weights/<solver>__<problem>__t<thread>__<build>.parquet (matches
@@ -280,7 +266,7 @@ if (!exists("margin_stats", mode = "function")) {
   # RELATIVELY (is leafblower/oris better than the competitors).
   converged <- !hard_failure && identical(status, "converged")
 
-  peak_rss_bytes <- .comp_peak_rss_bytes()
+  peak_rss_bytes <- study_peak_rss_bytes()
 
   weights_ref <- .comp_weights_path(solver_id, problem$id, thread = thread, build = build,
                                      out_dir = out_dir)

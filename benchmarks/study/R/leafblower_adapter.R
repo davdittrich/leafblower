@@ -55,16 +55,6 @@ WEIGHTS_DIR <- file.path(.REPO_ROOT, "weights")
 # they never reach this map; see .lbw_classify_error() below.
 .LBW_STATUS_MAP <- c(`0` = "converged", `1` = "no_conv", `4` = "budget", `5` = "stall", `6` = "stall")
 
-#' Best-effort in-process high-water-mark RSS, in bytes.
-#' contract.md Section 2.7: VmHWM sampled from /proc/self/status (Linux).
-.lbw_peak_rss_bytes <- function() {
-  lines <- tryCatch(readLines("/proc/self/status"), error = function(e) character(0))
-  hwm <- grep("^VmHWM:", lines, value = TRUE)
-  if (length(hwm) == 0L) return(NA_integer_)
-  kb <- as.numeric(sub("^VmHWM:\\s*([0-9]+)\\s*kB.*$", "\\1", hwm[1]))
-  as.integer(kb * 1024)
-}
-
 #' Classify an uncaught harvest() stop() into the harmonized status enum.
 #' harvest()'s ONLY two custom-prefixed stop()s (R/harvest.R:724-728) are:
 #'   status==3 -> "leafblower: invalid arguments -- <msg>"
@@ -155,7 +145,7 @@ run_leafblower <- function(problem, method, build, thread = NULL) {
     return(list(
       weights_ref = ref, iterations = NA_integer_, status = status,
       converged = FALSE, error_message = conditionMessage(res),
-      wall_time_s = as.numeric(wall), peak_rss_bytes = .lbw_peak_rss_bytes()
+      wall_time_s = as.numeric(wall), peak_rss_bytes = study_peak_rss_bytes()
     ))
   }
 
@@ -180,7 +170,7 @@ run_leafblower <- function(problem, method, build, thread = NULL) {
     converged   = identical(status, "converged"),
     error_message = if (length(warnings_seen) == 0L) NULL else paste(warnings_seen, collapse = "; "),
     wall_time_s = as.numeric(wall),
-    peak_rss_bytes = .lbw_peak_rss_bytes()
+    peak_rss_bytes = study_peak_rss_bytes()
   )
 }
 

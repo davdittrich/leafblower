@@ -160,6 +160,17 @@ agreement <- function(w, w_ref, family, obj_val = NULL, obj_val_ref = NULL, obj_
   }
 }
 
+# ---- peak RSS ---------------------------------------------------------------
+
+#' High-water-mark RSS in bytes (contract.md Section 2.7), Linux
+#' /proc/self/status:VmHWM; NA_real_ elsewhere. A double: an integer ends at 2 GiB.
+study_peak_rss_bytes <- function() {
+  lines <- tryCatch(readLines("/proc/self/status"), error = function(e) character(0))
+  hwm <- grep("^VmHWM:", lines, value = TRUE)
+  if (length(hwm) == 0L) return(NA_real_)
+  as.numeric(sub("^VmHWM:\\s*([0-9]+)\\s*kB.*$", "\\1", hwm[1])) * 1024
+}
+
 # ---- top-level convenience wrapper -----------------------------------------
 
 #' Full metrics record for one (weights, problem) pair.

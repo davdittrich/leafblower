@@ -133,6 +133,11 @@ ag_kl <- agreement(w_b, c(1.1, 0.9, 1.0, 1.0, 2.05, 1.95), family = "kl")
 check_true("kl-family agreement mode == 'weight_vector'", identical(ag_kl$mode, "weight_vector"))
 check_true("kl-family agreement has pearson field", !is.null(ag_kl$pearson))
 
+## ---- peak RSS above 2^31 - 1 bytes ----
+f <- study_peak_rss_bytes
+environment(f) <- list2env(list(readLines = function(...) "VmHWM:\t 3000000 kB"), parent = environment(f))
+check("peak RSS of 3000000 kB", f(), 3072000000)
+
 ## ---------------------------------------------------------------------------
 cat(sprintf("\n%s: %d assertion(s) failed.\n", if (fail_count == 0) "GOLDEN PASS" else "GOLDEN FAIL", fail_count))
 quit(status = if (fail_count == 0) 0L else 1L, save = "no")
