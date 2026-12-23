@@ -1,5 +1,13 @@
 # leafblower 0.1.2
 
+* `"chebyshev"` no longer stops far above the smallest `max_err`, and it takes fewer steps on some problems without
+  a solution. The second-order term of each step is now damped by the part of the first step that is possible. On
+  4,800 random problems with random targets, 14 runs had stopped at 1.7 to 4.5 times the smallest `max_err`; all
+  of them now reach it. On 16 problems without a solution, with 100,000 or 300,000 rows, the total time fell by 4%
+  (by 22% on the best one). Many weights share the smallest `max_err`, and the run now often ends at other ones:
+  their margin KL was about 1% higher on average, and on some data much higher. For a low margin KL, use
+  `convergence = list(metric = "marginal_kl")`.
+
 * The C result and the Python result now have `margin_kl`, the sum of the margin KLs of the returned
   weights, as the R result does. It uses a reserved slot of `rk_result_t`, so the size does not change.
 

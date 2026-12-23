@@ -60,3 +60,19 @@ def test_the_reported_max_error_is_minimal_with_missing_rows():
                 convergence={"metric": "max_err", "absolute": 1e-9})["result"]
     assert r["status"] == 5
     assert r["max_error"] == pytest.approx((((1.95**2 + 4 * 54.15) ** .5 - 1.95) / 2 - 1.9) / 17, rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_short_first_steps_do_not_end_the_run():
+    # GH1-F110: the minimum is from HiGHS. A corrector of full size ended the run at .129.
+    n, x, u = 600, 60, []
+    for _ in range(n * 5 + 40):
+        x = 16807 * x % 2147483647
+        u.append(x / 2147483647)
+    g = np.floor(8 * np.array(u[:n * 5]) ** 1.5).astype(int).reshape(5, n)
+    t = 0.02 - np.log(np.array(u[n * 5:])).reshape(5, 8)
+    data = {f"m{k}": [str(c) for c in g[k]] for k in range(5)}
+    targets = {f"m{k}": {str(j): t[k, j] / t[k].sum() for j in range(8)} for k in range(5)}
+    r = harvest(data, targets, method="chebyshev", min_weight=0, max_weight=20, max_iterations=500,
+                attach_weights=False, convergence={"metric": "max_err", "absolute": 1e-9})["result"]
+    assert r["max_error"] == pytest.approx(0.0322032448, rel=1e-5)
