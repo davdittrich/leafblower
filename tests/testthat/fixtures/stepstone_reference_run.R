@@ -6,8 +6,8 @@
 #           select_function = "all", error_function = "mean",
 #           convergence = c(pct=1e-15, absolute=1e-10, time=NULL, single_weight=NULL))
 #
-# Captures margin counts, autumn and leafblower weights, DEFF/ESS for
-# future benchmark comparison. Loads from the already-saved parquet;
+# Writes the autumn weights, wall time, DEFF and ESS that the bench gate
+# (test-bench-gate.R) reads. Loads from the already-saved parquet;
 # does NOT rebuild from /home/dd/stepstone/.
 #
 # Rmd expected (lines 484, 494 comments):
@@ -15,7 +15,7 @@
 
 Sys.setenv(OMP_NUM_THREADS = "1")
 suppressPackageStartupMessages({
-  library(arrow); library(jsonlite); library(leafblower); library(autumn)
+  library(arrow); library(jsonlite); library(autumn)
 })
 
 DATA_PATH    <- "benchmarks/stepstone_fulldata_bench_data.parquet"
@@ -97,102 +97,7 @@ cat(sprintf("  ESS:       %s  (Rmd comment: 760,219.5 → delta = %.1f)\n",
     format(round(autumn_ess), big.mark=","),
     autumn_ess - 760219.5))
 
-# Save autumn intermediate immediately so leafblower failure doesn't lose it
-intermediate <- list(
-  autumn_wall_s = autumn_wall_s, autumn_weights = w_autumn,
-  autumn_deff = autumn_deff, autumn_ess = autumn_ess
-)
-saveRDS(intermediate, file.path(OUT_DIR, "stepstone_reference_autumn_only.rds"))
-cat("  autumn intermediate saved.\n")
-
-# =============================================================
-# 2. leafblower::harvest (oris) — same params, for comparison
-# Qualified explicitly — autumn also exports harvest().
-# =============================================================
-cat("\n=== leafblower::harvest (oris, same params for comparison) ===\n")
-t0 <- Sys.time()
-r_lb <- suppressWarnings(
-  leafblower::harvest(df, tgt, method="oris",
-          max_weight=MAX_WEIGHT, min_weight=0,
-          max_iterations=MAX_ITER,
-          convergence=list(metric = "max_err", absolute=1e-10),
-          attach_weights=FALSE)
-)
-lb_wall_s <- as.numeric(Sys.time() - t0, units="secs")
-w_lb <- as.numeric(r_lb)
-info_lb <- attr(r_lb, "result")
-cat(sprintf("  wall:       %.1fs\n", lb_wall_s))
-cat(sprintf("  status:     %d (0=OK, 1=NOCONV, 2=INFEAS)\n", info_lb$status))
-cat(sprintf("  iterations: %d\n", info_lb$iterations))
-cat(sprintf("  max_error:  %.3e\n", info_lb$max_error))
-cat(sprintf("  w:          min=%.4f med=%.4f max=%.4f\n",
-    min(w_lb), median(w_lb), max(w_lb)))
-cat(sprintf("  w > 5:      %d (%.2f%%)  [leafblower: strict Dykstra box]\n",
-    sum(w_lb > 5), 100*mean(w_lb > 5)))
-lb_deff <- leafblower::design_effect(w_lb)
-lb_ess  <- leafblower::effective_sample_size(w_lb)
-cat(sprintf("  DEFF:       %.3f\n", lb_deff))
-cat(sprintf("  ESS:        %s\n", format(round(lb_ess), big.mark=",")))
-
-# =============================================================
-# 3. Weight agreement autumn <-> leafblower
-# =============================================================
-cor_w <- cor(w_autumn, w_lb)
-cat(sprintf("\n=== Weight agreement ===\nautumn ↔ leafblower Pearson r = %.4f\n", cor_w))
-
-# =============================================================
-# 4. Save reference for future use
-# =============================================================
-ref <- list(
-  # Input metadata
-  n             = length(w_autumn),
-  K             = length(tgt),
-  total_cats    = sum(margin_counts),
-  margin_counts = margin_counts,
-  margin_order  = names(tgt),
-  data_path     = DATA_PATH,
-  targets_path  = TARGETS_PATH,
-  # Original Rmd parameters
-  max_iter      = MAX_ITER,
-  max_weight    = MAX_WEIGHT,
-  min_weight    = 0,
-  autumn_conv   = AUTUMN_CONV,
-  # autumn reference (matches Rmd line 468-476 exactly)
-  autumn_wall_s = autumn_wall_s,
-  autumn_weights = w_autumn,
-  autumn_deff   = autumn_deff,
-  autumn_ess    = autumn_ess,
-  autumn_max_w  = max(w_autumn),
-  # leafblower comparison
-  lb_wall_s     = lb_wall_s,
-  lb_weights    = w_lb,
-  lb_status     = info_lb$status,
-  lb_iterations = info_lb$iterations,
-  lb_max_error  = info_lb$max_error,
-  lb_deff       = lb_deff,
-  lb_ess        = lb_ess,
-  # Agreement
-  cor_autumn_lb = cor_w,
-  # Provenance
-  git_sha       = system("git rev-parse HEAD", intern=TRUE),
-  R_version     = R.version.string,
-  captured_at   = as.character(Sys.time())
-)
-
-out_rds <- file.path(OUT_DIR, "stepstone_reference.rds")
-saveRDS(ref, out_rds)
-cat(sprintf("\nReference saved: %s (%.1f MB)\n",
-    out_rds, file.info(out_rds)$size / 1024^2))
-
-# Compact summary (without full weight vectors) for quick inspection
-summary_rds <- file.path(OUT_DIR, "stepstone_reference_summary.rds")
-ref_summary <- ref
-ref_summary$autumn_weights <- NULL
-ref_summary$lb_weights     <- NULL
-# Keep distribution summaries for quick lookup
-ref_summary$autumn_w_summary <- summary(w_autumn)
-ref_summary$lb_w_summary     <- summary(w_lb)
-saveRDS(ref_summary, summary_rds)
-cat(sprintf("Summary saved: %s\n", summary_rds))
-
+saveRDS(list(autumn_wall_s = autumn_wall_s, autumn_weights = w_autumn,
+             autumn_deff = autumn_deff, autumn_ess = autumn_ess),
+        file.path(OUT_DIR, "stepstone_reference_autumn_only.rds"))
 cat("\nDone.\n")
