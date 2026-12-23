@@ -105,12 +105,13 @@ GregResult greg_solve(CalibState& st) {
     };
     auto set_model = [&] {  // at the margins S; the chi2 leaves out the same categories (compute_cell_metrics)
         for (int k = 0; k < K; k++) {
-            D0[k] = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], n);
+            const double tot = margin_total(ct, k, S.data() + off[k], st.cat_counts[k], n);
+            D0[k] = std::max(tot, kRound * n);  // keeps f finite; the rows below still have the shares of S
             for (int j = 0; j < st.cat_counts[k]; j++) {
                 const size_t i = off[k] + j;
                 t[i] = st.targets[k][j] * D0[k];
                 p[i] = st.targets[k][j] * n > kMetricEps ? st.targets[k][j] * n : 0.0;
-                if (ct.has_na[k]) { m[i] = S[i] / D0[k]; f[i] = n / D0[k]; }
+                if (ct.has_na[k]) { m[i] = S[i] / tot; f[i] = n / D0[k]; }
             }
         }
     };

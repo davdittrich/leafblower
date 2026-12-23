@@ -182,3 +182,17 @@ test_that("greg does not empty a margin with missing rows when no weights meet t
     expect_gt(sum(w[1:3]), 1, label = paste(mode, metric))
   }
 })
+
+test_that("greg has no numerical failure at a min_weight near the smallest double", {
+  # The rows with a value in a stay at min_weight: they belong to the category of b with target 0.
+  df <- data.frame(a = c("0", "1", NA, NA, NA, NA), b = c("0", "0", "1", "1", "1", "1"),
+                   c = c("0", "0", "0", "1", "1", "1"))
+  tg <- list(a = c("0" = .3, "1" = .7), b = c("0" = 0, "1" = 1), c = c("0" = .5, "1" = .5))
+  for (mn in c(1e-310, 5e-324, 1e-20)) for (mode in c("cell", "unit")) {
+    r <- attr(w <- suppressWarnings(harvest(df, tg, method = "greg", min_weight = mn, max_weight = 2, bounds_mode = mode,
+      max_iterations = 300L, attach_weights = FALSE, convergence = list(metric = "max_err", absolute = 1e-6))), "result")
+    expect_identical(r$status, 5L, label = paste(mn, mode))
+    expect_equal(as.numeric(w), c(mn, mn, 2, 4 / 3, 4 / 3, 4 / 3), tolerance = 1e-12, label = paste(mn, mode))
+    expect_equal(r$max_error, .2, tolerance = 1e-12, label = paste(mn, mode))
+  }
+})

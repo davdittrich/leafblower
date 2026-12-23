@@ -116,3 +116,14 @@ def test_a_margin_with_missing_rows_is_not_emptied(mode):
              {"a": {"0": .9, "1": .1}, "b": {"0": .1, "1": .9}}, d=np.array([.1, 2, 2, 1]), cap=4, mode=mode)
     assert w[:3].sum() > 1
     np.testing.assert_allclose(w[:3] / w[:3].sum(), [.5, .5, 0], atol=1e-2)
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("low", [1e-310, 5e-324])
+def test_no_numerical_failure_at_a_min_weight_near_the_smallest_double(low):
+    df = {"a": ["0", "1", None, None, None, None], "b": list("001111"), "c": list("000111")}
+    tg = {"a": {"0": .3, "1": .7}, "b": {"0": 0, "1": 1}, "c": {"0": .5, "1": .5}}
+    r = harvest(pd.DataFrame(df), tg, method="greg", min_weight=low, max_weight=2, max_iterations=300,
+                attach_weights=False, convergence={"metric": "max_err", "absolute": 1e-6})
+    assert r["result"]["status"] == 5
+    np.testing.assert_allclose(r["weights"], [low, low, 2, 4 / 3, 4 / 3, 4 / 3], rtol=1e-12)
