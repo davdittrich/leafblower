@@ -56,3 +56,4 @@ benchmarks/study/results/
 
 # Survey respondents: never commit
 benchmarks/stepstone_fulldata_bench_data.parquet
+benchmarks/stepstone_reference_autumn_only.rds

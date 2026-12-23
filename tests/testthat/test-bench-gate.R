@@ -1,5 +1,5 @@
 # GH1-F52: the owner's rule for the full stepstone data. LBW_FULLDATA names the private file when it is
-# not in this checkout. The test prints two summary numbers and nothing of a respondent.
+# not in this checkout; the autumn weights, one per respondent, lie beside it. The test prints two summary numbers and nothing of a respondent.
 test_that("stepstone fulldata: default oris fits no worse than autumn and agrees with it", {
   skip_on_cran()
   # Only run when explicitly triggered (not in normal devtools::test() runs).
@@ -10,7 +10,7 @@ test_that("stepstone fulldata: default oris fits no worse than autumn and agrees
   target <- lapply(jsonlite::fromJSON(bench_path("stepstone_fulldata_bench_targets.json")),
                    function(x) { v <- unlist(x); v / sum(v) })
   data   <- as.data.frame(arrow::read_parquet(path))[names(target)]
-  autumn <- readRDS(test_path("fixtures", "stepstone_reference_autumn_only.rds"))$autumn_weights
+  autumn <- readRDS(file.path(dirname(path), "stepstone_reference_autumn_only.rds"))$autumn_weights
   oris   <- suppressWarnings(as.numeric(
     leafblower::harvest(data, target, method = "oris", max_weight = 5, attach_weights = FALSE)))
   margin_kl <- function(w) sum(vapply(names(target), function(v) {

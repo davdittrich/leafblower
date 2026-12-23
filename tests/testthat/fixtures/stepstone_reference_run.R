@@ -20,8 +20,7 @@ suppressPackageStartupMessages({
 
 DATA_PATH    <- "benchmarks/stepstone_fulldata_bench_data.parquet"
 TARGETS_PATH <- "benchmarks/stepstone_fulldata_bench_targets.json"
-OUT_DIR      <- "tests/testthat/fixtures"
-dir.create(OUT_DIR, recursive=TRUE, showWarnings=FALSE)
+OUT_DIR      <- "benchmarks"  # private: one weight per respondent, ignored in git
 
 stopifnot(file.exists(DATA_PATH), file.exists(TARGETS_PATH))
 
