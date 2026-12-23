@@ -39,3 +39,13 @@ def test_a_signal_stops_a_run_and_the_next_run_works(method, kw, error, capsys):
         signal.signal(signal.SIGALRM, before)
     assert time.monotonic() - start < 2
     assert _slow(method, 5).sum() == pytest.approx(80)
+
+
+def test_an_exception_during_the_print_of_a_line_stops_the_run(monkeypatch):
+    # As if a signal handler had raised it: the handler can run while print does.
+    def stop(_):
+        raise TimeoutError("stop")
+
+    monkeypatch.setattr("leafblower._harvest.print", stop, raising=False)
+    with pytest.raises(TimeoutError, match="stop"):
+        _slow("raking", 5, accelerate=False, verbose=2)

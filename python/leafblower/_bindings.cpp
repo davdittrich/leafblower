@@ -10,15 +10,13 @@
 
 namespace py = pybind11;
 
-// The GIL is released during rk_calibrate(); both callbacks take it back. A KeyboardInterrupt or SystemExit stays set as
-// the Python error of this thread, and calibrate() raises it.
+// The GIL is released during rk_calibrate(); both callbacks take it back. An exception stays set as the Python error of
+// this thread: the next poll ends the run, and calibrate() raises it. The log function can raise one of a signal handler.
 static void py_log_trampoline(const char* msg, void* ctx) {
     py::gil_scoped_acquire gil;
-    // Handlers of pending signals run here, not inside the log function, where their exception would count as a log failure.
-    if (PyErr_Occurred() || PyErr_CheckSignals() != 0) return;
+    if (PyErr_Occurred()) return;
     PyObject* str = PyUnicode_FromString(msg);
     PyObject* res = str ? PyObject_CallOneArg(static_cast<PyObject*>(ctx), str) : nullptr;
-    if (!res && PyErr_ExceptionMatches(PyExc_Exception)) PyErr_Clear();  // log failure must not abort calibration
     Py_XDECREF(res);
     Py_XDECREF(str);
 }
