@@ -9,19 +9,10 @@ zs_methods <- c("oris", "auto", "raking", "sinkhorn", "greg",
                 "chebyshev", "greenkhorn", "logit", "newton_kl")
 
 test_that("zero-start category with positive target errors on every method (S1b)", {
-  for (m in zs_methods) {
-    expect_error(
-      suppressWarnings(harvest(zs_df, zs_tg, method = m, min_weight = 0,
-                               design_weights = c(0, 4 / 3, 4 / 3, 4 / 3),
-                               attach_weights = FALSE)),
-      "^leafblower: ", info = m)
-    # every method surfaces the preentry message
-    expect_error(
-      suppressWarnings(harvest(zs_df, zs_tg, method = m, min_weight = 0,
-                               design_weights = c(0, 4 / 3, 4 / 3, 4 / 3),
-                               attach_weights = FALSE)),
-      "structural zero", info = m)
-  }
+  for (m in zs_methods)
+    expect_error(suppressWarnings(harvest(zs_df, zs_tg, method = m, min_weight = 0,
+                                          design_weights = c(0, 4 / 3, 4 / 3, 4 / 3))),
+                 "^leafblower: .*structural zero", info = m)
 })
 
 test_that("positive start mass in every target category runs without error (S1b)", {

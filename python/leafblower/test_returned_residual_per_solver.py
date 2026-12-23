@@ -252,7 +252,7 @@ def test_f13_flat_raking_best_error_is_the_change():
 
 # --- raw calibrate: AUTO and logit's tolerance ------------------------------
 
-def _raw(algorithm, cap, w0_from_d=True, **params):
+def _raw(algorithm, cap, **params):
     from leafblower._leafblower import calibrate
     df, d, tg = _fixture()
     n = len(df)

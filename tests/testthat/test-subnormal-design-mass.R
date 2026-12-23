@@ -68,7 +68,6 @@ f6_run <- function(fx, method, ...) {
   c(list(w = as.numeric(w)), attr(w, "result"))
 }
 
-f6_env <- paste
 F6_BM <- c("cell", "unit")
 nonfin <- function(x) sum(!is.finite(x))
 
@@ -84,12 +83,12 @@ test_that("oris keeps mass on a subnormal cell with a positive floor (F)", {
   y <- .a400 == "y"
   for (m in c("oris", "auto")) for (bm in F6_BM) {
     r <- f6_run(f6_fx$F, m, bounds_mode = bm)
-    expect_true(all(is.finite(r$w)) && all(r$w[y] > 0), label = f6_env(m, bm))
+    expect_true(all(is.finite(r$w)) && all(r$w[y] > 0), label = paste(m, bm))
   }
   m <- "oris"
   for (bm in F6_BM) {
     r <- f6_run(f6_fx$F, m, bounds_mode = bm, convergence = list(metric = "max_err", rule = "threshold", absolute = .6))
-    expect_true(r$status != 0L || all(is.finite(r$w)), label = f6_env(m, bm, "status 0 with finite weights"))
+    expect_true(r$status != 0L || all(is.finite(r$w)), label = paste(m, bm, "status 0 with finite weights"))
   }
 })
 
@@ -161,13 +160,13 @@ test_that("cells of design mass 2^-1074 reach their targets (M, E)", {
   for (bm in F6_BM) {
     for (m in c("raking")) {
       r <- f6_run(f6_fx$M, m, bounds_mode = bm)
-      expect_identical(r$status, 0L, label = f6_env("M", m, bm))
-      expect_lte(max(abs(r$w - 1)), 1e-12, label = f6_env("M", m, bm))
+      expect_identical(r$status, 0L, label = paste("M", m, bm))
+      expect_lte(max(abs(r$w - 1)), 1e-12, label = paste("M", m, bm))
     }
     for (m in c("raking", "chebyshev")) {
       r <- f6_run(f6_fx$E, m, bounds_mode = bm, convergence = list(metric = "max_err", absolute = 1e-9))
-      expect_identical(r$status, 0L, label = f6_env("E", m, bm))
-      expect_lte(max(abs(r$w - 1)), 1e-8, label = f6_env("E", m, bm))
+      expect_identical(r$status, 0L, label = paste("E", m, bm))
+      expect_lte(max(abs(r$w - 1)), 1e-8, label = paste("E", m, bm))
     }
   }
 })

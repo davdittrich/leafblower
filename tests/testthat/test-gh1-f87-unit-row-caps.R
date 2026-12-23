@@ -104,8 +104,9 @@ test_that("accelerated greenkhorn keeps the row caps in its test of a trial", {
 .f87_optimal <- function(p, w, slope) {
   A <- do.call(cbind, lapply(p$d, function(f) outer(f, unique(f), "==") * 1))
   free <- w > p$lo + 1e-9 & w < p$hi - 1e-9
-  s <- qr.fitted(qr(A[free, , drop = FALSE]), slope[free])
-  coef <- qr.coef(qr(A[free, , drop = FALSE]), slope[free])
+  q <- qr(A[free, , drop = FALSE])
+  s <- qr.fitted(q, slope[free])
+  coef <- qr.coef(q, slope[free])
   coef[is.na(coef)] <- 0
   at <- drop(A %*% coef)
   inside <- apply(A[, colSums(A[free, , drop = FALSE]) == 0, drop = FALSE], 1, sum) == 0  # its values are known

@@ -285,11 +285,6 @@ test_that("F13 invariant: status 0 implies the metric's tolerance on the returne
          max_iterations = it, convergence = conv, attach_weights = FALSE, ...))
   list(w = as.numeric(w), r = attr(w, "result"), f = f)
 }
-# Independent: cell masses over the distinct (a, b, c) patterns; L1 change per observation.
-.cell_l1 <- function(w1, w0, f) {
-  key <- do.call(paste, c(lapply(f$df, as.character), sep = "|"))
-  sum(abs(tapply(w1, key, sum) - tapply(w0, key, sum))) / length(w1)
-}
 .mean_resid <- function(w, f) {
   mean(vapply(names(f$tg), function(v) {
     sh <- tapply(w, f$df[[v]], sum)[names(f$tg[[v]])] / sum(w)
