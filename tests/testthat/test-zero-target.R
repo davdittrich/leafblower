@@ -112,5 +112,5 @@ test_that("sinkhorn accepts every box that preentry accepts, and preentry alone 
 test_that("the box projection keeps a share whose multiplier is below the smallest normal double", {
   sym <- getNativeSymbolInfo("C_kl_box_project_probe", getLoadedDLLs()[["leafblower"]])
   w <- .Call(sym, c(2^1023, 2^1020), c(0, 0), c(1, 1), 2^-52)
-  expect_equal(w / 2^-52, c(8, 1) / 9, tolerance = 1e-15)
+  expect_equal(as.numeric(w) / 2^-52, c(8, 1) / 9, tolerance = 1e-15)
 })
