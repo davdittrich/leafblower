@@ -21,6 +21,11 @@
   - With missing values and a target of 0, a sweep now keeps the total weight when only rows with target 0 have
     room for it.
 
+* `"raking"` and `"greenkhorn"` no longer stop early when the targets are out of reach and the fit gets worse before
+  it gets better, as a target of 0 with a positive `min_weight` can cause. Now the present fit must also have
+  stopped to fall. On 4,500 random problems with targets of 0, 13 `"greenkhorn"` runs ended at a margin KL that was
+  1% to 42% lower and none at a higher one, for 1% more steps.
+
 * `"greenkhorn"` with `accelerate = TRUE` now solves problems that it could miss although the plain method solves
   them, mostly with tiny design weights. An accelerated step could undo earlier progress while the metric did not
   change. Each such step must now raise the objective that the method maximizes. On 1,500 random problems, each with

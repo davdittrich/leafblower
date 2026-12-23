@@ -222,7 +222,8 @@ RakingResult raking_solve(CalibState& st) {
     std::vector<double> err(st.K, 0.0);
     std::vector<int> order(st.K);
     std::iota(order.begin(), order.end(), 0);
-    double prev = std::numeric_limits<double>::infinity(), prev_best = prev, prev_now = prev;
+    double prev = std::numeric_limits<double>::infinity();
+    FlatFit fit_flat;
     const auto moving = [&] { return !s.out_of_box && still_moving(st, ct, s.off, s.lf, 1.0, L, U); };
 
     // SQUAREM: two sweeps from one state give the log factors r and r + v, and
@@ -300,17 +301,11 @@ RakingResult raking_solve(CalibState& st) {
             if (!s.out_of_box) mark_converged(res, st.convergence_cfg, iter, st.tol_abs);
             break;
         }
-        // A tolerance alone ends no run without a solution: stop when the best fit is flat since the last
-        // check, the present one does not fall, and the factors prove that the targets are out of reach, as
-        // greenkhorn does. The weight change of a sweep can still meet its tolerance then. The fit can get
-        // worse before it gets better, so sweep 1 is no base for this test.
-        if (!check || be.l1) continue;
-        const double now = select_metric(be.metric, be.cm);
-        const auto falls = [](double from, double to) { return to < from * (1.0 - 1e-6); };
-        const bool flat = iter > kCheck && !falls(prev_best, be.best.best_metric) && !falls(prev_now, now);
-        prev_best = be.best.best_metric;
-        prev_now  = now;
-        if (flat && (s.out_of_box || proven_out_of_reach(st, ct, s.off, s.lf, L, U))) break;
+        // A tolerance alone ends no run without a solution: stop when the fit is flat since the last
+        // check and the factors prove that the targets are out of reach, as greenkhorn does. The weight
+        // change of a sweep can still meet its tolerance then. Sweep 1 is too early to be a base.
+        if (!check || be.l1 || iter == 1) continue;
+        if (fit_flat(be) && (s.out_of_box || proven_out_of_reach(st, ct, s.off, s.lf, L, U))) break;
     }
     if (res.base.status != RK_OK) res.base.status = unmet_status(res.base.iterations, st);
     regate_on_selected_metric(res.base, st,

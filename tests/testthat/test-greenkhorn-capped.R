@@ -115,3 +115,13 @@ test_that("accelerated greenkhorn leaves a flat metric", {
   expect_identical(r$status, 0L)
   expect_lte(max(r$w), 4 * (1 + 1e-9))
 })
+
+# GH1-F45: the best fit is flat from step 10 to 20 while the present one falls (KL .0140 at step 20, .0094 at 60).
+test_that("greenkhorn goes on while its fit falls", {
+  k <- c(25, 1, 18, 3, 8, 3, 11, 3, 15, 1, 2, 1, 6, 2, 12, 2, 1, 1, 28, 1, 14, 1, 2, 2, 6, 1, 2, 0, 1, 0, 63, 9, 32, 5, 11, 7)
+  d <- expand.grid(a = c(1:5, NA), b = c(1:5, NA))[rep(1:36, k), ]
+  tg <- list(a = c("1" = .096, "2" = 0, "3" = .765, "4" = .081, "5" = .058),
+             b = c("1" = .478, "2" = 0, "3" = .134, "4" = .324, "5" = .064))
+  r <- .br_run(d, tg, "greenkhorn", 6000L, max_weight = 2.5, min_weight = 1e-9)
+  expect_lt(r$r$margin_kl, .0095)
+})
