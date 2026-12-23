@@ -1,6 +1,6 @@
 #pragma once
 // src/sraa.hpp — Safeguarded Regularized Anderson Acceleration (Type II AA)
-// Used by greenkhorn.cpp and raking.cpp (accelerate=TRUE). ORIS has no SRAA path.
+// Used by greenkhorn.cpp (accelerate=TRUE).
 #include "calib_linalg.hpp"
 #include "lbw_config.h"
 #ifndef LBW_NO_R
@@ -27,21 +27,6 @@ static constexpr double kSRAAdeltaReg     = 1e-10; // relative Tikhonov on Gram 
 // Squaring avoids sqrt on the already-squared norm_k.
 static constexpr double kSRAARestartGamma   = 2.0;
 static constexpr double kSRAARestartGammaSq = kSRAARestartGamma * kSRAARestartGamma;  // 4.0
-static constexpr double kSRAAOuterSlack       = 0.10; // 10% above best_errRp → stall
-static constexpr int    kSRAAOuterStallWindow = 5;    // 5 stall iters → revert+restart
-
-struct SRAAStepResult {
-    bool   aa_accepted;
-    int    f_evals;     // 1 (plain) or 2 (AA attempted)
-    // The value f_eval returned for the accepted iterate: raw errRp in raking (max relative
-    // residual), 0 in greenkhorn, which does not read this field. Use ONLY for: (a) max_error reporting,
-    // (b) SOR oscillation monitor, (c) outer-stall guard on raw residual.
-    // DO NOT use for best-iterate selection — that bug was re-introduced
-    // twice (leafblower-hhmk). For best-iterate tracking, callers must
-    // compute select_metric(cfg.metric, full_cm) from a fresh CellMetrics
-    // at kErrCheckInterval boundaries, NOT this field.
-    double err_rp;
-};
 
 struct SRAAState {
     int M = 0, m = 0, head = 0, count = 0;
@@ -93,14 +78,14 @@ struct SRAAState {
 
 // sraa_step: one AA super-step.
 // f_eval: (std::vector<double>&) -> double
-//   Modifies Xv in-place (K steps), returns the value the safeguard compares: max_errRp in
-//   raking. In greenkhorn (its Xv holds log factors, not cell masses) 0, or 1 for a trial that its
-//   dual rejects.
+//   Modifies Xv in-place (K steps; Xv holds log factors, not cell masses), returns the value the
+//   safeguard compares: 0, or 1 for a trial that the dual rejects.
 //   INVARIANT: must receive state.F_cur or state.scratch, NEVER the outer X.
 // X is updated in-place via std::swap (O(1)).
 // evals_left: f_evals the caller may still spend (>= 1); the step never takes more.
+// Returns the f_evals it took: 1 (plain) or 2 (AA attempted).
 template<typename FEval>
-SRAAStepResult sraa_step(
+int sraa_step(
     FEval& f_eval,
     std::vector<double>& X,
     const std::vector<double>& L_cell,
@@ -115,7 +100,7 @@ SRAAStepResult sraa_step(
     // GH1-F14: the AA trial is a second f_eval; with one left the step stays plain.
     if (evals_left < 2) {
         std::swap(X, state.F_cur);
-        return {false, 1, err_plain};
+        return 1;
     }
     double norm_k = 0.0;
     for (int c = 0; c < M; c++) {
@@ -129,7 +114,7 @@ SRAAStepResult sraa_step(
         norm_k > kSRAARestartGammaSq * state.prev_resid_norm) {
         state.clear();
         std::swap(X, state.F_cur);
-        return {false, 1, err_plain};
+        return 1;
     }
 
     // --- Step 3: Append DX, DR to circular buffer (only when has_prev) ---
@@ -175,7 +160,7 @@ SRAAStepResult sraa_step(
     // --- Step 5: Not enough history -> plain ---
     if (state.count < kSRAAMinCount) {
         std::swap(X, state.F_cur);
-        return {false, 1, err_plain};
+        return 1;
     }
 
     // --- Step 6: Gram G[i][j]=DR[i].DR[j] is maintained incrementally in Step 3
@@ -203,7 +188,7 @@ SRAAStepResult sraa_step(
     if (lbw::cholesky_factor_inplace(G, (size_t)n, 0.0) != RK_OK) {
         state.clear();
         std::swap(X, state.F_cur);
-        return {false, 1, err_plain};
+        return 1;
     }
     for (int i = 0; i < n; i++) state.gamma_[i] = state.rhs[i];
     lbw::cholesky_solve(G, (size_t)n, state.gamma_);
@@ -226,12 +211,8 @@ SRAAStepResult sraa_step(
     if (!std::isfinite(err_AA)) {
         state.clear();
         std::swap(X, state.F_cur);
-        // CR-B1 (y2ks.1): 2 f_evals were consumed (err_plain + the step-9 AA
-        // trial err_AA above) before this guard fires — matching the accept/reject
-        // siblings below. Returning 1 undercounted f_evals_used, corrupting SOR
-        // burn-in counters and the check-interval parity CR-B2 depends on. (The
-        // cholesky-fail path returns 1 correctly — it aborts BEFORE the AA eval.)
-        return {false, 2, err_plain};
+        // CR-B1 (y2ks.1): 2 f_evals were consumed (err_plain + the step-9 AA trial err_AA above).
+        return 2;
     }
 
     // --- Step 10: Safeguard ---
@@ -243,17 +224,14 @@ SRAAStepResult sraa_step(
     // CR-B4b (y2ks.11): require a FINITE plain baseline. When the plain F-step
     // overflows (err_plain=+inf, linear-space) but the AA trial happens to land
     // finite, `err_AA <= +inf` is vacuously true — the safeguard is defeated and a
-    // possibly-bad AA gets accepted, keeping the solve on the broken linear path
-    // (the y2ks.4 fallback never fires because it keys on a non-accepted +inf
-    // err_rp). Rejecting here returns err_plain=+inf, so that fallback fires and the
-    // level restarts in log space. No effect on the normal case (isfinite(finite)).
+    // possibly-bad AA gets accepted. No effect on the normal case (isfinite(finite)).
     if (err_AA <= err_plain && std::isfinite(err_plain)) {
         std::swap(X, state.scratch);    // O(1); X = F(X_AA)
-        return {true, 2, err_AA};
+        return 2;
     } else {
         state.clear();                  // bad step; reset history
         std::swap(X, state.F_cur);     // X = F(X_k)
-        return {false, 2, err_plain};
+        return 2;
     }
 }
 

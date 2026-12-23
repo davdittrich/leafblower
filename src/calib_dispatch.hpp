@@ -1538,6 +1538,19 @@ private:
     double g_ = 1.0;  // multiplier of the last score, the start of the next (kl_box_project_all)
 };
 
+/// True when the fit is flat since the last call: the best value did not fall, and the present one does not
+/// fall either. The fit can get worse before it gets better, so the best value alone ends such a run early.
+struct FlatFit {
+    double best = std::numeric_limits<double>::infinity(), now = best;
+    bool operator()(const BestExit& be) {
+        const double b = be.best.best_metric, x = select_metric(be.metric, be.cm);
+        const bool flat = !(b < best * (1.0 - 1e-6) || x < now * (1.0 - 1e-6));
+        best = b;
+        now  = x;
+        return flat;
+    }
+};
+
 /// GH1-F23: writes the winner of `be` to st.weights (design weights on entry) and to
 /// base.best_weights, and reports the run from it. Sanctioned order: scale to n, bounds, one
 /// expansion (finalize_weights_buf); nothing rescales after it, and nothing clamps rows in cell

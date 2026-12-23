@@ -1,96 +1,117 @@
-# RAKING — Bounded Cyclic IPF with Water-Filling Box Projection
+# RAKING — Classical Raking with the Caps inside Each Step
 
 > Enum: `RK_ALG_RAKING = 3`
 > Source: `src/raking.cpp`, `src/raking.hpp`
 
 ## Overview
 
-This is **classical cyclic iterative proportional fitting (raking) with hard per-cell box constraints enforced inside each margin step by a water-filling projection**. Unlike ORIS (which clamps only at finalize) or Sinkhorn (which uses Dykstra correction vectors), RAKING enforces `L_c ≤ X[c] ≤ U_c` *inline*, by replacing each plain marginal rescale with a KL-projection onto the bounded simplex slice for that category.
+This is **classical raking (iterative proportional fitting) that trims the weights inside each margin step**. A step scales the current weights of each category of one margin to the target and holds them within the bounds. The scheme is the one of `autumn` and `anesrake`.
 
-The per-margin sweep function `F_eval` is **stateless** (no correction vectors carried between iterations), which is what allows it to be wrapped by SRAA-m Anderson acceleration.
+Raking meets the targets within the caps. When a cap binds, its weights are not the closest ones to the design weights; `oris` gives those. The reason: the state of a sweep is the trimmed weights. A weight that was trimmed forgets the factor that took it past its cap.
+
+Between the sweeps SQUAREM [varadhanroland2008] extrapolates the factors of the categories. It is on by default; `accelerate = FALSE` gives the plain sweeps.
 
 ## Mathematical formulation
 
-### Objective
+### Problem
 
-Bounded KL (I-divergence) calibration:
+Find masses that meet every target within the box:
 
 ```
-min_X   Σ_c X[c]·log(X[c]/X_init[c]) − X[c] + X_init[c]
-s.t.    Σ_{c∈(k,j)} X[c] = T_kj   ∀ k,j
-        L_c ≤ X[c] ≤ U_c          ∀ c
+Σ_{c∈(k,j)} X[c] = T_kj   ∀ k,j
+L_c ≤ X[c] ≤ U_c          ∀ c
 ```
 
-### Update rule — water-filling per category (`water_fill_cat`)
+Without an active bound the sweeps converge to the solution closest to the design weights in I-divergence. With an active bound they converge to a solution that depends on the path.
 
-For each `(k,j)`, project the current category masses onto
+### Margin step
+
+For each `(k,j)`, replace the current masses `X_0` of the category by their KL projection onto
 
 ```
 { X : Σ_{c∈(k,j)} X[c] = T_kj,  L_c ≤ X[c] ≤ U_c }
 ```
 
-in KL geometry. The projection is the *single_adjust* scheme (autumn `rake.R`): find a single scaling `m` such that
+The projection has one factor `m` per category:
 
 ```
-Σ_c clamp(X_orig[c]·m, L_c, U_c) = T_kj
+Σ_c clamp(X_0[c]·m, L_c, U_c) = T_kj
 ```
 
-solved by repeatedly fixing cells that hit a bound and rescaling the free remainder until the active set stabilises. Margins are swept cyclically until all are satisfied.
+`kl_box_project` (`src/calib_dispatch.hpp`) finds `m`. When the box cannot hold `T_kj`, the masses go to the nearest bound.
+
+A margin with missing rows has one more group, the missing rows. Its named categories keep the ratios of their targets, and the split between named and missing rows is the KL projection of the present split, held inside the box.
+
+### Extrapolation (SQUAREM, scheme SqS3)
+
+Two sweeps from one state give the log factors `r` and `r + v` of the categories. The next state is
+
+```
+X' = clamp(X · exp(2(a − 1)·r + (a² − 1)·v), L, U),   a = min(|r| / |v|, 1000)
+```
+
+The norms weight each category by its target. Without `|r| > |v|` there is no jump. The next ordinary sweep starts from `X'`. Two guards control a jump:
+
+1. **No solution moves farther away.** For a solution `Y` let `D(Y, X) = Σ Y log(Y/X) − Y + X`. Before the sweep, the solver computes a lower bound of `D(Y, X) − D(Y, X')` that holds for every solution `Y`. It is `n Σ_k Σ_j t_kj d_kj − Σ (X' − X)` for the log factors `d` of the jump, less the most that a clamped cell can cost. The solver knows the totals `Y` has in every category, so it needs no solution. If the bound is negative, the solver moves `a` halfway to 1 and tries again, at most three times. Then it drops the jump. This costs no sweep.
+2. **The fit does not get worse.** The sweep after the jump counts only when its margin KL is not above that of the last sweep that counted. Otherwise the solver goes back to that sweep.
+
+The second guard alone does not suffice. The margin KL hardly sees a cell with a tiny mass, so it can fall while a jump takes from such a cell what many sweeps gave it. A target that needs the cell is then out of reach for thousands of sweeps.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[c_api / harvest.R] --> B[raking solve]
-    B --> C[F_eval: one full IPF sweep]
-    C --> D[water_fill_cat per category]
-    D --> E{all margins satisfied?}
+    A[c_api / harvest.R] --> B[raking_solve]
+    B --> C[one sweep: kl_box_project per category]
+    C --> D[score the candidate, BestExit]
+    D --> E{converged, or proven out of reach?}
+    E -- no, two sweeps done --> F[extrapolate, two guards]
+    F --> C
     E -- no --> C
-    E -- yes --> F[finalize_weights_buf]
-    B -. optional .-> G[SRAA-m Anderson wraps F_eval]
+    E -- yes --> G[return_best, finalize_weights_buf]
 ```
 
-- **Sweep**: `F_eval` lambda — one complete cyclic IPF pass; `water_fill_cat` does the bounded projection.
-- **Statelessness**: no Dykstra vectors → `F_eval` is a pure fixed-point map → SRAA-m can accelerate it.
-- **Scheduler**: greedy per-margin priority (disabled under SRAA-m, falls back to round-robin — logged).
-- **Budget**: `inner_max_iter` is the iteration budget.
-- **Finalize**: shared `finalize_weights_buf` (Σw=n then `bounds_mode`), called by `return_best`.
-- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights and every sweep; under SRAA-m the plain and the trial sweep both count. Each is scored on the weights the exit would return for it.
+- **Sweep**: `Raker::sweep`, all margins once. It carries no correction vectors.
+- **Scheduler**: `"round_robin"` or `"greedy"` (the margin with the largest error first). With `accelerate` the order changes only between two extrapolations.
+- **Budget**: each sweep counts toward `max_iterations`, also a rejected one.
+- **Stop**: the convergence rule runs at sweep 1, at every 10th sweep and at the last one. An accelerated run also tests for success after each sweep. When the best fit is flat since the last check and the factors prove that no masses in the box meet the targets (`proven_out_of_reach`), the run stops with status 5.
+- **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights and every sweep, also a rejected one. Each is scored on the weights the exit would return for it.
+- **Finalize**: shared `finalize_weights_buf` (Σw=n, then `bounds_mode`), called by `return_best`.
 
 ## Advantages
 
-- **Hard bounds respected throughout iteration**, not just at the end — the iterate is always feasible w.r.t. the box, so an early stop still yields bounded weights.
-- **Stateless sweep** → clean fit for Anderson acceleration.
-- KL-optimal among bounded solutions (Csiszár–Tusnády geometry).
+- **Hard bounds hold throughout the run**, so an early stop still gives weights within the bounds.
+- **Classical and simple**: the weights of `accelerate = FALSE` are those of raking with trimming in each step.
 - Cheap iterations (no global linear solve).
 
 ## Drawbacks
 
-- Water-filling adds an **inner loop** per category (active-set bisection), so iterations are heavier than plain IPF.
-- First-order (linear) outer convergence like all IPF variants.
-- Bound interaction across overlapping margins can slow the active-set settling.
-- Greedy scheduler must be disabled under SRAA-m, losing a speed lever when acceleration is on.
+- With an active cap the weights are not the closest ones to the design weights, and they depend on the path: the order of the margins and `accelerate` can change them slightly.
+- When the targets cannot be met, the last step decides which margin fits best; the returned candidate is the best of the sweeps, not a proven optimum.
+- Linear convergence of the sweeps. SQUAREM lowers the number of sweeps but does not change this order.
 
 ## Mathematical guarantees and proofs
 
 | Claim | Status | Basis |
 |-------|--------|-------|
-| Cyclic KL projections converge to the bounded KL minimum | **Strong** | Csiszár–Tusnády (1984) alternating I-projection theory; cited in source header (`raking.cpp`). Convergence holds when the constraint set is non-empty. |
-| Each `water_fill_cat` is the exact KL projection onto one category's bounded slice | **Moderate→Strong** | The single-scaling water-fill is the KKT solution of the per-category KL projection; standard result, implemented faithfully but not re-proved in-repo. |
-| Feasibility of every intermediate iterate | **Strong** | By construction `clamp(·,L,U)` keeps each cell in-box every step. |
-| Global rate | **Weak** | No rate bound; depends on margin overlap and box activity. |
+| The sweeps converge to weights that meet the targets within the caps | **Strong** | Cyclic Bregman projections reach a common point of closed convex sets [bregman1967]. Needs a solution with mass only where the design weights have mass. |
+| Without an active bound the limit is the solution closest to the design weights | **Strong** | Csiszár (1975): the sets are linear, so I-projections in cycles reach the I-projection. |
+| With an active bound the limit is the closest solution | **False** | The box makes the sets nonlinear; that case needs Dykstra's corrections or untrimmed factors (`sinkhorn`, `oris`). |
+| Neither a sweep nor a jump moves farther from any solution | **Strong** | A sweep: Bregman's inequality for projections. A jump: guard 1, up to rounding. |
+| Every iterate is within the bounds | **Strong** | By construction. |
+| Global rate | **Weak** | No rate bound; depends on margin overlap and active bounds. |
 
-**Appraisal: Strong (for convergence), Moderate (for rate).** The bounded-KL convergence rests on a well-established projection theorem and the source cites it directly. What is *not* guaranteed in code is speed.
+**Appraisal: Strong (the targets are met), none (closeness under a cap), Moderate (rate).**
 
 ## Code references
 
 | Component | File | Key symbols |
 |-----------|------|-------------|
-| Solve loop | `src/raking.cpp` | `F_eval`, sweep over margins |
-| Bounded projection | `src/raking.cpp` | `water_fill_cat`, `bucket`, `clamped_sum` |
-| Theory citation | `src/raking.cpp` | header comment (Csiszár 1975; Csiszár–Tusnády 1984) |
-| Acceleration | `src/sraa.hpp` | SRAA-m |
-| Finalize | `src/calib_dispatch.hpp` | `finalize_weights_buf` |
+| Solve loop | `src/raking.cpp` | `raking_solve` |
+| Sweep, margins with missing rows | `src/raking.cpp` | `Raker::sweep`, `fill`, `totals_with_missing` |
+| Acceleration | `src/raking.cpp` | `extrapolate`, `Raker::jump` |
+| Bounded projection | `src/calib_dispatch.hpp` | `kl_box_project` |
+| Best candidate and exit | `src/calib_dispatch.hpp` | `BestExit`, `return_best`, `finalize_weights_buf` |
 
 ---
 
@@ -100,7 +121,9 @@ flowchart TD
 
 **1975 — Csiszár I-projection theory.** Csiszár [csiszar1975] established the geometric underpinning: each IPF marginal rescale step is an alternating I-projection (minimum KL divergence projection) onto the constraint hyperplane for one margin. This gives IPF its variational interpretation: the iterate sequence converges to the point of minimum KL divergence from the initial distribution subject to all marginal constraints simultaneously.
 
-**1984 — Csiszár & Tusnády convergence.** Csiszár and Tusnády [csiszartusnady1984] proved convergence of cyclic alternating minimization under I-divergence for general closed convex constraint sets, directly covering the case of box-constrained margins. This is the theorem invoked in `raking.cpp`'s header comment to justify bounded-IPF convergence.
+**1984 — Csiszár & Tusnády convergence.** Csiszár and Tusnády [csiszartusnady1984] proved convergence of cyclic alternating minimization under I-divergence for general closed convex constraint sets, with raking without bounds as a case. The theorem does not make the limit of raking with trimming the closest solution: the sets with a box are not linear.
+
+**2008 — Varadhan & Roland, SQUAREM.** Varadhan and Roland [varadhanroland2008] accelerate a slowly converging fixed-point iteration from two of its steps. Leafblower applies the scheme SqS3 to the log factors of the categories.
 
 **1993 — Deville, Särndal & Sautory — generalized raking.** Deville, Särndal, and Sautory [devillesarndalsautory1993] unified IPF with calibration estimation under a common framework: minimize a convex distance function `G(w/d)` subject to exact margin constraints. They showed that classical raking (Deming–Stephan) is equivalent to exponential calibration (`G(r) = r log r − r + 1`) when auxiliary variables are categorical. They introduced the restricted (bounded) raking variant via the logit distance function, developed the CALMAR SAS macro, and proved that all generalized-raking estimators share the same asymptotic variance (the calibration estimator variance formula). Volume 88, No. 423 of JASA, pp. 1013–1020.
 
@@ -116,7 +139,7 @@ Raking is the dominant weighting method in public opinion research, market resea
 
 **`anesrake` (Pasek, v0.80)** — CRAN. Designed for the American National Election Studies workflow. Auto-selects variables exceeding a discrepancy threshold (`pctlim`), supports re-raking if previously-excluded variables fall out of bounds after weighting. Substantially slower and heavier than modern alternatives: benchmarks show `autumn` 11× faster at 108,000 obs × 17 variables, using 92% less memory [aaronrudkin_autumn].
 
-**`autumn` (Rudkin, GitHub `aaronrudkin/autumn`)** — the `harvest()` function uses a `single_adjust` inner loop that is the direct algorithmic ancestor of leafblower's `water_fill_cat`. It caps weights at a maximum, redistributes excess to the free pool, and iterates until the mean-1 constraint is met. Default: `max_weight = 5`, `convergence$pct = 0.01`. Note: redistribution can push some weights *slightly above* the cap (post-redistribution overflow), a difference from leafblower's strict per-cell box clamp.
+**`autumn` (Rudkin, GitHub `aaronrudkin/autumn`)** — the `harvest()` function uses a `single_adjust` inner loop that is the direct algorithmic ancestor of leafblower's margin step. It caps weights at a maximum, redistributes excess to the free pool, and iterates until the mean-1 constraint is met. Default: `max_weight = 5`, `convergence$pct = 0.01`. Note: redistribution can push some weights *slightly above* the cap (post-redistribution overflow), a difference from leafblower's strict per-cell box clamp.
 
 **`ipfr` (Ward & Macfarlane, v1.0.2)** — CRAN. Implements Iterative Proportional Updating (IPU) for two-level (household × person) seed tables. Primary use case is population synthesis and origin–destination matrix balancing. Supports `weight_floor` and `max_ratio`/`min_ratio` weight limits. Does not integrate with `survey` design objects.
 
@@ -138,7 +161,7 @@ Raking is the dominant weighting method in public opinion research, market resea
 
 **Correlated margins slow convergence.** IPF convergence is linear (R-linear) in general; the spectral radius of the iteration operator depends on the inter-margin correlation. Highly correlated control variables significantly slow convergence [battaglia2009tips].
 
-**Large category counts.** Each additional category multiplies the number of water-fill inner iterations. At scale (many variables × many categories), the per-sweep cost becomes dominated by the inner active-set bisection, not the outer IPF cycle.
+**Large category counts.** Each category needs its own factor. At scale (many variables × many categories), the search for the factor of each category can dominate the cost of a sweep.
 
 **Variance estimation.** Calibrated weights affect the sampling variance. Linearisation-based variance estimation for calibration estimators uses the residuals `e_k = y_k − x_k^T B_hat` [devillesarndalsautory1993; lumley2004survey]. Ignoring the calibration step in variance estimation understates standard errors.
 
@@ -148,20 +171,18 @@ Raking is the dominant weighting method in public opinion research, market resea
 
 | Dimension | Common impl (`survey`, `autumn`, `anesrake`) | leafblower |
 |-----------|---------------------------------------------|------------|
-| **Bound enforcement** | Post-hoc trim or logit barrier (global) | Per-cell box clamp *inline* every margin step (`water_fill_cat`); every iterate is feasible |
-| **Overflow after capping** | `autumn` redistributes excess → can exceed cap | Strict: free-pool rescale only touches unclamped cells; clamped cells stay exactly at bound |
-| **Convergence guarantee** | Csiszár–Tusnády holds for unbounded; bounded case covered by [csiszartusnady1984] | Same theorem; leafblower enforces the closed convex box at every projection |
-| **Newton–Raphson** | `survey::calibrate` uses global N-R on KKT system; can fail with singular Jacobian | None; pure cyclic projection — no matrix inversion, no singularity risk |
-| **Acceleration** | Not offered (SRAA not in any CRAN package) | SRAA-m Anderson acceleration wraps `F_eval`; greedy scheduler as alternative |
-| **Stateless sweep** | `survey::calibrate` carries Lagrange multipliers across; not directly acceleratable | `F_eval` is stateless (no Dykstra vectors) → enables SRAA-m |
-| **SOR damping** | Not available | Optional relaxation factor on margin updates (`sor`) when bounds are active |
-| **Greedy scheduler** | Fixed round-robin in all CRAN implementations | Optional greedy priority by per-margin residual (disabled under SRAA-m) |
-| **C++ throughput** | R-level loops in `survey::rake`; `autumn` pure R | C++17 with `-O3`; `inv_n_per_cell` precomputed; inner `water_fill_cat` avoids allocation |
+| **Bound enforcement** | Trim after the raking, or a logit distance | Trim inside each margin step; every iterate is within the bounds |
+| **Overflow after capping** | `autumn` redistributes excess → can exceed cap | Strict: only the weights inside the bounds are rescaled; the others stay exactly at the bound |
+| **Weights under an active cap** | `autumn`, `anesrake`: not the closest to the design weights | Same; `oris` gives the closest ones |
+| **Newton–Raphson** | `survey::calibrate` uses global N-R on KKT system; can fail with singular Jacobian | None; only margin steps — no matrix inversion |
+| **Acceleration** | Not offered | SQUAREM on the log factors, on by default; `accelerate = FALSE` switches it off |
+| **Greedy scheduler** | Fixed round-robin in all CRAN implementations | Optional greedy order by the error of each margin |
+| **C++ throughput** | R-level loops in `survey::rake`; `autumn` pure R | C++17 with `-O3`; the steps work on cells of equal rows and allocate nothing per category |
 
 **Better than common implementations when:**
-- Hard per-cell bounds must be respected at every iteration (regulatory/disclosure constraints), not just at convergence.
-- Anderson acceleration is required: the stateless sweep is a prerequisite.
-- Throughput matters at high `n` or many categories: C++17 + precomputed reciprocals.
+- Hard bounds must hold at every iteration, not just at convergence.
+- Plain raking needs many sweeps: SQUAREM lowers their number.
+- Throughput matters at high `n` or many categories: C++17 on cells of equal rows.
 - Singular-Jacobian failure mode of Newton–Raphson must be avoided (sparse margins, tight bounds).
 
 **Worse than or comparable to common implementations when:**
@@ -176,6 +197,8 @@ Raking is the dominant weighting method in public opinion research, market resea
 
 - [demingstephan1940] Deming, W.E. & Stephan, F.F. (1940). "On a Least Squares Adjustment of a Sampled Frequency Table When the Expected Marginal Totals Are Known." *Annals of Mathematical Statistics* 11(4): 427–444. doi:10.1214/aoms/1177731829
 - [csiszar1975] Csiszár, I. (1975). "I-Divergence Geometry of Probability Distributions and Minimization Problems." *Annals of Probability* 3(1): 146–158. doi:10.1214/aop/1176996454
+- [bregman1967] Bregman, L.M. (1967). "The Relaxation Method of Finding the Common Point of Convex Sets and Its Application to the Solution of Problems in Convex Programming." *USSR Computational Mathematics and Mathematical Physics* 7(3): 200–217. doi:10.1016/0041-5553(67)90040-7
+- [varadhanroland2008] Varadhan, R. & Roland, C. (2008). "Simple and Globally Convergent Methods for Accelerating the Convergence of Any EM Algorithm." *Scandinavian Journal of Statistics* 35(2): 335–353. doi:10.1111/j.1467-9469.2007.00585.x
 - [csiszartusnady1984] Csiszár, I. & Tusnády, G. (1984). "Information Geometry and Alternating Minimization Procedures." *Statistics & Decisions*, Supplement Issue No. 1: 205–237.
 - [devillesarndalsautory1993] Deville, J.-C., Särndal, C.-E. & Sautory, O. (1993). "Generalized Raking Procedures in Survey Sampling." *Journal of the American Statistical Association* 88(423): 1013–1020. doi:10.1080/01621459.1993.10476369
 - [lumley2004survey] Lumley, T. (2004). "Analysis of Complex Survey Samples." *Journal of Statistical Software* 9(8): 1–19. doi:10.18637/jss.v009.i08

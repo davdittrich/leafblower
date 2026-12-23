@@ -142,7 +142,7 @@ def test_t6_greenkhorn_returns_5_only_before_the_budget(B, want, reason):
     assert r["convergence_used"]["convergence_reason"] == reason
 
 
-@pytest.mark.parametrize("B,want", [(49, (4, 49)), (50, (4, 50)), (51, (5, 50))])
+@pytest.mark.parametrize("B,want", [(9, (4, 9)), (10, (4, 10)), (11, (5, 10))])
 def test_t7_a_raking_stall_on_the_last_sweep_is_a_spent_budget(B, want):
     assert _si(_run(_r20(), "raking", B, max_weight=1.5, convergence={})) == want
 
@@ -177,7 +177,7 @@ def test_t9_the_core_rejects_a_budget_below_one(alg, B):
     np.testing.assert_array_equal(w, f[2])
 
 
-@pytest.mark.parametrize("B", [49, 50])
+@pytest.mark.parametrize("B", [9, 10])
 def test_t12_the_retry_of_auto_after_a_last_sweep_stall_is_never_worse(B):
     # metric 6 = marginal_kl, rule 1 = improvement: the default of raking.
     kw = dict(max_weight=1.5, metric=6, rule=1, pct_tol=1e-3)

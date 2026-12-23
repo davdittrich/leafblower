@@ -62,7 +62,7 @@ flowchart TD
 ```
 
 - **Marginal sweep + capacity projection** alternate each iteration.
-- **Dykstra state** `q[c]` is carried across iterations (this solver is *not* stateless → no SRAA-m wrapper, unlike RAKING/Greenkhorn).
+- **Dykstra state** `q[c]` is carried across iterations (this solver is *not* stateless → no acceleration wrapper, unlike Raking and Greenkhorn).
 - The run stops at the tolerance, at a plateau of the convergence rule (status 5) or at `max_iterations` (status 4).
 - **Finalize**: Σw=n already holds up to rounding; the `bounds_mode` step still runs (cell: cell masses in `[L_c, U_c]`; unit: per-obs water-fill).
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, sweeps 1 to 10 and every 10th sweep: scoring every sweep costs up to 11% more time. Each is scored on the weights the exit would return for it.
@@ -75,10 +75,10 @@ flowchart TD
 
 ## Drawbacks
 
-- **Stateful** (Dykstra vectors) → cannot use the Anderson/SRAA acceleration that Raking and Greenkhorn use.
+- **Stateful** (Dykstra vectors) → cannot use the acceleration that Raking (SQUAREM) and Greenkhorn (SRAA) use.
 - The capacity projection adds a few passes over the cells per iteration.
 - First-order convergence; Dykstra can be slow when many cells are simultaneously bound.
-- More moving parts than plain raking for the same KL objective.
+- More moving parts than raking. In return the weights are the closest ones to the design weights also when a cap binds.
 
 ## Why over-relaxation does not apply to this solver
 

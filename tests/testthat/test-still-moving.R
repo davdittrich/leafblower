@@ -33,9 +33,9 @@ test_that("F38: a cell that grows by a factor 2 per sweep needs about 1000 sweep
   tg <- list(p = c(a = .75, b = .25), q = c(x = .5, y = .375, z = .125))
   for (e in c(1e-300, 1e-310)) for (m in .f38_sweeps)
     .f38_solves(.f38(m, df, tg, c(e, e, 3, 1), 20, 3000L), c(2, .5, 1, .5), paste(m, e))
-  # Within 500 sweeps only the refinement of oris meets the tolerance.
+  # Within 500 plain sweeps only the refinement of oris meets the tolerance.
   for (m in .f38_sweeps)
-    expect_identical(.f38(m, df, tg, c(1e-300, 1e-300, 3, 1), 20)$r$status, if (m == "oris") 0L else 4L, label = m)
+    expect_identical(.f38(m, df, tg, c(1e-300, 1e-300, 3, 1), 20, accelerate = FALSE)$r$status, if (m == "oris") 0L else 4L, label = m)
 })
 
 test_that("F38: sinkhorn skips a category only at mass 0 (OV)", {

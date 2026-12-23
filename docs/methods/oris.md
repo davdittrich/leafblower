@@ -102,7 +102,7 @@ flowchart TD
 
 - **Core loop**: `oris_solve` in `src/oris.cpp` (kept in one TU — it is the hot path; cold code lives in `oris_finalize.cpp` / `oris_trajectory.cpp`, see no-LTO note in `CLAUDE.md`).
 - **Margin order**: every sweep takes the margins in the order of the targets.
-- **Acceleration**: built in (see *Over-relaxed step*) and always on, so `accelerate = TRUE` is an error, and so is `sor`.
+- **Acceleration**: built in (see *Over-relaxed step*) and always on, so `accelerate = TRUE` is an error.
 - **Finalize**: `finalize_weights_buf` (`calib_dispatch.hpp`) enforces Σw = n, then keeps the cell masses in the cell box `[L_c, U_c]` at total n in both modes (`bound_cell_mass`), then expands (cell = one factor per cell; unit = per-cell water-fill onto the bounded mass; the unit box `U_c` counts only rows with design weight above 0 at `max_weight`, a design-weight-0 row sits at `min_weight`).
 
 ## ORIS vs. Sinkhorn (+Dykstra)

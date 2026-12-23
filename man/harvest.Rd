@@ -16,10 +16,9 @@ harvest(
   attach_weights = TRUE,
   weight_column = "weights",
   convergence = list(),
-  sor = NULL,
   bounds_mode = "cell",
   scheduler = c("round_robin", "greedy"),
-  accelerate = FALSE,
+  accelerate = NULL,
   add_na_proportion = FALSE,
   auto_collapse = FALSE,
   collapse_vars = NULL,
@@ -48,7 +47,7 @@ and at least 0; a negative value stops with an error for every method.}
 \code{"auto"} (default: ORIS or raking based on M_cell/n ratio),
 \code{"oris"} (over-relaxed iterative scaling with hard caps, then a
 margin-KL refinement),
-\code{"raking"} (IPF + water-filling box projection (KL projection, Csiszar-Tusnady 1984)), \code{"sinkhorn"} (KL Bregman Dykstra),
+\code{"raking"} (iterative proportional fitting that trims the weights inside each step), \code{"sinkhorn"} (KL Bregman Dykstra),
 \code{"greg"} (Newton QP, Deville-Sarndal 1992), \code{"chebyshev"}
 (L-infinity LP via IPM), \code{"greenkhorn"} (greedy coordinate-descent IPF -- Altschuler-Weed-Rigollet 2017;
 each step takes the margin with the largest KL to its targets within the bounds; supports
@@ -62,12 +61,9 @@ clamping; see \strong{Logit calibration} for the distance it minimizes).}
 \item{max_iterations}{Largest number of steps of every method: sweeps, Newton steps or
 interior-point steps. The \code{"oris"} warm start of \code{"chebyshev"} counts toward
 it. A run that spends it without meeting its tolerance returns status 4. Default 500.
-Under \code{accelerate = TRUE} (SRAA) the budget is denominated consistently in
-FUNCTION EVALUATIONS across \code{raking} and \code{greenkhorn} (CR-C19): each
-accelerated step spends ~1-2 f_evals, one f_eval is a full margin sweep, and the
-reported \code{iterations} field counts f_evals for both. The pure
-(non-accelerated) paths report their native unit: \code{greenkhorn} counts single
-greedy margin steps, other solvers count full BCD sweeps.
+The unit is one sweep over all margins. \code{"raking"} also counts the sweeps that
+\code{accelerate} rejects. \code{"greenkhorn"} counts single margin steps, and with
+\code{accelerate = TRUE} evaluations of as many steps as there are margins.
 \code{"oris"} with the metric \code{marginal_kl} lowers the margin KL further when its
 sweeps stall. The sweeps and this refinement each count from the sweep where the refinement
 starts. If no proof ends the sweeps, both can use the rest of \code{max_iterations}.}
@@ -112,11 +108,10 @@ the core scales them to sum n.}
   \code{criterion}, \code{improvement}, \code{pct}, or \code{absolute} is set;
   \code{rule="improvement"}, \code{tol = 0.001}). Defaults by method:
   \itemize{
-    \item \code{oris}, \code{auto}, \code{newton_kl}, \code{greenkhorn},
+    \item \code{oris}, \code{auto}, \code{raking}, \code{newton_kl}, \code{greenkhorn},
       \code{sinkhorn}: \code{marginal_kl}
       (calibration quality: sum_k sum_j t_kj log(t_kj/achieved_kj), each share plus
       1e-10; a sum of terms that are never negative, exact also near a perfect fit).
-    \item \code{raking}: \code{kl}.
     \item \code{greg}: \code{chi2}.
     \item \code{chebyshev}, \code{logit}: \code{max_err}.
   }
@@ -132,17 +127,6 @@ the core scales them to sum n.}
   \code{max_err}. With another metric this is often the \code{"oris"} warm start. The warm start
   takes up to 50 iterations: with \code{max_iterations} of 50 or less the run ends inside it and
   returns the best weights of the warm start.}
-
-\item{sor}{Named list for the relaxation factor of \code{"raking"}, which applies it when a weight
-bound is active. Default \code{NULL} switches it off, as do \code{list()} and \code{FALSE}.
-\code{"oris"} and \code{"auto"} stop with an error when \code{sor} is given: \code{"oris"}
-chooses its own longer steps. Keys:
-\itemize{
-  \item \code{auto}: logical, default \code{TRUE}: adapt the factor of each margin.
-  \item \code{omega_init}: factor at the start, default \code{1}.
-  \item \code{omega_min}: lower bound of the factor, default \code{0.3}.
-  \item \code{omega}: fixed factor (disables \code{auto}).
-}}
 
 \item{bounds_mode}{One of "cell" (default) or "unit". Controls per-observation
 vs cell-aggregate bound enforcement. A cell is one combination of the margin
@@ -162,16 +146,19 @@ whose rows all have design weight 0 counts at \code{min_weight}, not
 
 \item{scheduler}{Order of the margins in a sweep of \code{method="raking"}:
 \code{"round_robin"} (default) or \code{"greedy"} (largest error first).
-\code{accelerate = TRUE} always uses \code{"round_robin"}. \code{"greedy"} with any other
-method stops with an error.}
+With \code{accelerate} the order changes only between two extrapolations. \code{"greedy"} with
+any other method stops with an error.}
 
-\item{accelerate}{Logical. Enable Safeguarded Regularized Anderson Acceleration
-(SRAA-m, window m=5) for \code{method="raking"} and \code{"greenkhorn"}.
-Default \code{FALSE}. Setting \code{accelerate = TRUE} for any other method
-(including \code{"oris"} and \code{"auto"}) is an error
-that names the supported methods. ORIS carries capacity multipliers besides the
-log factors, so its iteration is not a fixed-point map of the log factors alone;
-it has no accelerated path.}
+\item{accelerate}{\code{TRUE}, \code{FALSE} or \code{NULL} (default: \code{TRUE} for
+\code{"raking"}, also when \code{"auto"} picks it, and \code{FALSE} for \code{"greenkhorn"}).
+\code{"raking"}: after two sweeps SQUAREM (Varadhan & Roland 2008) extrapolates the factors of the
+categories. The next sweep starts from there and counts only when it does not raise the margin KL.
+Each sweep uses one of \code{max_iterations}, also a sweep that does not count.
+\code{accelerate = FALSE} gives classical raking. It often needs two to three times as many
+sweeps when weights within the bounds meet the targets. When none do, it often stops sooner, but
+its margin KL is often slightly higher. The weights of the two forms can differ slightly.
+\code{"greenkhorn"}: Anderson acceleration of the log factors.
+\code{TRUE} with any other method, \code{"auto"} included, is an error.}
 
 \item{add_na_proportion}{What to do with the rows that have a missing value in a margin.
 \code{FALSE} (default): these rows keep a weight, and their total share is free. The
@@ -233,7 +220,8 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           With \code{metric = "l1_weight"} it is the change of the returned sweep and
           equals \code{best_error}. With another metric it is measured over the last
           convergence-check interval: sum|dX|/W_input (total input weight) for
-          \code{oris}, and sum|dw|/n for \code{raking} and \code{sinkhorn}.
+          \code{oris}, and sum|dw|/n for \code{sinkhorn}. For \code{raking} it is the
+          change sum|dw|/n of the last sweep that counts.
           Computed start-to-final (calibrated minus input,
           sum|dw|/n) for \code{logit}. Reported as \code{0} for \code{greg},
           \code{chebyshev}, \code{newton_kl}, and \code{greenkhorn} (not tracked
