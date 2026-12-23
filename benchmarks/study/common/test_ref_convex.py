@@ -31,6 +31,7 @@ from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+from leafblower import harvest  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from metrics import weight_kl  # noqa: E402
@@ -88,6 +89,21 @@ res_logit = solve_ref(problem, "logit")
 check_true("logit mode == weight_vector", res_logit["mode"] == "weight_vector")
 check_true("logit weights match hand-derived vector",
            float(np.max(np.abs(res_logit["weights"] - W_HAND))) < 1e-8)
+
+print("\n== logit family: the distance starts at the design weights ==")
+# Mean design weight 1, so that harvest() and the anchor share the scale of the weights.
+dw = np.repeat([0.5, 1.0, 1.0, 1.5], 2)
+unequal = dict(
+    id="logit_unequal_d",
+    data=pd.DataFrame({"x": np.repeat(["a", "a", "b", "b"], 2), "y": np.repeat(["a", "b", "a", "b"], 2)}),
+    design_weights=dw, margins=["x", "y"],
+    targets={"x": {"a": 0.6, "b": 0.4}, "y": {"a": 0.3, "b": 0.7}},
+    bounds={"min": 0.2, "max": 3.0},
+)
+lb = harvest(unequal["data"], unequal["targets"], method="logit", min_weight=0.2, max_weight=3.0,
+             design_weights=dw, attach_weights=False, convergence={"metric": "max_err", "absolute": 1e-12})
+gap = float(np.max(np.abs(solve_ref(unequal, "logit")["weights"] - lb["weights"])))
+check("logit anchor == harvest(method='logit') for unequal design weights", gap, 0.0, tol=1e-6)
 
 print("\n== minimax family (Blocker G: objective_value anchor, not weight-vector) ==")
 res_mm = solve_ref(problem, "minimax")
