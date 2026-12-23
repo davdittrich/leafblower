@@ -89,4 +89,5 @@ can help with hundreds of categories. Many threads can make a run slower, as the
 
 ## Documentation
 
-[One page for each method](https://github.com/davdittrich/leafblower/tree/master/docs/methods).
+[One page for each method](https://github.com/davdittrich/leafblower/tree/master/docs/methods). The
+[index](https://github.com/davdittrich/leafblower/blob/master/docs/index.md) lists all documents.

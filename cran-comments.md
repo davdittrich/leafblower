@@ -26,7 +26,7 @@ below was read from the log of the named run.
   pass the install check on Python 3.9 to 3.13. No CI job builds a wheel for
   macOS on x86_64.
 
-`cab82434` is newer than `718abb33`. Repeat the CI and r-universe checks on the
+The present code is newer than both commits. Repeat the CI and r-universe checks on the
 release commit and update this section before the release.
 
 ## R CMD check results
@@ -82,6 +82,5 @@ move a result, not as something to equalize away.
 is required because `bulk_log` and `bulk_exp_clipped` (`src/lbw_math.hpp`)
 use `_mm256_*` intrinsics; it is substituted into
 `PKG_CXXFLAGS` via the `@MAVX2_FLAG@` placeholder only after `configure`
-feature-tests that the host compiler accepts it (see `configure` lines
-67-88), so it does not appear, and the intrinsics are not compiled, on
+feature-tests that the host compiler accepts it (see `configure`), so it does not appear, and the intrinsics are not compiled, on
 hosts where it would fail.

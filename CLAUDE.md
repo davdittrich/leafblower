@@ -64,7 +64,7 @@ cd python && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bi
 - `calib_dispatch.hpp` = canonical home for shared solver helpers. Do NOT add shared logic to individual solver files. CellTable-specific helpers → `cell_table.hpp`. Both use `lbw` namespace.
 - `CalibResult` fields live at `res.base.*` (not `res.*`) since ztid.4 — direct field access breaks silently.
 - Algorithm slots 2, 7 and 8 are reserved (LBFGSB, GRAKE and oris_soft removed). Do not reuse them in the `rk_algorithm_t` enum.
-- **R build sets no `-O` optimization level** of its own (`configure` and `Makevars.in` both note this intentionally): R supplies the user/site `-O` via `$(CXXFLAGS)` in `$(ALL_CXXFLAGS)`. CRAN portability check (`tools:::.check_make_vars`) rejects `-O` flags in `PKG_CXXFLAGS`, so a user wanting `-O3` sets it in `~/.R/Makevars`. The Python build has no such constraint and hard-sets `-O3` unconditionally (`python/CMakeLists.txt:99`) — this asymmetry is deliberate and documented, not equalized (phase-02 SC2, `leafblower-qzto`); R↔Python parity tests (`python/leafblower/test_solver_parity.py`) treat their tolerances as the bound on how much it may move a result.
+- **R build sets no `-O` optimization level** of its own (`configure` and `Makevars.in` both note this intentionally): R supplies the user/site `-O` via `$(CXXFLAGS)` in `$(ALL_CXXFLAGS)`. CRAN portability check (`tools:::.check_make_vars`) rejects `-O` flags in `PKG_CXXFLAGS`, so a user wanting `-O3` sets it in `~/.R/Makevars`. The Python build has no such constraint and hard-sets `-O3` unconditionally (`target_compile_options` in `python/CMakeLists.txt`) — this asymmetry is deliberate and documented, not equalized (phase-02 SC2, `leafblower-qzto`); R↔Python parity tests (`python/leafblower/test_solver_parity.py`) treat their tolerances as the bound on how much it may move a result.
 - **Two build sites for `src/*.cpp`:** R auto-globs `src/*.cpp` (the `PKG_SOURCES` list in `Makevars.in` is decorative — R ignores it). The Python build does NOT glob: `python/CMakeLists.txt` has an explicit `CORE_SOURCES` list. A new `src/*.cpp` MUST be added to `CORE_SOURCES` or the pybind11 link fails with undefined symbols.
 - **No LTO** (`-flto` absent from `configure`/`Makevars`). A TU split only stays perf-neutral if HOT code (per-iteration loops, `static inline` kernels) stays co-located with its caller — cross-TU calls don't inline. Move only COLD (once-per-solve) code to new TUs. `oris.cpp` is split this way (`oris_finalize.cpp`, `oris_trajectory.cpp`, `oris_internal.hpp`); the hot `oris_solve` stays in `oris.cpp`; its per-sweep kernels are inline in `src/dual_sweep.hpp`.
 
@@ -80,7 +80,8 @@ cd python && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bi
 7. Python parity test in `python/leafblower/test_*_parity.py` (e.g. `test_solver_parity.py`)
 8. Benchmark fixture for stepstone regression gate
 
-- **Version sync:** bump `DESCRIPTION` AND `python/pyproject.toml` manually — no automation.
+- **Version sync:** bump `DESCRIPTION` AND `python/pyproject.toml` manually — `python/leafblower/test_version_sync.py` fails when they differ.
+- **`docs/` is an OKF v0.3 bundle:** each page has frontmatter (`type`, `title`, `description`). A new page also needs a line in the `index.md` of its directory.
 - **Output weights:** `lbw::return_best` is the exit of every solver. One scale to n, THEN `bound_cell_mass` in both bounds modes, THEN `expand_obs` (cell) or the fill per cell (unit). `dispatch_solver` checks the total within `sum_n_slack`; otherwise status 2. FORBIDDEN: a scale after the bounds step. A total below `kMinSafeTotalWeight` stays unscaled and stops with status 2. Non-finite weights end with status 1 (`check_returned_weights`).
 - **Missing rows:** a target is a share of the non-missing weight of its margin. Only `margin_total`, `named_mass`, `row_multipliers`, `normal_rows` and `targets_over_sum` (`calib_dispatch.hpp`) apply this rule.
 - **`bounds_mode`:** `"cell"` = cell-aggregate (default). `"unit"` = a strict cap per row, applied inside the loop of every solver.
@@ -94,8 +95,8 @@ cd python && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bi
 
 # Metaswarm
 
-Configured via `/metaswarm:setup` (profile: `.metaswarm/project-profile.json`). Minimal scaffolding — the repo's existing `CLAUDE.md`, `.beads`, `.wolf`, and `model-routing` conventions remain authoritative.
+Configured via `/metaswarm:setup` (profile: `.metaswarm/project-profile.json`). Minimal scaffolding — the repo's existing `CLAUDE.md`, `.beads` and `model-routing` conventions remain authoritative.
 
 - **Quality gate is BEHAVIORAL, not line-coverage.** The orchestrated-execution VALIDATE phase reads `.coverage-thresholds.json` → `enforcement.command`, which runs the real Definition of Done: `R CMD INSTALL --preclean .` + R testthat (0 FAIL) + Python `pytest` (0 FAIL), single-thread BLAS. Stepstone no-regression is opt-in via `LBW_BENCH_GATE=1` (heavy, local-only). Do NOT add a `--cov-fail-under` gate — no `covr`/`pytest-cov` is wired and it would only cover the Python layer.
-- **External tools:** `.metaswarm/external-tools.yaml` — `gemini` enabled (CLI present), `codex` disabled (not installed). Delegated implementer = Gemini, consistent with the `model-routing` skill (Tier-2 → Gemini, Tier-3 → Opus; route web research to `agy-delegate`).
+- **External tools:** `.metaswarm/external-tools.yaml` — `gemini` enabled (CLI present), `codex` disabled. Delegated implementer = Gemini, consistent with the `model-routing` skill (Tier-2 → Gemini, Tier-3 → Opus; route web research to `agy-delegate`).
 - **Orchestrated execution:** the 4-phase loop (implement → orchestrator independently validates → FRESH adversarial reviewer → commit) is the standing methodology; pair with `planning-with-beads` for 3+-file work. Commit with explicit pathspec to avoid `.beads/issues.jsonl` hook-leak; push only when the owner asks.
