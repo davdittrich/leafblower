@@ -62,7 +62,11 @@ test_that("the weight KL keeps its relative accuracy near the design weights", {
     w <- c(1 + d, 1 - d); y <- w - 1
     exact <- sum(y^2 / 2 - y^3 / 6 + y^4 / 12 - y^5 / 20) / 2  # sum of (1 + y) log(1 + y) - y, over n
     expect_lte(abs(.wkl(w, c(1, 1)) / exact - 1), 1e-14, label = paste("solver objective at", d))
-    expect_lte(abs(leafblower:::compute_quality_metrics(w)$weight_kl / exact - 1), 1e-14, label = paste("result$weight_kl at", d))
+    w <- harvest(data.frame(a = c("x", "y")), list(a = c(x = .5 + d / 2, y = .5 - d / 2)), attach_weights = FALSE,
+                 method = "raking", convergence = list(metric = "max_err", absolute = 1e-15))
+    y <- as.numeric(w) - 1
+    exact <- sum(y^2 / 2 - y^3 / 6 + y^4 / 12 - y^5 / 20) / 2
+    expect_lte(abs(attr(w, "result")$weight_kl / exact - 1), 1e-14, label = paste("result$weight_kl at", d))
   }
 })
 

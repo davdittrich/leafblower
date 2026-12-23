@@ -68,6 +68,18 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
         std::snprintf(out + len, size - len, " (%s)", cause);
 }
 
+// The quality of the returned weights, which sum to n: their KL divergence from equal weights and their Kish design effect.
+// w log w - w + 1 has the mean of w log w and no negative term, so nothing cancels near equal weights.
+static void weight_quality(int n, const double* w, rk_result_t& r) noexcept {
+    double kl = 0.0;
+    for (int i = 0; i < n; i++) kl += lbw::weight_kl_term(w[i], 1.0, 1.0 - w[i]);
+    r.weight_kl = kl / n;
+    rk_design_effect_result_t d;
+    if (rk_design_effect(w, nullptr, nullptr, nullptr, n, 0, &d) != RK_OK) return;
+    r.design_effect = d.deff_K;
+    r.effective_observations = n / d.deff_K;
+}
+
 extern "C" {
 
 void rk_params_init(rk_params_t* p) {
@@ -100,6 +112,7 @@ void rk_result_init(rk_result_t* r) {
     r->convergence_rule                 = 1;      /* IMPROVEMENT */
     r->convergence_tol                  = 0.001;
     r->convergence_iter                 = -1;     /* -1 = did not converge */
+    r->weight_kl = r->design_effect = r->effective_observations = std::numeric_limits<double>::quiet_NaN();
 }
 
 // Return contract: on every status except RK_ERR_INFEAS and RK_ERR_BADARG, a finite
@@ -168,5 +181,6 @@ int lbw::calibrate(int n, int K, double* weights, const int32_t** group_ids, con
     lbw::init_calib_state(st, n, K, *p, weights, group_ids, cat_counts, target_ptrs.data());
     lbw::dispatch_solver(p->algorithm, st, dres);
     pack_dispatch_result_c(result, dres);
+    if (result && dres.status != RK_ERR_INFEAS && dres.status != RK_ERR_BADARG) weight_quality(n, weights, *result);
     return dres.status;
 }

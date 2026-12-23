@@ -179,8 +179,9 @@
 #'         \item \code{margin_kl}: sum over the variables of the Kullback-Leibler divergence of
 #'           the achieved shares from the targets, at the returned weights.
 #'         \item \code{weight_kl}: Kullback-Leibler divergence of the returned weights from equal
-#'           weights, not from the design weights: the mean of \eqn{w \log w}{w log w}, with \eqn{w}
-#'           scaled to mean 1.
+#'           weights, not from the design weights: the mean of \eqn{w \log w}{w log w}.
+#'         \item \code{design_effect}, \code{effective_observations}: Kish design effect of the returned
+#'           weights, as \code{\link{design_effect}}, and \code{n} divided by it.
 #'         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
 #'           With \code{metric = "l1_weight"} it is the change of the returned sweep and
 #'           equals \code{best_error}. With another metric it is the change of the last sweep of
@@ -485,12 +486,6 @@ harvest <- function(
   # algorithm_used is emitted as a character string by C++ (single source of truth).
   alg_used <- calib_result$algorithm_used
 
-  # Tier-1/2 calibration quality metrics.
-  # margin_kl (Tier 1) comes from the core; weight_kl / design_effect /
-  # effective_observations (Tier 2) from this helper.
-  qm <- compute_quality_metrics(weights)
-  calib_result[names(qm)] <- qm
-
   # --- c8w1: attach sparseness diagnostics to result ---
   calib_result$diagnostics <- list(
     sparseness = list(
@@ -747,22 +742,4 @@ as_start_weights <- function(start_weights, n) {
     sw <- as.double(start_weights)
   }
   sw
-}
-
-compute_quality_metrics <- function(weights) {
-  # Tier-2 quality metrics of the returned weights.
-  if (!(length(weights) > 0L && is.finite(sum(weights)) && sum(weights) > 0)) {
-    return(list(design_effect = NA_real_, effective_observations = NA_real_, weight_kl = NA_real_))
-  }
-  Z  <- sum(weights)
-  n  <- length(weights)
-  # leafblower-on7a v3 boundary: compute_quality_metrics uses Kish (1965) deff_K
-  # (cheap observation-level path). H&V 2015 4-arg deff_H lives in design_effect(w, y, data, target).
-  deff <- n * sum(weights^2) / Z^2
-
-  list(
-    design_effect = deff,
-    effective_observations = if (is.finite(deff) && deff > 0) n / deff else NA_real_,
-    weight_kl = .Call(C_lbw_weight_kl, as.double(weights), rep(Z / n, n), n) * n / Z
-  )
 }

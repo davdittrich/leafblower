@@ -165,6 +165,9 @@ PYBIND11_MODULE(_leafblower, m) {
             result_dict["mean_error"]          = result.mean_error;
             result_dict["kl"]                  = result.kl;
             result_dict["margin_kl"]           = result.margin_kl;
+            result_dict["weight_kl"]           = result.weight_kl;
+            result_dict["design_effect"]       = result.design_effect;
+            result_dict["effective_observations"] = result.effective_observations;
             result_dict["chi2"]                = result.chi2;
             result_dict["l1_weight_change"]    = result.l1_weight_change;
             result_dict["grake_norm"]          = result.grake_norm;

@@ -184,7 +184,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         "status", "iterations", "max_error", "algorithm_used", "message", "n_bounds_violated", "n_bounds_clamped",
         "mean_error", "kl", "chi2", "l1_weight_change", "best_error", "best_iter", "grake_norm",
         "convergence_metric", "convergence_rule", "convergence_tol", "convergence_iter", "solver_objective",
-        "lm_mu_final", "margin_kl", ""};
+        "lm_mu_final", "margin_kl", "weight_kl", "design_effect", "effective_observations", ""};
     SEXP res = Rf_mkNamed(VECSXP, names);
     SET_VECTOR_ELT(out, 1, res);
 
@@ -219,6 +219,9 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res, 18, Rf_ScalarReal(r.convergence_solver_objective));
     SET_VECTOR_ELT(res, 19, Rf_ScalarReal(lm_mu_final));
     SET_VECTOR_ELT(res, 20, Rf_ScalarReal(r.margin_kl));
+    SET_VECTOR_ELT(res, 21, Rf_ScalarReal(r.weight_kl));
+    SET_VECTOR_ELT(res, 22, Rf_ScalarReal(r.design_effect));
+    SET_VECTOR_ELT(res, 23, Rf_ScalarReal(r.effective_observations));
     UNPROTECT(1);
     return out;
 }
@@ -473,7 +476,7 @@ extern "C" SEXP C_lbw_metric_probe(SEXP group_ids, SEXP targets, SEXP w, SEXP W,
     return ret;
 }
 
-// lbw::compute_weight_kl on given masses; result$weight_kl calls it for the rows.
+// test-only: lbw::compute_weight_kl on given masses.
 extern "C" SEXP C_lbw_weight_kl(SEXP X, SEXP X_init, SEXP n) {
     const int M = Rf_length(X);
     hook_check_real(X, M, "X");

@@ -97,6 +97,10 @@ typedef struct {
     int    best_iter;          /* iteration of the returned weights, 0 = the start weights */
     double convergence_solver_objective;  /* solver's mathematical objective at best_iter */
     double          margin_kl;       /* sum of the KL over all margins (metric marginal_kl) */
+    /* Of the returned weights; NaN when they are not finite, and for RK_ERR_INFEAS and RK_ERR_BADARG */
+    double          weight_kl;               /* KL divergence from equal weights: mean of w log w, for sum n */
+    double          design_effect;           /* Kish (1965), as rk_design_effect */
+    double          effective_observations;  /* n / design_effect */
     /* ── End extended quality metrics ── */
 } rk_result_t;
 

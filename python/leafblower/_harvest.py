@@ -375,6 +375,8 @@ def harvest(
         6 = best reached ("oris"): stopped before max_iterations, the
             best weights reached miss the tolerance.
     Status 2 (infeasible) raises RuntimeError and 3 (bad argument) raises ValueError.
+    result["weight_kl"], ["design_effect"] and ["effective_observations"] describe the returned weights: their
+    Kullback-Leibler divergence from equal weights (the mean of w log w), their Kish design effect, and n divided by it.
     result["convergence_used"]["convergence_reason"] names the status in words:
     "criterion" (0), "failed" (1), "budget" (4), "stall" (5), "best_reached" (6).
     Its "tol" is the tolerance that ended the run, or the one that the run misses. newton_kl,

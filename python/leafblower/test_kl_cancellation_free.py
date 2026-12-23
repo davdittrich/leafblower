@@ -68,6 +68,16 @@ def test_the_objective_keeps_its_accuracy_near_the_design_weights(method, d):
         ws = [Decimal(float(w)) for w in out["weights"]]
         exact = float(sum(w * w.ln() - w + 1 for w in ws) / 2)
     assert abs(out["result"]["convergence_solver_objective"] / exact - 1) <= 1e-14
+    assert abs(out["result"]["weight_kl"] / exact - 1) <= 1e-14  # the design weights are equal
+
+
+def test_the_result_holds_the_quality_of_the_weights():
+    df = pd.DataFrame({"a": list("xxxxxyyyzz") * 20})
+    out = harvest(df, {"a": {"x": .4, "y": .35, "z": .25}}, attach_weights=False)
+    w, r = out["weights"], out["result"]
+    assert r["design_effect"] == pytest.approx(np.mean(w**2) / np.mean(w)**2, rel=1e-12)
+    assert r["effective_observations"] == pytest.approx(w.sum()**2 / np.sum(w**2), rel=1e-12)
+    assert r["weight_kl"] == pytest.approx(np.mean(w * np.log(w)), rel=1e-12)
 
 
 @pytest.mark.parametrize("method", ["oris", "raking", "sinkhorn", "greenkhorn", "newton_kl"])

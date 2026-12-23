@@ -230,8 +230,9 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
         \item \code{margin_kl}: sum over the variables of the Kullback-Leibler divergence of
           the achieved shares from the targets, at the returned weights.
         \item \code{weight_kl}: Kullback-Leibler divergence of the returned weights from equal
-          weights, not from the design weights: the mean of \eqn{w \log w}{w log w}, with \eqn{w}
-          scaled to mean 1.
+          weights, not from the design weights: the mean of \eqn{w \log w}{w log w}.
+        \item \code{design_effect}, \code{effective_observations}: Kish design effect of the returned
+          weights, as \code{\link{design_effect}}, and \code{n} divided by it.
         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
           With \code{metric = "l1_weight"} it is the change of the returned sweep and
           equals \code{best_error}. With another metric it is the change of the last sweep of

@@ -3,6 +3,9 @@
 * `attr(result, "result")$best_weights` is gone from the R result. It was a second copy of the returned weights in every
   method. Use the weights themselves.
 
+* The Python result has `weight_kl`, `design_effect` and `effective_observations`, as the R result does. The core
+  computes them for both.
+
 * A numeric column matches its target by number. Before, R compared the text of the number, so the code `100000` in a
   column of doubles did not match the target name `"100000"` (its text is `1e+05`), and the call stopped.
 
