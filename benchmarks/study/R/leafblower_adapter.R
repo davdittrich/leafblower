@@ -50,24 +50,10 @@ WEIGHTS_DIR <- file.path(.REPO_ROOT, "weights")
 
 # RK_* status code (leafblower.h) -> harmonized enum. This is a DIRECT 1:1
 # map for the codes harvest() RETURNS normally (0,1,4,5,6). 6 (best reached) is a stall:
-# stopped early, valid weights, tolerance missed. Codes 2 (infeasible)
-# and 3 (bad_arg) are ONLY ever thrown via stop() (R/harvest.R:724-728) --
-# they never reach this map; see .lbw_classify_error() below.
+# stopped early, valid weights, tolerance missed. Codes 2 (infeasible) and 3
+# (bad_arg) are errors and never reach this map: 2 has the condition class
+# "leafblower_infeasible"; every other error is an invalid argument.
 .LBW_STATUS_MAP <- c(`0` = "converged", `1` = "no_conv", `4` = "budget", `5` = "stall", `6` = "stall")
-
-#' Classify an uncaught harvest() stop() into the harmonized status enum.
-#' harvest()'s ONLY two custom-prefixed stop()s (R/harvest.R:724-728) are:
-#'   status==3 -> "leafblower: invalid arguments -- <msg>"
-#'   status==2 -> "leafblower: <msg>" / "leafblower: infeasible problem"
-#' Every other stop() is an R-level pre-C-call validation error (no
-#' "leafblower:" prefix, e.g. bad max_iterations/min_weight/max_weight) --
-#' classified bad_arg, matching status 3's semantics (invalid user-supplied
-#' argument caught before the solver ever ran).
-.lbw_classify_error <- function(msg) {
-  if (grepl("invalid arguments", msg, fixed = TRUE)) return("bad_arg")
-  if (grepl("^leafblower:", msg)) return("infeasible")
-  "bad_arg"
-}
 
 .lbw_weights_path <- function(solver_id, problem_id, thread, build) {
   dir.create(WEIGHTS_DIR, recursive = TRUE, showWarnings = FALSE)
@@ -140,7 +126,7 @@ run_leafblower <- function(problem, method, build, thread = NULL) {
   wall <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
 
   if (inherits(res, "error")) {
-    status <- .lbw_classify_error(conditionMessage(res))
+    status <- if (inherits(res, "leafblower_infeasible")) "infeasible" else "bad_arg"
     ref    <- .lbw_nan_sentinel(n, solver_id, problem$id, thread, build)
     return(list(
       weights_ref = ref, iterations = NA_integer_, status = status,

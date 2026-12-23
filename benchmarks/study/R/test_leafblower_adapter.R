@@ -112,9 +112,7 @@ for (m in other_methods) {
 }
 
 ## ---------------------------------------------------------------------------
-## Error classification: bad_arg (R-level pre-C-call validation stop(), no
-## "leafblower:" prefix -- max_weight < min_weight is rejected before the
-## solver ever runs).
+## Error classification: an input error is bad_arg, status 2 is infeasible.
 ## ---------------------------------------------------------------------------
 cat("\n== error classification ==\n")
 bad_problem <- toy
@@ -127,6 +125,17 @@ check("bad_arg run still writes a weights_ref (never dangling)",
 w_bad <- arrow::read_parquet(file.path(.REPO_ROOT, res_bad$weights_ref))$weight
 check("bad_arg sentinel is all-NaN, length n", length(w_bad) == nrow(toy$data) && all(is.na(w_bad)))
 check("bad_arg error_message is non-empty", nzchar(res_bad$error_message %||% ""))
+
+no_target <- toy
+no_target$data$grp <- factor(c("A", "A", "B", "C"))
+check("a value without a target -> status bad_arg",
+      identical(run_leafblower(no_target, "raking", BUILD)$status, "bad_arg"))
+
+# Each weight is at most .5, so the total cannot reach n.
+capped <- toy
+capped$bounds <- list(min = 0, max = 0.5)
+check("status 2 -> status infeasible",
+      identical(run_leafblower(capped, "raking", BUILD)$status, "infeasible"))
 
 cat(sprintf("\n%s: %d assertion(s) failed.\n", if (fail_count == 0) "GOLDEN PASS" else "GOLDEN FAIL", fail_count))
 quit(status = if (fail_count == 0) 0L else 1L, save = "no")

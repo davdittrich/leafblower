@@ -154,3 +154,14 @@ def test_error_classification_bad_arg(toy):
     import numpy as np
     assert np.all(np.isnan(w))
     assert res["error_message"]
+
+
+def test_value_without_target_is_bad_arg(toy):
+    problem = dict(toy, data=toy["data"].assign(grp=["A", "A", "B", "C"]))
+    assert run_leafblower(problem, "raking", BUILD)["status"] == "bad_arg"
+
+
+def test_status_2_is_infeasible(toy):
+    # Each weight is at most .5, so the total cannot reach n.
+    problem = dict(toy, bounds={"min": 0, "max": 0.5})
+    assert run_leafblower(problem, "raking", BUILD)["status"] == "infeasible"
