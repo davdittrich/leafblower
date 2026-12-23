@@ -1340,84 +1340,36 @@ inline void mark_converged(ResT& res, int iter) noexcept {
     res.base.convergence_iter = iter;
 }
 
-// Full cell-table setup: build_cell_table + X_init + bounds + cat_offset + validate.
-// ResT must have: res.base.status (int) and res.message (char[]).
-// Returns RK_OK on success, otherwise sets res.base.status + res.message and returns error code.
+/// The one entry of every solver: the cell table, the design mass X_init of each cell and the entry check.
+/// n_cats_total = 0: no limit on the number of categories (oris and raking factor no matrix). An error sets the
+/// status and the message of res and is returned.
 template <typename ResT>
-inline int solver_setup_ct(
-    CalibState&              st,
-    CellTable&               ct,
-    std::vector<double>&     X_init,
-    double&                  hi_eff,
-    std::vector<double>&     L_cell,
-    std::vector<double>&     U_cell,
-    std::vector<int>&        cat_offset,
-    int&                     n_cats_total,
-    ResT&                    res) noexcept
-{
-    static_assert(
-        std::is_class<typename std::remove_reference<decltype(
-            std::declval<ResT>().base)>::type>::value,
-        "solver_setup_ct<ResT>: ResT must have a .base member (CalibResultBase). "
-        "Valid types: RakingResult, ORISResult, ChebyshevResult, etc."
-    );
+inline int solver_setup_cells(CalibState& st, CellTable& ct, std::vector<double>& X_init, int n_cats_total,
+                              ResT& res) noexcept {
     if (build_cell_table(st.n, st.K, st.group_ids, st.cat_counts, st.weights, ct) != 0) {
-        res.base.status = RK_ERR_BADARG;
-        std::strncpy(res.message, "build_cell_table failed", sizeof(res.message) - 1);
-        res.message[sizeof(res.message) - 1] = '\0';
-        return RK_ERR_BADARG;
+        std::snprintf(res.message, sizeof(res.message), "build_cell_table failed");
+        return res.base.status = RK_ERR_BADARG;
     }
     X_init.assign(ct.M_cell, 0.0);
     for (int i = 0; i < st.n; i++) X_init[ct.cell_of[i]] += st.weights[i];
-    hi_eff = lbw::resolve_hi(st);
-    lbw::compute_cell_bounds(ct, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
-    n_cats_total = lbw::build_cat_offset(st.K, st.cat_counts, cat_offset);
     rk_result_t tmp = {};
     if (calib_validate_preentry(ct, st, &tmp, X_init.data(), n_cats_total) != RK_OK) {
-        res.base.status = tmp.status;
-        std::strncpy(res.message, tmp.message, sizeof(res.message) - 1);
-        res.message[sizeof(res.message) - 1] = '\0';
-        return tmp.status;
+        std::snprintf(res.message, sizeof(res.message), "%s", tmp.message);
+        return res.base.status = tmp.status;
     }
     return RK_OK;
 }
 
-// Partial cell-table setup for raking: build_cell_table + X_init + bounds +
-// capacity/negativity pre-entry validation. No cat_offset. ResT needs
-// res.base.status and res.message (char[]).
-// Returns RK_OK on success, otherwise sets res.base.status + res.message and returns error code.
+/// solver_setup_cells with the category offsets, the category limit and the cell bounds.
 template <typename ResT>
-inline int solver_setup_ct_base(
-    CalibState&              st,
-    CellTable&               ct,
-    std::vector<double>&     X_init,
-    double&                  hi_eff,
-    std::vector<double>&     L_cell,
-    std::vector<double>&     U_cell,
-    ResT&                    res) noexcept
-{
-    if (build_cell_table(st.n, st.K, st.group_ids, st.cat_counts, st.weights, ct) != 0) {
-        res.base.status = RK_ERR_BADARG;
-        return RK_ERR_BADARG;
-    }
-    X_init.assign(ct.M_cell, 0.0);
-    for (int i = 0; i < st.n; i++) X_init[ct.cell_of[i]] += st.weights[i];
-    hi_eff = lbw::resolve_hi(st);
-    lbw::compute_cell_bounds(ct, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
-    // CR-D4 (j7x8.4): run the same capacity/negativity feasibility check the 6
-    // full-setup solvers run, so raking rejects negative-weight / structurally-
-    // infeasible input up front (RK_ERR_BADARG/INFEAS) instead of letting a negative
-    // mass reach log() and burning the full NOCONV budget. n_cats_total=0 skips the
-    // cat-count-limit gate — raking IS the high-cardinality fallback, so it does not
-    // apply.
-    rk_result_t tmp = {};
-    int vrc = calib_validate_preentry(ct, st, &tmp, X_init.data(), /*n_cats_total=*/0);
-    if (vrc != RK_OK) {
-        res.base.status = tmp.status;
-        std::snprintf(res.message, sizeof(res.message), "%s", tmp.message);
-        return vrc;
-    }
-    return RK_OK;
+inline int solver_setup_ct(CalibState& st, CellTable& ct, std::vector<double>& X_init, double& hi_eff,
+                           std::vector<double>& L_cell, std::vector<double>& U_cell, std::vector<int>& cat_offset,
+                           int& n_cats_total, ResT& res) noexcept {
+    n_cats_total = build_cat_offset(st.K, st.cat_counts, cat_offset);
+    hi_eff = resolve_hi(st);
+    const int rc = solver_setup_cells(st, ct, X_init, n_cats_total, res);
+    if (rc == RK_OK) compute_cell_bounds(ct, st.min_weight, hi_eff, st.bounds_mode, L_cell, U_cell);
+    return rc;
 }
 
 /// Weight KL: the sum of weight_kl_term over the cells or rows with design mass, over n. It is the sum of

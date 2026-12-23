@@ -243,8 +243,8 @@ RakingResult raking_solve(CalibState& st) {
     res.base.max_error = 1.0;
     CellTable ct;
     std::vector<double> D, L, U;
-    double cap;
-    if (solver_setup_ct_base(st, ct, D, cap, L, U, res) != RK_OK) return res;
+    if (solver_setup_cells(st, ct, D, 0, res) != RK_OK) return res;
+    compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
 
     Raker s(st, ct, D, L, U);
     BestExit be(st, ct, D);

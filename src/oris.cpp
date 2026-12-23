@@ -29,39 +29,9 @@ ORISResult oris_solve(CalibState& st) {
     res.n_bounds_violated = 0;
     res.n_bounds_clamped  = 0;
 
-    // Build cell table.
     CellTable ct;
-    {
-        int rc = build_cell_table(st.n, st.K, st.group_ids,
-                                  st.cat_counts, st.weights, ct);
-        if (rc != 0) {
-            res.base.status = RK_ERR_BADARG;
-            return res;
-        }
-    }
-
-    // Cell-aggregate initial weights.
-    std::vector<double> X_init(ct.M_cell, 0.0);
-    for (int i = 0; i < st.n; i++) {
-        X_init[ct.cell_of[i]] += st.weights[i];
-    }
-
-    // CR-D4 (j7x8.4): run the same capacity/negativity feasibility check the 6
-    // full-setup solvers run (via solver_setup_ct). ORIS builds its own cell table,
-    // so it did not previously call it — a negative start
-    // weight or a structurally-infeasible bound set would reach log()/the sweep and
-    // burn the full NOCONV budget instead of returning instant INFEAS/BADARG.
-    // n_cats_total=0 skips the cat-count-limit gate (ORIS is the high-cardinality
-    // fallback). tmp.message is copied to res.message (surfaced by dispatch_solver).
-    {
-        rk_result_t tmp = {};
-        const int vrc = calib_validate_preentry(ct, st, &tmp, X_init.data(), /*n_cats_total=*/0);
-        if (vrc != RK_OK) {
-            res.base.status = tmp.status;
-            std::snprintf(res.message, sizeof(res.message), "%s", tmp.message);
-            return res;
-        }
-    }
+    std::vector<double> X_init;
+    if (solver_setup_cells(st, ct, X_init, 0, res) != RK_OK) return res;
 
     DualSweep s(st, ct, X_init);
     std::vector<double> X(X_init);
