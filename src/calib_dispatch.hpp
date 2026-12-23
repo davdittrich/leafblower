@@ -81,7 +81,7 @@ static_assert(sizeof(kAlgNames) / sizeof(kAlgNames[0]) == 12,
     "lbw::kAlgNames must cover all 12 enum slots 0..11");
 
 /// The one owner of the default metric of a method; harvest() in R and Python and the C API send
-/// CalibMetric::METHOD_DEFAULT when the user names none. AUTO resolves with the method it picked.
+/// CalibMetric::METHOD_DEFAULT when the user names none. AUTO resolves with oris.
 inline CalibMetric default_metric(rk_algorithm_t alg) noexcept {
     switch (alg) {
         case RK_ALG_GREG:      return CalibMetric::CHI2;     // its own objective
@@ -1616,7 +1616,7 @@ struct DispatchResult {
     int             n_bounds_violated            = 0;
     int             n_bounds_clamped             = 0;
     char            solver_message[256]          = {};
-    /* SUPERSET-ONLY: status 1, 4 or 6 before the returned-total check (auto_retry_newton_kl). */
+    /* SUPERSET-ONLY: status 1, 4 or 6 before the returned-total check (auto_solve). */
     bool            auto_retry                   = false;
     /* SUPERSET-ONLY (no rk_result_t field, Task 1 inventory): newton_kl diagnostics. */
     double          lm_mu_final                  = 0.0;
@@ -1690,6 +1690,8 @@ inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
             kNonFiniteWeightsTag, ret.nonfinite, st.n);
 }
 
+inline void auto_solve(CalibState& st, DispatchResult& out);
+
 // Shared solver-selection + result-extraction table. Both c_api.cpp's
 // rk_calibrate() and r_bridge.cpp's C_rk_calibrate() dispatch through this
 // single function instead of maintaining two independent
@@ -1697,12 +1699,10 @@ inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
 // RK_ALG_SINKHORN (plan 02-01, the tracer slice), RK_ALG_GREG,
 // RK_ALG_GREENKHORN, RK_ALG_LOGIT (plan 02-03), RK_ALG_CHEBYSHEV,
 // RK_ALG_RAKING (plan 02-04), RK_ALG_ORIS (plan 02-05), and
-// RK_ALG_NEWTON_KL (plan 02-06) — every named method is now migrated; only
-// RK_ALG_AUTO's routing logic (plan 07) still bypasses this table. Every
-// other enum value leaves `out` untouched and returns without acting, so
-// not-yet-migrated callers keep running their existing branch unchanged.
-// Solver-by-solver migration (D-01, 02-CONTEXT.md) adds one case arm per plan.
+// RK_ALG_NEWTON_KL (plan 02-06). RK_ALG_AUTO goes to auto_solve, which calls back
+// with oris and newton_kl.
 inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& out) {
+    if (alg == RK_ALG_AUTO) return auto_solve(st, out);
     normalize_to_sum_n(st.weights, st.n);   // GH1-F16: the solve is scale-free in d
     if (st.convergence_cfg.metric == CalibMetric::METHOD_DEFAULT)
         st.convergence_cfg.metric = default_metric(alg);
@@ -1886,9 +1886,6 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             break;
         }
         case RK_ALG_ORIS: {
-            // st.oris_auto_selected stays on the CALLER side (this arm takes
-            // st as already-configured state; routing policy is not this
-            // arm's job — keeps plan 07's AUTO consolidation a pure move).
             auto res = lbw::oris_solve(st);
             out.status                       = res.base.status;
             out.iterations                   = res.base.iterations;
@@ -1939,68 +1936,9 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             break;
         }
         default:
-            break;  // not yet migrated (D-01); caller's existing branch handles it
+            break;  // unreachable: both bridges reject a number that names no method
     }
     check_returned_weights(st, out);
-}
-
-// Result of the AUTO routing DECISION (never solves; see route_auto below).
-struct AutoRouteResult {
-    rk_algorithm_t algorithm       = RK_ALG_ORIS;
-};
-
-// AUTO routing (Epic-H WH-g): the single routing DECISION, shared by both
-// c_api.cpp's rk_calibrate() and r_bridge.cpp's C_rk_calibrate() (SC1, plan
-// 07 -- consolidates what was previously two independently-maintained
-// inline copies, r_bridge.cpp:663-788 and c_api.cpp:292-397). This function
-// only DECIDES which solver AUTO picks; it never solves. Keeping the
-// decision separate from the solve is what lets the auto-fallback path be
-// expressed as a second lbw::dispatch_solver() call by the caller, instead
-// of nested routing logic.
-//
-// Thresholds preserved EXACTLY (this migration moves the logic, it does not
-// retune it): the exact-integer form of the 0.9 compression comparison
-// (M_cell_est*10 >= n*9, PAR.1's `>=` not `>`), K>=5, target_skew > 5.
-//
-// Takes raw (n, K, group_ids, cat_counts, targets) rather than a CalibState
-// so it can be called from c_api.cpp's algorithm-resolution switch, which
-// runs BEFORE that caller's CalibState is built (r_bridge.cpp's CalibState
-// already exists by the time it calls this and simply passes st.n/st.K/
-// st.group_ids/st.cat_counts/st.targets through).
-inline AutoRouteResult route_auto(int n, int K,
-                                   const int32_t* const* group_ids,
-                                   const int* cat_counts,
-                                   const double* const* targets) {
-    const int M_cell_est = estimate_M_cell(n, K, group_ids, cat_counts);
-    // Exact integer comparison: M_cell_est / n >= 0.9  <=>  M_cell_est*10 >= n*9
-    const bool zero_compression =
-        (static_cast<int64_t>(M_cell_est) * 10 >= static_cast<int64_t>(n) * 9);
-
-    AutoRouteResult out;
-    if (zero_compression && K >= 5) {
-        double max_target = 0.0, min_target = 1.0;
-        for (int k = 0; k < K; ++k) {
-            for (int j = 0; j < cat_counts[k]; ++j) {
-                const double t = targets[k][j];
-                if (t > max_target) max_target = t;
-                if (t > 1e-12 && t < min_target) min_target = t;
-            }
-        }
-        const double target_skew = max_target / std::max(min_target, 1e-12);
-        if (target_skew > 5.0) {
-            // Epic-H WH-g: kk1204 K=20 evidence -- Newton-KL stalls at
-            // gap~=6.24e-2 on severe-skew dual landscape; ORIS is tried first
-            // (auto_retry_newton_kl may retry newton_kl).
-            out.algorithm = RK_ALG_ORIS;
-        } else {
-            out.algorithm = RK_ALG_NEWTON_KL;  // moderate skew
-        }
-    } else if (zero_compression) {
-        out.algorithm = RK_ALG_RAKING;  // K<5, zero-compression
-    } else {
-        out.algorithm = RK_ALG_ORIS;    // compressed regime, any K
-    }
-    return out;
 }
 
 /// True when w is a usable result: finite, total n, inside the bounds of st.bounds_mode
@@ -2030,39 +1968,44 @@ inline bool weights_usable(const CalibState& st, const CellTable& ct, const doub
     return true;
 }
 
-/// GH #1 T4b: the ONE newton_kl retry of AUTO, for both bridges. st.weights holds the result of
-/// `primary`, `design` the design weights. The retry runs when the primary ended with 1, 4 or 6
-/// before the returned-total check (`eligible`, its DispatchResult::auto_retry), on the
-/// primary's allowance. It is kept (returns true, st.weights and `out` hold it) only when it is
-/// usable and the primary is not, or when its selected metric is strictly lower. l1_weight does not measure fit, so marginal_kl ranks those runs. Otherwise
-/// st.weights is restored and `out` must be dropped.
-inline bool auto_retry_newton_kl(CalibState& st, rk_algorithm_t primary, bool eligible,
-                                 const std::vector<double>& design, DispatchResult& out) {
-    if (primary == RK_ALG_NEWTON_KL || !eligible) return false;
-    if (st.verbose >= 1) st.log("auto: primary did not meet its criterion; retrying with newton_kl");
-    const std::vector<double> w_primary(st.weights, st.weights + st.n);
+/// GH1-F116: the whole solve of AUTO: oris, then newton_kl on the same allowance when it can still
+/// help. That is after status 1, 4 or 6 of oris (auto_retry). Status 6 with marginal_kl is the
+/// exception: oris stops there at a fit within .1% of the best one. This is measured, not proven,
+/// for rows with missing values. The second run is kept only when it is usable and the first is
+/// not, or when its selected metric is strictly lower. l1_weight does not measure fit, so
+/// marginal_kl ranks those runs. st.weights and `out` hold the kept run.
+inline void auto_solve(CalibState& st, DispatchResult& out) {
+    const std::vector<double> design(st.weights, st.weights + st.n);
+    st.oris_auto_selected = true;
+    dispatch_solver(RK_ALG_ORIS, st, out);
+    if (!out.auto_retry || (out.status == RK_ERR_BEST_REACHED &&
+                            st.convergence_cfg.metric == CalibMetric::MARGINAL_KL)) return;
+
+    if (st.verbose >= 1) st.log("auto: oris did not meet its criterion; retrying with newton_kl");
+    const std::vector<double> w_oris(st.weights, st.weights + st.n);
     std::copy(design.begin(), design.end(), st.weights);
-    st.oris_auto_selected = false;
-    dispatch_solver(RK_ALG_NEWTON_KL, st, out);
+    DispatchResult retry;
+    dispatch_solver(RK_ALG_NEWTON_KL, st, retry);
 
     CellTable ct;
-    bool keep = (out.status == RK_OK || out.status == RK_ERR_BUDGET || out.status == RK_ERR_STALL) &&
+    bool keep = (retry.status == RK_OK || retry.status == RK_ERR_BUDGET || retry.status == RK_ERR_STALL) &&
                 build_cell_table(st.n, st.K, st.group_ids, st.cat_counts, design.data(), ct) == 0 &&
                 weights_usable(st, ct, st.weights);
-    if (keep && weights_usable(st, ct, w_primary.data())) {
+    if (keep && weights_usable(st, ct, w_oris.data())) {
         CalibState rank = st;
         if (rank.convergence_cfg.metric == CalibMetric::L1_WEIGHT)
             rank.convergence_cfg.metric = CalibMetric::MARGINAL_KL;
         CalibResult unused;
         keep = report_returned_metrics(rank, ct, st.weights, unused) <
-               report_returned_metrics(rank, ct, w_primary.data(), unused);
+               report_returned_metrics(rank, ct, w_oris.data(), unused);
     }
-    if (!keep) {
-        std::copy(w_primary.begin(), w_primary.end(), st.weights);
-        if (st.verbose >= 1)
-            st.log("auto: newton_kl retry not kept (not usable, outside the bounds, or not better)");
+    if (keep) {
+        out = std::move(retry);
+        return;
     }
-    return keep;
+    std::copy(w_oris.begin(), w_oris.end(), st.weights);
+    if (st.verbose >= 1)
+        st.log("auto: newton_kl retry not kept (not usable, outside the bounds, or not better)");
 }
 
 } // namespace lbw

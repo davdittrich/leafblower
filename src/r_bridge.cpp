@@ -388,7 +388,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     init_calib_state(st, n, K, p, weights, group_ids, cat_counts, targets);
     // Tikhonov ridge on dual λ; 0.0 = off.
     st.ridge_lambda = scalar_real(ridge_lambda_sexp, "ridge_lambda", pre_error);
-    st.oris_auto_selected          = false;  // R bridge always resolves method explicitly
     st.accelerate = p.accelerate;
 
     // Scalar fields mirrored from rk_result_t for compatibility with downstream assembly.
@@ -425,9 +424,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // RAII convention (RESEARCH.md Pitfall 4).
     lbw::DispatchResult dres;
 
-    // SC1 (plan 07): every AUTO outcome flows through lbw::dispatch_solver + a
-    // direct dres.* -> res_* copy, same shape as every branch below.
-
     std::string solver_error;
     {  // Rf_error longjmp skips C++ dtors; destroy all RAII objects before calling it (R-exts §5.5)
     try {
@@ -445,42 +441,12 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // and validated against kAlgMap above (CR-D10, near method_str's
     // resolution) — C_rk_calibrate now dispatches purely off that resolved
     // enum, the same shape c_api.cpp's rk_calibrate() already used, instead
-    // of re-deriving it via a strcmp(method_str, ...) chain. AUTO gets
-    // lbw::route_auto() plus lbw::dispatch_solver() and
-    // lbw::auto_retry_newton_kl(); every explicit method gets exactly one.
+    // of re-deriving it via a strcmp(method_str, ...) chain.
     const rk_algorithm_t alg = p.algorithm;
     if (alg == RK_ALG_GREENKHORN && st.min_weight >= st.max_weight && st.max_weight > 0.0)
         throw std::runtime_error("greenkhorn requires min_weight < max_weight");
 
-    if (alg == RK_ALG_AUTO) {
-        // AUTO routing (Epic-H WH-g): the routing DECISION now lives in the
-        // single lbw::route_auto() (calib_dispatch.hpp, SC1 plan 07), shared
-        // with c_api.cpp's algorithm-resolution switch. This branch calls
-        // it, dispatches once through the shared table, and lets
-        // lbw::auto_retry_newton_kl() decide on a newton_kl retry.
-        //   K<5 OR M_cell/n ≤ 0.9 → raking / ORIS (compression-based, unchanged)
-        //   K≥5, M_cell/n > 0.9, target_skew ≤ 5 → newton_kl  (moderate skew)
-        //   K≥5, M_cell/n > 0.9, target_skew  > 5 → oris (severe skew)
-        // Design weights for the AUTO retry: only st.weights is mutated by solvers in-place.
-        const std::vector<double> weights_backup(weights);
-        lbw::AutoRouteResult route = lbw::route_auto(
-            st.n, st.K, st.group_ids, st.cat_counts, st.targets);
-        // types.hpp: "true iff AUTO routing selected ORIS" — precise per-algorithm
-        // semantics (R's pre-existing, fixture-pinned behavior; adopted by c_api.cpp
-        // too in this plan, which previously set this unconditionally for any AUTO
-        // pick — see leafblower-* filed alongside this migration).
-        st.oris_auto_selected = (route.algorithm == RK_ALG_ORIS);
-        lbw::dispatch_solver(route.algorithm, st, dres);
-        lbw::DispatchResult dres_fb;
-        if (lbw::auto_retry_newton_kl(st, route.algorithm, dres.auto_retry, weights_backup, dres_fb))
-            dres = std::move(dres_fb);
-    } else {
-        // Any explicit method (never AUTO-selected): types.hpp's
-        // oris_auto_selected contract ("true iff AUTO routing selected
-        // ORIS") is always false here.
-        st.oris_auto_selected = false;
-        lbw::dispatch_solver(alg, st, dres);
-    }
+    lbw::dispatch_solver(alg, st, dres);
     {  // one result copy for AUTO and every explicit method
         res_status             = dres.status;
         res_iterations         = dres.iterations;

@@ -59,12 +59,12 @@ test_that("a margin with missing rows needs no complete margin next to it", {
   }
 })
 
-test_that("targets with a sum of 1 + 9e-7 are met as shares, and AUTO routes the shares", {
+test_that("targets with a sum of 1 + 9e-7 are met as shares", {
   f <- .f8a(); d <- f$d; d$a[is.na(d$a)] <- "a1"
   tg <- f$tg; tg$a[["a1"]] <- .3000009
   one <- lapply(tg, function(t) t / sum(t))
   for (m in .na_methods) expect_identical(.na_fit(d, tg, m)$status, 0L, label = m)
-  expect_identical(.na_fit(d, tg, "auto")$r$algorithm_used, .na_fit(d, one, "auto")$r$algorithm_used)
+  expect_equal(.na_fit(d, tg, "auto")$w, .na_fit(d, one, "auto")$w, tolerance = 1e-12)
 })
 
 test_that("kl of newton_kl is the KL of the returned shares", {

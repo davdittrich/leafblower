@@ -125,12 +125,12 @@ test_that("T8: logit without progress on its one step returns 4", {
                             convergence = list(metric = "max_err", absolute = 1e-10))$status, 4L)
 })
 
-test_that("T12: the retry of AUTO after a last-sweep raking stall is never worse", {
+test_that("T12: AUTO is never worse than raking on a small budget", {
   f <- .f14_R20()
   for (B in 9:10) {
     rk <- .f14_run(f, "raking", B, max_weight = 1.5, convergence = list())
     au <- .f14_run(f, "auto", B, max_weight = 1.5, convergence = list())
-    expect_identical(au$status, 4L, label = paste("B", B))
-    expect_lte(au$margin_kl, rk$margin_kl)
+    expect_identical(au$status, 6L, label = paste("B", B))
+    expect_lte(au$margin_kl, rk$margin_kl * (1 + 1e-9))  # both reach the same optimum
   }
 })
