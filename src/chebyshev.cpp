@@ -145,7 +145,6 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     }
     // Every feasible vector has max error 0, and the ORIS vector is the one near the design. The
     // interior-point steps run only when it misses the tolerance, and they never start from it.
-    const char*& failed = res.base.failed;
     bool by_kl = false;
     double pairs = 2.0 * M + 2.0 * nct;  // number of pairs in mu
     double cap = 0.0, kl_min = inf, kl_kept = inf, W_fixed = 0.0;
@@ -283,7 +282,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         double d0 = 0.0, wVw = 0.0;
 #pragma omp simd reduction(+:d0)
         for (int c = 0; c < M; c++) { D[c] = U[c] > L[c] ? 1.0 / (zl[c] / sl[c] + zh[c] / sh[c]) : 0.0; d0 += D[c]; }
-        if (sum_A->normal_equations(D.data(), N.data(), nn, e.data()) != RK_OK) { failed = "normal equations"; break; }
+        if (sum_A->normal_equations(D.data(), N.data(), nn, e.data()) != RK_OK) { res.base.failed = "normal equations"; break; }
         for (int m = 0; m < nct; m++) {
             const double tu = p[m] / su[m], td = q[m] / sd[m], F = tu + td + curv[m];
             if (keep[m]) { Pi[m] = wu[m] = wd[m] = w[m] = 0.0; continue; }
@@ -332,7 +331,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
             for (int j = off[k + 1]; j < nct; j++) Ni[j] = (Ni[j] - ei * e[j]) * Ji * J[j];
             Ni[i] = 1.0 + kBump;
         }
-        if (cholesky_factor_shifted(N.data(), nn) != RK_OK) { failed = "Cholesky factorization"; break; }  // K is singular at this precision
+        if (cholesky_factor_shifted(N.data(), nn) != RK_OK) { res.base.failed = "Cholesky factorization"; break; }  // K is singular at this precision
         res.n_factorizations++;
         auto solve = [&](std::vector<double>& b) {
             for (int m = 0; m < nct; m++) b[m] *= J[m];
@@ -490,11 +489,11 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
         if (any_na) set_shares(x);
         else if (by_kl) for (int m = 0; m < nct; m++) s[m] += ap * dr[m];
         // mu sums every pair, so one non-finite slack or multiplier shows here.
-        if (!(std::isfinite(W) && std::isfinite(nu) && std::isfinite(mu) && mu > 0.0)) { failed = "interior-point move"; break; }
+        if (!(std::isfinite(W) && std::isfinite(nu) && std::isfinite(mu) && mu > 0.0)) { res.base.failed = "interior-point move"; break; }
         if (!by_kl) offer(step);
     }
     if (by_kl) {  // the result of the first part stands when this one is no better
-        failed = nullptr;
+        res.base.failed = nullptr;
         const double kl = be.kl_win;
         for (int c = 0; c < M; c++) X[cell[c]] = x_kept[c] * n_d;
         if (be.score(X) && be.cm.errRp <= cap && be.cm.marginal_kl < kl) {
