@@ -13,7 +13,8 @@ namespace py = pybind11;
 // the Python error of this thread, and calibrate() raises it.
 static void py_log_trampoline(const char* msg, void* ctx) {
     py::gil_scoped_acquire gil;
-    if (PyErr_Occurred()) return;
+    // Handlers of pending signals run here, not inside the log function, where their exception would count as a log failure.
+    if (PyErr_Occurred() || PyErr_CheckSignals() != 0) return;
     PyObject* str = PyUnicode_FromString(msg);
     PyObject* res = str ? PyObject_CallOneArg(static_cast<PyObject*>(ctx), str) : nullptr;
     if (!res && PyErr_ExceptionMatches(PyExc_Exception)) PyErr_Clear();  // log failure must not abort calibration

@@ -21,17 +21,18 @@ def _slow(method, budget, **kw):
                    attach_weights=False, **kw)["weights"]
 
 
+@pytest.mark.parametrize("error", [KeyboardInterrupt, TimeoutError])
 @pytest.mark.parametrize("method, kw", [("raking", {"accelerate": False}), ("sinkhorn", {}), ("greenkhorn", {}),
                                         ("raking", {"accelerate": False, "verbose": 2})])
-def test_a_signal_stops_a_run_and_the_next_run_works(method, kw, capsys):
+def test_a_signal_stops_a_run_and_the_next_run_works(method, kw, error, capsys):
     def stop(*_):
-        raise KeyboardInterrupt("stop")
+        raise error("stop")
 
     before = signal.signal(signal.SIGALRM, stop)
     signal.setitimer(signal.ITIMER_REAL, .3)
     start = time.monotonic()
     try:
-        with pytest.raises(KeyboardInterrupt, match="stop"):
+        with pytest.raises(error, match="stop"):
             _slow(method, 20_000_000, **kw)
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
