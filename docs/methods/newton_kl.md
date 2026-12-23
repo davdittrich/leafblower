@@ -5,7 +5,7 @@
 
 ## Overview
 
-A **second-order (Newton) solver for KL calibration within weight bounds**. It works on the dual, with one coordinate per category. Every step gives weights that keep the bounds and sum to n, so any step can be returned. When no weights within the bounds meet the targets, the same steps lower the KL divergence of the margins, and the solver stops when it has proved that little room is left.
+A **second-order (Newton) solver for KL calibration within weight bounds**. It works on the dual, with one coordinate per category. Every step gives weights that keep the bounds and sum to n, so any step can be returned. When no weights within the bounds meet the targets, the same steps lower the KL divergence of the margins, and the solver stops when it has proved that little room is left (with missing rows: when the fit is flat).
 
 ## Mathematical formulation
 
@@ -44,7 +44,7 @@ H   = Cov_F(categories) + μ · diag(S/n) + ridge_lambda · I   damped Hessian
 ### Stop
 
 1. The selected metric meets its tolerance and the largest share error is below `tol_abs`: status 0.
-2. **Tangent bound.** The margin KL is convex in x, so its tangent at the current weights, minimized over the bounds at total n, is a lower bound for every possible fit. The run stops when the bound proves that no weights within the bounds have a margin KL more than 1% lower: status 5.
+2. **Tangent bound.** The margin KL is convex in x, so its tangent at the current weights, minimized over the bounds at total n, is a lower bound for every possible fit. The run stops when the bound proves that no weights within the bounds have a margin KL more than 1% lower: status 5. With missing rows the bound ends no run: the run stops when the margin KL stays within 1% for some steps, without a proof of the room left.
 3. The margin KL is below its rounding level, or no step length lowers the dual: status 5.
 4. `max_iterations` is spent: status 4. A numerical failure gives status 1 and the best weights reached.
 
@@ -57,7 +57,7 @@ flowchart TD
     A[dispatch_solver] --> B[project d onto the bounds at total n]
     B --> C{metric within tolerance?}
     C -- yes --> L[return_best]
-    C -- no --> D{tangent bound: at most 1% left?}
+    C -- no --> D{tangent bound: at most 1% left? With missing rows: fit flat?}
     D -- yes --> L
     D -- no --> E[damped Hessian, unit diagonal, Cholesky]
     E --> F[line search: project each trial onto the bounds]
@@ -73,7 +73,7 @@ The exit is the one of all methods: `BestExit` keeps the best weights by the sel
 - **Few steps**: 5 to 30 on most problems, where first-order methods need hundreds.
 - **Bounds hold at every step**, so a larger budget never returns a worse fit.
 - **Tiny categories and design weights** stay in the solve.
-- **A stop with a proof** when the targets are out of reach.
+- **A stop with a proof** when the targets are out of reach and no rows are missing.
 
 ## Drawbacks
 
@@ -170,7 +170,7 @@ with a direct solve and optional step-halving. This solver differs in four ways:
 | **Bounds** | Every point is projected onto the bounds at total n | Bounds enter through the distance function, or not at all | One projection per trial step |
 | **Damping** | μ times the achieved shares, on a Hessian with unit diagonal | None | None measured |
 | **Line search** | On a sum of non-negative terms | Step-halving on the residual, or none | One extra pass over the units |
-| **Targets out of reach** | Returns the best weights within the bounds, with a proof of the room left | Fails or diverges | One tangent bound per step |
+| **Targets out of reach** | Returns the best weights within the bounds, with a proof of the room left when no rows are missing | Fails or diverges | One tangent bound per step |
 
 On problems without bounds and with a solution, `survey::calibrate` solves the same problem.
 

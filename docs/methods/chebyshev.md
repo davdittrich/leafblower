@@ -53,8 +53,11 @@ flowchart TD
     B --> C{meets the tolerance?}
     C -- yes --> J[return_best]
     C -- no --> D[start on the segment from l to u, inside the box]
-    D --> E{gap at most 1e-6 of the error, or no progress, or budget spent?}
-    E -- yes --> J
+    D --> E{gap at most 1e-6 of the error #40;1e-5 with missing rows#41;, or no progress, or budget spent?}
+    E -- yes --> K{metric max_err, and M not done?}
+    K -- no --> J
+    K -- yes --> M[hold the max error; the same steps lower the margin KL]
+    M --> J
     E -- no --> F[predictor, then corrector with one Cholesky factor]
     F --> G[step, 0.995 of the way to the boundary]
     G --> H[score the step as a candidate]
@@ -66,7 +69,7 @@ flowchart TD
 - **Warm start**: up to 50 ORIS sweeps. Its winner is a candidate, not the start of the interior-point steps. It sits on the bounds, and a start there blocks the steps and makes the result depend on its last bits.
 - **Returned weights**: the best candidate of the selected metric (`BestExit`, `return_best` in `src/calib_dispatch.hpp`). The candidates are the start weights, the best sweep of the ORIS warm start and every interior-point step. Each is scored on the weights the exit would return for it. Equal `max_err` or `mean_err` values, up to rounding, are a tie, and the smaller margin KL wins.
 - **Step cap**: `max_iterations` covers the ORIS sweeps plus the interior-point steps, so a budget of 50 or less ends inside the warm start and returns its best weights.
-- **Status**: 0 when the returned weights meet the tolerance, 4 when the budget is spent, 1 when the linear system breaks down (the best weights reached are returned). A capped problem without a solution normally ends with 5: no weights within the caps can have a max error more than about 1e-6 (relative) lower. A run also stops with 5 when rounding ends its progress, and the result does not say which. So status 5 alone is no proof of the optimum.
+- **Status**: 0 when the returned weights meet the tolerance, 4 when the budget is spent, 1 when the linear system breaks down (the best weights reached are returned). A capped problem without a solution normally ends with 5: no weights within the caps can have a max error more than about 1e-6 (1e-5 with missing rows) lower, relative. A run also stops with 5 when rounding ends its progress, and the result does not say which. So status 5 alone is no proof of the optimum.
 - `convergence_solver_objective` is the max error of the returned weights.
 
 ## Advantages
@@ -78,7 +81,7 @@ flowchart TD
 ## Drawbacks
 
 - **Heaviest per-iteration cost**: forms and factorises a normal-equation system each step.
-- Minimax (L∞) ignores the design weights, and the fit of the other margins is not part of the objective. The margin KL is larger than with the KL methods.
+- Minimax ignores the design weights. With metric `max_err`, a second stage takes nearly the lowest margin KL at the max error that the first stage reached. With another metric, or when the budget ends the first stage, this stage does not run.
 - An optimum may not be unique. The max error is reproducible; single weights can differ between builds.
 - Missing values make `K` close to singular when cells of rows with missing values sit on bounds. Reachable targets then can end near 1e-8 instead of the tolerance, or with status 1.
 
