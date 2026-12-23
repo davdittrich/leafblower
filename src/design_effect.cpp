@@ -8,6 +8,7 @@
 #include "lbw_math.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -24,13 +25,9 @@ namespace {
 // Kish (1965) Eq 2.4: n * Σwᵢ² / [Σwᵢ]², on w * 2^-e with max(w) in [2^(e-1), 2^e).
 double kish_deff(const double* w, int n, int e) noexcept {
     const double f1 = std::ldexp(1.0, -(e / 2)), f2 = std::ldexp(1.0, e / 2 - e);
-    NeumaierSum sum, sum2;
-    for (int i = 0; i < n; ++i) {
-        const double x = w[i] * f1 * f2;
-        sum.add(x);
-        sum2.add(x * x);
-    }
-    return static_cast<double>(n) * sum2.value() / (sum.value() * sum.value());
+    const auto x = [=](int i) { return w[i] * f1 * f2; };
+    const double sum = neumaier_sum(n, x), sum2 = neumaier_sum(n, [=](int i) { return x(i) * x(i); });
+    return static_cast<double>(n) * sum2 / (sum * sum);
 }
 
 // Row i has weight r[i]^2 and belongs to group id[i]. Sets root[g] to the root of the
@@ -223,8 +220,14 @@ int design_effect_compute(
         std::snprintf(out->message, sizeof(out->message), "n must be >= 1");
         return RK_ERR_BADARG;
     }
-    int heaviest = 0;
+    double top_w = 0.0;
+    int bad = 0;
+#pragma omp simd reduction(max:top_w) reduction(|:bad)
     for (int i = 0; i < n; ++i) {
+        top_w = std::max(top_w, weights[i]);
+        bad |= !(weights[i] >= 0.0 && weights[i] <= DBL_MAX);
+    }
+    if (bad) for (int i = 0; i < n; ++i) {  // the first bad row names the error
         if (!std::isfinite(weights[i])) {
             std::snprintf(out->message, sizeof(out->message), "weights[%d] not finite", i);
             return RK_ERR_BADARG;
@@ -234,16 +237,15 @@ int design_effect_compute(
                 "weights[%d] = %.6g is negative; weights must be >= 0", i, weights[i]);
             return RK_ERR_BADARG;
         }
-        if (weights[i] > weights[heaviest]) heaviest = i;
     }
-    if (weights[heaviest] == 0.0) {
+    if (top_w == 0.0) {
         std::snprintf(out->message, sizeof(out->message), "sum(weights) must be positive (got 0)");
         return RK_ERR_BADARG;
     }
 
     // ---- Kish deff (always) ----
     int ew;
-    (void)std::frexp(weights[heaviest], &ew);
+    (void)std::frexp(top_w, &ew);
     out->deff_K = kish_deff(weights, n, ew);
 
     // ---- 1-arg path: outcome NULL → Kish only ----
@@ -304,7 +306,7 @@ int design_effect_compute(
     (void)std::frexp(top, &ey);
     const double even = ew % 2 ? 2.0 : 1.0;
     const double f1 = std::ldexp(1.0, (480 - ey) / 2), f2 = std::ldexp(1.0, 480 - ey - (480 - ey) / 2);
-    const double origin = outcome[heaviest] * f1 * f2;
+    const double origin = outcome[std::find(weights, weights + n, top_w) - weights] * f1 * f2;
     std::vector<double> r(n), y(n);
     double peak = 0.0;
     for (int i = 0; i < n; ++i) {

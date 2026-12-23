@@ -1370,13 +1370,42 @@ inline int solver_setup_ct(CalibState& st, std::vector<double>& X_init, double& 
 /// X log(X / X_init) / n when both totals are equal; else it adds (total X_init - total X) / n, so it is >= 0 for
 /// every total. A row without design mass adds nothing: its term is infinite, and in unit mode it stays at
 /// min_weight in every solution. A non-finite mass gives NaN.
-inline double compute_weight_kl(const double* X, const double* X_init, std::size_t m, int n) noexcept {
-    double wkl = 0.0;
-    for (std::size_t c = 0; c < m; c++) {
-        if (!std::isfinite(X[c]) || !std::isfinite(X_init[c])) return std::numeric_limits<double>::quiet_NaN();
-        if (X_init[c] > 0.0) wkl += weight_kl_term(X[c], X_init[c], X_init[c] - X[c]);
+/// design(c) is X_init[c].
+template <class F>
+inline double weight_kl_of(const double* X, F design, std::size_t m, int n) noexcept {
+    constexpr std::size_t kBlock = 512;
+    double ratio[kBlock], log_ratio[kBlock], wkl = 0.0;
+    for (std::size_t b = 0; b < m; b += kBlock) {
+        const int len = static_cast<int>(std::min(kBlock, m - b));
+        const double* x = X + b;
+        int rare = 0;
+#pragma omp simd reduction(|:rare)
+        for (int i = 0; i < len; i++) {
+            const double d = design(b + i), r = x[i] / (d > 0.0 ? d : 1.0);
+            const bool zero = x[i] == 0.0 && d > 0.0 && d <= DBL_MAX;
+            rare |= !(zero || (d > 0.0 && r >= DBL_MIN && r <= DBL_MAX));
+            ratio[i] = zero ? 1.0 : r;
+        }
+        if (rare) {  // no design mass, a ratio outside the normal range or a mass that is not finite
+            for (int i = 0; i < len; i++) {
+                const double d = design(b + i);
+                if (!std::isfinite(x[i]) || !std::isfinite(d)) return std::numeric_limits<double>::quiet_NaN();
+                if (d > 0.0) wkl += weight_kl_term(x[i], d, d - x[i]);
+            }
+            continue;
+        }
+        bulk_log(ratio, log_ratio, len);
+#pragma omp simd reduction(+:wkl)
+        for (int i = 0; i < len; i++) {  // weight_kl_term without its branches
+            const double d = design(b + i) - x[i], q = d / (x[i] > 0.0 ? x[i] : 1.0);
+            const double near = x[i] * x_minus_log1p(q), far = d + x[i] * log_ratio[i];
+            wkl += x[i] == 0.0 ? d : q > -0.2929 && q < 0.4142 ? near : far;
+        }
     }
     return wkl / static_cast<double>(n);
+}
+inline double compute_weight_kl(const double* X, const double* X_init, std::size_t m, int n) noexcept {
+    return weight_kl_of(X, [X_init](std::size_t c) { return X_init[c]; }, m, n);
 }
 
 /// GH1-F23: the ONE best rule and exit of the solvers. A candidate is

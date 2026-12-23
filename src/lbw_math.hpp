@@ -95,6 +95,26 @@ struct NeumaierSum {
     double value() const noexcept { return s + c; }
 };
 
+/// Compensated sum of term(0), ..., term(n - 1): a NeumaierSum for each of 8 lanes, which the CPU adds at the same time.
+template <class F>
+inline double neumaier_sum(int n, F term) noexcept {
+    constexpr int kLanes = 8;
+    double s[kLanes] = {}, c[kLanes] = {};
+    int i = 0;
+    for (; i + kLanes <= n; i += kLanes) {
+#pragma omp simd
+        for (int l = 0; l < kLanes; ++l) {
+            const double x = term(i + l), t = s[l] + x, z = t - s[l];
+            c[l] += (s[l] - (t - z)) + (x - z);
+            s[l] = t;
+        }
+    }
+    NeumaierSum sum;
+    for (int l = 0; l < kLanes; ++l) { sum.add(s[l]); sum.add(c[l]); }
+    for (; i < n; ++i) sum.add(term(i));
+    return sum.value();
+}
+
 // Scale w (finite, >= 0, at least one > 0; validation owns that) in place to
 // sum n. Scale-free: the result for c*w equals the result for w bit for bit
 // when c*w is exact (c a power of two). Exact power-of-two prescale, Neumaier
@@ -102,13 +122,13 @@ struct NeumaierSum {
 // f = r * 2^E; a positive w_i stays positive (GH1-F16).
 inline void normalize_to_sum_n(double* w, int n) noexcept {
     double m = 0.0;
+#pragma omp simd reduction(max:m)
     for (int i = 0; i < n; ++i) m = std::max(m, w[i]);
     if (!(m > 0.0)) return;
     int e;
     (void)std::frexp(m, &e);                    // m = f * 2^e, f in [0.5, 1)
-    NeumaierSum sum;                            // of w_i * 2^-e
-    for (int i = 0; i < n; ++i) sum.add(std::ldexp(w[i], -e));
-    const double s = sum.value();               // s in [0.5, n]: n / s cannot overflow
+    const double f1 = std::ldexp(1.0, -(e / 2)), f2 = std::ldexp(1.0, e / 2 - e);  // 2^-e can overflow
+    const double s = neumaier_sum(n, [=](int i) { return w[i] * f1 * f2; });  // in [0.5, n]: n / s cannot overflow
     int k;
     double r = std::frexp(static_cast<double>(n) / s, &k);   // n / s = r * 2^k
     // Snap a factor within 4 eps of a power of two to it, so input already on
@@ -122,10 +142,16 @@ inline void normalize_to_sum_n(double* w, int n) noexcept {
     const int b = std::min(std::max(E, -1021), 1023);
     const double R = std::ldexp(r, b);
     const int sh = E - b;
-    for (int i = 0; i < n; ++i) {
-        const double v = (sh == 0 ? w[i] : std::ldexp(w[i], sh)) * R;
-        w[i] = (v == 0.0 && w[i] > 0.0) ? std::numeric_limits<double>::denorm_min() : v;
+    const auto scaled = [R](double from, double x) {
+        const double v = x * R;
+        return (v == 0.0 && from > 0.0) ? std::numeric_limits<double>::denorm_min() : v;
+    };
+    if (sh != 0) {
+        for (int i = 0; i < n; ++i) w[i] = scaled(w[i], std::ldexp(w[i], sh));
+        return;
     }
+#pragma omp simd
+    for (int i = 0; i < n; ++i) w[i] = scaled(w[i], w[i]);
 }
 
 } // namespace lbw
