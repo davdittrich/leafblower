@@ -12,12 +12,11 @@ test_that("reported max_error equals the returned weights' residual, every metho
   for (cap in c(4, 2)) for (mode in c("cell", "unit")) for (m in .methods) {
     w <- suppressWarnings(harvest(f$d, f$tg, method = m, bounds_mode = mode,
            design_weights = f$dw, max_weight = cap, min_weight = 0,
-           max_iterations = 500L, attach_weights = FALSE))
+           max_iterations = 500L, convergence = list(metric = "max_err", absolute = 1e-6), attach_weights = FALSE))
     lab <- sprintf("%s %s cap %g", m, mode, cap)
     r <- attr(w, "result")
     .expect_resid(r$max_error, gh1_mxe(as.numeric(w), f$d, f$tg), lab)
-    # Owner decision 2026-12-21: no solver leaves status 0 above tol_abs on the default
-    # max_error metric, in either mode.
+    # Status 0 needs max_error, the metric of this run, within its tolerance, in either mode.
     expect_true(r$status != 0L || r$max_error <= 1e-6, label = paste("status", lab))
     n_checked <- n_checked + 1L
   }

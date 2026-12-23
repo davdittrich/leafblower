@@ -30,12 +30,12 @@ def _fixture():
     return df, rng.lognormal(0, 1, n), target
 
 
-def _run(df, target, method, mode, d, cap):
+def _run(df, target, method, mode, d, cap, **kw):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return harvest(df, target, method=method, bounds_mode=mode, design_weights=d,
                        max_weight=cap, min_weight=0.0, max_iterations=500,
-                       attach_weights=False)
+                       attach_weights=False, **kw)
 
 
 @pytest.mark.parametrize("cap", [4.0, 2.0])
@@ -43,12 +43,12 @@ def _run(df, target, method, mode, d, cap):
 @pytest.mark.parametrize("method", METHODS)
 def test_reported_max_error_is_the_returned_residual(method, mode, cap):
     df, d, target = _fixture()
-    out = _run(df, target, method, mode, d, cap)
+    out = _run(df, target, method, mode, d, cap, convergence={"metric": "max_err", "absolute": 1e-6})
     w = np.asarray(out["weights"], dtype=np.float64)
     r = out["result"]
     assert r["max_error"] == pytest.approx(max_err(w, df, target),
                                            rel=1e-10, abs=1e-14)
-    # No method leaves status 0 above the tolerance.
+    # Status 0 needs max_error, the metric of this run, within its tolerance.
     assert r["status"] != 0 or r["max_error"] <= 1e-6
 
 
