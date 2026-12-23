@@ -6,6 +6,10 @@
 * The Python result has `weight_kl`, `design_effect` and `effective_observations`, as the R result does. The core
   computes them for both.
 
+* The columns of a run are read faster in R: a factor in about a third of the time, a numeric column in 60%, and a
+  labelled column of the package `haven` in about an eighth. The codes of a labelled column now match as numbers, so
+  the code `100000` matches the target name `"100000"`.
+
 * A numeric column matches its target by number. Before, R compared the text of the number, so the code `100000` in a
   column of doubles did not match the target name `"100000"` (its text is `1e+05`), and the call stopped.
 

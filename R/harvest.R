@@ -522,24 +522,30 @@ harvest <- function(
     stop("leafblower: variable(s) not found in data: ", paste(absent, collapse = ", "), call. = FALSE)
   lapply(stats::setNames(nm = names(target)), function(v) {
     col  <- data[[v]]
+    # SPSS and Stata codes match as plain numbers or text. col keeps its class: is.na() then knows the SPSS missing codes.
+    x    <- if (inherits(col, "haven_labelled")) unclass(col) else col
     levs <- names(unlist(target[[v]]))
     # Numbers match as numbers (15 digits): the text of 1e5 is "1e+05" or "100000", by options(scipen).
-    num  <- is.numeric(col) && !is.object(col)
+    num  <- is.numeric(x) && !is.object(x)
     key  <- if (num) suppressWarnings(as.numeric(levs)) else levs
     if (anyDuplicated(levs) || anyDuplicated(key, incomparables = NA))
       stop(sprintf("leafblower: the target of variable '%s' names a level twice", v), call. = FALSE)
-    # A factor needs one match per level, not one per row.
-    ids <- if (is.factor(col)) match(levels(col), levs)[as.integer(col)]
-           else if (num) match(signif(col, 15), key, incomparables = NA)
-           else match(as.character(col), levs)
-    bad <- col[is.na(ids)]
-    bad <- as.character(bad[!is.na(bad)])
-    bad <- bad[!is.na(bad)]  # NA as a factor level
-    if (length(bad) > 0L)
-      stop(sprintf("leafblower: variable '%s': %d row(s) have a value without a target: %s", v, length(bad),
-                   paste0("'", utils::head(unique(bad), 5L), "'", collapse = ", ")), call. = FALSE)
-    ids[is.na(ids)] <- 0L
-    ids - 1L
+    # A factor and a number need one lookup per distinct value, not one per row.
+    ids <- if (is.factor(x)) (match(levels(x), levs) - 1L)[as.integer(x)]
+           else if (num) {
+             u <- unique(x)
+             (match(signif(u, 15), key, incomparables = NA) - 1L)[match(x, u)]
+           } else match(as.character(x), levs) - 1L
+    if (anyNA(ids)) {
+      out <- which(is.na(ids))
+      bad <- as.character(x[out])
+      bad <- bad[!is.na(bad) & !is.na(col)[out]]  # is.na(col): NaN; is.na(bad): NA as a factor level
+      if (length(bad) > 0L)
+        stop(sprintf("leafblower: variable '%s': %d row(s) have a value without a target: %s", v, length(bad),
+                     paste0("'", utils::head(unique(bad), 5L), "'", collapse = ", ")), call. = FALSE)
+      ids[out] <- -1L
+    }
+    ids
   })
 }
 

@@ -31,3 +31,27 @@ test_that("max_iterations and verbose reject values that are no usable integer",
 test_that("weighted_pct joins numbers with the same text", {
   expect_equal(weighted_pct(c(.1 + .2, .3, 1), c(1, 1, 2)), c("0.3" = .5, "1" = .5))
 })
+
+test_that("every column type gets the category of its value, and -1 where it is missing", {
+  ids <- function(x, t) { d <- data.frame(row = seq_along(x)); d$v <- x; .level_ids(d, list(v = t))$v }
+  n3 <- c("1" = .4, "2" = .4, "0.3" = .2)
+  labelled <- function(x) structure(x, labels = c(yes = x[1]), class = c("haven_labelled", "vctrs_vctr", typeof(x)))
+  expect_identical(ids(c(1, 2, NA, NaN, .1 + .2, 2), n3), c(0L, 1L, -1L, -1L, 2L, 1L))
+  expect_identical(ids(c(2L, NA, 1L), n3), c(1L, -1L, 0L))
+  expect_identical(ids(labelled(c(2, 1, NA)), n3), c(1L, 0L, -1L))
+  expect_identical(ids(labelled(c(1e5, 1)), c("100000" = .5, "1" = .5)), 0:1)  # as text it was "1e+05"
+  ab <- c(a = .5, b = .5)
+  expect_identical(ids(labelled(c("b", "a", NA)), ab), c(1L, 0L, -1L))
+  expect_identical(ids(addNA(factor(c("a", NA, "b"))), ab), c(0L, -1L, 1L))
+  expect_identical(ids(factor(c("a", "b"), c("b", "unused", "a")), ab), 0:1)
+  expect_error(ids(c(1, 9, NaN, 9, 8), n3), "3 row(s) have a value without a target: '9', '8'", fixed = TRUE)
+  expect_error(ids(addNA(factor(c("a", "q", NA, "q"))), ab), "2 row(s) have a value without a target: 'q'", fixed = TRUE)
+})
+
+test_that("SPSS missing codes count as missing", {
+  # The package haven has such a method for its class haven_labelled_spss.
+  registerS3method("is.na", "lbw_test_spss", function(x) is.na(unclass(x)) | unclass(x) == 9)
+  d <- data.frame(row = 1:3)
+  d$v <- structure(c(1, 2, 9), class = c("lbw_test_spss", "haven_labelled"))
+  expect_identical(.level_ids(d, list(v = c("1" = .5, "2" = .5)))$v, c(0L, 1L, -1L))
+})
