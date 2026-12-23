@@ -1464,10 +1464,15 @@ struct BestExit {
           extra(metric == CalibMetric::CHI2 || metric == CalibMetric::GRAKE_NORM), design_left(start && !l1),
           st_(st), sum_A_(sum_A), Y_(ct_.M_cell), idx_(ct_.M_cell) {
         compute_cell_bounds(ct, st.min_weight, resolve_hi(st), st.bounds_mode, L, U);
-        const std::vector<double>& X = start ? *start : D;
-        score(X);
+        const std::vector<double>* X = start ? start : &D;
+        score(*X);
+        if (start && std::isinf(cm.errRp)) {  // a start without weight in a margin gives way to the design weights
+            X = &D;
+            score(D);
+            design_left = false;
+        }
         best.best_iter    = 0;
-        best.best_weights = X;
+        best.best_weights = *X;
         const double v = select_metric(metric, cm);
         if (!l1 && W > 0.0 && std::isfinite(v) && wins(v)) best.best_metric = v;
     }
@@ -1562,10 +1567,8 @@ struct FlatFit {
 inline double return_best(CalibState& st, BestExit& be, CalibResult& base,
                           int& n_bounds_violated, int& n_bounds_clamped, bool history = true,
                           std::vector<double>* design_out = nullptr) {
-    // A run that misses its tolerance returns no worse fit than the design weights. A solver that must not return
-    // them (design_left) does so only when each of its candidates leaves a margin without weight.
-    if ((be.design_left || (!be.l1 && !std::isfinite(be.best.best_metric))) &&
-        !(be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)))
+    // A run that misses its tolerance returns no worse fit than the design weights.
+    if (be.design_left && !(be.best.best_metric < convergence_abs_tol(st.convergence_cfg, st.tol_abs)))
         be.offer(be.D, 0);
     const std::vector<double>& X = be.best.best_weights;
     base.best_error         = be.best.best_metric;

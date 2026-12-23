@@ -40,3 +40,18 @@ def test_no_method_fits_worse_than_the_design_weights_but_greg_keeps_a_target_of
         assert np.allclose(r["weights"], [2, 0])
     else:
         assert r["result"][field] <= design * (1 + 1e-9)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_oris_goes_on_from_the_design_weights_when_its_start_empties_a_margin():
+    # The category with target 0 holds all rows with a value in a.
+    data = pd.DataFrame({"a": ["x", "y", None, None], "b": ["p", "p", "q", "q"]})
+    targets = {"a": {"x": .5, "y": .5}, "b": {"p": 0., "q": 1.}}
+
+    def run(metric):
+        r = harvest(data, targets, method="oris", max_weight=4, attach_weights=False,
+                    convergence={"metric": metric, "absolute": 1e-8})
+        return r["weights"], r["result"]["status"]
+
+    assert run("l1_weight")[0][:2].sum() > 0
+    assert run("marginal_kl")[1] == 0
