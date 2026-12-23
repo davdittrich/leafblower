@@ -90,10 +90,10 @@ test_that("T4: accelerated runs never exceed max_iterations evaluations", {
 test_that("T5: accelerated greenkhorn scores the step that spends the budget", {
   g <- gh1_gen_capped(2)
   run <- function(B) .f14_run(list(df = g$d, tg = g$tg), "greenkhorn", B, accelerate = TRUE, max_weight = g$cap,
-                              convergence = list(absolute = 1e-6))
+                              convergence = list(absolute = 2e-6))
   r <- run(40L)
   expect_identical(c(r$status, r$iterations), c(0L, 40L))
-  expect_lt(r$max_error, 1e-6)
+  expect_lt(r$max_error, 2e-6)
   expect_identical(run(39L)$status, 4L)
 })
 

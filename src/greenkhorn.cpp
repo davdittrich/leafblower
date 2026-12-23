@@ -86,19 +86,23 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     const double z_max = std::exp(kLogRange), z_min = 1.0 / z_max;
     bool held = false;
     std::vector<double> log_Z(M);
-    const auto load_Z = [&] {
-        for (int c = 0; c < M; c++) log_Z[c] = log_D[c] + lam[n_cats_total];
+    // Adds the category factors of v to `out`, per cell.
+    const auto add_factors = [&](const std::vector<double>& v, std::vector<double>& out) {
         for (int k = 0; k < K; k++) {
-            const double* f = lam.data() + cat_offset[k];
+            const double* f = v.data() + cat_offset[k];
             for (int c = 0; c < M; c++) {
                 const int g = ct.g_per_cell[k][c];
-                if (g >= 0 && g < st.cat_counts[k]) log_Z[c] += f[g];
+                if (g >= 0 && g < st.cat_counts[k]) out[c] += f[g];
             }
             if (!na_cells[k].empty()) {
                 const double s = std::inner_product(f, f + st.cat_counts[k], st.targets[k], 0.0);
-                for (int c : na_cells[k]) log_Z[c] += s;
+                for (int c : na_cells[k]) out[c] += s;
             }
         }
+    };
+    const auto load_Z = [&] {
+        for (int c = 0; c < M; c++) log_Z[c] = log_D[c] + lam[n_cats_total];
+        add_factors(lam, log_Z);
         lbw::bulk_exp_clipped(log_Z.data(), Z.data(), M, kLogRange);
         held = false;
         for (int c = 0; c < M; c++) {
@@ -106,8 +110,10 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
             else held |= std::fabs(log_Z[c]) > kLogRange;
         }
     };
+    bool stale = false;  // X was formed from a held Z, so it can differ from the masses of lam
     const auto rebuild = [&] {
         load_Z();
+        stale = false;
         for (int c = 0; c < M; c++) X[c] = std::clamp(Z[c], L_cell[c], U_cell[c]);
         refresh();
     };
@@ -222,13 +228,13 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
                                 L_cell.data(), U_cell.data(), g_total, nullptr, &m);
         for (int c = 0; c < M; c++) scale_Z(c, m);
         lam[n_cats_total] += std::log(m);
-        if (held) load_Z();  // X stays the projection: its total is n
+        if (held) { load_Z(); stale = true; }  // X stays the projection: its total is n
         refresh();
     };
 
     // accelerate: SRAA on lam. F(lam) = K greedy steps from lam. Without a solution the factors
     // grow, and an unbounded extrapolation takes them to 1e15, where rounding hides a step. So an
-    // extrapolated factor stays within the range of Z.
+    // extrapolated factor stays within the range of Z. Plain steps have no such bound.
     bool accel = st.accelerate > 0;
     lbw::SRAAState sraa;
     std::vector<double> lam_lo, lam_hi;
@@ -237,14 +243,93 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         lam_lo.assign(lam.size(), -kLogRange);
         lam_hi.assign(lam.size(), kLogRange);
     }
+    // GH1-F113: the greedy steps maximize the dual h of the capped problem, so a trial is kept only when
+    // its h is above that of the plain step (`from`). The metric cannot judge this: it is flat while a
+    // tiny cell grows, and a trial that undoes the plain steps then looks equal. With d = lam - from,
+    //   h(lam) - h(from) = slope + sum_c gap_c,
+    //   slope = d_total (n - W) + sum_kj d_kj (t_kj (n - na_k) - S_kj), the slope of h at lam along d,
+    //   gap_c = the integral of clamp(e^s, L, U) - X_c over s, from the log mass at lam to that at `from`.
+    // No gap_c is negative, because h is concave. Two values of h are never subtracted: near the
+    // solution rounding would decide the sign.
+    std::vector<double> log_L, log_U, d(accel ? lam.size() : 0);
+    double log_D_max = 0.0;
+    if (accel) {
+        log_L.resize(M);
+        log_U.resize(M);
+        for (int c = 0; c < M; c++) {
+            log_L[c] = std::log(L_cell[c]);
+            log_U[c] = std::log(U_cell[c]);
+            if (log_D[c] != kNoMass) log_D_max = std::max(log_D_max, std::fabs(log_D[c]));
+        }
+    }
+    const auto dual_above = [&](const std::vector<double>& from) {
+        if (stale) rebuild();
+        for (std::size_t i = 0; i < d.size(); i++) d[i] = lam[i] - from[i];
+        const double d_total = d[n_cats_total];
+        double slope = d_total * (n_mass - W), size = std::fabs(d_total) * (n_mass + W);
+        // They bound the sum of the factors of a cell, and of their changes.
+        double reach = log_D_max + std::fabs(lam[n_cats_total]), d_reach = std::fabs(d_total);
+        for (int k = 0; k < K; k++) {
+            double f_max = 0.0, d_max = 0.0;
+            for (int j = 0; j < st.cat_counts[k]; j++) {
+                const int i = cat_offset[k] + j;
+                const double t = st.targets[k][j];
+                slope += d[i] * (t * (n_mass - na[k]) - S[i]);
+                size += std::fabs(d[i]) * (t * (n_mass + na[k]) + S[i]);
+                f_max = std::max(f_max, std::fabs(lam[i]));
+                d_max = std::max(d_max, std::fabs(d[i]));
+            }
+            reach += f_max;
+            d_reach += d_max;
+        }
+        // Rounding bound: a mass is the exp of a sum of factors, so its relative error is at most
+        // eps, and so is that of every sum here. An error e of a log mass moves gap_c by at most
+        // e d_reach max(X_c at lam, X_c at from).
+        const double eps = std::numeric_limits<double>::epsilon() *
+                           (M + n_cats_total + 8.0 + (K + n_cats_total) * (reach + d_reach));
+        if (slope > eps * size) return true;  // the gaps only add to it
+
+        // Per cell: z = the change of the log mass from `from` to lam. On the way back, r is the
+        // part inside the box, which ends at the log mass b, and rest the part beyond that bound.
+        std::vector<double>&r = z, &b = x, &rest = l, &X_from = u;
+        if (!held) lbw::bulk_log(Z.data(), log_Z.data(), M);  // held: load_Z has just formed log_Z
+        std::fill(z.begin(), z.end(), d_total);
+        add_factors(d, z);
+        for (int c = 0; c < M; c++) {
+            const double E = log_Z[c], E_from = E - z[c];
+            const double a = std::min(std::max(E, log_L[c]), log_U[c]);
+            b[c] = std::min(std::max(E_from, log_L[c]), log_U[c]);
+            rest[c] = E_from - b[c];
+            r[c] = a == E && b[c] == E_from ? -z[c] : b[c] - a;
+        }
+        lbw::bulk_exp_clipped(b.data(), X_from.data(), M, kLogRange);
+        double gain = slope, mass = 0.0;
+        for (int c = 0; c < M; c++) {
+            // rise = X_from - X, bend = X (e^r - 1 - r); by series where the subtraction cancels.
+            const double v = r[c];
+            double q = 0.0;
+            for (int i = 15; i >= 2; i--) q = (1.0 + q * v) / i;  // q v^2 = (e^v - 1 - v) (i = 2 last)
+            const double series = X[c] * q * v * v;
+            const bool small = std::fabs(v) < 0.5;
+            const double rise = small ? X[c] * v + series : X_from[c] - X[c];
+            const double bend = small ? series : rise - X[c] * v;
+            const bool live = log_D[c] != kNoMass;
+            gain += live ? bend + rise * rest[c] : 0.0;
+            mass += live ? std::max(X[c], X_from[c]) : 0.0;
+        }
+        return gain > eps * (size + d_reach * mass);
+    };
     int n_evals = 0;
+    // The value that sraa_step compares: 0 for the plain step, 1 for a trial to reject.
     auto f_eval = [&](std::vector<double>& v) -> double {
+        const bool trial = &v == &sraa.scratch;
         std::swap(lam, v);
         rebuild();
         for (int i = 0; i < K; i++) greenkhorn_step();
         be.offer(X, ++n_evals);
+        const bool keep = !trial || dual_above(sraa.F_cur);
         std::swap(lam, v);
-        return lbw::select_metric(be.metric, be.cm);
+        return keep ? 0.0 : 1.0;
     };
 
     constexpr int kErrCheckInterval = 10;

@@ -78,8 +78,8 @@ struct SRAAState {
 
 // sraa_step: one AA super-step.
 // f_eval: (std::vector<double>&) -> double
-//   Modifies Xv in-place (K steps), returns the value the safeguard compares: the selected
-//   metric (Xv holds log factors, not cell masses).
+//   Modifies Xv in-place (K steps; Xv holds log factors, not cell masses), returns the value the
+//   safeguard compares: 0, or 1 for a trial that the dual rejects.
 //   INVARIANT: must receive state.F_cur or state.scratch, NEVER the outer X.
 // X is updated in-place via std::swap (O(1)).
 // evals_left: f_evals the caller may still spend (>= 1); the step never takes more.

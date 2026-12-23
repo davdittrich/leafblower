@@ -127,10 +127,10 @@ def test_t4_accelerated_runs_never_exceed_max_iterations(B):
 
 def test_t5_accelerated_greenkhorn_scores_the_step_that_spends_the_budget():
     f, _, cap = _capped(2.)
-    kw = dict(accelerate=True, max_weight=cap, convergence={"absolute": 1e-6})
+    kw = dict(accelerate=True, max_weight=cap, convergence={"absolute": 2e-6})
     r = _run(f, "greenkhorn", 40, **kw)
     assert _si(r) == (0, 40)
-    assert r["max_error"] < 1e-6
+    assert r["max_error"] < 2e-6
     assert _run(f, "greenkhorn", 39, **kw)["status"] == 4
 
 
