@@ -85,10 +85,10 @@ def _parse_convergence(conv):
 
     Mirrors R's parse_convergence() logic exactly:
       - Default: improvement + tol=0.001
-      - 'improvement' key: improvement rule, tol = improvement value
-      - 'pct' key: l1_weight + plateau rule, tol = pct value
-      - 'absolute' key alone: threshold rule, tol = absolute value
-      - 'metric'/'rule'/'tol' keys override the derived defaults
+      - 'improvement' key: improvement rule, relative tolerance = its value
+      - 'pct' key: l1_weight + plateau rule, relative tolerance = its value
+      - 'absolute' key: absolute tolerance = its value; alone, the threshold rule
+      - 'metric'/'rule' override the derived defaults; 'tol' sets the tolerance that the rule uses
       - no metric named (and no 'pct'): -1, the core picks the default of the method
     """
     if conv is None:
@@ -106,19 +106,16 @@ def _parse_convergence(conv):
             "convergence: 'improvement' and 'absolute' cannot be combined without "
             "'stop_when'. Use stop_when='any' (fire on either) or 'all' (require both).")
 
-    if explicit_impr:
-        default_metric, default_rule, default_tol = None, "improvement", float(conv["improvement"])
-    elif explicit_pct:
-        default_metric, default_rule, default_tol = "l1_weight", "plateau", float(conv["pct"])
-    elif not explicit_abs:
-        default_metric, default_rule, default_tol = None, "improvement", 0.001
-    else:
-        default_metric, default_rule, default_tol = None, "threshold", float(conv["absolute"])
+    default_metric = "l1_weight" if explicit_pct and not explicit_impr else None
+    default_rule = ("improvement" if explicit_impr else "plateau" if explicit_pct
+                    else "threshold" if explicit_abs else "improvement")
+    # absolute sets only the absolute tolerance, improvement and pct only the relative one
+    pct_tol = (float(conv["improvement"]) if explicit_impr else float(conv["pct"]) if explicit_pct
+               else 0.0 if explicit_abs else 0.001)
+    absolute_tol = float(conv.get("absolute", 0.0))
 
     metric_str    = conv.get("metric", default_metric)
     rule_str      = conv.get("rule", default_rule)
-    tol           = float(conv.get("tol", default_tol))
-    abs_tol_raw   = float(conv.get("absolute", 0.0))
     stop_when_str = conv.get("stop_when", "any")
 
     # a missing key leaves the choice to the core; an explicit None is an error
@@ -129,12 +126,13 @@ def _parse_convergence(conv):
     if stop_when_str not in _STOP_WHEN_MAP:
         raise ValueError(f"stop_when must be 'any' or 'all'")
 
-    if rule_str == "threshold":
-        pct_tol      = 0.0
-        absolute_tol = tol
-    else:
-        pct_tol      = tol
-        absolute_tol = abs_tol_raw
+    # tol sets the one that the rule uses
+    if "tol" in conv:
+        tol = float(conv["tol"])
+        if rule_str == "threshold":
+            pct_tol, absolute_tol = 0.0, tol
+        else:
+            pct_tol = tol
 
     # CR-F9b (5ye4.15): mirror R harvest.R:1021-1030 — the plateau rule's tol lives
     # in (0,1); enforce it on BOTH the explicit `tol` and the `pct` shorthand entry

@@ -1,5 +1,9 @@
 # leafblower 0.1.2
 
+* Python reads `convergence` as R does. `absolute` sets only the absolute tolerance, `improvement` and `pct` only the
+  relative one, and `tol` the one that the rule uses. Before, Python put the value of a shorthand into the tolerance
+  of the named rule: `{"absolute": x, "rule": "improvement"}` set the relative tolerance to `x`.
+
 * BREAKING: a run that names no metric now always uses the default metric of its method: `"marginal_kl"` for `"oris"`,
   `"raking"`, `"sinkhorn"`, `"greenkhorn"`, `"newton_kl"` and `"auto"`, `"chi2"` for `"greg"`, `"max_err"` for
   `"chebyshev"` and `"logit"`. Before, the shorthands `convergence = list(absolute = )` and
