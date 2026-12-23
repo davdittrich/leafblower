@@ -27,6 +27,7 @@ typedef enum { RK_SCHED_ROUND_ROBIN = 0, RK_SCHED_GREEDY = 1 } rk_scheduler_t;
 #define RK_ERR_BUDGET   4  /* max_iterations spent before the convergence criterion was met */
 #define RK_ERR_STALL    5  /* stopped early without progress; the selected metric misses its tolerance */
 #define RK_ERR_BEST_REACHED 6  /* oris: stopped before the budget; best candidate reached, misses the tolerance */
+#define RK_ERR_INTERRUPTED  7  /* poll_fn asked for a stop; the weights are undefined */
 
 /* ── Algorithm selector ── */
 typedef enum {
@@ -72,6 +73,9 @@ typedef struct {
     double          ridge_lambda;       /* Tikhonov ridge on dual λ; 0.0 = off.
                                           * newton_kl: added to the Hessian diagonal before scaling and Cholesky.
                                           * No other solver reads it. */
+    int             (*poll_fn)(void* ctx);  /* NULL, or called at most every .1 s; a return != 0 ends the run with
+                                             * RK_ERR_INTERRUPTED. It must return: no longjmp, no exception */
+    void*           poll_ctx;
 } rk_params_t;
 
 /* ── Result ── */
@@ -154,14 +158,15 @@ void rk_result_init(rk_result_t* r);
  *                a return before the solve leaves the buffer as passed.
  *                on output = calibrated weights. They sum to n within rounding
  *                (n * gamma_{4n+17}, gamma_k = k u / (1 - k u), u = 2^-53) for every
- *                status except RK_ERR_INFEAS, RK_ERR_BADARG and non-finite weights
+ *                status except RK_ERR_INFEAS, RK_ERR_BADARG, RK_ERR_INTERRUPTED and
+ *                non-finite weights
  *   group_ids  : [K] array of pointers; group_ids[k][i] in {-1, 0..cat_counts[k]-1}
  *   cat_counts : [K] number of categories per margin
  *   targets    : [K] array of pointers; targets[k][j] = target proportion for cat j
  *   params     : calibration parameters (NULL = use defaults)
  *   result     : output result struct (NULL = ignore)
  * Returns one of: RK_OK, RK_ERR_NOCONV, RK_ERR_INFEAS, RK_ERR_BADARG,
- * RK_ERR_BUDGET (max_iterations spent before the criterion was met), RK_ERR_STALL
+ * RK_ERR_INTERRUPTED (poll_fn), RK_ERR_BUDGET (max_iterations spent before the criterion was met), RK_ERR_STALL
  * (stopped early without progress) or RK_ERR_BEST_REACHED (oris:
  * stopped before the budget; the best candidate is returned and misses the
  * tolerance). The solver's status is returned unchanged, except that the shared exit

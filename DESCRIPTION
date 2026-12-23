@@ -15,6 +15,7 @@ License: MIT + file LICENSE
 Encoding: UTF-8
 NeedsCompilation: yes
 SystemRequirements: C++17 compiler
+Depends: R (>= 4.0.0)
 Imports: stats
 Suggests: testthat (>= 3.0.0), bench, survey, PracTools (>= 1.4.0),
     arrow, callr, jsonlite, withr

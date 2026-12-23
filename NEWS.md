@@ -13,6 +13,10 @@
 * `weight_column` must be one non-empty string. Before, `weight_column = 1` replaced the first data column in R, and
   `None` added a column named `nan` in Python.
 
+* Ctrl-C stops a run in R and Python, usually within .1 seconds. Before, a long run ended only with its session.
+  `setTimeLimit()` in R and signal handlers in Python work, too. With `verbose` set, an interrupt in R could leak the
+  memory of the run.
+
 * Python accepts `method="auto"`, as R does. The Python result has the names of the R result: `algorithm_used` is the
   name of the method, not its number. `convergence_used["solver_objective"]` replaces `["objective"]`. The fields
   `convergence_metric`, `convergence_rule`, `convergence_tol`, `convergence_iter` and `convergence_solver_objective`,

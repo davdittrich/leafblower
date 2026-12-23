@@ -9,20 +9,20 @@
 
 namespace py = pybind11;
 
-// GIL is RELEASED during rk_calibrate(); py_log_trampoline reacquires via
-// gil_scoped_acquire when the log callback fires.
+// The GIL is released during rk_calibrate(); both callbacks take it back. A KeyboardInterrupt or SystemExit stays set as
+// the Python error of this thread, and calibrate() raises it.
 static void py_log_trampoline(const char* msg, void* ctx) {
     py::gil_scoped_acquire gil;
-    PyObject* callable = reinterpret_cast<PyObject*>(ctx);
-    if (callable && PyCallable_Check(callable)) {
-        PyObject* str = PyUnicode_FromString(msg);
-        if (str) {
-            PyObject* res = PyObject_CallOneArg(callable, str);
-            if (!res) PyErr_Clear();  // log failure must not abort calibration
-            Py_XDECREF(res);
-            Py_DECREF(str);
-        }
-    }
+    if (PyErr_Occurred()) return;
+    PyObject* str = PyUnicode_FromString(msg);
+    PyObject* res = str ? PyObject_CallOneArg(static_cast<PyObject*>(ctx), str) : nullptr;
+    if (!res && PyErr_ExceptionMatches(PyExc_Exception)) PyErr_Clear();  // log failure must not abort calibration
+    Py_XDECREF(res);
+    Py_XDECREF(str);
+}
+static int py_poll(void*) {
+    py::gil_scoped_acquire gil;
+    return PyErr_Occurred() || PyErr_CheckSignals() != 0;
 }
 
 PYBIND11_MODULE(_leafblower, m) {
@@ -126,12 +126,11 @@ PYBIND11_MODULE(_leafblower, m) {
             read("ridge_lambda", p.ridge_lambda);
 
             // Wire log callback if verbose and callable provided
-            PyObject* callable_ptr = nullptr;
             if (!log_callable.is_none() && p.verbose > 0) {
-                callable_ptr = log_callable.ptr();
                 p.log_fn  = py_log_trampoline;
-                p.log_ctx = callable_ptr;
+                p.log_ctx = log_callable.ptr();
             }
+            p.poll_fn = py_poll;
 
             rk_result_t result;
             rk_result_init(&result);  // sets sentinel +Inf on best_error,
@@ -147,6 +146,7 @@ PYBIND11_MODULE(_leafblower, m) {
                                   tgt_ptrs.data(),
                                   &p, &result);
             }
+            if (PyErr_Occurred()) throw py::error_already_set();
 
             // Return (status, weights_out_copy, result_dict)
             // weights_out is a NEW ndarray — never a view into input

@@ -154,6 +154,7 @@ ChebyshevResult chebyshev_ipm(CalibState& st, const std::vector<double>& w_warm_
     double W = 0.0;
     for (int c = 0; c < M; c++) W += x[c];
     for (int idle = 0; interior && !(be.best.best_metric < tol);) {
+        st.poll();
         if (by_kl) {
             double kl = 0.0, err = 0.0;
             for (int m = 0; m < nct; m++) {

@@ -122,7 +122,7 @@ void rk_result_init(rk_result_t* r) {
 // Third-party callers should NOT apply their own sum/mean normalization —
 // doing so silently invalidates bounds_mode="unit" strict-bounds guarantees,
 // because it would push weights at max_weight above it.
-// On RK_ERR_INFEAS / RK_ERR_BADARG the output weights are undefined.
+// On RK_ERR_INFEAS / RK_ERR_BADARG / RK_ERR_INTERRUPTED the output weights are undefined.
 // Input design weights may have any positive scale: dispatch_solver scales them to
 // sum n at entry; a return before the solve leaves the buffer as passed.
 LBW_NODISCARD int rk_calibrate(int n, int K,
@@ -179,7 +179,15 @@ int lbw::calibrate(int n, int K, double* weights, const int32_t** group_ids, con
 
     lbw::CalibState st;
     lbw::init_calib_state(st, n, K, *p, weights, group_ids, cat_counts, target_ptrs.data());
-    lbw::dispatch_solver(p->algorithm, st, dres);
+    try {
+        lbw::dispatch_solver(p->algorithm, st, dres);
+    } catch (const lbw::Interrupted&) {
+        if (result) {
+            result->status = RK_ERR_INTERRUPTED;
+            std::snprintf(result->message, sizeof(result->message), "interrupted");
+        }
+        return RK_ERR_INTERRUPTED;
+    }
     pack_dispatch_result_c(result, dres);
     if (result && dres.status != RK_ERR_INFEAS && dres.status != RK_ERR_BADARG) weight_quality(n, weights, *result);
     return dres.status;

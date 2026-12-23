@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -92,6 +93,9 @@ struct CalibResult {
 };
 // ── End CalibResult ───────────────────────────────────────────────────────────
 
+/// Thrown by CalibState::poll, caught by lbw::calibrate only.
+struct Interrupted {};
+
 struct CalibState {
     int n;
     int K;
@@ -114,6 +118,18 @@ struct CalibState {
     // ── End overlay config ──
     void (*log_fn)(const char* msg, void* ctx);
     void* log_ctx;
+    int (*poll_fn)(void* ctx) = nullptr;
+    void* poll_ctx = nullptr;
+    mutable std::chrono::steady_clock::time_point next_poll{};
+
+    /// Ends the run when the caller wants that. Every loop of a solver reaches it: through BestExit::score or by itself.
+    void poll() const {
+        if (!poll_fn) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_poll) return;
+        next_poll = now + std::chrono::milliseconds(100);
+        if (poll_fn(poll_ctx) != 0) throw Interrupted{};
+    }
 
     void log(const char* msg) const {
         if (verbose <= 0) return;

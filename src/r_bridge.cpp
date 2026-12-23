@@ -3,6 +3,7 @@
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
 #include <algorithm>
+#include <csetjmp>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -37,9 +38,32 @@ SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
 SEXP C_lbw_chebyshev_warm(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 }
 
-// R log trampoline: forwards CalibState.log() calls to Rprintf
-static void r_log_trampoline(const char* msg, void* /*ctx*/) {
-    Rprintf("[leafblower] %s\n", msg);
+// The calls into R during a run. Both can jump out (Rprintf checks for an interrupt, too), and a jump must not skip the
+// destructors of the core. So the jump ends here, the run ends by itself, and C_rk_calibrate continues the jump.
+struct RCalls {
+    SEXP token;           // R_MakeUnwindCont()
+    const char* msg;      // the line to print, or NULL: only check for an interrupt
+    bool jumped;
+};
+static SEXP r_call(void* p) {
+    const char* msg = static_cast<RCalls*>(p)->msg;
+    if (msg) Rprintf("[leafblower] %s\n", msg); else R_CheckUserInterrupt();
+    return R_NilValue;
+}
+static void r_call_end(void* buf, Rboolean jump) {
+    if (jump) longjmp(*static_cast<jmp_buf*>(buf), 1);
+}
+static void r_log_trampoline(const char* msg, void* ctx) {
+    RCalls* r = static_cast<RCalls*>(ctx);
+    if (r->jumped) return;
+    r->msg = msg;
+    jmp_buf buf;
+    if (setjmp(buf)) r->jumped = true;
+    else R_UnwindProtect(r_call, r, r_call_end, &buf, r->token);
+}
+static int r_poll(void* ctx) {
+    r_log_trampoline(nullptr, ctx);
+    return static_cast<RCalls*>(ctx)->jumped;
 }
 
 extern "C" {
@@ -141,7 +165,10 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     p.inner_max_iter = scalar_int(inner_max_iter_sexp, "max_iter");
     p.tol_abs        = scalar_real(tol_abs_sexp, "tol_abs");
     p.bounds_mode    = (rk_bounds_mode_t) scalar_int(bounds_mode_sexp, "bounds_mode");
+    RCalls calls = {PROTECT(R_MakeUnwindCont()), nullptr, false};
     p.log_fn         = (p.verbose > 0) ? r_log_trampoline : nullptr;
+    p.poll_fn        = r_poll;
+    p.log_ctx = p.poll_ctx = &calls;
     if (TYPEOF(scheduler_sexp) != STRSXP || LENGTH(scheduler_sexp) != 1)
         Rf_error("scheduler must be a length-1 character string");
     p.scheduler = strcmp(CHAR(STRING_ELT(scheduler_sexp, 0)), "greedy") == 0 ? RK_SCHED_GREEDY : RK_SCHED_ROUND_ROBIN;
@@ -183,8 +210,9 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     rk_result_init(&r);
     double lm_mu_final = 0.0;
     char failure[512];
-    if (!run_core(n, K, REAL(wts), group_ids, cat_counts, targets, p, r, lm_mu_final, failure))
-        Rf_error("%s", failure);
+    const bool ok = run_core(n, K, REAL(wts), group_ids, cat_counts, targets, p, r, lm_mu_final, failure);
+    if (calls.jumped) R_ContinueUnwind(calls.token);
+    if (!ok) Rf_error("%s", failure);
 
     SET_VECTOR_ELT(res, 0, Rf_ScalarInteger(r.status));
     SET_VECTOR_ELT(res, 1, Rf_ScalarInteger(r.iterations));
@@ -210,7 +238,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res, 21, Rf_ScalarReal(r.weight_kl));
     SET_VECTOR_ELT(res, 22, Rf_ScalarReal(r.design_effect));
     SET_VECTOR_ELT(res, 23, Rf_ScalarReal(r.effective_observations));
-    UNPROTECT(1);
+    UNPROTECT(2);  // calls.token, out
     return out;
 }
 

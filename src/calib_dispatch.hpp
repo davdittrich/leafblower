@@ -1433,6 +1433,7 @@ struct BestExit {
     /// has no score (cm NaN, W 0) and never wins. g0 > 0 starts the multiplier search there
     /// (kl_box_project_all), for a caller that knows it better than the last score does.
     bool score(const std::vector<double>& X, double g0 = 0.0) {
+        st_.poll();
         const int M = ct.M_cell;
         if (g0 > 0.0) g_ = g0;
         const bool scaled = bound_cell_mass(X.data(), D.data(), M, st_.n, L.data(), U.data(),
@@ -1615,6 +1616,9 @@ inline void init_calib_state(CalibState& st, int n, int K, const rk_params_t& p,
     st.bounds_mode   = p.bounds_mode;
     st.log_fn        = p.log_fn;
     st.log_ctx       = p.log_ctx;
+    st.poll_fn       = p.poll_fn;
+    st.poll_ctx      = p.poll_ctx;
+    st.next_poll     = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);  // a short run never polls
     st.scheduler     = p.scheduler == RK_SCHED_GREEDY ? SchedulerMode::GREEDY : SchedulerMode::ROUND_ROBIN;
     st.convergence_cfg.pct_tol      = p.pct_tol;
     st.convergence_cfg.absolute_tol = p.absolute_tol;
