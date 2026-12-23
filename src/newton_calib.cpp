@@ -209,6 +209,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         if (!accepted) { failed = !std::isfinite(B); break; }
         lam = trial;
         std::swap(p, q);
+        be.X_prev.swap(q.X);  // the point before this step; project() writes q anew
         be.offer(p.X, step);
         mu *= al == 1.0 ? 1.0 / 3.0 : std::min(1.0 / al, 10.0);
     }

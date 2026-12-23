@@ -1447,7 +1447,7 @@ struct BestExit {
     const CalibMetric metric;
     const bool l1, extra;
     std::vector<double> L, U;    // the exit box
-    std::vector<double> X_prev;  // l1_weight only: X one sweep before the next kept candidate
+    std::vector<double> X_prev;  // the X where the last sweep started; the solver sets it before change()
     std::vector<double> bucket;  // scratch of compute_cell_metrics
     CellMetrics cm;              // of the last score; NaN when it could not be scaled to n
     double W = 0.0;              // total of the last score; 0 when it could not be scaled to n
@@ -1466,7 +1466,6 @@ struct BestExit {
         best.best_weights = X;
         const double v = select_metric(metric, cm);
         if (!l1 && W > 0.0 && std::isfinite(v) && wins(v)) best.best_metric = v;
-        if (l1) X_prev = D;
     }
 
     /// Scores X into cm and W. False: the exit cannot scale X to total n (bound_cell_mass), so X
@@ -1500,16 +1499,17 @@ struct BestExit {
         return win;
     }
 
-    /// Keeps the X that score() just scored when it wins, and says so.
-    bool keep(const std::vector<double>& X, int step) {
+    /// The metric l1_weight, in its one definition: the change of the cell masses in the sweep from X_prev to X, over n.
+    double change(const std::vector<double>& X) const noexcept {
         double v = 0.0;
-        if (l1) {
-            for (int c = 0; c < ct.M_cell; c++) v += std::fabs(X[c] - X_prev[c]);
-            v /= static_cast<double>(st_.n);
-            X_prev = X;
-        } else {
-            v = select_metric(metric, cm);
-        }
+#pragma omp simd reduction(+:v)
+        for (int c = 0; c < ct.M_cell; c++) v += std::fabs(X[c] - X_prev[c]);
+        return v / static_cast<double>(st_.n);
+    }
+
+    /// Keeps the X of the present cm when it wins, and says so.
+    bool keep(const std::vector<double>& X, int step) {
+        const double v = select_metric(metric, cm);
         if (!(W > 0.0 && std::isfinite(v) && wins(v))) return false;
         best.best_metric = v;  // no second comparison: a tie can win with a larger v
         best.best_iter    = step;
@@ -1517,7 +1517,11 @@ struct BestExit {
         return true;
     }
 
-    bool offer(const std::vector<double>& X, int step) { score(X); return keep(X, step); }
+    bool offer(const std::vector<double>& X, int step) {
+        score(X);
+        if (l1) cm.l1 = change(X);
+        return keep(X, step);
+    }
 
     /// The cell masses of the last score: total n, inside the box.
     const std::vector<double>& exit_cells() const noexcept { return Y_; }

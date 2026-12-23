@@ -64,7 +64,7 @@ ORISResult oris_solve(CalibState& st) {
     }
 
     DualSweep s(st, ct, X_init);
-    std::vector<double> X(ct.M_cell);
+    std::vector<double> X(X_init);
 
     if (st.verbose >= 1) {
         char msg[256];
@@ -81,17 +81,11 @@ ORISResult oris_solve(CalibState& st) {
     std::deque<int> probe_queue(probe_targets.begin(), probe_targets.end());
     std::vector<std::pair<int,double>> probe_samples;
 
-    // X_prev tracks X[c] at the last convergence check for l1_weight_change.
-    // Initialized from X_init.
-    std::vector<double> X_prev(ct.M_cell);
-    for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X_init[c];
-
     // improvement/plateau rule — track active metric across kErrCheckInterval checks.
     // Initialized to +∞ so first check never triggers convergence.
     double prev_metric_for_rule = std::numeric_limits<double>::infinity();
 
     const CalibMetric metric = st.convergence_cfg.metric;
-    const bool l1_metric = (metric == CalibMetric::L1_WEIGHT);
     // GH #1 S2b, T4b: every sweep is a candidate, scored on the weights the exit would return
     // for the live X. In the start, zero-target cells sit at their lower bound, as in every sweep.
     std::vector<double> X_start = X_init;
@@ -100,6 +94,7 @@ ORISResult oris_solve(CalibState& st) {
             if (s.hold[c]) X_start[c] = s.L[c];
     MarginGroups sum_A(ct, st.K, st.cat_counts);
     BestExit be(st, ct, X_init, &X_start, &sum_A);
+    be.X_prev.resize(ct.M_cell);
 
     // GH1-F64: at `mark`, kl_refine starts from the best masses. That is the regular check where the best
     // margin KL b misses the tolerance and either fell by less than 0.1% since the last check or the stop
@@ -112,8 +107,10 @@ ORISResult oris_solve(CalibState& st) {
     const double tol_met = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
 
     for (int iter = 1; iter <= st.inner_max_iter; iter++) {
-        if (iter > 1 && over_relax(s) && l1_metric)
-            s.bound(s.X.data(), be.X_prev.data(), 0, ct.M_cell);  // the change of the next sweep counts from its own start
+        const bool check = iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter;
+        be.X_prev.swap(X);  // the sweep starts from the end of the last one
+        if (iter > 1 && over_relax(s) && (check || be.l1))
+            s.bound(s.X.data(), be.X_prev.data(), 0, ct.M_cell);  // or from the masses after the longer step
         if (s.unreachable && metric == CalibMetric::MARGINAL_KL && !(be.best.best_metric < tol_met)) {
             if (mark == 0) {
                 mark = iter - 1;
@@ -131,26 +128,16 @@ ORISResult oris_solve(CalibState& st) {
         // depends on the budget would make the candidate set depend on it too. The check below reads
         // the same score.
         be.score(X);
+        if (check || be.l1) be.cm.l1 = be.change(X);
         be.keep(X, iter);
         const CellMetrics& cm = be.cm;
 
         // Convergence check.
-        if (iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter) {
+        if (check) {
             const double errRp   = cm.errRp;
             if (be.W > 0.0) res.base.max_error = errRp;
 
-            // l1_weight = Σ|ΔX| / W_input (normalized absolute shift in cell mass).
-            double l1_weight = 0.0;
-            for (int c = 0; c < ct.M_cell; c++)
-                l1_weight += std::fabs(X[c] - X_prev[c]);
-            if (ct.W_input > 0.0) l1_weight /= ct.W_input;
-            be.cm.l1 = l1_weight;
-
-            // oris_finalize reports the other metrics from the returned weights.
-            res.base.l1_weight_change = l1_weight;    // real Σ|ΔX|/W_input
-
-            // Update X_prev AFTER computing l1_weight.
-            for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
+            res.base.l1_weight_change = cm.l1;  // oris_finalize reports the other metrics from the returned weights
 
             // Trajectory probe: capture at requested iterations (captured on the
             // nearest check-interval iter >= requested iter, since errRp is only
@@ -194,8 +181,6 @@ ORISResult oris_solve(CalibState& st) {
             }
 
             // metric + rule dispatch.
-            // Select the active metric value, apply the stopping rule, then combine
-            // with the optional secondary absolute threshold via stop_when semantics.
             {
                 // The stop predicate, shared with the other solvers.
                 bool rule_fired = false;  // a history rule fired and the sweeps miss the tolerance

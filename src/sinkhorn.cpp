@@ -54,7 +54,6 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
     std::vector<double> X_q(ct.M_cell), X_proj(ct.M_cell);
     std::vector<int> idx(ct.M_cell);  // scratch of the projection
     double g = 1.0;                   // its multiplier, the start of the next one
-    std::vector<double> X_prev(X);
     double prev_metric_for_rule = std::numeric_limits<double>::infinity();
     FlatFit fit_flat;
     const double tol = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
@@ -63,7 +62,7 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
         res.base.iterations = iter;
         const bool candidate = iter <= kErrCheckInterval || iter % kErrCheckInterval == 0;
         const bool check = iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter;
-        if (candidate && be.l1) be.X_prev = X;  // the change of this one sweep
+        if (check || (candidate && be.l1)) be.X_prev = X;
 
         if (check) std::fill(r.begin(), r.end(), 0.0);  // a skipped margin adds no factor
         // The start (entry scaling) and every projection have the total n.
@@ -130,24 +129,14 @@ SinkhornResult sinkhorn_solve(CalibState& st) {
         }
         X.swap(X_proj);
 
-        if (candidate) be.offer(X, iter);
-
+        if (!candidate && !check) continue;
+        be.score(X);
+        if (check || be.l1) be.cm.l1 = be.change(X);
+        // The last sweep of the budget is a candidate only when it ends the run with a fit.
+        if (candidate || select_metric(be.metric, be.cm) < tol) be.keep(X, iter);
         if (check) {
-            // B10: recompute W after the capacity step — X mass may have shifted
-            double W_current = 0.0;
-            for (int c = 0; c < ct.M_cell; ++c) W_current += X[c];
-            const double W = W_current;
-            auto m = lbw::compute_cell_metrics(st, ct, X, W, bucket);
-
-            double l1_sum = 0.0;
-            for (int c = 0; c < ct.M_cell; c++)
-                l1_sum += std::fabs(X[c] - X_prev[c]);
-            m.l1 = l1_sum / static_cast<double>(st.n);
-
-            res.base.l1_weight_change = m.l1;
-            for (int c = 0; c < ct.M_cell; c++) X_prev[c] = X[c];
-
-            if (lbw::check_convergence(st, m, prev_metric_for_rule, [&] {
+            res.base.l1_weight_change = be.cm.l1;
+            if (lbw::check_convergence(st, be.cm, prev_metric_for_rule, [&] {
                     return lbw::still_moving(st, ct, cat_offset, r, 1.0, L_cell, U_cell); })) {
                 lbw::mark_converged(res, iter);
                 break;

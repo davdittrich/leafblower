@@ -299,12 +299,10 @@ RakingResult raking_solve(CalibState& st) {
         be.X_prev = s.X;
         s.sweep(order, greedy ? &err : nullptr);
         be.score(s.X);
-        double l1 = 0.0;
-        for (int c = 0; c < ct.M_cell; c++) l1 += std::fabs(s.X[c] - be.X_prev[c]);
-        be.cm.l1 = l1 / s.n;
-        be.keep(s.X, iter);
-
+        be.cm.l1 = be.change(s.X);
         const bool rejected = jumped && !(be.cm.marginal_kl <= kept.marginal_kl);
+        // The run does not go on from a rejected jump: its masses can win by their fit, not by how little they moved.
+        if (!(rejected && be.l1)) be.keep(s.X, iter);
         if (rejected) {
             s.X.swap(X_kept);
             s.Z.swap(Z_kept);

@@ -206,7 +206,6 @@ GregResult greg_solve(CalibState& st) {
     evaluate(0.0);
     accept(0.0);
     BestExit be(st, ct, d, &X, &sum_A);  // every Newton iterate is a candidate
-    be.X_prev = X;
 
     double eps = kTry, eps_min = 0.1 * kRound;  // a smaller eps is lost in the rounding of N
     // N loses the light cells in the rounding of the heavy ones, so its solve is only a preconditioner.
