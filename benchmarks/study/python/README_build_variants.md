@@ -27,9 +27,9 @@ build, then reverted immediately.
   - `LBW_PORTABLE=ON`  -> `-O2` (portable)
   - `LBW_PORTABLE=OFF` (default) -> `-O3 -march=native` (native)
 - Leaves the `-mavx2` block (lines 102-104 pre-patch) untouched and
-  unconditional in both variants: `oris.cpp`, `sinkhorn.cpp`, and
-  `chebyshev.cpp` call `_mm256_*` intrinsics via `bulk_scaled_exp` whenever
-  `LBW_HAS_GLIBC_MVEC=1` (the default), and gcc refuses to inline those
+  unconditional in both variants: `bulk_log` and `bulk_exp_clipped`
+  (`src/lbw_math.hpp`) call `_mm256_*` intrinsics whenever
+  `LBW_HAS_GLIBC_MVEC=1`, and gcc refuses to inline those
   intrinsics without `-mavx2` ("target specific option mismatch"). A portable
   build that drops `-mavx2` does not compile — it is not an option.
 - Touches nothing else. No `src/`, `r_bridge.cpp`, `R/`, `python/leafblower/`,

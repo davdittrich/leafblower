@@ -1,5 +1,4 @@
 diff --git a/python/CMakeLists.txt b/python/CMakeLists.txt
-index 1d7b084..5245b5b 100644
 --- a/python/CMakeLists.txt
 +++ b/python/CMakeLists.txt
 @@ -4,6 +4,13 @@ project(leafblower_python CXX)
@@ -16,8 +15,8 @@ index 1d7b084..5245b5b 100644
  find_package(pybind11 2.11 REQUIRED)
  # If building manually: cmake -Dpybind11_DIR=$(python -m pybind11 --cmakedir) ..
  # scikit-build-core sets this automatically via pyproject.toml.
-@@ -96,9 +103,14 @@ target_link_libraries(_leafblower PRIVATE ${LAPACK_LIBRARIES})
- # via bulk_scaled_exp when LBW_HAS_GLIBC_MVEC=1 (default in lbw_config.h).
+@@ -105,7 +112,11 @@ target_link_libraries(_leafblower PRIVATE ${LAPACK_LIBRARIES})
+ # when LBW_HAS_GLIBC_MVEC=1 (probed above).
  # Without it, gcc errors "inlining failed in call to 'always_inline'
  # '_mm256_set1_pd': target specific option mismatch".
 -target_compile_options(_leafblower PRIVATE -O3)
@@ -26,6 +25,12 @@ index 1d7b084..5245b5b 100644
 +else()
 +    target_compile_options(_leafblower PRIVATE -O3 -march=native)
 +endif()
+ # Deliberate asymmetry with the R build (phase-02 SC2, leafblower-qzto): R's
+ # Makevars.in/configure set NO -O level of their own (CRAN's
+ # tools:::.check_make_vars rejects -O* in PKG_CXXFLAGS; R supplies the
+@@ -115,7 +126,8 @@ target_compile_options(_leafblower PRIVATE -O3)
+ # python/leafblower/test_solver_parity.py's header for what the R↔Python
+ # parity tolerances bound as a result.
  # -mavx2 only on x86_64; the _mm256_* intrinsics are x86-only and #ifdef-guarded
 -# (LBW_HAS_GLIBC_MVEC) so ARM/non-AVX2 builds link without it.
 +# (LBW_HAS_GLIBC_MVEC) so ARM/non-AVX2 builds link without it. Mandatory in

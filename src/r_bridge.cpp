@@ -14,7 +14,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include "logit.hpp"
 #include "cell_table.hpp"
 #include "types.hpp"
 #include "oris.hpp"
@@ -90,9 +89,6 @@ const std::unordered_map<std::string_view, rk_algorithm_t> kAlgMap = {
 } // anonymous namespace
 
 extern "C" {
-SEXP C_logit_F_at_zero(SEXP, SEXP);
-SEXP C_logit_range_check(SEXP, SEXP, SEXP);
-SEXP C_logit_Hprime_check(SEXP, SEXP, SEXP);
 SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -116,9 +112,6 @@ SEXP C_rk_design_effect(SEXP, SEXP, SEXP, SEXP, SEXP);  // defined below
 
 void R_init_leafblower(DllInfo* dll) {
     static const R_CallMethodDef call_methods[] = {
-        {"C_logit_F_at_zero",    (DL_FUNC)&C_logit_F_at_zero,    2},
-        {"C_logit_range_check",  (DL_FUNC)&C_logit_range_check,  3},
-        {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
         {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       20},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
@@ -132,40 +125,6 @@ void R_init_leafblower(DllInfo* dll) {
     };
     R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
-}
-
-// Test bridge: return F(0) for given L, U
-SEXP C_logit_F_at_zero(SEXP Lsxp, SEXP Usxp) {
-    double L = scalar_real(Lsxp, "L");
-    double U = scalar_real(Usxp, "U");
-    lbw::LinkFn fn(L, U);
-    return Rf_ScalarReal(fn.F(0.0));
-}
-
-// Test bridge: return F(u) for a vector of u values
-SEXP C_logit_range_check(SEXP Lsxp, SEXP Usxp, SEXP usxp) {
-    double L = scalar_real(Lsxp, "L");
-    double U = scalar_real(Usxp, "U");
-    int n = LENGTH(usxp);
-    SEXP out = PROTECT(Rf_allocVector(REALSXP, n));
-    lbw::LinkFn fn(L, U);
-    const double* u = REAL(usxp);
-    double* res = REAL(out);
-    for (int i = 0; i < n; i++) res[i] = fn.F(u[i]);
-    UNPROTECT(1);
-    return out;
-}
-
-// Test bridge: return |H'(u0) - F(u0)| via numerical diff (step 1e-7)
-SEXP C_logit_Hprime_check(SEXP Lsxp, SEXP Usxp, SEXP u0sxp) {
-    double L = scalar_real(Lsxp, "L");
-    double U = scalar_real(Usxp, "U");
-    double u0 = scalar_real(u0sxp, "u0");
-    double h = 1e-7;
-    lbw::LinkFn fn(L, U);
-    double Hprime_numerical = (fn.H(u0 + h) - fn.H(u0 - h)) / (2.0 * h);
-    double diff = std::fabs(Hprime_numerical - fn.F(u0));
-    return Rf_ScalarReal(diff);
 }
 
 // Main calibration bridge.

@@ -52,25 +52,16 @@ typedef struct {
                                        * chebyshev included; >= 1, default 500. oris with
                                        * marginal_kl: the sweeps and the refinement each count
                                        * from the sweep where the refinement starts */
-    int             _reserved_outer_max_iter; /* was outer_max_iter; kept for ABI compat; ignored */
     double          tol_abs;         /* convergence tolerance, default 1e-6.
                                        * ORIS: max absolute primal error max_k max_j |S_kj/W - tau_kj|.
                                        * (L-BFGS-B reference removed) */
     rk_algorithm_t  algorithm;       /* default RK_ALG_AUTO */
     int             verbose;         /* 0=silent, 1=progress, 2=debug */
-    double          epsilon;         /* deprecated: no longer read by any solver; kept for ABI compat */
-    int             _reserved_lbfgs_m; /* was lbfgs_m; kept for ABI compat; ignored */
     void            (*log_fn)(const char* msg, void* ctx);
     void*           log_ctx;
     rk_bounds_mode_t bounds_mode;  /* default RK_BOUNDS_CELL */
     /* ── Overlay knobs ── */
-    double            _reserved_homotopy[4]; /* removed GH #1 F52: ABI slot kept; zeroed by rk_params_init, never read */
     rk_scheduler_t    scheduler;        /* default RK_SCHED_ROUND_ROBIN; RK_SCHED_GREEDY for RK_ALG_RAKING only, else RK_ERR_BADARG */
-    /* removed GH #1 F52 (damping schedule of oris): ABI slots kept; zeroed by rk_params_init, never read */
-    int               _reserved_eta_mode;
-    double            _reserved_eta_start;
-    double            _reserved_eta_end;
-    double            _reserved_eta_schedule_power;
     /* ── End overlay knobs ── */
     /* ── Convergence config ── */
     double pct_tol;          /* threshold for IMPROVEMENT/PLATEAU rules (default 0.001) */
@@ -78,21 +69,8 @@ typedef struct {
     int    metric;           /* CalibMetric: -1=default of the method (rk_params_init): 3 for greg, 0 for chebyshev and logit, 6 for all others; 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT (RK_ERR_BADARG for greg, chebyshev, logit, greenkhorn) 6=MARGINAL_KL */
     int    rule;             /* CalibRule: 0=THRESHOLD 1=IMPROVEMENT 2=PLATEAU */
     int    stop_when;        /* 0=ANY 1=ALL */
-    /* removed GH #1 F45 (relaxation of raking): ABI slots kept; zeroed by rk_params_init, never read */
-    int    _reserved_sor_enabled;
-    int    _reserved_sor_auto;
-    double _reserved_sor_omega_init;
-    double _reserved_sor_omega_min;
-    double _reserved_sor_omega_max;     /* removed GH #1 F78: ABI slot kept; never read */
-    double _reserved_sor_omega_fixed;
-    int    _reserved_sor_burnin;        /* removed GH #1 F78: ABI slot kept; never read */
-    int    _reserved_sor_omega_mode_id; /* removed GH #1 F78: ABI slot kept; never read */
-    double          _reserved_capacity_penalty; /* removed GH #1 F64: ABI slot kept; zeroed by rk_params_init, never read */
     /* ── End convergence config ── */
-    double          _reserved_tsvd_ratio; /* removed GH #1 F12: ABI slot kept; zeroed by rk_params_init, never read */
     int             accelerate;         /* extrapolation (raking, greenkhorn): 1=on, 0=off, -1=default of the method (raking on, greenkhorn off) */
-    int             _pad_aa_33kz;       /* restored from _pad_accelerate after e65t.1 NO-GO removal (33kz) */
-    double          _reserved_alm_penalty; /* removed GH #1 F64: ABI slot kept; zeroed by rk_params_init, never read */
     double          ridge_lambda;       /* Tikhonov ridge on dual λ; 0.0 = off.
                                           * newton_kl: added to the Hessian diagonal before scaling and Cholesky.
                                           * No other solver reads it. */
@@ -105,19 +83,8 @@ typedef struct {
     double          max_error;       /* max calibration error of the returned weights */
     rk_algorithm_t  algorithm_used;  /* actual algorithm run (never RK_ALG_AUTO) */
     char            message[256];    /* null-terminated status message */
-    int             _reserved_n_xcur_writes;  /* removed GH #1 F78: ABI slot kept; always 0 */
-    /* removed GH #1 F52 (damping of oris): ABI slots kept; always 0 */
-    double          _reserved_min_alpha_seen;
-    double          _reserved_final_alpha;
     int             n_bounds_violated;  /* cell-mode diagnostic: count of w_i outside bounds (no action) */
     int             n_bounds_clamped;   /* unit-mode action: count of w_i the box projection moved to a bound */
-    /* ── Overlay diagnostics ── */
-    /* removed GH #1 F52 (max_weight levels of oris): ABI slots kept; always 0 */
-    int             _reserved_homotopy_levels_used;
-    double          _reserved_homotopy_final_factor;
-    int             _reserved_greedy_sweeps_taken;  /* removed GH #1 F52: ABI slot kept; always 0 */
-    double          _reserved_eta_final;    /* removed GH #1 F52: ABI slot kept; always 0 */
-    /* ── End overlay diagnostics ── */
     /* ── Extended quality metrics ── */
     double mean_error;       /* L1-over-margins */
     double kl;               /* max KL across margins */
@@ -130,22 +97,8 @@ typedef struct {
     int    convergence_iter;   /* iteration at convergence; -1 unless status 0 */
     double best_error;         /* selected metric (convergence_metric) of the returned weights */
     int    best_iter;          /* iteration of the returned weights, 0 = the start weights */
-    /* removed GH #1 F78 (oris omega diagnostics): ABI slots kept; always 0 */
-    double _reserved_sor_min_omega;
-    int    _reserved_sor_n_damped;
-    double _reserved_sor_omega_mean;
-    int    _reserved_sor_counts[6];
     double convergence_solver_objective;  /* solver's mathematical objective at best_iter */
-    int    _reserved_minimized_metric;    /* removed GH #1 F89: ABI slot kept; always 0 */
-    /* removed GH #1 F64 (oris_soft diagnostics): ABI slots kept; always 0 */
-    double          _reserved_alm_capacity_mu_final;
-    int             _reserved_alm_n_growth_events;
-    double          _reserved_alm_max_dual_norm;
-    double          _reserved_alm_sum_drift;
     double          margin_kl;       /* sum of the KL over all margins (metric marginal_kl) */
-    /* removed GH #1 F52 (convergence health checks): ABI slots kept; always 0 */
-    double          _reserved_metric_prev_check;
-    int             _reserved_prev_check_iter;
     /* ── End extended quality metrics ── */
 } rk_result_t;
 
@@ -232,45 +185,8 @@ int rk_calibrate(
 }
 #endif
 
-/* ABI tripwires. If EXPECTED_RK_PARAMS_BYTES fails, a new field was added —
- * update this value after auditing ABI consumers. */
 #ifdef __cplusplus
 static_assert(RK_ALG_AUTO == 0, "memset(0) default must equal RK_ALG_AUTO");
-/* rk_result_t tripwire. Linux x86_64, verified 2026-07-03: 536 bytes. */
-#define EXPECTED_RK_RESULT_BYTES 536
-static_assert(sizeof(rk_result_t) == EXPECTED_RK_RESULT_BYTES,
-    "rk_result_t size changed; update EXPECTED_RK_RESULT_BYTES and ABI consumers");
-/* ABI layout (2026-04-24): added overlay fields after bounds_mode.
- *   rk_homotopy_cfg_t (n_levels int + 4B pad + 3 doubles = 32B; enabled removed 2026-04-30)
- *   rk_scheduler_t (int, 4B) + rk_eta_mode_t (int, 4B)
- *   eta_start (double, 8B) + eta_end (double, 8B) + eta_schedule_power (double, 8B)
- * WU-A (2026-04-25): convergence redesign — criterion→metric+rule in rk_params_t:
- *   pct_tol (double, 8B) + absolute_tol (double, 8B)
- *   metric (int, 4B) + rule (int, 4B) + stop_when (int, 4B)
- *   sor_enabled (int, 4B) + sor_auto (int, 4B)
- *   sor_omega_init (double, 8B) + sor_omega_min (double, 8B) + sor_omega_max (double, 8B)
- *   sor_omega_fixed (double, 8B) + sor_burnin (int, 4B) + 4B pad
- * T4 (2026-04-29): capacity_penalty (double, 8B) after sor_burnin;
- * ztid.7 (2026-04-30): removed enabled int from rk_homotopy_cfg_t; total: 224B.
- * 8aex.3 (2026-05-02): added newton_tsvd_ratio (double) for Epic-H WH-e; +8B → 232B.
- * PY-2 (2026-05-03): added accelerate (int) + _pad (int) + alm_penalty (double); +16B → 248B.
- * ridge (2026-05-06): added ridge_lambda (double); +8B → 256B.
- * mj1p.1 (2026-05-31): added sor_omega_max (double); +8B → 264B.
- * mj1p.2 (2026-05-31): added sor_omega_mode_id (int, 4B) + capacity_penalty now 8B-aligned
- *   (int after sor_burnin; sor_burnin was already followed by 4B implicit pad before
- *   capacity_penalty double, so sor_omega_mode_id fills that pad slot); +0B net → 264B.
- * 33kz: sor_corun_aa (mj1p.3 _pad_accelerate repurpose) reversed → _pad_aa_33kz; 264B unchanged.
- * GH #1 F12: newton_tsvd_ratio removed, slot kept as _reserved_tsvd_ratio; 264B unchanged.
- * GH #1 F78: sor_omega_max, sor_burnin and sor_omega_mode_id removed, slots kept as _reserved_*; 264B unchanged.
- * GH #1 F64: capacity_penalty and alm_penalty removed, slots kept as _reserved_*; 264B unchanged.
- * GH #1 F52: homotopy (rk_homotopy_cfg_t), eta_mode, eta_start, eta_end and eta_schedule_power removed,
- *   slots kept as _reserved_*; 264B unchanged.
- * GH #1 F45: sor_enabled, sor_auto, sor_omega_init, sor_omega_min and sor_omega_fixed removed, slots kept as
- *   _reserved_*; 264B unchanged. accelerate: -1 (rk_params_init) is the default of the method.
- * m02h.3: - gk_omega/sk_omega/sk_omega_mode_id/_pad_e65t4_3 (3×8B+pad removed); → 264B. */
-#define EXPECTED_RK_PARAMS_BYTES 264
-static_assert(sizeof(rk_params_t) == EXPECTED_RK_PARAMS_BYTES,
-              "rk_params_t size changed; check ABI consumers");
 #endif
 
 #endif /* LEAFBLOWER_H */

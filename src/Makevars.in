@@ -16,4 +16,4 @@ PKG_CXXFLAGS = @CXXFLAGS_STD@ @OMP_FLAGS@ @SIMD_FLAGS@ @MAVX2_FLAG@ -I. -DSTRICT
 PKG_LIBS = @MVEC_LIBS@ $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)
 # DECORATIVE ONLY: R auto-globs src/*.cpp and IGNORES this list (no build rule
 # references PKG_SOURCES). Kept in sync with `ls src/*.cpp` for documentation.
-PKG_SOURCES = c_api.cpp logit.cpp oris.cpp oris_trajectory.cpp oris_finalize.cpp cell_table.cpp r_bridge.cpp calib_validate.cpp sinkhorn.cpp calib_linalg.cpp greg.cpp chebyshev.cpp greenkhorn.cpp logit_calib.cpp newton_calib.cpp design_effect.cpp validation.cpp raking.cpp
+PKG_SOURCES = c_api.cpp oris.cpp oris_trajectory.cpp oris_finalize.cpp cell_table.cpp r_bridge.cpp calib_validate.cpp sinkhorn.cpp calib_linalg.cpp greg.cpp chebyshev.cpp greenkhorn.cpp logit_calib.cpp newton_calib.cpp design_effect.cpp validation.cpp raking.cpp

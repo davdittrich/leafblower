@@ -52,8 +52,6 @@ void rk_params_init(rk_params_t* p) {
     p->tol_abs       = 1e-6;
     p->algorithm     = RK_ALG_AUTO;
     p->verbose       = 0;
-    p->epsilon       = 0.0;   /* deprecated: not read by any solver; see leafblower.h */
-    p->_reserved_lbfgs_m = 0;
     p->log_fn        = nullptr;
     p->log_ctx       = nullptr;
     p->bounds_mode   = RK_BOUNDS_CELL;  /* explicit for clarity; memset=0 already gives this */
@@ -63,10 +61,7 @@ void rk_params_init(rk_params_t* p) {
     p->metric                  = -1; /* the default of the method */
     p->rule                    = 1;  /* IMPROVEMENT */
     p->stop_when               = 0;  /* ANY */
-    p->_reserved_sor_enabled = p->_reserved_sor_auto = 0;
-    p->_reserved_sor_omega_init = p->_reserved_sor_omega_min = p->_reserved_sor_omega_fixed = 0.0;
     p->accelerate              = -1;   /* the default of the method */
-    p->_pad_aa_33kz            = 0;
     p->ridge_lambda            = 0.0;   /* Tikhonov ridge on dual λ; 0.0 = off */
 }
 

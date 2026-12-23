@@ -472,7 +472,6 @@ def harvest(
         "tol_abs":        absolute_tol if absolute_tol > 0.0 else 1e-6,
         "verbose":        verbose,
         "algorithm":      alg_int,
-        "epsilon":        0.05,
         "bounds_mode":    _bounds_mode_int,
         # Convergence config (WU-G)
         "pct_tol":        pct_tol,
