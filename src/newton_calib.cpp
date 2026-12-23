@@ -64,15 +64,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     }
     for (int c = 0; c < M; c++) base[c] = top_d[c] > 0.0 ? std::log(top_d[c]) : 0.0;
 
-    auto to_cells = [&](const std::vector<double>& a, std::vector<double>& out) {
-        std::fill(out.begin(), out.end(), 0.0);
-        for (int k = 0; k < K; k++) {
-            const int* g = ct.g_per_cell[k].data();
-            const double* ak = a.data() + off[k];
-            double* p = out.data();
-            for (int c = 0; c < M; c++) p[c] += g[c] >= 0 ? ak[g[c]] : 0.0;
-        }
-    };
+    MarginGroups sum_A(ct, K, st.cat_counts);
     auto sum_cells = [&](const std::vector<double>& y, std::vector<double>& Y) {
         if (!unit) { Y = y; return; }
         std::fill(Y.begin(), Y.end(), 0.0);
@@ -98,7 +90,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     auto project = [&](const std::vector<double>& l, double nu0, Point& p) {
         mult = l;
         row_multipliers(st, ct, off.data(), mult.data());
-        to_cells(mult, u);
+        sum_A.spread(0.0, mult.data(), u.data());
         for (int c = 0; c < M; c++) u[c] += nu0 + base[c];
         bulk_exp_clipped(u.data(), e.data(), M, 700.0);
         for (int i = 0; i < m; i++) v[i] = d[i] > 0.0 ? std::max(d[i] * e[unit ? ct.cell_of[i] : i], kTiny) : 0.0;
@@ -111,7 +103,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     Point p, q;
     p.x.resize(m); p.X.resize(M); q = p;
     project(lam, 0.0, p);
-    BestExit be(st, ct, D, &p.X);
+    BestExit be(st, ct, D, &p.X, &sum_A);
     be.X_prev = p.X;
     // The step reads the shares of the last score, the ones that the exit reports.
     const double* S = be.bucket.data();
@@ -166,11 +158,10 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         // margin with missing rows is S_j - t_j D, and normal_rows gives the covariance of these rows.
         // It stays positive, so that a category whose mass is all at a bound still gets a step.
         // f (1 - f / W) = f f_rest / W, with f_rest = the free mass outside the category.
-        if (const int rc = compute_normal_equations(ct, F.data(), H.data(), off.data(), K, nn); rc != RK_OK) {
+        if (const int rc = sum_A.normal_equations(F.data(), H.data(), nn, f.data()); rc != RK_OK) {
             res.base.status = rc;
             return res;
         }
-        aggregate_all_margins(st, ct, F.data(), f.data(), f.data() + nc);
         outside(f, f_rest);
         normal_rows(st, ct, off.data(), H.data(), nn, f.data(), var.data(), W);
         for (int k = 0; k < K; k++) for (int a = off[k]; a < off[k + 1]; a++)
@@ -188,7 +179,7 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
         cholesky_solve(H.data(), nn, dl.data());
         double gd = 0.0, s_min = DBL_MAX, s_max = -DBL_MAX;
         for (int a = 0; a < nc; a++) { dl[a] *= sc[a]; gd += G[a] * dl[a]; }
-        to_cells(dl, s);
+        sum_A.spread(0.0, dl.data(), s.data());
         for (int c = 0; c < M; c++) if (D[c] > 0.0) { s_min = std::min(s_min, s[c]); s_max = std::max(s_max, s[c]); }
         if (!std::isfinite(gd) || !std::isfinite(s_max - s_min)) { failed = true; break; }
 

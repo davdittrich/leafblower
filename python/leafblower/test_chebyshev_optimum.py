@@ -76,3 +76,17 @@ def test_short_first_steps_do_not_end_the_run():
     r = harvest(data, targets, method="chebyshev", min_weight=0, max_weight=20, max_iterations=500,
                 attach_weights=False, convergence={"metric": "max_err", "absolute": 1e-9})["result"]
     assert r["max_error"] == pytest.approx(0.0322032448, rel=1e-5)
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("counts, x, y, err, kl", [
+    ((2, 3, 1, 3, 1, 1, 5, 6, 3), (.5, .1, .4), (.6, .3, .1), .24, .25333459),
+    ((2, 6, 1, 3, 1, 6, 5, 2, 2), (.1, .2, .7), (.5, .2, .3), .2178571429, .13401882)])
+def test_the_margin_kl_is_lowest_at_the_smallest_max_error(counts, x, y, err, kl):
+    # GH1-F115: counts are the rows per cell of x by y; err and the lowest KL at it are from clarabel.
+    data = {"x": np.repeat(np.tile(["a", "b", "c"], 3), counts), "y": np.repeat(np.repeat(["s", "t", "u"], 3), counts)}
+    r = harvest(data, {"x": dict(zip("abc", x)), "y": dict(zip("stu", y))}, method="chebyshev", max_weight=1.5,
+                attach_weights=False)["result"]
+    assert r["status"] == 5
+    assert r["max_error"] <= err * (1 + 1e-6)
+    assert r["margin_kl"] <= kl * 1.03

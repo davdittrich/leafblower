@@ -98,6 +98,7 @@ SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 SEXP C_kl_box_project_probe(SEXP, SEXP, SEXP, SEXP);
+SEXP C_lbw_margin_groups(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
@@ -154,6 +155,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       20},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
+        {"C_lbw_margin_groups",  (DL_FUNC)&C_lbw_margin_groups,  4},
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
         {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   7},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
@@ -774,6 +776,42 @@ struct HookState {
     }
 };
 } // namespace
+
+// test-only: lbw::MarginGroups on a table with one cell per element of the margins (0-based, -1 = missing).
+// Returns list(sums of x, sums over the missing cells, 1 + A'a, A diag(d) A', its e).
+extern "C" SEXP C_lbw_margin_groups(SEXP cells, SEXP cat_counts, SEXP x_and_d, SEXP a) {
+    if (TYPEOF(cells) != VECSXP || TYPEOF(cat_counts) != INTSXP || TYPEOF(x_and_d) != REALSXP || TYPEOF(a) != REALSXP)
+        Rf_error("cells must be a list, cat_counts integer, x_and_d and a double");
+    const int K = Rf_length(cells), M = Rf_length(x_and_d) / 2, nc = Rf_length(a);
+    if (K < 1 || K > lbw::K_MAX || Rf_length(cat_counts) != K) Rf_error("need 1 to %d margins", lbw::K_MAX);
+    int sum = 0;
+    for (int k = 0; k < K; k++) {
+        SEXP g = VECTOR_ELT(cells, k);
+        if (TYPEOF(g) != INTSXP || Rf_length(g) != M) Rf_error("each margin needs one integer per cell");
+        for (int c = 0; c < M; c++) if (INTEGER(g)[c] < -1 || INTEGER(g)[c] >= INTEGER(cat_counts)[k]) Rf_error("category out of range");
+        sum += INTEGER(cat_counts)[k];
+    }
+    if (sum != nc) Rf_error("a needs one value per category");
+    SEXP out = PROTECT(Rf_allocVector(VECSXP, 5));
+    const int size[] = {nc, K, M, nc * nc, nc + K};
+    for (int i = 0; i < 5; i++) SET_VECTOR_ELT(out, i, Rf_allocVector(REALSXP, size[i]));
+    auto part = [&](int i) { return REAL(VECTOR_ELT(out, i)); };
+    {
+        lbw::CellTable ct;
+        ct.M_cell = M;
+        for (int k = 0; k < K; k++) {
+            const int* g = INTEGER(VECTOR_ELT(cells, k));
+            ct.g_per_cell.emplace_back(g, g + M);
+            ct.has_na.push_back(std::count(g, g + M, -1) > 0);
+        }
+        lbw::MarginGroups groups(ct, K, INTEGER(cat_counts));
+        groups.sums(REAL(x_and_d), part(0), part(1));
+        groups.spread(1.0, REAL(a), part(2));
+        groups.normal_equations(REAL(x_and_d) + M, part(3), nc, part(4));
+    }
+    UNPROTECT(1);
+    return out;
+}
 
 // test-only: lbw::expand_obs on one cell table. d and cell (0-based) per row, X and D per cell.
 extern "C" SEXP C_lbw_expand_obs(SEXP d, SEXP cell, SEXP X, SEXP D) {

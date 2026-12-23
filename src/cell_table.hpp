@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <type_traits>
 #include <vector>
 #include "leafblower.h"  // rk_bounds_mode_t
 
@@ -231,6 +232,22 @@ int build_cell_table(int n, int K,
 
 // Maximum K supported (prevents unbounded key allocation).
 inline constexpr int K_MAX = 64;
+
+/// f(m) for 1 <= m <= kPass with m as a constant, so that the compiler unrolls the loops over the m margins of a pass.
+inline constexpr int kPass = 8;
+template <class F>
+inline void with_width(int m, F&& f) {
+    switch (m) {
+        case 1: f(std::integral_constant<int, 1>{}); break;
+        case 2: f(std::integral_constant<int, 2>{}); break;
+        case 3: f(std::integral_constant<int, 3>{}); break;
+        case 4: f(std::integral_constant<int, 4>{}); break;
+        case 5: f(std::integral_constant<int, 5>{}); break;
+        case 6: f(std::integral_constant<int, 6>{}); break;
+        case 7: f(std::integral_constant<int, 7>{}); break;
+        default: f(std::integral_constant<int, kPass>{});
+    }
+}
 
 /// Build cells_per_cat[k][j] = sorted list of cell indices c where g_per_cell[k][c] == j.
 /// K and cat_counts must match the CellTable that was built from the same inputs.

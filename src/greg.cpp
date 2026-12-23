@@ -180,21 +180,17 @@ GregResult greg_solve(CalibState& st) {
         side.swap(side1);
         return changed;
     };
-    std::vector<double> mult(nn), e(nn);
+    MarginGroups sum_A(ct, K, st.cat_counts);
+    std::vector<double> mult(nn), e(nn + K);
     auto spread = [&](double c0, const std::vector<double>& m_in, std::vector<double>& out) {  // c0 + A'm
         mult = m_in;
         row_multipliers(model, ct, off.data(), mult.data());
-        std::fill(out.begin(), out.end(), c0);
-        for (int k = 0; k < K; k++) {
-            const int* gk = ct.g_per_cell[k].data();
-            const double* mk = mult.data() + off[k];
-            for (int c = 0; c < M; c++) if (gk[c] >= 0) out[c] += mk[gk[c]];
-        }
+        sum_A.spread(c0, mult.data(), out.data());
     };
     v = w;
     evaluate(0.0);
     accept(0.0);
-    BestExit be(st, ct, d, &X);  // every Newton iterate is a candidate
+    BestExit be(st, ct, d, &X, &sum_A);  // every Newton iterate is a candidate
     be.X_prev = X;
 
     double eps = kTry, eps_min = 0.1 * kRound;  // a smaller eps is lost in the rounding of N
@@ -209,7 +205,7 @@ GregResult greg_solve(CalibState& st) {
     int step = 0;
     while (step < st.inner_max_iter) {
         bool ray = false;  // this step follows the multiplier change of the last round
-        aggregate_all_margins(st, ct, X.data(), S.data(), na.data());
+        sum_A.sums(X.data(), S.data(), na.data());
         double gap = 0.0, rest = 0.0;  // Pearson chi2; squared residual of the round
         set_targets();
         for (size_t i = 0; i < nn; i++) {
@@ -286,8 +282,7 @@ GregResult greg_solve(CalibState& st) {
         if (factor || ray) plain = 0.0;
         if (factor && !ray) {  // N = A D A' + eps P, scaled to a unit diagonal
             for (int c = 0; c < M; c++) D[c] = std::max(free_w[c], keep ? D[c] : 0.0);
-            compute_normal_equations(ct, D.data(), N.data(), off.data(), K, nn);
-            for (size_t i = 0; i < nn; i++) e[i] = N[i * nn + i];
+            sum_A.normal_equations(D.data(), N.data(), nn, e.data());
             normal_rows(model, ct, off.data(), N.data(), nn, e.data(), nullptr, 0.0);
             for (size_t i = 0; i < nn; i++) {
                 z[i] = e[i];

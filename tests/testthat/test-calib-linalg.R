@@ -1,11 +1,11 @@
-# Direct tests for LDLT factorization and compute_normal_equations
+# Direct tests for LDLT factorization and MarginGroups
 # Tests the implementation indirectly via greg solver (which uses LDLT internally).
 # No direct C-level test bridge; these verify LDLT correctness by checking
 # that greg achieves low margin errors on synthetic balanced problems.
 
 test_that("calib_linalg: LDLT correctness via greg on balanced 1-margin problem", {
   # Simple balanced problem: 3-level factor, uniform distribution, balanced target
-  # greg must solve the normal equations (computed via compute_normal_equations)
+  # greg must solve the normal equations (computed via MarginGroups::normal_equations)
   # using LDLT factorization. If LDLT is wrong, convergence fails or error is large.
   set.seed(42)
   n <- 300L
@@ -188,4 +188,31 @@ test_that("chebyshev: single-category margin does not crash", {
               label = "chebyshev with 1-cat margin: weights must be finite")
   expect_true(all(r >= 0),
               label = "chebyshev with 1-cat margin: weights must be non-negative")
+})
+
+test_that("the products with the category matrix equal plain sums, with missing rows", {
+  # 5 cells: every margin alone. 3,000 cells: several margins share one index. 12 margins: more than one pass of 8.
+  for (case in list(list(M = 5L, J = c(3L, 2L, 4L)), list(M = 3000L, J = c(3L, 2L, 4L, 1L, 5L, 3L)),
+                    list(M = 3000L, J = rep(3L, 12L)), list(M = 3000L, J = 2L))) {
+    set.seed(121)
+    M <- case$M
+    J <- case$J
+    cells <- lapply(seq_along(J), function(k) {
+      g <- sample.int(J[k], M, TRUE) - 1L
+      if (k %% 2L == 1L) g[runif(M) < .2] <- -1L
+      g
+    })
+    A <- do.call(rbind, lapply(seq_along(J), function(k) 1 * outer(seq_len(J[k]) - 1L, cells[[k]], `==`)))
+    miss <- do.call(rbind, lapply(cells, function(g) 1 * (g < 0L)))
+    x <- rexp(M)
+    d <- rexp(M) * sample(c(-1, 0, 1), M, TRUE, prob = c(.1, .3, .6))  # d <= 0 is left out
+    a <- rnorm(sum(J))
+    out <- .Call("C_lbw_margin_groups", cells, J, c(x, d), a, PACKAGE = "leafblower")
+    used <- pmax(d, 0)
+    expect_equal(out[[1L]], drop(A %*% x), tolerance = 1e-13)
+    expect_equal(out[[2L]], drop(miss %*% x), tolerance = 1e-13)
+    expect_equal(out[[3L]], 1 + drop(crossprod(A, a)), tolerance = 1e-13)
+    expect_equal(matrix(out[[4L]], sum(J)), A %*% (used * t(A)), tolerance = 1e-13)
+    expect_equal(out[[5L]], c(drop(A %*% used), drop(miss %*% used)), tolerance = 1e-13)
+  }
 })

@@ -266,8 +266,12 @@ def harvest(
         A tolerance out of reach: "oris" and "sinkhorn" stop when the fit is flat and they can
         prove that no weights within the bounds meet the tolerance. The value of the metric can
         then be higher than after all of max_iterations. There is no such proof for "l1_weight".
-        Note: method="chebyshev" minimizes the largest margin error. Its interior-point
-        steps ignore "rule"; its "oris" warm start uses "rule" and "stop_when". "metric"
+        Note: method="chebyshev" minimizes the largest margin error. Many weights can share the
+        smallest such error; it returns those with (nearly) the lowest margin KL. This choice is made
+        at the error that the first part of the run reached: a slightly larger error can allow a much
+        lower KL, and with missing values the choice is only a local minimum. There is no such choice
+        when the tolerance is met, when max_iterations ends the first part, or with another metric.
+        Its interior-point steps ignore "rule"; its "oris" warm start uses "rule" and "stop_when". "metric"
         selects which of its candidates it returns; the default is "max_err". With another
         metric this is often the "oris" warm start. The warm start takes up to 50 iterations,
         so a run with max_iterations of 50 or less returns the best weights of the warm start.
