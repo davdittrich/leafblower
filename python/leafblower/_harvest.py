@@ -317,6 +317,11 @@ def harvest(
     "criterion" (0), "failed" (1), "budget" (4), "stall" (5), "best_reached" (6).
     Its "tol" is the tolerance that ended the run, or the one that the run misses. newton_kl,
     logit, chebyshev and greg test only the absolute tolerance (1e-6 when none is set).
+    Its "objective" is for oris, raking, sinkhorn, greenkhorn and newton_kl the distance of the
+    returned weights w from the design weights d, both with sum n: the sum of w log(w / d) - w + d
+    over the rows with a design weight above 0, divided by n. No term is negative. Rows with design
+    weight 0 add nothing: their distance has no finite value, and in unit mode they stay at min_weight
+    in every solution. If all design weights are above 0, this is the Kullback-Leibler divergence.
     """
     # Removed autumn legacy params — raise TypeError with migration hint
     _REMOVED_PARAMS = {

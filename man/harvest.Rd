@@ -228,6 +228,9 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           missing value in the variable.
         \item \code{margin_kl}: sum over the variables of the Kullback-Leibler divergence of
           the achieved shares from the targets, at the returned weights.
+        \item \code{weight_kl}: Kullback-Leibler divergence of the returned weights from equal
+          weights, not from the design weights: the mean of \eqn{w \log w}{w log w}, with \eqn{w}
+          scaled to mean 1.
         \item \code{l1_weight_change}: L1-normalized weight change sum|dw|/n.
           With \code{metric = "l1_weight"} it is the change of the returned sweep and
           equals \code{best_error}. With another metric it is measured over the last
@@ -244,6 +247,13 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           \code{tol}, and \code{fired_at_iter}. \code{tol} is the tolerance that ended the run, or the one
           that the run misses. \code{newton_kl}, \code{logit}, \code{chebyshev} and \code{greg} test only
           the absolute tolerance (1e-6 when none is set).
+        \item \code{convergence_used$solver_objective}: for \code{oris}, \code{raking},
+          \code{sinkhorn}, \code{greenkhorn} and \code{newton_kl} the distance of the returned
+          weights \eqn{w} from the design weights \eqn{d}, both with sum \code{n}: the sum of
+          \eqn{w \log(w/d) - w + d}{w log(w / d) - w + d} over the rows with a design weight above 0,
+          divided by \code{n}. No term is negative. Rows with design weight 0 add nothing: their
+          distance has no finite value, and in unit mode they stay at \code{min_weight} in every
+          solution. If all design weights are above 0, this is the Kullback-Leibler divergence.
         \item \code{best_error}: the value of the selected metric
           (\code{convergence_used$metric}) for the returned weights. Every method
           scores the start weights and its iterates on the weights it

@@ -1,5 +1,14 @@
 # leafblower 0.1.2
 
+* The weight KL is accurate near its minimum and never negative, in `convergence_used$solver_objective` (Python:
+  `objective`) of `"oris"`, `"raking"`, `"sinkhorn"`, `"greenkhorn"` and `"newton_kl"`, and in `weight_kl` (R).
+  Before, terms of both signs cancelled: at weights 1e-9 from the design weights the value was 111 times too high.
+
+  - `solver_objective` now describes the returned weights, not the cell totals before the last scaling and capping.
+  - Rows with design weight 0 add nothing to it. If they get a positive weight (`bounds_mode = "unit"` with a
+    positive `min_weight`), the value is now higher than before, because the other rows then have a lower total.
+  - No weight and no status changes.
+
 * A run now ends when more iterations cannot help, and it reports the tolerance that it used.
 
   - The rules `"improvement"` and `"plateau"` also end a run whose fit counts as exact for `max_err`, `mean_err`,

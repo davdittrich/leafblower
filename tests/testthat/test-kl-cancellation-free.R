@@ -53,3 +53,34 @@ test_that("an unreachable KL tolerance ends at the rounding level, without statu
     expect_identical(r$status, if (r$mkl < 1e-300) 0L else 5L, label = lab)
   }
 })
+
+# GH1-F74 (leafblower-5gyp.74): the weight KL sums X log(X / D) - X + D, which is >= 0 for each cell.
+.wkl <- function(X, D) .Call("C_lbw_weight_kl", X, D, length(X), PACKAGE = "leafblower")
+
+test_that("the weight KL keeps its relative accuracy near the design weights", {
+  for (d in c(1e-5, 1e-7, 1e-9)) {
+    w <- c(1 + d, 1 - d); y <- w - 1
+    exact <- sum(y^2 / 2 - y^3 / 6 + y^4 / 12 - y^5 / 20) / 2  # sum of (1 + y) log(1 + y) - y, over n
+    expect_lte(abs(.wkl(w, c(1, 1)) / exact - 1), 1e-14, label = paste("solver objective at", d))
+    expect_lte(abs(leafblower:::compute_quality_metrics(w)$weight_kl / exact - 1), 1e-14, label = paste("result$weight_kl at", d))
+  }
+})
+
+test_that("the weight KL is >= 0 for a total other than n", {
+  expect_equal(.wkl(c(.5, .5), c(1, 1)), (1 - log(2)) / 2, tolerance = 1e-14)
+  expect_equal(.wkl(c(2, 1), c(1, 1)), (2 * log(2) - 1) / 2, tolerance = 1e-14)
+})
+
+test_that("a row with design weight 0 adds nothing to the solver objective", {
+  # In unit mode it stays at min_weight in every solution, where its distance is infinite.
+  d <- data.frame(a = c("x", "x", "x", "y", "y", "y"))
+  dw <- c(0, 1.2, 1.2, 1.2, 1.2, 1.2)
+  for (m in c("oris", "raking", "sinkhorn", "greenkhorn", "newton_kl")) {
+    w <- suppressWarnings(harvest(d, list(a = c(x = .5, y = .5)), method = m, design_weights = dw, min_weight = .2,
+                                  bounds_mode = "unit", attach_weights = FALSE))
+    # Weights .2, 1.4, 1.4, 1, 1, 1: the sum of w log(w / d) - w + d over the five rows with design weight.
+    expect_equal(as.numeric(w), c(.2, 1.4, 1.4, 1, 1, 1), tolerance = 1e-7, label = m)
+    expect_equal(attr(w, "result")$convergence_used$solver_objective,
+                 (2.8 * log(7 / 6) - 3 * log(1.2) + .2) / 6, tolerance = 1e-6, label = m)
+  }
+})
