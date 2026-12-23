@@ -26,6 +26,12 @@ static void py_log_trampoline(const char* msg, void* ctx) {
 }
 
 PYBIND11_MODULE(_leafblower, m) {
+#if LBW_HAS_GLIBC_MVEC
+    // The solver sources are built with AVX2. Stop here, before a call reaches them.
+    if (!__builtin_cpu_supports("avx2"))
+        throw py::import_error("leafblower: this wheel needs a CPU with AVX2. Build from source: "
+                               "pip install --no-binary leafblower leafblower");
+#endif
     m.doc() = "leafblower C API bindings";
 
     m.def("calibrate",

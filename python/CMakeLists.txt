@@ -11,31 +11,11 @@ find_package(pybind11 2.11 REQUIRED)
 # --- Hermetic feature detection (CR-E1) ---------------------------------------
 # Reproduce ./configure's probes so the Python build generates its OWN
 # lbw_config.h instead of depending on R's gitignored, machine-specific header.
-# Of the three macros, only LBW_HAS_GLIBC_MVEC gates src/ code (the AVX2 exp path
-# in lbw_math.hpp) — it is the parity-critical one and is probed, never hardcoded.
-include(CheckCXXSourceCompiles)
+# LBW_HAS_GLIBC_MVEC gates the AVX2 code in lbw_math.hpp. It decides R-Python parity, so it is probed.
 include(CheckCXXSourceRuns)
 
-# LBW_HAS_OMP_SIMD: compiler accepts -fopenmp-simd (vectorisation hints only;
-# no src/ code is #if-gated on it). Mirrors configure's simd_test.cpp.
-set(CMAKE_REQUIRED_FLAGS "-fopenmp-simd")
-check_cxx_source_compiles(
-    "int main(){double a[8]={};\n#pragma omp simd\nfor(int i=0;i<8;i++)a[i]=i*2.0;\nreturn a[0]!=0.0;}"
-    LBW_SIMD_OK)
-unset(CMAKE_REQUIRED_FLAGS)
-if(LBW_SIMD_OK)
-    set(LBW_HAS_OMP_SIMD 1)
-else()
-    set(LBW_HAS_OMP_SIMD 0)
-endif()
-
-# LBW_HAS_OMP: full OpenMP threading runtime. The extension links no OMP runtime
-# (matching R here, whose SHLIB_OPENMP_CXXFLAGS is empty) and no src/ code is
-# #if-gated on it; fixed to 0 to preserve R<->Python parity/determinism.
-set(LBW_HAS_OMP 0)
-
 # LBW_HAS_GLIBC_MVEC: glibc libmvec _ZGVdN4v_exp (AVX2, 4-wide double exp).
-# THE parity-critical macro. Mirrors configure's mvec_test.cpp: compile+link+run
+# Mirrors configure's mvec_test.cpp: compile+link+run
 # with -mavx2 -lm -lmvec. Only meaningful on x86_64 (intrinsics are x86-only).
 set(LBW_HAS_GLIBC_MVEC 0)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
@@ -53,8 +33,7 @@ endif()
 
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/lbw_config.h.in
                ${CMAKE_CURRENT_BINARY_DIR}/generated/lbw_config.h @ONLY)
-message(STATUS "leafblower hermetic lbw_config.h: OMP_SIMD=${LBW_HAS_OMP_SIMD} "
-               "OMP=${LBW_HAS_OMP} GLIBC_MVEC=${LBW_HAS_GLIBC_MVEC}")
+message(STATUS "leafblower hermetic lbw_config.h: GLIBC_MVEC=${LBW_HAS_GLIBC_MVEC}")
 
 # LBW_SRC_DIR: a real repo checkout has src/ as a sibling of python/ (../src). An sdist
 # build cannot reach outside the python/ project root, so pyproject.toml's
@@ -86,6 +65,7 @@ set(CORE_SOURCES
     ${LBW_SRC_DIR}/validation.cpp
 )
 
+# _bindings.cpp stays first: the linker keeps the first copy of a shared inline function, here one without AVX2.
 pybind11_add_module(_leafblower
     leafblower/_bindings.cpp
     ${CORE_SOURCES}
@@ -101,10 +81,6 @@ target_compile_options(_leafblower PRIVATE -include ${CMAKE_CURRENT_BINARY_DIR}/
 target_compile_definitions(_leafblower PRIVATE LBW_NO_R)
 find_package(LAPACK REQUIRED)
 target_link_libraries(_leafblower PRIVATE ${LAPACK_LIBRARIES})
-# -mavx2 required: bulk_log and bulk_exp_clipped (lbw_math.hpp) use _mm256_* intrinsics
-# when LBW_HAS_GLIBC_MVEC=1 (probed above).
-# Without it, gcc errors "inlining failed in call to 'always_inline'
-# '_mm256_set1_pd': target specific option mismatch".
 target_compile_options(_leafblower PRIVATE -O3)
 # Deliberate asymmetry with the R build (phase-02 SC2, leafblower-qzto): R's
 # Makevars.in/configure set NO -O level of their own (CRAN's
@@ -114,10 +90,10 @@ target_compile_options(_leafblower PRIVATE -O3)
 # this hard-sets -O3 directly. Not equalized -- see CLAUDE.md and
 # python/leafblower/test_solver_parity.py's header for what the R↔Python
 # parity tolerances bound as a result.
-# -mavx2 only on x86_64; the _mm256_* intrinsics are x86-only and #ifdef-guarded
-# (LBW_HAS_GLIBC_MVEC) so ARM/non-AVX2 builds link without it.
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-    target_compile_options(_leafblower PRIVATE -mavx2)
+# The AVX2 intrinsics in lbw_math.hpp need -mavx2. Only the solver sources get it, so that the module
+# can load on a CPU without AVX2 and report that (PYBIND11_MODULE in _bindings.cpp).
+if(LBW_HAS_GLIBC_MVEC)
+    set_source_files_properties(${CORE_SOURCES} PROPERTIES COMPILE_OPTIONS -mavx2)
 endif()
 
 install(TARGETS _leafblower LIBRARY DESTINATION leafblower)
