@@ -20,6 +20,8 @@ import pytest
 
 from leafblower import harvest
 
+pytestmark = pytest.mark.usefixtures("current_r_package")
+
 # python/leafblower/test_parity_weights.py -> repo root is three levels up
 # (leafblower/ -> python/ -> repo root). Getting this wrong makes the
 # R-helper paths below resolve to nothing, which without the assertions

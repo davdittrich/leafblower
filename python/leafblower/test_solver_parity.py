@@ -50,8 +50,11 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from leafblower import harvest
+
+pytestmark = pytest.mark.usefixtures("current_r_package")
 
 # ---------------------------------------------------------------------------
 # Shared fixture — generated from R set.seed(42) to guarantee identical data

@@ -106,6 +106,7 @@ def test_targets_are_divided_by_their_sum():
             call()
 
 
+@pytest.mark.usefixtures("current_r_package")
 def test_r_python_parity_with_missing_rows(tmp_path):
     df, tg, dw = _fixture()
     idx = np.random.default_rng(4).choice(400, 60, replace=False)

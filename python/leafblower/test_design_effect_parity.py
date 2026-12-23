@@ -9,6 +9,8 @@ import pytest
 
 from leafblower import design_effect
 
+pytestmark = pytest.mark.usefixtures("current_r_package")
+
 
 def test_r_python_parity_kish_1arg():
     """1-arg Kish: Python and R formula produce identical float."""

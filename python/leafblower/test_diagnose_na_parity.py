@@ -6,8 +6,11 @@ import subprocess
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from leafblower import diagnose_weights
+
+pytestmark = pytest.mark.usefixtures("current_r_package")
 
 _REPO_ROOT = os.path.abspath(
     os.path.join(os.path.dirname(__file__), os.pardir, os.pardir)
