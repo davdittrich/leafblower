@@ -78,19 +78,19 @@ typedef struct {
     int    metric;           /* CalibMetric: 0=MAX_ERR 1=MEAN_ERR 2=KL 3=CHI2 4=GRAKE_NORM 5=L1_WEIGHT (RK_ERR_BADARG for greg, chebyshev, logit, greenkhorn) 6=MARGINAL_KL */
     int    rule;             /* CalibRule: 0=THRESHOLD 1=IMPROVEMENT 2=PLATEAU */
     int    stop_when;        /* 0=ANY 1=ALL */
-    /* ── SOR config (raking only) ── */
-    int    sor_enabled;
-    int    sor_auto;
-    double sor_omega_init;
-    double sor_omega_min;
+    /* removed GH #1 F45 (relaxation of raking): ABI slots kept; zeroed by rk_params_init, never read */
+    int    _reserved_sor_enabled;
+    int    _reserved_sor_auto;
+    double _reserved_sor_omega_init;
+    double _reserved_sor_omega_min;
     double _reserved_sor_omega_max;     /* removed GH #1 F78: ABI slot kept; never read */
-    double sor_omega_fixed;  /* -1.0 = use auto */
+    double _reserved_sor_omega_fixed;
     int    _reserved_sor_burnin;        /* removed GH #1 F78: ABI slot kept; never read */
     int    _reserved_sor_omega_mode_id; /* removed GH #1 F78: ABI slot kept; never read */
     double          _reserved_capacity_penalty; /* removed GH #1 F64: ABI slot kept; zeroed by rk_params_init, never read */
-    /* ── End convergence/SOR config ── */
+    /* ── End convergence config ── */
     double          _reserved_tsvd_ratio; /* removed GH #1 F12: ABI slot kept; zeroed by rk_params_init, never read */
-    int             accelerate;         /* opt-in to SRAA Anderson acceleration; 0=off (default), 1=on */
+    int             accelerate;         /* extrapolation (raking, greenkhorn): 1=on, 0=off, -1=default of the method (raking on, greenkhorn off) */
     int             _pad_aa_33kz;       /* restored from _pad_accelerate after e65t.1 NO-GO removal (33kz) */
     double          _reserved_alm_penalty; /* removed GH #1 F64: ABI slot kept; zeroed by rk_params_init, never read */
     double          ridge_lambda;       /* Tikhonov ridge on dual λ; 0.0 = off.
@@ -265,6 +265,8 @@ static_assert(sizeof(rk_result_t) == EXPECTED_RK_RESULT_BYTES,
  * GH #1 F64: capacity_penalty and alm_penalty removed, slots kept as _reserved_*; 264B unchanged.
  * GH #1 F52: homotopy (rk_homotopy_cfg_t), eta_mode, eta_start, eta_end and eta_schedule_power removed,
  *   slots kept as _reserved_*; 264B unchanged.
+ * GH #1 F45: sor_enabled, sor_auto, sor_omega_init, sor_omega_min and sor_omega_fixed removed, slots kept as
+ *   _reserved_*; 264B unchanged. accelerate: -1 (rk_params_init) is the default of the method.
  * m02h.3: - gk_omega/sk_omega/sk_omega_mode_id/_pad_e65t4_3 (3×8B+pad removed); → 264B. */
 #define EXPECTED_RK_PARAMS_BYTES 264
 static_assert(sizeof(rk_params_t) == EXPECTED_RK_PARAMS_BYTES,

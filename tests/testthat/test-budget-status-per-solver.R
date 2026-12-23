@@ -111,9 +111,9 @@ test_that("T6: greenkhorn returns 5 only when it stops before the budget", {
 
 test_that("T7: a raking stall on the last allowed sweep is a spent budget", {
   run <- function(B) .f14_run(.f14_R20(), "raking", B, max_weight = 1.5, convergence = list())
-  for (B in 49:50) expect_identical(run(B)$status, 4L, label = paste("B", B))
-  r <- run(51L)
-  expect_identical(c(r$status, r$iterations), c(5L, 50L))
+  for (B in 9:10) expect_identical(run(B)$status, 4L, label = paste("B", B))
+  r <- run(11L)
+  expect_identical(c(r$status, r$iterations), c(5L, 10L))
 })
 
 test_that("T8: logit without progress on its one step returns 4", {
@@ -127,7 +127,7 @@ test_that("T8: logit without progress on its one step returns 4", {
 
 test_that("T12: the retry of AUTO after a last-sweep raking stall is never worse", {
   f <- .f14_R20()
-  for (B in 49:50) {
+  for (B in 9:10) {
     rk <- .f14_run(f, "raking", B, max_weight = 1.5, convergence = list())
     au <- .f14_run(f, "auto", B, max_weight = 1.5, convergence = list())
     expect_identical(au$status, 4L, label = paste("B", B))

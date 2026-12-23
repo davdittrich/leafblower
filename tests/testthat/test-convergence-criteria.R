@@ -133,19 +133,6 @@ test_that("parse_convergence rejects non-list convergence", {
   )
 })
 
-test_that("parse_sor rejects unknown keys", {
-  expect_error(
-    leafblower::harvest(
-      data.frame(a = factor(c("1","2"))),
-      list(a = c("1"=0.5, "2"=0.5)),
-      max_weight = 3, method = "oris",
-      sor = list(omega_minimum = 0.3),
-      attach_weights = FALSE
-    ),
-    regexp = "Unknown sor key"
-  )
-})
-
 test_that("hawe: ORIS does NOT warn PCT stall when metric=pct (l1_weight)", {
   # Regression guard for S1: stall warning must NOT fire for pct/l1_weight metric.
   # High max_error is EXPECTED when the user chose weight-change convergence —

@@ -5,7 +5,7 @@ library(leafblower)
 # targets shorter than K (or a target vector shorter than its cat_count)
 # previously OOB-read. The bridge must now raise a graceful R error.
 
-# Build the exact 25-arg C_rk_calibrate payload for a small valid problem,
+# Build the exact 20-arg C_rk_calibrate payload for a small valid problem,
 # then return the arg list so individual tests can corrupt one slot.
 make_call_args <- function() {
   cats <- c("a", "b", "c")
@@ -32,10 +32,8 @@ make_call_args <- function() {
     as.double(0.01),         # 14: pct_tol
     as.double(1e-6),         # 15: absolute_tol
     1L, 1L, 1L,              # 16-18: metric, rule, stop_when
-    0L, 0L,                  # 19-20: sor_enabled, sor_auto
-    1.5, 1.0, 1.0,           # 21-23: sor omega_init/min/fixed
-    0L,                      # 24: accelerate
-    as.double(0.0)           # 25: ridge_lambda
+    0L,                      # 19: accelerate
+    as.double(0.0)           # 20: ridge_lambda
   )
 }
 

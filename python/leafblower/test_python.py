@@ -32,12 +32,6 @@ def test_min_weight_badarg_python():
         harvest(df, tgts, min_weight=5.0, max_weight=5.0)
 
 
-def test_sor_unknown_key_raises():
-    """eb79.11: _parse_sor must reject unknown keys (typo guard), mirroring R's parse_sor."""
-    from leafblower._harvest import _parse_sor
-    with pytest.raises(ValueError, match="Unknown sor key"):
-        _parse_sor({"omga_min": 0.3})
-
 
 def test_empty_data_raises():
     """eb79.12: empty data must fail fast, matching R harvest.R:420-421."""
@@ -390,7 +384,7 @@ def test_per_method_default_metric():
 
     cases = [
         ("oris",       _METRIC_MAP["marginal_kl"]),
-        ("raking",      _METRIC_MAP["kl"]),
+        ("raking",      _METRIC_MAP["marginal_kl"]),
         ("greenkhorn",  _METRIC_MAP["marginal_kl"]),
         ("sinkhorn",    _METRIC_MAP["marginal_kl"]),
         ("newton_kl",   _METRIC_MAP["marginal_kl"]),

@@ -8,15 +8,15 @@ All eight solve the same shape of problem — **adjust design weights so every m
 
 - **Same input**: design masses `X_init`, margin incidence `A`, targets `T_kj`, optional per-cell box `[L_c, U_c]`.
 - **Same exit contract**: `finalize_weights_buf` (`calib_dispatch.hpp`) enforces **Σw = n first, then the bounds**: in both modes `bound_cell_mass` keeps every cell mass in the cell box `[L_c, U_c]` of the mode at total n; then `cell` expands with one factor per cell and `unit` fills each cell onto its bounded mass (per-cell water-fill; the unit box counts only rows with design weight above 0 at `max_weight`, and a design-weight-0 row sits at `min_weight`). A unit-mode cell with a row outside the bounds is projected from its design weights onto the bounded cell mass. The dispatcher checks the returned total: a total off n (`sum_n_slack`) gives status 2. Order is: scale the cell masses to n, bounds, one expansion `w_i = d_i X_c / D_c` (`expand_obs`, correct down to subnormal design weights); renormalising *after* the bounds step is forbidden.
-- **Same fixed point** *(KL/IPF family)*: ORIS, Raking, Sinkhorn, Greenkhorn, and Newton-KL all converge to the maximum-entropy (KL) calibration solution when feasible — they are different *algorithms for the same optimum*. GREG (χ²), Logit (logit distance), and Chebyshev (minimax) target **different** optima.
-- **Shared infrastructure**: round-robin sweeps (`raking` also has a greedy order), optional SRAA-m Anderson acceleration (raking and greenkhorn only), `CellMetrics` (errRp/KL/χ²), `BestIterTracker`.
+- **Same fixed point** *(KL/IPF family)*: ORIS, Sinkhorn, Greenkhorn, and Newton-KL all converge to the maximum-entropy (KL) calibration solution when feasible — they are different *algorithms for the same optimum*. Raking reaches the same one when no bound is active. When a cap binds, it meets the targets, but its weights are not the closest ones to the design weights. GREG (χ²), Logit (logit distance), and Chebyshev (minimax) target **different** optima.
+- **Shared infrastructure**: round-robin sweeps (`raking` also has a greedy order), acceleration (`raking`: SQUAREM, on by default; `greenkhorn`: SRAA-m Anderson, optional), `CellMetrics` (errRp/KL/χ²), `BestIterTracker`.
 
 ## Where they differ
 
 | Method | Enum | Algorithm class | Distance / objective | Order | Bounds handling | Per-iter cost | Stateless? (SRAA-able) | Convergence test | Guarantee grade |
 |--------|------|-----------------|----------------------|-------|-----------------|---------------|------------------------|------------------|-----------------|
 | **ORIS** | 1 | IPF / Sinkhorn + guarded over-relaxed step | KL (I-divergence) | 1st | every margin sum reads the masses within the box | cheap | built in | metric improvement / plateau; proof that no solution exists | Strong |
-| **Raking** | 3 | Cyclic IPF + water-fill | bounded KL | 1st | inline water-fill (hard, each step) | cheap-medium | ✅ | metric improvement / plateau | Strong (conv.) |
+| **Raking** | 3 | Cyclic IPF, trimmed in each step, + SQUAREM | none under a cap (KL without one) | 1st | inline trimming (hard, each step) | cheap-medium | SQUAREM built in | metric improvement / plateau; proof that no solution exists | Strong (targets met) |
 | **Sinkhorn** | 4 | Sinkhorn + Dykstra | KL on margins+box | 1st | Dykstra correction + `kl_box_project_all` | medium | ❌ (stateful) | improvement rule (STALL) | Strong if a solution exists |
 | **Greenkhorn** | 9 | Greedy coordinate IPF on log factors | bounded KL | 1st | exact KL box projection each step | cheap/step | ✅ | metric improvement / plateau; proof that no solution exists | Moderate→Strong |
 | **Chebyshev** | 5 | Mehrotra interior-point LP | minimax (L∞) margin error | 2nd | LP box inequalities | heavy | ❌ | gap to a lower bound ≤ 1e-6 of the error | Strong |
@@ -28,20 +28,21 @@ All eight solve the same shape of problem — **adjust design weights so every m
 
 - **Order**: 1st = first-order (linear convergence, cheap steps); 2nd = second-order (super-linear/quadratic near optimum, expensive steps). The 1st-order block (ORIS/Raking/Sinkhorn/Greenkhorn) trades iteration count for per-step cheapness; the 2nd-order block (Chebyshev/GREG/Newton-KL/Logit) trades per-step linear algebra for few iterations.
 - **Objective families**:
-  - **KL / maximum entropy** → ORIS, Raking, Sinkhorn, Greenkhorn, Newton-KL (positive weights "for free").
+  - **KL / maximum entropy** → ORIS, Sinkhorn, Greenkhorn, Newton-KL, and Raking while no bound is active (positive weights "for free").
   - **χ² (quadratic)** → GREG (interpretable linear weights, but can go negative without the box).
   - **logit distance** → Logit (bounds for free via the link).
   - **minimax (L∞)** → Chebyshev (minimises the *worst* margin error, ignores closeness-to-design).
-- **Bounds enforcement** is the sharpest design axis: *finalize-only* (Newton-KL) → *masses read within the box* (ORIS) → *inline projection* (Raking water-fill, Sinkhorn Dykstra, Greenkhorn on uncapped factors) → *clamp at the total n* (GREG) → *parametrised away* (Logit logistic link) → *LP constraint* (Chebyshev).
-- **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be wrapped by SRAA-m Anderson acceleration: Raking and Greenkhorn. ORIS has its own guarded extrapolation, which is always on; `accelerate = TRUE` is an error for ORIS. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
-- **Over-relaxation**: ORIS takes one longer step between two sweeps, on the whole vector of log factors, and accepts it only when the dual cannot fall [bertrandmassias2021anderson, thibault2021overrelaxed]. It needs no option. **Raking** has an optional relaxation factor (`sor`), which only shortens steps. **Sinkhorn** and **Greenkhorn** run the plain step.
+- **Bounds enforcement** is the sharpest design axis: *finalize-only* (Newton-KL) → *masses read within the box* (ORIS) → *inline projection* (Raking trimming, Sinkhorn Dykstra, Greenkhorn on uncapped factors) → *clamp at the total n* (GREG) → *parametrised away* (Logit logistic link) → *LP constraint* (Chebyshev).
+- **Stateless ⇒ SRAA-able**: only the solvers whose sweep is a pure fixed-point map (no carried correction vectors) can be accelerated from outside: Raking (SQUAREM) and Greenkhorn (SRAA-m). ORIS has its own guarded extrapolation, which is always on; `accelerate = TRUE` is an error for ORIS. Sinkhorn (Dykstra state), the Newton/IPM methods (iterate-dependent factorisations) cannot.
+- **Over-relaxation**: ORIS takes one longer step between two sweeps, on the whole vector of log factors, and accepts it only when the dual cannot fall [bertrandmassias2021anderson, thibault2021overrelaxed]. It needs no option. **Raking**, **Sinkhorn** and **Greenkhorn** run the plain step.
 
 ## Selection guidance (practical)
 
 | If you need… | Prefer | Why |
 |--------------|--------|-----|
 | Robust default, severe skew | **ORIS** | Cheap, log-stable, converges where Newton/IPM stall. |
-| Hard per-cell bounds, KL-optimal | **Raking** or **Sinkhorn** | Inline bounded-KL projection; Raking is SRAA-able, Sinkhorn is Dykstra-exact. |
+| Hard per-cell bounds, KL-optimal | **ORIS** or **Sinkhorn** | Both reach the closest weights within the box. |
+| Classical raking with trimmed weights | **Raking** | The scheme of `autumn` and `anesrake`, with SQUAREM. |
 | Minimise the *worst* margin error | **Chebyshev** | Only true minimax solver. |
 | Classical interpretable linear weights | **GREG** | Deville–Särndal χ²; easy variance estimation. |
 | Strict bounds with smooth weights | **Logit** | Bounds by construction; no clamping kinks. |

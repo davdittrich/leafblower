@@ -340,28 +340,31 @@ test_that("F13 SRAA Tterm: a budget exit right after a revert", {
   .expect_change_at_most(r, 0.009281860848)
 })
 
-test_that("F23 SRAA: the change of a trial sweep starts at the mixed iterate", {
-  # Replay of the first 4 sweeps: X1 = F(X0), X2 = F(X1), X3 = F(X2), then the Anderson trial
-  # F(XA). No bound is active, so each projection of the sweep F is a scaling.
+test_that("F23: the change of the sweep after a jump starts at the extrapolated weights", {
+  # Replay of 3 sweeps: X1 = F(X0) and X2 = F(X1) with the log factors r1 and r2, then the SQUAREM jump to
+  # XA and the sweep F(XA). No bound is active, so each step of F is a scaling.
   f <- .f13_8(); n <- 8
   key <- do.call(paste, c(lapply(f$df, as.character), sep = "|"))
   D <- c(tapply(f$d / sum(f$d) * n, key, sum)); cells <- f$df[match(names(D), key), ]
   sweep1 <- function(X) {
+    r <- list()
     for (k in names(f$tg)) {
-      S <- as.vector(tapply(X, cells[[k]], sum))
-      X <- X * (sum(X) * f$tg[[k]] / S)[cells[[k]]]
+      g <- n * f$tg[[k]] / as.vector(tapply(X, cells[[k]], sum))
+      X <- X * g[cells[[k]]]
+      r[[k]] <- log(g)
     }
-    X * n / sum(X)
+    list(X = X, r = r)
   }
-  X0 <- D; X1 <- sweep1(X0); X2 <- sweep1(X1); X3 <- sweep1(X2)
-  dX <- cbind(X1 - X0, X2 - X1); dR <- cbind(X2 - X1 - (X1 - X0), X3 - X2 - (X2 - X1))
-  G <- crossprod(dR); diag(G) <- diag(G) + 1e-10 * max(diag(G))
-  XA <- pmax(X3 - drop((dX + dR) %*% solve(G, crossprod(dR, X3 - X2))), 0)
-  X4 <- sweep1(XA)
-  o <- .f13_8run(.t2c, 4L)
-  expect_identical(o$r$best_iter, 4L)
-  expect_equal(o$r$l1_weight_change, sum(abs(X4 - XA)) / n, tolerance = 1e-5)
-  expect_equal(o$w, unname((f$d / sum(f$d) * n) * (X4 / D)[key]), tolerance = 1e-6)
+  s1 <- sweep1(D); s2 <- sweep1(s1$X)
+  size <- function(r) sum(unlist(Map(function(t, x) t * x^2, f$tg, r)))
+  v <- Map(`-`, s2$r, s1$r); a <- sqrt(size(s1$r) / size(v))
+  XA <- s2$X
+  for (k in names(f$tg)) XA <- XA * exp((a - 1) * (2 * s1$r[[k]] + (a + 1) * v[[k]]))[cells[[k]]]
+  X3 <- sweep1(XA)$X
+  o <- .f13_8run(.t2c, 3L)
+  expect_identical(o$r$best_iter, 3L)
+  expect_equal(o$r$l1_weight_change, sum(abs(X3 - XA)) / n, tolerance = 1e-9)
+  expect_equal(o$w, unname((f$d / sum(f$d) * n) * (X3 / D)[key]), tolerance = 1e-9)
 })
 
 test_that("F13 SRAA T3: best_error pairs with the kept weights after an AA rejection", {
@@ -371,15 +374,6 @@ test_that("F13 SRAA T3: best_error pairs with the kept weights after an AA rejec
   expect_lt(r$best_iter, r$iterations)
   expect_lt(.mean_resid(o$w, o$f), 1e-12)
   expect_lt(abs(r$best_error - .mean_resid(r$best_weights, o$f)), 1e-12)
-})
-
-test_that("F13 SRAA: adaptive SOR adapts from the kept sweeps only", {
-  o <- .f13_8run(.t1c, 13L, sor = list(auto = TRUE))      # Tsor_rej
-  expect_identical(o$r$status, 4L); expect_identical(o$r$iterations, 13L)
-  .expect_change_at_most(o$r, 0.002163383735)
-  o <- .f13_8run(.t2c, 71L, sor = list(auto = TRUE))      # Tsor_rev
-  expect_identical(o$r$status, 4L); expect_identical(o$r$iterations, 71L)
-  .expect_change_at_most(o$r, 0.001669160874)
 })
 
 test_that("F13 SRAA guards: nothing discarded, nothing changes", {

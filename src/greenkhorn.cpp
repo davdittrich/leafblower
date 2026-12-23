@@ -235,7 +235,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     // accelerate: SRAA on lam. F(lam) = K greedy steps from lam. Without a solution the factors
     // grow, and an unbounded extrapolation takes them to 1e15, where rounding hides a step. So an
     // extrapolated factor stays within the range of Z. Plain steps have no such bound.
-    bool accel = st.accelerate;
+    bool accel = st.accelerate > 0;
     lbw::SRAAState sraa;
     std::vector<double> lam_lo, lam_hi;
     if (accel) {
@@ -334,7 +334,8 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
 
     constexpr int kErrCheckInterval = 10;
     const double tol = lbw::convergence_abs_tol(st.convergence_cfg, st.tol_abs);
-    double prev_metric = std::numeric_limits<double>::infinity(), prev_best = prev_metric;
+    double prev_metric = std::numeric_limits<double>::infinity();
+    lbw::FlatFit fit_flat;
     int& steps = res.base.iterations;  // greedy steps; with accelerate, evaluations of F
     bool last_steps = false;
     // The category factors: their change since the last check. The factor of the total moves no two cells apart.
@@ -345,7 +346,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         if (accel) {
             sraa.F_cur = lam;
             steps += lbw::sraa_step(f_eval, lam, lam_lo, lam_hi, sraa,
-                                    st.inner_max_iter - steps).f_evals;
+                                    st.inner_max_iter - steps);
         } else {
             greenkhorn_step();
             ++steps;
@@ -355,7 +356,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         if (accel) rebuild();  // the last evaluation can be a rejected trial
         if (accel || !check) be.score(X);
         // Stop on success, or when the factors prove that the targets are out of reach. The plain
-        // loop also waits until the best fit is flat: on 16 large problems that gives an 8% lower KL
+        // loop also waits until the fit is flat: on 16 large problems that gives an 8% lower KL
         // and is still faster than before GH1-N2. With accelerate the wait costs 2.7 times the time
         // for 2%, so the proof is enough. A flat fit alone is no reason, as in logit.
         for (int i = 0; i < n_cats_total; i++) moved[i] = lam[i] - lam_check[i];
@@ -363,8 +364,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         const bool met  = lbw::check_convergence(st, be.cm, prev_metric, [&] {
             return lbw::still_moving(st, ct, cat_offset, moved,
                                      accel ? lbw::kSRAAm : double(kErrCheckInterval) / K, L_cell, U_cell); });
-        const bool flat = !(be.best.best_metric < prev_best * (1.0 - 1e-6));
-        prev_best = be.best.best_metric;
+        const bool flat = fit_flat(be);
         const bool proof = !met && !last_steps && (accel || flat) &&
                            lbw::proven_out_of_reach(st, ct, cat_offset, lam, L_cell, U_cell);
         if (!met && !last_steps && !proof) continue;
@@ -375,7 +375,8 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
         // candidates too, so it does not end at a worse fit than they do.
         accel = false;
         last_steps = proof;  // without the proof the plain steps go on until the rule stops them
-        prev_metric = prev_best = std::numeric_limits<double>::infinity();
+        prev_metric = std::numeric_limits<double>::infinity();
+        fit_flat = {};
         std::fill(lam_check.begin(), lam_check.end(), 0.0);
         res.base.status = RK_ERR_NOCONV;
         std::fill(lam.begin(), lam.end(), 0.0);

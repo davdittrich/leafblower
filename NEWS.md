@@ -1,5 +1,31 @@
 # leafblower 0.1.2
 
+* BREAKING: `"raking"` runs accelerated by default, and the argument `sor` is gone from `harvest()` in R and Python.
+  `accelerate` is now `NULL` (Python: `None`): on for `"raking"`, also when `"auto"` picks it, and off for
+  `"greenkhorn"`. The acceleration of `"raking"` is now SQUAREM (Varadhan & Roland 2008) and no longer Anderson
+  acceleration. `accelerate = FALSE` gives the weights of classical raking as before.
+
+  `"raking"` meets the targets within the caps. When a cap binds, its weights are not the closest ones to the
+  design weights, as the documentation said before; `"oris"` gives those.
+
+  - On 494 random problems that weights within the caps can solve, the new default solved all, with 36% of the
+    sweeps. On 3,000 problems with tiny design weights and at most 500 sweeps it solved 2,274, and the old default
+    1,769, with no problem lost.
+  - The default convergence metric is now `"marginal_kl"`, the sum of the margin KLs (before: `"kl"`, the largest
+    one). The stop can come later. With at most 5,000 sweeps, 7 of those 3,000 problems now end with status 4 or 5
+    and not 0, and 268 more are solved.
+  - A run without a solution stops as soon as its best fit is flat and the solver can prove that no weights within
+    the caps meet the targets. On random data with 100,000 rows the default call took 30% less time on
+    average, and none of 12 calls took longer. With `accelerate = TRUE`, a run without a solution can take twice
+    the time of before; its margin KL was then 3% to 4% lower.
+  - With missing values and a target of 0, a sweep now keeps the total weight when only rows with target 0 have
+    room for it.
+
+* `"raking"` and `"greenkhorn"` no longer stop early when the targets are out of reach and the fit gets worse before
+  it gets better, as a target of 0 with a positive `min_weight` can cause. Now the present fit must also have
+  stopped to fall. On 4,500 random problems with targets of 0, 13 `"greenkhorn"` runs ended at a margin KL that was
+  1% to 42% lower and none at a higher one, for 1% more steps.
+
 * `"greenkhorn"` with `accelerate = TRUE` now solves problems that it could miss although the plain method solves
   them, mostly with tiny design weights. An accelerated step could undo earlier progress while the metric did not
   change. Each such step must now raise the objective that the method maximizes. On 1,500 random problems, each with
@@ -52,7 +78,6 @@
   them a larger `max_iterations`. Problems with ordinary design weights take the same steps as
   before, apart from a few runs.
 
-  With `accelerate = TRUE`, `"raking"` goes on with plain steps when the accelerated ones repeat.
   `"sinkhorn"` no longer skips a category whose weight is below 1e-300, and it keeps a design weight
   as small as 5e-324.
 
@@ -95,9 +120,7 @@
   Problems that need few sweeps take about the same time as before. With a `max_iterations` of only
   a few sweeps, the fit can be worse than before.
 
-  `sor` is now an option of `"raking"` only, with the keys `auto`, `omega`, `omega_init` and
-  `omega_min`. `"oris"` and `"auto"` stop with an error when it is given. The keys `omega_max`,
-  `burnin` and `omega_mode_id`, the result list `sor`, the result field
+  `"oris"` has no `sor` any more. The result list `sor`, the result field
   `n_xcur_writes_per_iter_last` and the environment variable `LBW_ORIS_FORCE_PATH` are gone. The C
   structs keep reserved slots.
 
@@ -335,11 +358,6 @@
 * `"chebyshev"` no longer stops with an "infeasible" error when its interior-point steps break
   down. It returns the best weights it reached with status 1, and the warning names the cause.
   A run with missing values that reaches the best fit rounding allows now ends with status 5, not 1.
-
-* `sor` has one meaning in R and Python. `omega` runs at that fixed factor, with or without
-  `auto = TRUE`, in `"oris"`, `"oris_soft"` and `"raking"`; before, Python ignored it and
-  `"raking"` never read it. An `sor` without `omega` adapts unless `auto = FALSE`; before, R
-  adapted only for `auto = TRUE`. `list()` and `FALSE` disable SOR.
 
 * `"newton_kl"` prints nothing. Before, a degenerate spectrum printed a line even at
   `verbose = 0`.

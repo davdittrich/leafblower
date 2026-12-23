@@ -93,7 +93,7 @@ extern "C" {
 SEXP C_logit_F_at_zero(SEXP, SEXP);
 SEXP C_logit_range_check(SEXP, SEXP, SEXP);
 SEXP C_logit_Hprime_check(SEXP, SEXP, SEXP);
-SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
+SEXP C_rk_calibrate(SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                     SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
@@ -140,11 +140,6 @@ static void init_calib_state(lbw::CalibState& st,
     st.convergence_cfg.metric       = static_cast<lbw::CalibMetric>(p.metric);
     st.convergence_cfg.rule         = static_cast<lbw::CalibRule>(p.rule);
     st.convergence_cfg.stop_when    = static_cast<lbw::CalibStopWhen>(p.stop_when);
-    st.sor_cfg.enabled              = (p.sor_enabled != 0);
-    st.sor_cfg.auto_adapt           = (p.sor_auto != 0);
-    st.sor_cfg.omega_init           = p.sor_omega_init;
-    st.sor_cfg.omega_min            = p.sor_omega_min;
-    st.sor_cfg.omega_fixed          = p.sor_omega_fixed;
 }
 
 extern "C" {
@@ -156,7 +151,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_logit_F_at_zero",    (DL_FUNC)&C_logit_F_at_zero,    2},
         {"C_logit_range_check",  (DL_FUNC)&C_logit_range_check,  3},
         {"C_logit_Hprime_check", (DL_FUNC)&C_logit_Hprime_check, 3},
-        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       25},
+        {"C_rk_calibrate",       (DL_FUNC)&C_rk_calibrate,       20},
         {"C_leafblower_cell_table_probe", (DL_FUNC)&C_leafblower_cell_table_probe, 2},
         {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
@@ -220,10 +215,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
                     /* Convergence config (WU-A) */
                     SEXP pct_tol_sexp, SEXP absolute_tol_sexp,
                     SEXP metric_sexp, SEXP rule_sexp, SEXP stop_when_sexp,
-                    /* SOR config (WU-A) */
-                    SEXP sor_enabled_sexp, SEXP sor_auto_sexp,
-                    SEXP sor_omega_init_sexp, SEXP sor_omega_min_sexp,
-                    SEXP sor_omega_fixed_sexp,
                     /* SQUAREM */
                     SEXP accelerate_sexp,
                     /* Tikhonov ridge on dual λ; 0.0 = off. */
@@ -331,7 +322,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     p.min_weight     = scalar_real(min_weight_sexp, "min_weight", pre_error);
     p.max_weight     = scalar_real(max_weight_sexp, "max_weight", pre_error);
     p.verbose        = scalar_int(verbose_sexp, "verbose", pre_error);
-    p.accelerate     = (scalar_int(accelerate_sexp, "accelerate", pre_error) != 0);
+    p.accelerate     = scalar_int(accelerate_sexp, "accelerate", pre_error);
     p.inner_max_iter = scalar_int(inner_max_iter_sexp, "max_iter", pre_error);
     p.tol_abs        = scalar_real(tol_abs_sexp, "tol_abs", pre_error);
     p.bounds_mode    = (rk_bounds_mode_t) scalar_int(bounds_mode_sexp, "bounds_mode", pre_error);
@@ -349,12 +340,6 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     p.metric              = scalar_int(metric_sexp, "metric", pre_error);
     p.rule                = scalar_int(rule_sexp, "rule", pre_error);
     p.stop_when           = scalar_int(stop_when_sexp, "stop_when", pre_error);
-    /* SOR config (WU-A) */
-    p.sor_enabled         = scalar_int(sor_enabled_sexp, "sor_enabled", pre_error);
-    p.sor_auto            = scalar_int(sor_auto_sexp, "sor_auto", pre_error);
-    p.sor_omega_init      = scalar_real(sor_omega_init_sexp, "sor_omega_init", pre_error);
-    p.sor_omega_min       = scalar_real(sor_omega_min_sexp, "sor_omega_min", pre_error);
-    p.sor_omega_fixed     = scalar_real(sor_omega_fixed_sexp, "sor_omega_fixed", pre_error);
 
     if (pre_error.empty() && (TYPEOF(method_sexp) != STRSXP || LENGTH(method_sexp) != 1))
         pre_error = "method must be a length-1 character string";
@@ -404,7 +389,7 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     // Tikhonov ridge on dual λ; 0.0 = off.
     st.ridge_lambda = scalar_real(ridge_lambda_sexp, "ridge_lambda", pre_error);
     st.oris_auto_selected          = false;  // R bridge always resolves method explicitly
-    st.accelerate = (p.accelerate != 0);
+    st.accelerate = p.accelerate;
 
     // Scalar fields mirrored from rk_result_t for compatibility with downstream assembly.
     int    res_status     = RK_ERR_NOCONV;

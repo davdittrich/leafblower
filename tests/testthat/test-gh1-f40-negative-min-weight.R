@@ -11,7 +11,7 @@
        dw = c(1, 1, 0, rep(1, 17)))
 }
 
-# 25-arg C_rk_calibrate call (mirrors test-gh1-f19-negative-design-weights.R); min_weight is arg 5.
+# 20-arg C_rk_calibrate call (mirrors test-gh1-f19-negative-design-weights.R); min_weight is arg 5.
 .f40_call <- function(method, min_weight) {
   callr::r(function(method, min_weight) {
     library(leafblower)
@@ -22,7 +22,6 @@
       1e-6, 0L,
       "round_robin",
       0.001, 0.0, 0L, 1L, 0L,
-      0L, 0L, 1.0, 0.3, -1.0,
       0L, 0.0)
     tryCatch({
       do.call(function(...) .Call("C_rk_calibrate", ..., PACKAGE = "leafblower"), args)

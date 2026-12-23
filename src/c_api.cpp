@@ -85,11 +85,9 @@ void rk_params_init(rk_params_t* p) {
     p->metric                  = 0;  /* MAX_ERR */
     p->rule                    = 1;  /* IMPROVEMENT */
     p->stop_when               = 0;  /* ANY */
-    p->sor_enabled             = 1;
-    p->sor_auto                = 1;
-    p->sor_omega_init          = 1.0;
-    p->sor_omega_min           = 0.3;
-    p->sor_omega_fixed         = -1.0;
+    p->_reserved_sor_enabled = p->_reserved_sor_auto = 0;
+    p->_reserved_sor_omega_init = p->_reserved_sor_omega_min = p->_reserved_sor_omega_fixed = 0.0;
+    p->accelerate              = -1;   /* the default of the method */
     p->_pad_aa_33kz            = 0;
     p->ridge_lambda            = 0.0;   /* Tikhonov ridge on dual λ; 0.0 = off */
 }
@@ -205,13 +203,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.convergence_cfg.metric       = static_cast<lbw::CalibMetric>(p->metric);
     st.convergence_cfg.rule         = static_cast<lbw::CalibRule>(p->rule);
     st.convergence_cfg.stop_when    = static_cast<lbw::CalibStopWhen>(p->stop_when);
-    st.sor_cfg.enabled              = (p->sor_enabled != 0);
-    st.sor_cfg.auto_adapt           = (p->sor_auto != 0);
-    st.sor_cfg.omega_init           = p->sor_omega_init;
-    st.sor_cfg.omega_min            = p->sor_omega_min;
-    st.sor_cfg.omega_fixed          = p->sor_omega_fixed;
-    if (p->accelerate)                  /* PY-2: explicit opt-in to SRAA (raking, greenkhorn) */
-        st.accelerate = true;
+    st.accelerate = p->accelerate;
     st.ridge_lambda = p->ridge_lambda;  /* Tikhonov ridge on dual λ */
     // Only the auto-fallback path needs this; skip O(n) copy for explicit method calls.
     const std::vector<double> weights_backup = (p->algorithm == RK_ALG_AUTO)
