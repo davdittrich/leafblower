@@ -37,7 +37,7 @@ test_that("logit still converges cleanly on a well-conditioned problem (CR-C8)",
 test_that("logit enforces Sigma w = n and returned == reported best_error on BUDGET (CR-C7b/dtk8)", {
   # On BUDGET/STALL exit logit returned its cell iterate unscaled (Sigma w = 802 for
   # n=800) and reported the cell-iterate residual, which differs from what the
-  # obs-expanded weights realize. Fix routes best_weights through finalize_weights_buf
+  # obs-expanded weights realize. Fix routes the best iterate through finalize_weights_buf
   # (Sigma w = n) and computes best_error from the finalized RETURNED weights.
   set.seed(7L); n <- 800L
   df <- data.frame(a = factor(sample(c("x", "y", "z"), n, TRUE, prob = c(.5, .3, .2))),

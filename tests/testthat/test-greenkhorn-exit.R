@@ -1,7 +1,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # CR-C1/C2/C3 (kxna.1/2/3): greenkhorn exit-path correctness.
 #
-# greenkhorn's exit block (src/greenkhorn.cpp) expanded best.best_weights to obs
+# greenkhorn's exit block (src/greenkhorn.cpp) expanded the best cell masses to obs
 # weights but never enforced the Σw=n + bounds contract, never assigned the
 # diagnostic result fields, and reported max_error on the configured-metric scale.
 #   • kxna.1: W is maintained purely incrementally (W += delta), never rescaled at

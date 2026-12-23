@@ -352,7 +352,7 @@ test_that("F13 SRAA T3: best_error pairs with the kept weights after an AA rejec
   r <- o$r
   expect_identical(r$status, 0L)
   expect_lt(.mean_resid(o$w, o$f), 2.3e-8)  # the floor of the history rules
-  expect_lt(abs(r$best_error - .mean_resid(r$best_weights, o$f)), 1e-12)
+  expect_lt(abs(r$best_error - .mean_resid(o$w, o$f)), 1e-12)
 })
 
 test_that("F13 SRAA guards: nothing discarded, nothing changes", {

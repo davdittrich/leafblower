@@ -1376,9 +1376,9 @@ inline int solver_setup_ct(CalibState& st, CellTable& ct, std::vector<double>& X
 /// X log(X / X_init) / n when both totals are equal; else it adds (total X_init - total X) / n, so it is >= 0 for
 /// every total. A row without design mass adds nothing: its term is infinite, and in unit mode it stays at
 /// min_weight in every solution. A non-finite mass gives NaN.
-inline double compute_weight_kl(const std::vector<double>& X, const std::vector<double>& X_init, int n) noexcept {
+inline double compute_weight_kl(const double* X, const double* X_init, std::size_t m, int n) noexcept {
     double wkl = 0.0;
-    for (std::size_t c = 0; c < X.size(); c++) {
+    for (std::size_t c = 0; c < m; c++) {
         if (!std::isfinite(X[c]) || !std::isfinite(X_init[c])) return std::numeric_limits<double>::quiet_NaN();
         if (X_init[c] > 0.0) wkl += weight_kl_term(X[c], X_init[c], X_init[c] - X[c]);
     }
@@ -1509,8 +1509,7 @@ struct FlatFit {
     }
 };
 
-/// GH1-F23: writes the winner of `be` to st.weights (design weights on entry) and to
-/// base.best_weights, and reports the run from it. Sanctioned order: scale to n, bounds, one
+/// GH1-F23: writes the winner of `be` to st.weights (design weights on entry) and reports the run from it. Sanctioned order: scale to n, bounds, one
 /// expansion (finalize_weights_buf); nothing rescales after it, and nothing clamps rows in cell
 /// mode (that distorts the margins). Returns the run's selected metric on the returned weights
 /// (report_returned_metrics), the value for regate_on_selected_metric. On every exit it reports the rule of the run
@@ -1531,13 +1530,13 @@ inline double return_best(CalibState& st, BestExit& be, CalibResult& base,
     std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
     finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
                          n_bounds_violated, n_bounds_clamped);
-    base.best_weights.assign(st.weights, st.weights + st.n);
     std::vector<double> mass;
     const double v = report_returned_metrics(st, be.ct, st.weights, base, &mass);
     // When the exit moved no row to a bound, all rows of a cell share one factor, and the sum over the cells is enough.
     const bool rows = unit && n_bounds_clamped > 0;
     base.convergence_solver_objective =
-        rows ? compute_weight_kl(base.best_weights, design, st.n) : compute_weight_kl(mass, be.D, st.n);
+        rows ? compute_weight_kl(st.weights, design.data(), st.n, st.n)
+             : compute_weight_kl(mass.data(), be.D.data(), mass.size(), st.n);
     if (design_out) design_out->swap(design);
     const CalibConvergenceCfg& cfg = st.convergence_cfg;
     // The relative tolerance of a history rule: alone, with "any" when the absolute one is missed, with "all" when
@@ -1564,7 +1563,6 @@ inline void newton_exit(CalibState& st, BestExit& be, ResT& res, int step, std::
 // ── Shared solver dispatch ─────────────────────────────────────────────────
 
 /// The result of dispatch_solver: the CalibResult part of the solver plus what the bridges report.
-/// best_weights is on the heap: release it before a call of Rf_error.
 struct DispatchResult : CalibResult {
     rk_algorithm_t alg_used            = RK_ALG_ORIS;
     int            n_bounds_violated   = 0;
@@ -1574,54 +1572,31 @@ struct DispatchResult : CalibResult {
     double         lm_mu_final         = 0.0;    // newton_kl only
 };
 
-struct BufScan { int nonfinite = 0; bool all_zero = true; double total = 0.0; };
-
-inline BufScan scan_weights(const double* w, int n) noexcept {
-    BufScan b;
-    for (int i = 0; i < n; ++i) {
-        if (!std::isfinite(w[i])) ++b.nonfinite;
-        if (w[i] != 0.0) b.all_zero = false;  // NaN != 0: a NaN buffer is not the sentinel
-        b.total += w[i];
-    }
-    return b;
-}
-
 /// GH1-F6: the ONE check of the weights a run returns (owner decision 2026-12-21: non-finite
-/// weights give status 1 and a message that names them). Every method returns st.weights. A
-/// best_weights snapshot is published too, so it is scanned as well.
-/// An all-zero snapshot is the "no best" sentinel. INFEAS and BADARG return no weights.
+/// weights give status 1 and a message that names them). INFEAS and BADARG return no weights.
 /// GH1-F20: a total that is not n (total_off_n; finite entries can still overflow it) gives
 /// status 2 and a message with the total.
 inline void check_returned_weights(const CalibState& st, DispatchResult& out) {
     if (out.status == RK_ERR_INFEAS || out.status == RK_ERR_BADARG) return;
-    const bool have_snap = static_cast<int>(out.best_weights.size()) == st.n;
-    const BufScan ret = scan_weights(st.weights, st.n);
-    BufScan snap;
-    if (have_snap) snap = scan_weights(out.best_weights.data(), st.n);
-    const bool finite = ret.nonfinite == 0 && snap.nonfinite == 0;
-    if (!finite) out.status = RK_ERR_NOCONV;
+    int nonfinite = 0;
+    double total = 0.0;
+    for (int i = 0; i < st.n; i++) {
+        nonfinite += !std::isfinite(st.weights[i]);
+        total += st.weights[i];
+    }
+    if (nonfinite > 0) out.status = RK_ERR_NOCONV;
     out.auto_retry = out.status == RK_ERR_NOCONV || out.status == RK_ERR_BUDGET ||
                      out.status == RK_ERR_BEST_REACHED;
-    if (finite) {
-        const bool ret_off = total_off_n(ret.total, st.n);
-        if (!ret_off && (snap.all_zero || !total_off_n(snap.total, st.n))) return;
-        out.status = RK_ERR_INFEAS;
-        out.convergence_iter = -1;
-        std::snprintf(out.solver_message, sizeof(out.solver_message),
-            "the %s weights sum to %.17g, not n = %d", ret_off ? "returned" : "best-iterate",
-            ret_off ? ret.total : snap.total, st.n);
-        return;
-    }
-    out.convergence_iter = -1;
-    if (have_snap)
-        std::snprintf(out.solver_message, sizeof(out.solver_message),
-            "non-finite weights: %d of %d returned weights and %d of %d best_weights are NaN or Inf; "
-            "they are not valid calibration weights",
-            ret.nonfinite, st.n, snap.nonfinite, st.n);
-    else
+    if (nonfinite > 0) {
         std::snprintf(out.solver_message, sizeof(out.solver_message),
             "non-finite weights: %d of %d returned weights are NaN or Inf; they are not valid calibration weights",
-            ret.nonfinite, st.n);
+            nonfinite, st.n);
+    } else if (total_off_n(total, st.n)) {
+        out.status = RK_ERR_INFEAS;
+        std::snprintf(out.solver_message, sizeof(out.solver_message),
+            "the returned weights sum to %.17g, not n = %d", total, st.n);
+    } else return;
+    out.convergence_iter = -1;
 }
 
 /// The CalibState of a validated call.
@@ -1651,7 +1626,7 @@ inline void init_calib_state(CalibState& st, int n, int K, const rk_params_t& p,
 }
 
 /// The one path of both bridges: checks the input, solves, and fills *result with its text (rk_calibrate). dres holds
-/// what the C result has no field for: the best_weights snapshot (empty or all 0 without one) and lm_mu_final.
+/// what the C result has no field for: lm_mu_final.
 int calibrate(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
               const double** targets, const rk_params_t* params, rk_result_t* result, DispatchResult& dres);
 
@@ -1682,14 +1657,14 @@ inline void dispatch_solver(rk_algorithm_t alg, CalibState& st, DispatchResult& 
             // The oris warm start. GH1-F14: its sweeps count toward max_iterations. GH1-F23: their number
             // does not grow with max_iterations, so a larger budget only adds candidates. A budget of
             // kDefaultMaxIter / 10 or less ends inside the warm start.
-            std::vector<double> design(st.weights, st.weights + st.n);  // oris_solve writes its weights
+            std::vector<double> w(st.weights, st.weights + st.n);  // oris_solve writes its weights
             CalibState st_warm = st;
-            st_warm.weights = design.data();
+            st_warm.weights = w.data();
             st_warm.inner_max_iter = std::min(kDefaultMaxIter / 10, st.inner_max_iter);
-            CalibResult warm = oris_solve(st_warm).base;
-            if (!std::isfinite(warm.max_error)) warm.best_weights.clear();  // empty: a cold start
-            take(chebyshev_ipm(st, warm.best_weights, warm.iterations, warm.best_iter));
-            if (out.best_weights.empty()) out.best_weights.assign(st.n, 0.0);  // a failed setup: "no best"
+            const CalibResult warm = oris_solve(st_warm).base;
+            // Empty: a cold start. A failed setup leaves the design weights, and chebyshev_ipm then fails the same check.
+            if (!std::isfinite(warm.max_error)) w.clear();
+            take(chebyshev_ipm(st, w, warm.iterations, warm.best_iter));
             break;
         }
         case RK_ALG_NEWTON_KL: {

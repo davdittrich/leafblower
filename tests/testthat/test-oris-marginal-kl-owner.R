@@ -6,7 +6,7 @@
 
 test_that("marginal_kl counts a near-zero achieved bin", {
   x <- .Call(getNativeSymbolInfo("C_lbw_metric_probe", "leafblower")$address, list(c(0L, 1L, 1L, 1L)),
-             list(c(.1, .9)), c(1e-100, 4 / 3, 4 / 3, 4 / 3), 4, 0L, 1, numeric(0))
+             list(c(.1, .9)), c(1e-100, 4 / 3, 4 / 3, 4 / 3), 4, 0L, 1)
   expect_equal(x$metrics[["marginal_kl"]], gh1_kl(c(.1, .9), c(0, 1)), tolerance = 1e-10)
 })
 

@@ -71,11 +71,10 @@ f6_run <- function(fx, method, ...) {
 F6_BM <- c("cell", "unit")
 nonfin <- function(x) sum(!is.finite(x))
 
-test_that("no method returns a non-finite weight or best weight on tiny and subnormal design cells", {
+test_that("no method returns a non-finite weight on tiny and subnormal design cells", {
   for (f in c("F", "F0", "M", "E", "GR")) for (m in F6_METHODS) for (bm in F6_BM) {
     r <- f6_run(f6_fx[[f]], m, bounds_mode = bm)
     expect_identical(nonfin(r$w), 0L, label = paste(f, m, bm, "non-finite weights"))
-    expect_identical(nonfin(r$best_weights), 0L, label = paste(f, m, bm, "non-finite best_weights"))
   }
 })
 
@@ -113,7 +112,7 @@ test_that("raking's KL objective counts the mass of subnormal cells (F)", {
   fx <- f6_fx$F
   r <- f6_run(fx, "raking")
   g <- interaction(.a400, .b400)
-  X <- tapply(r$best_weights, g, sum); D <- tapply(fx$d * 400 / sum(fx$d), g, sum)
+  X <- tapply(r$w, g, sum); D <- tapply(fx$d * 400 / sum(fx$d), g, sum)
   expect_equal(r$convergence_used$solver_objective, sum(X * (log(X) - log(D))) / 400, tolerance = 1e-10)
 })
 
@@ -250,9 +249,9 @@ test_that("harvest() warns with the core's text when weights are not finite", {
     ns$harvest(f6_fx$F$df, .half2, method = "raking")
   }
   expect_warning(
-    stub(paste("non-finite weights: 0 of 400 returned weights and 3 of 400 best_weights are NaN or Inf;",
+    stub(paste("non-finite weights: 3 of 400 returned weights are NaN or Inf;",
                "they are not valid calibration weights")),
-    "leafblower: non-finite weights: 0 of 400 returned weights and 3 of 400 best_weights", fixed = TRUE)
+    "leafblower: non-finite weights: 3 of 400 returned weights", fixed = TRUE)
 })
 
 # The first row has the design weight 2^-1074 and a missing value. Without it no weights meet the targets.

@@ -62,8 +62,8 @@ test_that("expand_obs resolves quotients next to a tie", {
 # ── metric and status chain ─────────────────────────────────────────────────────────
 a <- rep(0:1, each = 200); b <- rep(0:1, 200)
 tg <- list(c(.5, .5), c(.5, .5))
-probe <- function(w, W = sum(w), status_in = 0L, abs_tol = .6, best_w = numeric(0), ga = a)
-  hook("C_lbw_metric_probe", list(as.integer(ga), as.integer(b)), tg, w, W, status_in, abs_tol, best_w)
+probe <- function(w, W = sum(w), status_in = 0L, abs_tol = .6, ga = a)
+  hook("C_lbw_metric_probe", list(as.integer(ga), as.integer(b)), tg, w, W, status_in, abs_tol)
 CELL_METRICS <- c("errRp", "mean_err", "kl", "chi2", "grake_norm", "marginal_kl")
 msg_ret <- function(k) paste("non-finite weights:", k,
   "of 400 returned weights are NaN or Inf; they are not valid calibration weights")
@@ -87,13 +87,11 @@ test_that("compute_cell_metrics sees a NaN in an NA cell and a non-finite total"
   expect_true(all(is.nan(probe(rep(1, 400), W = Inf)$metrics[CELL_METRICS])))
 })
 
-test_that("the validator reads the returned weights and the best_weights snapshot", {
-  ok <- rep(1, 400); bad <- ok; bad[1:3] <- NaN
-  r <- probe(ok, best_w = bad)
+test_that("the validator counts the non-finite weights and rejects a total of 0", {
+  bad <- rep(1, 400); bad[1:3] <- NaN
+  r <- probe(bad)
   expect_identical(r$status, 1L)
-  expect_identical(r$message, paste("non-finite weights: 0 of 400 returned weights and 3 of 400",
-    "best_weights are NaN or Inf; they are not valid calibration weights"))
-  expect_identical(probe(ok, best_w = numeric(400))$status, 0L)  # all zero: "no best" sentinel
+  expect_identical(r$message, msg_ret(3))
   r <- probe(numeric(400), abs_tol = .4)
   expect_identical(r$max_error, .5)
   expect_identical(r$status_regated, 5L)

@@ -264,10 +264,8 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
           \code{"sinkhorn"} and
           \code{"greenkhorn"} score iterations 1 to 10 and every 10th one after that, the
           other methods every iteration. For \code{"l1_weight"} it is the smallest weight
-          change of one sweep, not a property of \code{best_weights}.
+          change of one sweep, not a property of the returned weights.
           Surfaced verbatim in the warning for status 4, 5 and 6.
-        \item \code{best_weights}: numeric vector (length \code{n}), equal to the
-          returned weights.
         \item \code{convergence_used$convergence_reason}: Character.
           Why the solver exited: \code{"criterion"} (convergence criterion met),
           \code{"failed"} (numerical failure or rejected result, status 1),

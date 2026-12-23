@@ -48,7 +48,7 @@ SEXP C_leafblower_cell_table_probe(SEXP, SEXP);
 SEXP C_kl_box_project_probe(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_margin_groups(SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_expand_obs(SEXP, SEXP, SEXP, SEXP);
-SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP C_lbw_metric_probe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP C_lbw_weight_kl(SEXP, SEXP, SEXP);
 SEXP C_lbw_chebyshev_warm(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 }
@@ -69,7 +69,7 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_kl_box_project_probe", (DL_FUNC)&C_kl_box_project_probe, 4},
         {"C_lbw_margin_groups",  (DL_FUNC)&C_lbw_margin_groups,  4},
         {"C_lbw_expand_obs",     (DL_FUNC)&C_lbw_expand_obs,     4},
-        {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   7},
+        {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   6},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
         {"C_lbw_chebyshev_warm", (DL_FUNC)&C_lbw_chebyshev_warm, 6},
         {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           4},
@@ -80,18 +80,15 @@ void R_init_leafblower(DllInfo* dll) {
 }
 
 // Every C++ object of a run lives here, and R allocates and stops only outside: Rf_error and a failed allocation jump
-// over destructors (R-exts 5.5). Writes the snapshot to best and sets have_best when there is one.
+// over destructors (R-exts 5.5).
 static bool run_core(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
-                     const double** targets, const rk_params_t& p, rk_result_t& r, double* best, bool& have_best,
-                     double& lm_mu_final, char (&failure)[512]) {
+                     const double** targets, const rk_params_t& p, rk_result_t& r, double& lm_mu_final, char (&failure)[512]) {
     try {
         lbw::DispatchResult d;
         if (lbw::calibrate(n, K, weights, group_ids, cat_counts, targets, &p, &r, d) == RK_ERR_BADARG) {
             std::snprintf(failure, sizeof(failure), "leafblower: invalid arguments \342\200\224 %s", r.message);
             return false;
         }
-        have_best = d.best_weights.size() == static_cast<std::size_t>(n);
-        if (have_best) std::copy(d.best_weights.begin(), d.best_weights.end(), best);
         lm_mu_final = d.lm_mu_final;
         return true;
     } catch (const std::exception& e) {
@@ -178,32 +175,28 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     if (alg == kAlgMap.end()) Rf_error("method: unrecognized algorithm \"%s\"", method);
     p.algorithm = alg->second;
 
-    // out owns wts, res and best; each scalar below is adopted by res before the next allocation.
+    // out owns wts and res; each scalar below is adopted by res before the next allocation.
     const char* out_names[] = {"weights", "result", ""};
     SEXP out = PROTECT(Rf_mkNamed(VECSXP, out_names));
     SEXP wts = Rf_allocVector(REALSXP, n);
     SET_VECTOR_ELT(out, 0, wts);
     const char* names[] = {
         "status", "iterations", "max_error", "algorithm_used", "message", "n_bounds_violated", "n_bounds_clamped",
-        "mean_error", "kl", "chi2", "l1_weight_change", "best_error", "best_iter", "best_weights", "grake_norm",
+        "mean_error", "kl", "chi2", "l1_weight_change", "best_error", "best_iter", "grake_norm",
         "convergence_metric", "convergence_rule", "convergence_tol", "convergence_iter", "solver_objective",
         "lm_mu_final", "margin_kl", ""};
     SEXP res = Rf_mkNamed(VECSXP, names);
     SET_VECTOR_ELT(out, 1, res);
-    SEXP best = Rf_allocVector(REALSXP, n);
-    SET_VECTOR_ELT(res, 13, best);
 
     // The core replaces the start weights (any positive scale) by the result.
     if (Rf_isNull(start_weights_sexp)) std::fill_n(REAL(wts), n, 1.0);
     else memcpy(REAL(wts), REAL(start_weights_sexp), (size_t)n * sizeof(double));
     rk_result_t r;
     rk_result_init(&r);
-    bool have_best = false;
     double lm_mu_final = 0.0;
     char failure[512];
-    if (!run_core(n, K, REAL(wts), group_ids, cat_counts, targets, p, r, REAL(best), have_best, lm_mu_final, failure))
+    if (!run_core(n, K, REAL(wts), group_ids, cat_counts, targets, p, r, lm_mu_final, failure))
         Rf_error("%s", failure);
-    if (!have_best) SET_VECTOR_ELT(res, 13, Rf_allocVector(REALSXP, 0));
 
     SET_VECTOR_ELT(res, 0, Rf_ScalarInteger(r.status));
     SET_VECTOR_ELT(res, 1, Rf_ScalarInteger(r.iterations));
@@ -218,14 +211,14 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
     SET_VECTOR_ELT(res, 10, Rf_ScalarReal(r.l1_weight_change));
     SET_VECTOR_ELT(res, 11, Rf_ScalarReal(r.best_error));
     SET_VECTOR_ELT(res, 12, Rf_ScalarInteger(r.best_iter));
-    SET_VECTOR_ELT(res, 14, Rf_ScalarReal(r.grake_norm));
-    SET_VECTOR_ELT(res, 15, Rf_ScalarInteger(r.convergence_metric));
-    SET_VECTOR_ELT(res, 16, Rf_ScalarInteger(r.convergence_rule));
-    SET_VECTOR_ELT(res, 17, Rf_ScalarReal(r.convergence_tol));
-    SET_VECTOR_ELT(res, 18, Rf_ScalarInteger(r.convergence_iter));
-    SET_VECTOR_ELT(res, 19, Rf_ScalarReal(r.convergence_solver_objective));
-    SET_VECTOR_ELT(res, 20, Rf_ScalarReal(lm_mu_final));
-    SET_VECTOR_ELT(res, 21, Rf_ScalarReal(r.margin_kl));
+    SET_VECTOR_ELT(res, 13, Rf_ScalarReal(r.grake_norm));
+    SET_VECTOR_ELT(res, 14, Rf_ScalarInteger(r.convergence_metric));
+    SET_VECTOR_ELT(res, 15, Rf_ScalarInteger(r.convergence_rule));
+    SET_VECTOR_ELT(res, 16, Rf_ScalarReal(r.convergence_tol));
+    SET_VECTOR_ELT(res, 17, Rf_ScalarInteger(r.convergence_iter));
+    SET_VECTOR_ELT(res, 18, Rf_ScalarReal(r.convergence_solver_objective));
+    SET_VECTOR_ELT(res, 19, Rf_ScalarReal(lm_mu_final));
+    SET_VECTOR_ELT(res, 20, Rf_ScalarReal(r.margin_kl));
     UNPROTECT(1);
     return out;
 }
@@ -428,11 +421,10 @@ extern "C" SEXP C_lbw_expand_obs(SEXP d, SEXP cell, SEXP X, SEXP D) {
 // compute_cell_metrics at total W; max_error and status_regated = report_returned_metrics
 // and regate_on_selected_metric at abs_tol; status, message and auto_retry after check_returned_weights.
 extern "C" SEXP C_lbw_metric_probe(SEXP group_ids, SEXP targets, SEXP w, SEXP W,
-                                   SEXP status_in, SEXP abs_tol, SEXP best_w) {
+                                   SEXP status_in, SEXP abs_tol) {
     const int n = Rf_length(w), s_in = scalar_int(status_in, "status_in");
     const double W_tot = scalar_real(W, "W"), tol = scalar_real(abs_tol, "abs_tol");
     hook_check_real(w, n, "w");
-    hook_check_real(best_w, Rf_length(best_w), "best_w");
     hook_check_margins(group_ids, targets, n);
     double m_out[7] = {}, max_error = 0.0;
     int rc = 0, status_regated = s_in, status = s_in;
@@ -459,7 +451,6 @@ extern "C" SEXP C_lbw_metric_probe(SEXP group_ids, SEXP targets, SEXP w, SEXP W,
             lbw::regate_on_selected_metric(base, h.st, metric, 0);
             status_regated = base.status;
             out.status = base.status;
-            out.best_weights.assign(REAL(best_w), REAL(best_w) + Rf_length(best_w));
             lbw::check_returned_weights(h.st, out);
             status = out.status;
             auto_retry = out.auto_retry;
@@ -488,12 +479,7 @@ extern "C" SEXP C_lbw_weight_kl(SEXP X, SEXP X_init, SEXP n) {
     hook_check_real(X, M, "X");
     hook_check_real(X_init, M, "X_init");
     const int n_i = scalar_int(n, "n");
-    double kl;
-    {
-        const std::vector<double> x(REAL(X), REAL(X) + M), x0(REAL(X_init), REAL(X_init) + M);
-        kl = lbw::compute_weight_kl(x, x0, n_i);
-    }
-    return Rf_ScalarReal(kl);
+    return Rf_ScalarReal(lbw::compute_weight_kl(REAL(X), REAL(X_init), M, n_i));
 }
 
 // test-only: chebyshev_ipm with an obs-level warm vector and without one.

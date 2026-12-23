@@ -1,6 +1,6 @@
 # GH #1 S2b: ORIS checks score the weights the exit returns (cap projection,
 # obs expansion, finalize_weights_buf), so a status-0 exit meets the
-# tolerance on the returned weights and best_error describes best_weights.
+# tolerance on the returned weights and best_error describes them, too.
 
 test_that("oris status-0 exit meets the absolute tolerance on the returned weights", {
   df <- data.frame(v = factor(c("x", "y", "y", "y")))
@@ -14,8 +14,8 @@ test_that("oris status-0 exit meets the absolute tolerance on the returned weigh
   expect_true(a$status != 0L || ret <= .002,
               label = sprintf("status %d with returned max_err %.4g", a$status, ret))
   .expect_resid(a$max_error, ret)
-  .expect_resid(a$best_error, gh1_mxe(a$best_weights, df, tg))
-  expect_true(all(a$best_weights <= 2.5 + 1e-12))
+  .expect_resid(a$best_error, gh1_mxe(r$weights, df, tg))
+  expect_true(all(r$weights <= 2.5 + 1e-12))
 })
 
 test_that("unit mode, unequal design weights: reported errors equal the returned ones", {
@@ -36,12 +36,11 @@ test_that("unit mode, unequal design weights: reported errors equal the returned
                                   convergence = list(metric = "max_err", absolute = 1e-12)))
     a <- attr(r, "result")
     lab <- paste("min_weight", v$lo)
-    # Reported max_error is the returned weights' (T1); best_error is the
-    # returned best_weights' (before S2b: the unprojected iterate, 13% to 100% off).
+    # max_error and best_error are those of the returned weights (before S2b: best_error was that
+    # of the unprojected iterate, 13% to 100% off).
     .expect_resid(a$max_error, gh1_mxe(r$weights, df, tg), lab)
-    expect_gt(sum(a$best_weights), 0)
-    .expect_resid(a$best_error, gh1_mxe(a$best_weights, df, tg), lab)
-    expect_true(all(a$best_weights >= v$lo - 1e-12 & a$best_weights <= 4 + 1e-12), label = lab)
+    .expect_resid(a$best_error, gh1_mxe(r$weights, df, tg), lab)
+    expect_true(all(r$weights >= v$lo - 1e-12 & r$weights <= 4 + 1e-12), label = lab)
   }
 })
 

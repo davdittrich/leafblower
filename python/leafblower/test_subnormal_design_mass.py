@@ -87,7 +87,7 @@ def test_oris_keeps_a_mass_below_exp_minus_700():
 
 def test_warning_names_non_finite_weights(monkeypatch):
     real = H.calibrate
-    text = ("non-finite weights: 0 of 400 returned weights and 3 of 400 best_weights are NaN or Inf; "
+    text = ("non-finite weights: 3 of 400 returned weights are NaN or Inf; "
             "they are not valid calibration weights")
 
     def fake(*a, **k):

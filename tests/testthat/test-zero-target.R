@@ -6,7 +6,7 @@
 .f17 <- function(d, tg, method = "sinkhorn", mode = "cell", ...) {
   w <- suppressWarnings(harvest(d, tg, method = method, bounds_mode = mode, attach_weights = FALSE, ...))
   r <- attr(w, "result")
-  list(w = as.numeric(w), status = r$status, best = r$best_weights, mxe = r$max_error)
+  list(w = as.numeric(w), status = r$status, mxe = r$max_error)
 }
 .f17_ab <- function() list(
   d  = data.frame(a = factor(rep(c("x", "y", "z"), c(150, 90, 60))), b = factor(rep(c("s", "t"), 150))),
@@ -53,7 +53,6 @@ test_that("sinkhorn returns the best capped weights when a zero target cannot be
     for (v in list("a", c("a", "b"))) {
       r <- .f17(d[v], list(a = c(x = 1, z = 0), b = c(s = .5, t = .5))[v], mode = mode, max_weight = 2)
       expect_equal(r$w, c(2, .5, .5), tolerance = 1e-12)
-      expect_equal(r$best, r$w)
       expect_identical(r$status, 5L)
     }
   }

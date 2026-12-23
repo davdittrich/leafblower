@@ -161,8 +161,8 @@ void rk_result_init(rk_result_t* r);
  * (stopped early without progress) or RK_ERR_BEST_REACHED (oris:
  * stopped before the budget; the best candidate is returned and misses the
  * tolerance). The solver's status is returned unchanged, except that the shared exit
- * check returns RK_ERR_NOCONV for non-finite weights and RK_ERR_INFEAS for a returned or
- * best-iterate total that is not n.
+ * check returns RK_ERR_NOCONV for non-finite weights and RK_ERR_INFEAS for a total
+ * that is not n.
  *
  * C++17 note: [[nodiscard]] (LBW_NODISCARD) is applied to the rk_calibrate
  * DEFINITION in c_api.cpp, not to this header declaration. It is therefore

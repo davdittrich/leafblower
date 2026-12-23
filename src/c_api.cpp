@@ -15,7 +15,7 @@ static_assert(RK_ALG_ORIS == 1, "ORIS enum value frozen");  // slot 8 (was oris_
 
 #define LBW_NODISCARD [[nodiscard]]
 
-// Copies a DispatchResult into the C result. lm_mu_final and best_weights have no field there.
+// Copies a DispatchResult into the C result. lm_mu_final has no field there.
 static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& dres) noexcept {
     if (!dst) return;
     dst->status                       = dres.status;

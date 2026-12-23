@@ -47,7 +47,6 @@ test_that("Test 4: a rule that stops early above the tolerance returns status 6"
   expect_true(any(grepl(sprintf("^leafblower: oris best reached in %d iterations \\(best at iteration %d\\); marginal_kl=.* misses the tolerance$",
                                 x$iter, x$r$best_iter), x$warns)))
   expect_false(any(grepl("optimum|fixed point|[Ii]ncrease|Try", c(x$log, x$warns))))
-  expect_equal(x$r$best_weights, x$w)
 })
 
 test_that("Test 5: l1_weight scores the change of one sweep", {

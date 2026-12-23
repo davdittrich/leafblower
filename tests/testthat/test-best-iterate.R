@@ -32,7 +32,7 @@ test_that("A5: best_error <= max_error for raking", {
   expect_lte(result$best_error, result$max_error)
 })
 
-test_that("A5: best_weights is obs-level, length n, sum normalized to n", {
+test_that("A5: the returned weights have length n and sum n, and the result holds no second copy", {
   set.seed(44)
   n <- 1000
   data <- data.frame(a = factor(sample(c("1", "2"), n, replace = TRUE)))
@@ -41,8 +41,9 @@ test_that("A5: best_weights is obs-level, length n, sum normalized to n", {
                            convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
-  expect_length(result$best_weights, n)
-  expect_equal(sum(result$best_weights), n, tolerance = 1e-6)
+  expect_length(w, n)
+  expect_equal(sum(w), n, tolerance = 1e-6)
+  expect_false("best_weights" %in% names(result))
 })
 
 test_that("A6: stepstone best-iterate within 5% of reference", {
@@ -69,7 +70,7 @@ test_that("A6: stepstone best-iterate within 5% of reference", {
   expect_lte(result$best_error, ref * 1.05)
 })
 
-test_that("z8wx: best_weights sum=n and best_error<=max_error", {
+test_that("z8wx: weights sum=n and best_error<=max_error", {
   set.seed(77)
   n <- 800
   data <- data.frame(
@@ -85,9 +86,9 @@ test_that("z8wx: best_weights sum=n and best_error<=max_error", {
                            convergence = list(metric = "max_err", absolute = 1e-6),
                            attach_weights = FALSE)
   result <- attr(w, "result")
-  expect_equal(sum(result$best_weights), n, tolerance = 1e-6)
+  expect_equal(sum(w), n, tolerance = 1e-6)
   expect_lte(result$best_error, result$max_error)
-  expect_true(all(result$best_weights >= 0))
+  expect_true(all(w >= 0))
 })
 
 test_that("qbsf: best_iter is positive (cumulative counter confirmed)", {

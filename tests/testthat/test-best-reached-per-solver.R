@@ -11,7 +11,6 @@
   v <- vapply(budgets, function(b) {
     x <- do.call(.br_run, c(list(f$d, f$tg, method, b, design_weights = f$dw, max_weight = cap,
                                  min_weight = 0, bounds_mode = mode, convergence = .br_thr(metric)), extra))
-    expect_identical(as.numeric(x$r$best_weights), x$w, label = paste(method, mode, b, "best_weights"))
     c(.br_score(x, f$d, f$tg, metric), x$r$best_error)
   }, c(0, 0))
   c(rise = max(v[1, -1] - cummin(v[1, ])[-ncol(v)]), gap = max(abs(v[1, ] - v[2, ])))

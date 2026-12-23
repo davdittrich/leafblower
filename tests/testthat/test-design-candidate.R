@@ -1,6 +1,9 @@
 # chi2 and grake_norm count a margin by its shares; no method returns a worse fit than the design weights.
 .dc_methods <- c("oris", "raking", "sinkhorn", "greenkhorn", "greg", "logit", "newton_kl", "chebyshev")
-.dc_run <- function(...) attr(suppressWarnings(harvest(..., attach_weights = FALSE)), "result")
+.dc_run <- function(...) {
+  w <- suppressWarnings(harvest(..., attach_weights = FALSE))
+  c(attr(w, "result"), list(returned = as.numeric(w)))
+}
 
 test_that("status 0 under chi2 and grake_norm means that every share fits, also with little non-missing weight", {
   d  <- data.frame(a = c("a", "b", NA), x = c("x", "x", "y"))
@@ -22,6 +25,6 @@ test_that("no method returns weights that fit worse than the design weights, but
                                convergence = list(metric = metric, rule = "threshold", tol = 1e-6))
     for (m in setdiff(.dc_methods, "greg"))
       expect_lte(run(m)[[field[[metric]]]], design[[metric]] * (1 + 1e-9), label = paste(m, metric))
-    expect_equal(run("greg")$best_weights, c(2, 0), label = paste("greg", metric))
+    expect_equal(run("greg")$returned, c(2, 0), label = paste("greg", metric))
   }
 })

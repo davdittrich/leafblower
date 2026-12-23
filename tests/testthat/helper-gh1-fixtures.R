@@ -36,7 +36,7 @@ gh1_mxe <- function(w, d, tg) max(sapply(gh1_margins(w, d, tg), function(m) max(
 # 2 * n * eps (u = eps/2, weights finite and >= 0, the target the same double on both sides;
 # native share fl(S/W) with Higham 4.2 error <= (m+n)u, the R/numpy side <= (m+n-1)u, shares <= 1 and
 # ||a-t| - |b-t|| <= |a-b|, so the max over bins differs by <= (4n-1)u < 4 n u) is <= 2.2e-12 for
-# every non-ORIS fixture (n <= 5000). ORIS best_error (scored on cell masses, best_weights is the
+# every non-ORIS fixture (n <= 5000). ORIS best_error (scored on cell masses, the weights are the
 # observation exit) has no proved general bound (clipping breaks (3m_c+4)u); it is empirical
 # (measured <= 0.5 eps). 1e-11 still rejects a 1e-6 error by 1e5.
 .expect_resid <- function(reported, recomputed, label = NULL) {

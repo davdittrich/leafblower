@@ -1,5 +1,5 @@
 """GH #1 S2b: ORIS checks score the weights the exit returns
-(mirror of tests/testthat/test-oris-scored-exit.R; Python has no best_weights)."""
+(mirror of tests/testthat/test-oris-scored-exit.R)."""
 
 import os
 
