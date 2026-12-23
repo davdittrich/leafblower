@@ -128,3 +128,20 @@ test_that("every method reports the tolerance and the rule of the run, met or no
                      label = paste(lab, "default rule"))
   }
 })
+
+test_that("status 0 when the returned weights meet the tolerance, whatever the last iterate did (GH1-F119)", {
+  # raking: one category cannot reach its exact target. sinkhorn: only an earlier sweep meets the tolerance.
+  for (m in c("raking", "sinkhorn", "greenkhorn", "oris")) for (s in c(10, 12, 13)) {
+    set.seed(s)
+    K <- sample(2:4, 1); J <- sample(2:5, 1)
+    d <- as.data.frame(lapply(setNames(1:K, paste0("v", 1:K)),
+                              function(k) sample(letters[1:J], 300, TRUE, prob = rexp(J) + .05)))
+    tg <- lapply(d, function(x) { p <- rexp(J) + .1; setNames(p / sum(p), letters[1:J]) })
+    run <- function(tol) attr(suppressWarnings(harvest(d, tg, method = m, max_weight = 2, attach_weights = FALSE,
+      convergence = list(metric = "mean_err", absolute = tol))), "result")
+    best <- run(1e-9)$mean_error
+    r <- run(1.02 * best)
+    expect_lt(r$mean_error, 1.02 * best)
+    expect_identical(r$status, 0L, label = paste(m, s))
+  }
+})

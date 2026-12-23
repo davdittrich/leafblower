@@ -797,7 +797,7 @@ extern "C" SEXP C_lbw_expand_obs(SEXP d, SEXP cell, SEXP X, SEXP D) {
 
 // test-only: the metric and status chain of an exit on given weights. metrics =
 // compute_cell_metrics at total W; max_error and status_regated = report_returned_metrics
-// and regate_status at abs_tol; status, message and auto_retry after check_returned_weights.
+// and regate_on_selected_metric at abs_tol; status, message and auto_retry after check_returned_weights.
 extern "C" SEXP C_lbw_metric_probe(SEXP group_ids, SEXP targets, SEXP w, SEXP W,
                                    SEXP status_in, SEXP abs_tol, SEXP best_w) {
     const int n = Rf_length(w), s_in = scalar_int(status_in, "status_in");
@@ -826,7 +826,8 @@ extern "C" SEXP C_lbw_metric_probe(SEXP group_ids, SEXP targets, SEXP w, SEXP W,
             base.status = s_in;
             const double metric = lbw::report_returned_metrics(h.st, ct, h.w.data(), base);
             max_error = base.max_error;
-            lbw::regate_status(base, metric, tol);
+            h.st.tol_abs = tol;
+            lbw::regate_on_selected_metric(base, h.st, metric, 0);
             status_regated = base.status;
             out.status = base.status;
             out.best_weights.assign(REAL(best_w), REAL(best_w) + Rf_length(best_w));

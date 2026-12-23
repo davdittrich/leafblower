@@ -1,5 +1,9 @@
 # leafblower 0.1.2
 
+* `"raking"` and `"sinkhorn"` report status 0 whenever the returned weights meet the tolerance, as every other method.
+  Before, `"raking"` gave status 5 when one category could not reach its exact target within the bounds, and both gave
+  4 or 5 when an earlier sweep met the tolerance and the last one did not. The weights are the same.
+
 * A run now ends when more iterations cannot help, and it reports the tolerance that it used.
 
   - The rules `"improvement"` and `"plateau"` also end a run whose fit counts as exact for `max_err`, `mean_err`,

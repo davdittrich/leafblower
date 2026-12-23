@@ -128,12 +128,7 @@ void oris_finalize(
     // criterion: a history rule decides when it is the only criterion or "all" needs it.
     // RK_OK on entry means that the loop's rule fired.
     {
-        const auto& cfg = st.convergence_cfg;
-        const bool history_gate = cfg.rule != CalibRule::THRESHOLD && cfg.pct_tol > 0.0 &&
-                                  (cfg.stop_when == CalibStopWhen::ALL || !(cfg.absolute_tol > 0.0));
-        const bool met = std::isfinite(selected_ret) &&
-                         selected_ret < convergence_abs_tol(cfg, st.tol_abs) &&
-                         (!history_gate || res.base.status == RK_OK);
+        const bool met = criterion_met(st.convergence_cfg, st.tol_abs, selected_ret, res.base.status == RK_OK);
         const bool budget_spent = res.base.iterations >= st.inner_max_iter;
         res.base.status = met          ? RK_OK
                         : budget_spent ? RK_ERR_BUDGET
