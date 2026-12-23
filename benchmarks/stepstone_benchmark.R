@@ -1,13 +1,13 @@
 #!/usr/bin/env Rscript
 # benchmarks/stepstone_benchmark.R
 #
-# Real-world benchmark: autumn vs R leafblower vs Python leafblower
+# Real-world benchmark: autumn vs R leafblower
 # Mirrors the calibration structure of:
 #   22-weighting-create-weights-2025-firmsize.Rmd
 #
 # 9 margins, 835 categories, n=200K.
 # Simulates German salary-survey data with realistic biases (~5-10% relative).
-# Saves calibration-ready parquet for the Python companion script.
+# Saves calibration-ready parquet and targets, which tests read.
 #
 # Convergence notes:
 #   - All methods use tol=1e-3 (0.1% worst margin error, survey-adequate).
@@ -224,4 +224,3 @@ cat("=== Summary (n=200K, 9 margins, 835 categories, tol=1e-3, max_weight=5) ===
 cat(sprintf("  autumn:       %5.0f ms  |  max_weight enforced: NO  (post-hoc clip)\n", r_autumn$ms))
 cat(sprintf("  R leafblower: %5.0f ms  |  max_weight enforced: YES\n", r_lb$ms))
 cat(sprintf("  Speedup:      %.1fx\n", speedup))
-cat("\nRun benchmarks/stepstone_benchmark.py for the Python comparison.\n")
