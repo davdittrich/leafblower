@@ -9,6 +9,19 @@
 
 namespace lbw {
 
+/// The progress rule of a Newton search on a piecewise linear function f in a bracket. While the slope h stays, one step
+/// solves f = 0. A step that leaves more than half of f was lost in the rounding of f, whose terms can be 1e16 times its
+/// value: the search then halves the bracket, or doubles the step while one side is open. Only this is sure to end it.
+struct LostStep {
+    double f = 0.0, h = -1.0;
+    bool operator()(double f1, double h1) noexcept {
+        const bool lost = h1 == h && std::fabs(f1) > 0.5 * std::fabs(f);
+        f = f1;
+        h = h1;
+        return lost;
+    }
+};
+
 // min 1/2 sum (x - d)^2 / d  s.t.  A x = t,  1'x = n,  L <= x <= U   (Deville and Sarndal 1992, linear case).
 // When no x in the box meets t: the x with the smallest Pearson chi2 sum (A x - t)^2 / t, and among
 // those the one nearest to d. The augmented Lagrangian method gives both without a switch (Chiche
@@ -119,7 +132,8 @@ GregResult greg_solve(CalibState& st) {
     double nu = 0.0;
     // X1 = clamp(v + w (s du + nu), L, U) with total n: Newton on a piecewise linear function, in a bracket.
     auto evaluate = [&](double s) {
-        double lo = -kInf, hi = kInf;
+        double lo = -kInf, hi = kInf, move = 0.0;
+        LostStep lost;
         for (;;) {
             double f = n, h = 0.0;
             for (int c = 0; c < M; c++) {
@@ -138,7 +152,8 @@ GregResult greg_solve(CalibState& st) {
             }
             if (std::fabs(f) <= 0x1p-52 * M * n) return;
             (f > 0.0 ? lo : hi) = nu;
-            double next = nu + f / h;
+            move = !lost(f, h) ? f / h : std::isfinite(hi - lo) ? kInf : std::copysign(2.0 * move, f);
+            double next = nu + move;
             if (!(h > 0.0)) {  // every cell is on a bound: go to the first cell that leaves it
                 next = f > 0.0 ? kInf : -kInf;
                 double wc = kInf;
@@ -333,6 +348,7 @@ GregResult greg_solve(CalibState& st) {
         // Root of f(s) = slope - s q - sum du (x(s) - x(0)), decreasing and piecewise linear: Newton in a bracket.
         double s = 1.0, lo = 0.0, hi = kInf;
         nu = 0.0;
+        LostStep lost;
         for (;;) {
             evaluate(s);
             double f = slope - s * q, m0 = 0.0, m1 = 0.0, h = q;
@@ -355,7 +371,7 @@ GregResult greg_solve(CalibState& st) {
             const double mean = m0 > 0.0 ? m1 / m0 : 0.0;
             for (int c = 0; c < M; c++) h += free1[c] * (du[c] - mean) * (du[c] - mean);
             double next = s + f / h;
-            if (!(next > lo && next < hi)) next = std::isfinite(hi) ? lo + 0.5 * (hi - lo) : 2.0 * s;
+            if (lost(f, h) || !(next > lo && next < hi)) next = std::isfinite(hi) ? lo + 0.5 * (hi - lo) : 2.0 * s;
             if (!(next > lo && next < hi)) break;  // the bracket is one rounding step wide
             next = std::min(next, std::max(most, s));
             nu -= mean * (next - s);
