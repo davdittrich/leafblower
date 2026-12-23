@@ -148,7 +148,8 @@
 #'   ordinary level.
 #' @param auto_collapse When \code{TRUE}, automatically merge rare categories
 #'   (target proportion < 0.01 or fewer than 30 observations) into an
-#'   \code{"__other__"} bin across all target variables. Default \code{FALSE}.
+#'   \code{"__other__"} bin across all target variables. The returned column keeps its
+#'   values. Default \code{FALSE}.
 #' @param collapse_vars Optional character vector of target variable names to
 #'   collapse. When supplied it \emph{always} takes effect (rare categories in
 #'   those variables are merged into \code{"__other__"}), independent of
@@ -331,18 +332,8 @@ harvest <- function(
                 paste0("'", unknown_cv, "'", collapse = ", "),
                 "; ignored", call. = FALSE)
     }
-    for (v in intersect(vars_to_collapse, names(target))) {
-      t <- margins[[v]]$t
-      rare <- t < 0.01 | tabulate(margins[[v]]$ids + 1L, length(t)) < 30L
-      if (!any(rare)) next
-      # An existing level "__other__" takes the rare ones.
-      col <- as.character(data[[v]])
-      col[col %in% names(t)[rare]] <- "__other__"
-      other <- names(t) == "__other__"
-      target[[v]] <- c(t[!rare & !other], "__other__" = sum(t[rare | other]))
-      data[[v]]    <- factor(col, levels = names(target[[v]]))
-      margins[v]   <- .margin_view(data, target[v])
-    }
+    vars <- intersect(vars_to_collapse, names(target))
+    margins[vars] <- lapply(margins[vars], .collapse_rare)
   }
 
   method  <- map_method(method, verbose)
@@ -384,8 +375,8 @@ harvest <- function(
   if (length(sparse_diag) > 0) {
     n_flagged <- sum(vapply(sparse_diag, length, FUN.VALUE = integer(1)))
     warning(sprintf(
-      "leafblower: %d sparse categories detected (T_kj < 1%% or n_kj < 30); see result$diagnostics$sparseness",
-      n_flagged), call. = FALSE)
+      "leafblower: %d sparse categories detected (T_kj < %g%% or n_kj < %d); see result$diagnostics$sparseness",
+      n_flagged, 100 * .RARE$target, .RARE$obs), call. = FALSE)
   }
 
   # parse_bounds_mode() is match.arg-based over c("cell","unit"), so it either
@@ -567,7 +558,7 @@ harvest <- function(
       pct_bounds_clamped = if (!is.null(calib_result$n_bounds_clamped))
                              calib_result$n_bounds_clamped / n_obs
                            else 0,
-      thresholds         = list(target = 0.01, obs = 30L)
+      thresholds         = .RARE
     )
   )
 
@@ -588,30 +579,54 @@ harvest <- function(
 
 # --- Helpers (each <= 15 lines, independently testable) ---
 
-# One entry per target variable: its name, the 0-based category of every row (-1 for a missing value) and the
-# targets by level name. A value without a target is an error.
-.margin_view <- function(data, target) {
+# The 0-based category of every row (-1 for a missing value) per target variable, matched by level name.
+# A value without a target is an error. The values of the targets are not read.
+.level_ids <- function(data, target) {
   absent <- setdiff(names(target), names(data))
   if (length(absent) > 0L)
     stop("leafblower: variable(s) not found in data: ", paste(absent, collapse = ", "), call. = FALSE)
   lapply(stats::setNames(nm = names(target)), function(v) {
-    col <- data[[v]]
-    t   <- unlist(target[[v]])
+    col  <- data[[v]]
+    levs <- names(unlist(target[[v]]))
     # A factor needs one match per level, not one per row.
-    ids <- if (is.factor(col)) match(levels(col), names(t))[as.integer(col)]
-           else match(as.character(col), names(t))
+    ids <- if (is.factor(col)) match(levels(col), levs)[as.integer(col)]
+           else match(as.character(col), levs)
     bad <- col[is.na(ids)]
     bad <- as.character(bad[!is.na(bad)])
     bad <- bad[!is.na(bad)]  # NA as a factor level
     if (length(bad) > 0L)
       stop(sprintf("leafblower: variable '%s': %d row(s) have a value without a target: %s", v, length(bad),
                    paste0("'", utils::head(unique(bad), 5L), "'", collapse = ", ")), call. = FALSE)
-    if (!(is.numeric(t) && all(t >= 0) && abs(sum(t) - 1) <= 1e-6))
+    ids[is.na(ids)] <- 0L
+    ids - 1L
+  })
+}
+
+# One entry per target variable: its name, the category of every row (.level_ids) and the targets by level name.
+.margin_view <- function(data, target) {
+  ids <- .level_ids(data, target)
+  lapply(stats::setNames(nm = names(target)), function(v) {
+    t <- unlist(target[[v]])
+    if (!(is.numeric(t) && isTRUE(all(t >= 0)) && abs(sum(t) - 1) <= 1e-6))
       stop(sprintf("leafblower: the target of variable '%s' does not sum to 1 (within 1e-6) or has a negative value", v),
            call. = FALSE)
-    ids[is.na(ids)] <- 0L
-    list(name = v, ids = ids - 1L, t = stats::setNames(as.double(t), names(t)))
+    list(name = v, ids = ids[[v]], t = stats::setNames(as.double(t), names(t)))
   })
+}
+
+# Which categories of a margin are rare: a target below .RARE$target or fewer rows than .RARE$obs.
+.RARE <- list(target = 0.01, obs = 30L)
+.rare <- function(m, n_kj = tabulate(m$ids + 1L, length(m$t))) m$t < .RARE$target | n_kj < .RARE$obs
+
+# auto_collapse: the rare categories of a margin become one category "__other__", with a level of that name.
+.collapse_rare <- function(m) {
+  into <- .rare(m)
+  if (!any(into)) return(m)
+  into  <- into | names(m$t) == "__other__"
+  slot  <- ifelse(into, sum(!into), cumsum(!into) - 1L)
+  m$ids <- c(-1L, slot)[m$ids + 2L]
+  m$t   <- c(m$t[!into], "__other__" = sum(m$t[into]))
+  m
 }
 
 # add_na_proportion: the missing rows of a margin become one more category. Its target is their share
@@ -634,10 +649,10 @@ harvest <- function(
   })
 }
 
-compute_sparseness_diag <- function(margins, cat_threshold = 0.01, obs_threshold = 30L) {
+compute_sparseness_diag <- function(margins) {
   sparse <- lapply(margins, function(m) {
     n_kj <- tabulate(m$ids + 1L, length(m$t))
-    lapply(which(m$t < cat_threshold | n_kj < obs_threshold),
+    lapply(which(.rare(m, n_kj)),
            function(j) list(level = names(m$t)[j], T_kj = m$t[[j]], n_kj = n_kj[j]))
   })
   lapply(sparse[lengths(sparse) > 0L], unname)

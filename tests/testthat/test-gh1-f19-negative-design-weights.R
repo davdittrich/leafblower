@@ -47,13 +47,15 @@ test_that("design_effect owner rejects a negative weight even when the sum is po
   expect_true(is.finite(design_effect(c(0, 1, 1))))
 })
 
-test_that("standalone aggregators reject a negative weight", {
+test_that("standalone aggregators reject a negative or non-finite weight", {
   d <- data.frame(a = factor(rep(c("x", "y"), length.out = 20)))
   tg <- list(a = c(x = .5, y = .5))
-  w <- c(-5, rep(1, 19))
-  expect_error(diagnose_weights(d, tg, w), "non-negative")
-  expect_error(get_current_miss(d, tg, w), "non-negative")
-  expect_error(weighted_pct(d$a, w), "non-negative")
+  for (bad in c(-5, NA, NaN, Inf)) {
+    w <- c(bad, rep(1, 19))
+    expect_error(diagnose_weights(d, tg, w), "finite and non-negative")
+    expect_error(get_current_miss(d, tg, w), "finite and non-negative")
+    expect_error(weighted_pct(d$a, w), "finite and non-negative")
+  }
   w1 <- rep(1, 20)
   expect_no_error(diagnose_weights(d, tg, w1))
   expect_no_error(get_current_miss(d, tg, w1))

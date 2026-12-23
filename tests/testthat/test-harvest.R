@@ -171,3 +171,9 @@ test_that("R4: AUTO on 9 margins with 2 categories returns oris", {
   expect_true(grepl("oris", alg, ignore.case=TRUE),
     info = paste("Expected oris but got", alg))
 })
+
+test_that("a target with NA stops with the name of its variable", {
+  d <- data.frame(a = c("x", "y"))
+  for (t in list(c(x = NA, y = 1), c(x = NaN, y = 1)))
+    expect_error(harvest(d, list(a = t)), "target of variable 'a' does not sum to 1")
+})

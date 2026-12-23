@@ -481,3 +481,11 @@ def test_warnings_advise_no_method():
     src = inspect.getsource(H)
     assert "oris+accel" not in src
     assert "Try: method=" not in src
+
+
+@pytest.mark.parametrize("bad", [float("nan"), None])
+def test_a_target_with_nan_names_its_variable(bad):
+    import pandas as pd
+    from leafblower import harvest
+    with pytest.raises(ValueError, match="target of variable 'a' does not sum to 1"):
+        harvest(pd.DataFrame({"a": ["x", "y"]}), {"a": {"x": bad, "y": 1.0}})

@@ -189,7 +189,8 @@ ordinary level.}
 
 \item{auto_collapse}{When \code{TRUE}, automatically merge rare categories
 (target proportion < 0.01 or fewer than 30 observations) into an
-\code{"__other__"} bin across all target variables. Default \code{FALSE}.}
+\code{"__other__"} bin across all target variables. The returned column keeps its
+values. Default \code{FALSE}.}
 
 \item{collapse_vars}{Optional character vector of target variable names to
 collapse. When supplied it \emph{always} takes effect (rare categories in

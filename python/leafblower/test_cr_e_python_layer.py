@@ -4,10 +4,11 @@ Covers 5ye4.3 (STALL surfacing), .4 (unknown-kwargs rejection), .5 (auto_collaps
 ordering), .7 (truthiness gates), .8 (6 marshalled result fields), .9 (pandas
 now a hard requirement).
 """
+import numpy as np
 import pytest
 import pandas as pd
 
-from leafblower import harvest
+from leafblower import diagnose_weights, harvest
 import leafblower._harvest as H
 
 
@@ -88,12 +89,13 @@ def test_auto_collapse_dataframe_targets():
 def test_auto_collapse_truthiness(val, collapses):
     # collapse_vars omitted (None) so only bool(auto_collapse) gates: 1/True enable,
     # 0/False/None disable. 'rare' has count 1 (<30) so it folds into __other__ when
-    # enabled. attach_weights default → DataFrame; inspect the working x column.
+    # enabled.
     df = pd.DataFrame({"x": ["a"] * 50 + ["rare"] + ["b"] * 49})
     tgts = {"x": {"a": 0.5, "b": 0.49, "rare": 0.01}}
     out = harvest(df, tgts, auto_collapse=val)
-    has_other = "__other__" in set(out["x"].astype(str).unique())
-    assert has_other == collapses
+    sparse = out.attrs["result"]["diagnostics"]["sparseness"]["sparse_categories"]
+    assert [c["level"] for c in sparse["x"]] == (["__other__"] if collapses else ["rare"])
+    pd.testing.assert_series_equal(out["x"], df["x"])
 
 
 @pytest.mark.parametrize("val", [0, None, False])
@@ -120,10 +122,37 @@ def test_collapse_vars_alone_collapses():
     tgt = {"age": {"a": .45, "b": .45, "y": .08, "z": .02}}
     for one in (["age"], "age"):  # R accepts a single name too
         out = harvest(df, tgt, collapse_vars=one)
-        assert set(out["age"]) == {"a", "b", "__other__"}
+        pd.testing.assert_series_equal(out["age"], df["age"])
+        w = out["weights"].to_numpy()[190:]  # y and z are one category: one common factor
+        assert np.ptp(w) == 0 and w.sum() / 200 == pytest.approx(.10, rel=1e-6)
     with pytest.warns(UserWarning, match="no target margin named 'typo'"):
         out = harvest(df, tgt, collapse_vars=["typo"])
-    assert set(out["age"]) == {"a", "b", "y", "z"}
+    assert out["weights"][190:195].sum() / 200 == pytest.approx(.08, rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore:leafblower")
+def test_diagnose_weights_accepts_the_data_of_auto_collapse():
+    df = pd.DataFrame({"g": ["a"] * 100 + ["b"] * 95 + ["c"] * 6})
+    tgt = {"g": {"a": .5, "b": .4, "c": .1}}
+    out = harvest(df, tgt, auto_collapse=True)
+    d = diagnose_weights(out, tgt, out["weights"])
+    assert list(d["level"]) == ["a", "b", "c"]
+    assert d["error_weighted"].abs().max() < 1e-6
+
+
+@pytest.mark.parametrize("levels, t, want", [
+    # an existing "__other__" that is not rare keeps its slot
+    (["a", "__other__", "b", "c"], [.5, .3, .1999, .0001], (["a", "__other__", "b"], [.5, .3 + .0001, .1999])),
+    (["a", "__other__", "b", "c"], [.5, .005, .4949, .0001],
+     (["a", "b", "__other__"], [.5, .4949, np.sum([.005, .0001])])),
+    (["c", "a", "b"], [.0001, .5, .4999], (["a", "b", "__other__"], [.5, .4999, .0001])),
+])
+def test_collapse_keeps_the_slots_and_the_order_of_the_sum(levels, t, want):
+    ids = np.append(np.repeat(np.arange(len(t), dtype=np.int32), 40), np.int32(-1))
+    got_ids, got_levels, got_t = H._collapse_rare(ids, levels, np.array(t))
+    assert (got_levels, got_t.tolist()) == (want[0], want[1])
+    old = [levels[i] if t[i] >= .01 else "__other__" for i in ids[:-1]]
+    assert [got_levels[i] for i in got_ids[:-1]] == old and got_ids[-1] == -1
 
 
 # ── 5ye4.6: hoist value_counts in auto_collapse (behavior-identical) ─────────
@@ -134,10 +163,8 @@ def test_auto_collapse_hoist_identical_with_nan():
     df = pd.DataFrame({"x": ["a"] * 40 + ["rare"] + ["b"] * 40 + [None] * 19})
     tgts = {"x": {"a": 0.5, "b": 0.49, "rare": 0.01}}
     out = harvest(df, tgts, auto_collapse=True)
-    levels = set(out["x"].astype(str).unique())
-    assert "__other__" in levels          # rare folded
-    assert "rare" not in levels
-    assert {"a", "b"} <= levels           # frequent levels retained
+    sparse = out.attrs["result"]["diagnostics"]["sparseness"]["sparse_categories"]
+    assert sparse == {"x": [{"level": "__other__", "T_kj": .01, "n_kj": 1}]}
 
 
 # ── 5ye4.10: start_weights validation (fail fast, named param) ───────────────
