@@ -209,6 +209,22 @@ def test_balance_home_turf_golden():
     _assert_sane_converged(res, problem)
 
 
+def test_balance_spent_budget_is_budget(monkeypatch):
+    from balance.weighting_methods import rake
+    ipf = rake._run_ipf_numpy
+    monkeypatch.setattr(rake, "_run_ipf_numpy",
+                        lambda table, margins, rate, max_iteration, tol: ipf(table, margins, rate, 1, tol))
+    res = competitors.run_balance(_unbounded_problem("balance-budget"))
+    assert res["status"] == "budget"
+    assert res["converged"] is False
+
+
+def test_balance_one_margin_is_converged():
+    # balance poststratifies one margin: exact, and its model has no "converged" key.
+    problem = _single_margin_problem("balance-one-margin")
+    _assert_sane_converged(competitors.run_balance(problem), problem)
+
+
 def test_scipy_trust_constr_home_turf_golden():
     problem = _bounded_problem("scipy-golden")
     res = competitors.run_scipy_trust_constr(problem)

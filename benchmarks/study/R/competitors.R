@@ -492,6 +492,19 @@ run_ebal <- function(problem) .comp_run("ebal", problem, .comp_ebal_solve)
 # collinear-but-consistent system directly, unlike ebal).
 # =============================================================================
 
+# Outcome of an optweight fit, from the info of the solver that ran it: HiGHS
+# has `status_message`, SCS (entropy) and OSQP (l2) have `status`.
+.comp_optweight_status <- function(info) {
+  highs <- !is.null(info$status_message)
+  st <- if (highs) info$status_message else info$status
+  it <- suppressWarnings(as.integer(if (highs) info$info$simplex_iteration_count else info$iter))
+  status <- if (st %in% c("solved", "Optimal")) "converged"
+  else if (grepl("infeasible", st, ignore.case = TRUE)) "infeasible"
+  else "no_conv"
+  list(iterations = if (length(it) && !is.na(it)) it else NA_integer_, status = status,
+       error_message = if (status != "converged") paste0("optweight solver status: ", st))
+}
+
 .comp_optweight_solve <- function(problem, norm) {
   ph <- .comp_phantom(problem)
   treat <- factor(ifelse(ph$treat == 1, "target", "sample"), levels = c("sample", "target"))
@@ -501,23 +514,7 @@ run_ebal <- function(problem) .comp_run("ebal", problem, .comp_ebal_solve)
                                focal = "target", norm = norm, min.w = 1e-8)
   w <- as.numeric(fit$weights[treat == "sample"])
 
-  if (norm == "entropy") {
-    st <- fit$info$status
-    it <- suppressWarnings(as.integer(fit$info$iter))
-    status <- if (identical(st, "solved")) "converged"
-    else if (grepl("infeasible", st, fixed = TRUE)) "infeasible"
-    else "no_conv"
-    msg <- if (status != "converged") paste0("optweight (SCS) status: ", st) else NULL
-  } else {
-    st <- fit$info$status_message
-    it <- suppressWarnings(as.integer(fit$info$info$simplex_iteration_count))
-    status <- if (identical(st, "Optimal")) "converged"
-    else if (grepl("infeasible", st, ignore.case = TRUE)) "infeasible"
-    else "no_conv"
-    msg <- if (status != "converged") paste0("optweight (HiGHS) status: ", st) else NULL
-  }
-  list(weights = w, iterations = if (length(it) && !is.na(it)) it else NA_integer_,
-       status = status, error_message = msg)
+  c(list(weights = w), .comp_optweight_status(fit$info))
 }
 
 run_optweight_entropy <- function(problem) {
@@ -542,9 +539,16 @@ run_optweight_linf <- function(problem) {
   ph <- if (method == "ebal") .comp_phantom_kminus1(problem) else .comp_phantom(problem)
   dfall <- data.frame(treat = ph$treat, ph$X_all, check.names = FALSE)
   form <- stats::as.formula(paste("treat ~", paste0("`", colnames(ph$X_all), "`", collapse = " + ")))
-  fit <- WeightIt::weightit(form, data = dfall, method = method, estimand = "ATT")
+  fit <- WeightIt::weightit(form, data = dfall, method = method, estimand = "ATT", include.obj = TRUE)
   w <- as.numeric(fit$weights[ph$treat == 0])
-  list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
+  if (method == "optweight") return(c(list(weights = w), .comp_optweight_status(fit$obj$info)))
+  # optim() reports 0 also when the dual has no minimum. WeightIt then compares the
+  # gradient (the imbalance) with 1e-4 and only warns; this is the same check.
+  opt <- fit$obj[[1]]$opt.out
+  status <- if (opt$convergence != 0) "budget"
+  else if (all(abs(opt$gradient) <= 1e-4)) "converged"
+  else "no_conv"
+  list(weights = w, iterations = NA_integer_, status = status, error_message = NULL)
 }
 
 run_weightit <- function(problem) .comp_run("weightit", problem, .comp_weightit_solve)
@@ -578,7 +582,11 @@ run_weightit <- function(problem) .comp_run("weightit", problem, .comp_weightit_
   }
   cal <- do.call(ReGenesees::e.calibrate, args)
   w <- as.numeric(stats::weights(cal))
-  list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
+  # 0 for each calibration task that converged; force = TRUE returns the weights of the others too.
+  rc <- attr(cal, "ecal.status")$return.code
+  list(weights = w, iterations = NA_integer_,
+       status = if (length(rc) && isTRUE(all(rc == 0))) "converged" else "no_conv",
+       error_message = NULL)
 }
 
 run_regenesees <- function(problem) {
@@ -699,6 +707,8 @@ run_laeken <- function(problem) {
                            weight.scale = 1, G.scale = 1, allowSingular = TRUE)
   }
   w <- as.numeric(fit$w)
+  # NA weights are GECal's only signal of a failed solve: no usable weights, a hard failure.
+  if (anyNA(w)) stop("GECal::GEcalib did not converge (NA weights)")
   list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
 }
 
@@ -860,9 +870,7 @@ run_sbw <- function(problem) .comp_run("sbw", problem, .comp_sbw_solve)
 # (nonprobsvy's own bundled admin/jvs job-vacancy pair, n=9344) this same
 # invocation produces nleqslv's own "Ill-conditioned Jacobian"/"Jacobian is
 # singular" warnings and returns weights that do NOT hit the declared
-# pop_totals -- that fit miss surfaces in the reported FIT metrics
-# (margin_linf/marg_kl), NOT in `converged` (which is algorithmic and may still
-# read status=="converged"); the relative fit comparison exposes it. The
+# pop_totals: status "no_conv". The
 # home-turf golden below uses the well-conditioned K=3
 # apistrat fixture (shared with the survey::calibrate goldens above), where
 # the GEE solve is exact to machine precision.
@@ -883,7 +891,12 @@ run_sbw <- function(problem) .comp_run("sbw", problem, .comp_sbw_solve)
       est_method = "gee", gee_h_fun = 1, epsilon = 1e-4, maxit = 500),
     se = FALSE, verbose = FALSE)
   w <- as.numeric(stats::weights(fit))
-  list(weights = w, iterations = NA_integer_, status = "converged", error_message = NULL)
+  # nonprob() does not return the code of nleqslv, only the equations at the root.
+  # nleqslv converges when the largest is at most its ftol, 1e-8.
+  residual <- max(abs(fit$selection$gradient))
+  list(weights = w, iterations = NA_integer_,
+       status = if (is.finite(residual) && residual <= 1e-8) "converged" else "no_conv",
+       error_message = NULL)
 }
 
 run_nonprobsvy <- function(problem) .comp_run("nonprobsvy", problem, .comp_nonprobsvy_solve)
