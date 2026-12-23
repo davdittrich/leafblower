@@ -19,7 +19,6 @@ namespace lbw {
 static constexpr int    kSRAAMaxM         = 5;     // stack array bound; init() enforces window <= this
 static constexpr int    kSRAAm            = 5;     // default window: ~176 MB at stepstone scale
 static constexpr int    kSRAAMinCount     = 2;     // min DX/DR pairs before AA fires
-static constexpr double kSRAAdeltaReg     = 1e-10; // relative Tikhonov on Gram matrix
 // SRAA Anderson-acceleration restart trigger.
 // Restart when residual norm grows by factor > kSRAARestartGamma vs prev iter:
 //   ||R_k||   > kSRAARestartGamma   * ||R_prev||                  (intuition)
@@ -164,12 +163,9 @@ int sraa_step(
     }
 
     // --- Step 6: Gram G[i][j]=DR[i].DR[j] is maintained incrementally in Step 3
-    //     (xc1s.5); here we only scan the active diagonal for regularization and
-    //     build the per-step RHS rhs[i] = DR[i].R_k (R_k changes every step). ---
+    //     (xc1s.5); here we only build the per-step RHS rhs[i] = DR[i].R_k (R_k changes
+    //     every step). ---
     const int n = state.count;
-    double max_diag = 0.0;
-    for (int i = 0; i < n; i++)
-        max_diag = std::max(max_diag, state.gram[i * kSRAAMaxM + i]);
     for (int i = 0; i < n; i++) {
         const double* dRi = state.dR_buf.data() + i * M;
         double dot = 0.0;
@@ -177,15 +173,15 @@ int sraa_step(
         state.rhs[i] = dot;
     }
 
-    // --- Step 7: Regularize + LDLT solve (n x n submatrix) ---
-    double eps = kSRAAdeltaReg * (max_diag > 0.0 ? max_diag : 1.0);
+    // --- Step 7: Cholesky solve (n x n submatrix). The regularization is the diagonal shift of
+    //     cholesky_factor_inplace: about 3e-8 of the largest diagonal entry (more when that entry is
+    //     below DBL_EPSILON). ---
     double G[kSRAAMaxM * kSRAAMaxM];
     for (int i = 0; i < n; i++)
         for (int j = 0; j < n; j++)
             G[i * n + j] = state.gram[i * kSRAAMaxM + j];
-    for (int i = 0; i < n; i++) G[i * n + i] += eps;
 
-    if (lbw::cholesky_factor_inplace(G, (size_t)n, 0.0) != RK_OK) {
+    if (lbw::cholesky_factor_inplace(G, (size_t)n) != RK_OK) {
         state.clear();
         std::swap(X, state.F_cur);
         return 1;
