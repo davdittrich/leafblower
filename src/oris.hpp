@@ -14,7 +14,7 @@ struct ORISResult {
 };
 
 // ORIS (Over-Relaxed Iterative Scaling; hard caps, then a margin-KL refinement). See
-// docs/superpowers/specs/2026-04-23-ieppa-faithful-design.md (historical; solver renamed to ORIS).
+// docs/methods/oris.md.
 ORISResult oris_solve(CalibState& state);
 
 } // namespace lbw
