@@ -10,6 +10,7 @@ import pandas as pd
 
 from leafblower import diagnose_weights, harvest
 import leafblower._harvest as H
+from leafblower.test_helpers import unmet_r20
 
 
 def _simple():
@@ -19,29 +20,10 @@ def _simple():
 
 
 # ── 5ye4.3: STALL (status 5) surfaced as a warning ──────────────────────────
-def _patch_status(monkeypatch, code):
-    real = H.calibrate
-
-    def fake(*a, **k):
-        rc, w, res = real(*a, **k)
-        res["status"] = code
-        return rc, w, res
-
-    monkeypatch.setattr(H, "calibrate", fake)
-
-
-def test_stall_base_warning(monkeypatch):
-    df, tgts = _simple()
-    _patch_status(monkeypatch, 5)
-    with pytest.warns(UserWarning, match="stopped without progress at"):
-        harvest(df, tgts, method="oris")
-
-
-def test_stall_accelerate_warning(monkeypatch):
-    df, tgts = _simple()
-    _patch_status(monkeypatch, 5)
-    with pytest.warns(UserWarning, match="stopped without progress at"):
-        out = harvest(df, tgts, method="raking", accelerate=True, attach_weights=False)
+def test_stall_warning():
+    df, tgts, _ = unmet_r20()
+    with pytest.warns(UserWarning, match="raking: stopped without progress at"):
+        out = harvest(df, tgts, method="raking", max_weight=1.5, attach_weights=False)
     assert out["result"]["convergence_used"]["convergence_reason"] == "stall"
 
 
@@ -213,7 +195,7 @@ def test_design_effect_scalar_input_raises():
     import numpy as np
     from leafblower._leafblower import _design_effect as raw
     with pytest.raises((ValueError, TypeError), match="1-D"):
-        raw(np.asarray(np.float64(1.0)), None, None, None, 0)  # ndim==0
+        raw(np.asarray(np.float64(1.0)))  # ndim==0
 
 
 def test_design_effect_1d_unchanged():

@@ -9,10 +9,6 @@
 
 namespace lbw {
 
-// Validate inputs for rk_calibrate. Returns RK_OK or RK_ERR_BADARG.
-// On RK_ERR_BADARG, sets result->status and result->message if result != nullptr.
-// This is the single source of truth for input validation — called from both
-// c_api.cpp (rk_calibrate C ABI path) and r_bridge.cpp (direct C++ path).
 // The one owner of the list of algorithms that implement accelerate:
 // raking (SQUAREM) and greenkhorn (SRAA).
 // validate_calibrate_inputs rejects accelerate=1 for every other algorithm.
@@ -22,9 +18,11 @@ bool accelerate_supported(rk_algorithm_t alg);
 // validate_calibrate_inputs rejects the metric for every other one.
 bool l1_weight_supported(rk_algorithm_t alg);
 
+// The one input check of a calibration. Returns RK_OK, RK_ERR_BADARG or RK_ERR_INFEAS (a target above 0 for a
+// category without rows). On an error, sets result->status and result->message if result != nullptr.
 int validate_calibrate_inputs(int n, int K,
     const double* weights, const int32_t** group_ids,
     const int* cat_counts, const double** targets,
-    const rk_params_t* p, rk_result_t* result, rk_algorithm_t alg);
+    const rk_params_t* p, rk_result_t* result);
 
 } // namespace lbw

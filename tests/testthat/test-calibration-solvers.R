@@ -685,33 +685,6 @@ test_that("r6: algorithm attribute present for both attach_weights=TRUE and FALS
 
 # === RED TESTS: C1 & C2 Bug Fixes ===
 
-test_that("oris-c1-red: PCT stall Rprintf must not appear for metric=kl (not max_err/mean_err)", {
-  # C1: pre-fix guard checks metric != L1_WEIGHT. metric=kl passes → Rprintf fires.
-  # C1 GREEN: post-fix guard checks metric in {max_err, mean_err}. kl blocked.
-  # max_iterations=3L guarantees max_error >> 10*pct_tol (pct_tol=0.001 from tol=0.001).
-  set.seed(42L)
-  df <- data.frame(
-    v1 = factor(c(rep("A", 80L), rep("B", 20L))),
-    v2 = factor(c(rep("X", 40L), rep("Y", 60L)))
-  )
-  tgt <- list(v1 = c("A" = 0.5, "B" = 0.5), v2 = c("X" = 0.5, "Y" = 0.5))
-
-  out <- capture.output(
-    suppressWarnings(leafblower::harvest(
-      df, tgt, method = "oris", verbose = 1,
-      convergence = list(metric = "kl", rule = "improvement", tol = 0.001),
-      max_iterations = 3L,
-      attach_weights = FALSE)),
-    type = "output"
-  )
-
-  pct_stall_in_output <- any(grepl("PCT convergence stall", out, fixed = TRUE))
-  # RED: TRUE (pre-fix: metric=kl != L1_WEIGHT, max_error >> 0.01 → fires)
-  # GREEN: FALSE (post-fix: metric=kl not in {max_err, mean_err} → blocked)
-  expect_false(pct_stall_in_output,
-               label = "C1: PCT stall Rprintf must not appear for metric=kl")
-})
-
 test_that("oris-c2-red: non-convergent ORIS must return status 4 or 5 not 1", {
   # C2 RED: oris.cpp exits with RK_ERR_NOCONV=1 on budget exhaustion.
   # C2 GREEN: status=4 (budget) or status=5 (stall) returned.

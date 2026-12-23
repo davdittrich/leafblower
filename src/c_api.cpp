@@ -37,8 +37,35 @@ static void pack_dispatch_result_c(rk_result_t* dst, const lbw::DispatchResult& 
     dst->best_iter                    = dres.best_iter;
     dst->n_bounds_violated            = dres.n_bounds_violated;
     dst->n_bounds_clamped             = dres.n_bounds_clamped;
-    std::strncpy(dst->message, dres.solver_message, sizeof(dst->message) - 1);
-    dst->message[sizeof(dst->message) - 1] = '\0';
+
+    // The one owner of the result text. harvest() in R and Python shows it as the warning of status 1, 4, 5 and 6
+    // and as the error of status 2 and 3. The solvers and the checks write a text only for a cause.
+    const char *cause = dres.solver_message, *alg = lbw::kAlgNames[dres.alg_used],
+               *metric = lbw::kMetricNames[dres.convergence_metric];
+    char* out = dst->message;
+    const std::size_t size = sizeof(dst->message);
+    int len = 0;
+    switch (dres.status) {
+        case RK_ERR_BUDGET:
+            len = std::snprintf(out, size, "%s: budget exhausted -- %s=%.2e at %d iters; the convergence criterion "
+                                "is not met", alg, metric, dres.best_error, dres.iterations);
+            break;
+        case RK_ERR_STALL:
+            len = std::snprintf(out, size, "%s: stopped without progress at %d iterations; %s=%.2e misses the tolerance",
+                                alg, dres.iterations, metric, dres.best_error);
+            break;
+        case RK_ERR_BEST_REACHED:
+            len = std::snprintf(out, size, "%s best reached in %d iterations (best at iteration %d); %s=%.2e misses the "
+                                "tolerance", alg, dres.iterations, dres.best_iter, metric, dres.best_error);
+            break;
+        default:
+            if (cause[0] != '\0') std::snprintf(out, size, "%s", cause);
+            else std::snprintf(out, size, "%s: %s%d iters, max_error=%.2e", alg,
+                               dres.status == RK_ERR_NOCONV ? "numerical failure after " : "", dres.iterations, dres.max_error);
+            return;
+    }
+    if (cause[0] != '\0' && len >= 0 && static_cast<std::size_t>(len) < size)
+        std::snprintf(out + len, size - len, " (%s)", cause);
 }
 
 extern "C" {
@@ -75,26 +102,13 @@ void rk_result_init(rk_result_t* r) {
     r->convergence_iter                 = -1;     /* -1 = did not converge */
 }
 
-static int validate_inputs(int n, int K,
-                            const double* weights,
-                            const int32_t** group_ids,
-                            const int* cat_counts,
-                            const double** targets,
-                            const rk_params_t* p,
-                            rk_result_t* result,
-                            rk_algorithm_t alg) {
-    return lbw::validate_calibrate_inputs(
-        n, K, weights, group_ids, cat_counts, targets, p, result, alg);
-}
-
-
 // Return contract: on every status except RK_ERR_INFEAS and RK_ERR_BADARG, a finite
 // output weight vector satisfies Σ weights[i] = n (n = number of observations) within
 // lbw::sum_n_slack(n). finalize_weights_buf enforces it and dispatch_solver checks it
 // (check_returned_weights). Non-finite weights give RK_ERR_NOCONV.
 // Third-party callers should NOT apply their own sum/mean normalization —
 // doing so silently invalidates bounds_mode="unit" strict-bounds guarantees,
-// because oris's water-fill clamps would be re-pushed above max_weight.
+// because it would push weights at max_weight above it.
 // On RK_ERR_INFEAS / RK_ERR_BADARG the output weights are undefined.
 // Input design weights may have any positive scale: dispatch_solver scales them to
 // sum n at entry; a return before the solve leaves the buffer as passed.
@@ -105,6 +119,26 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
                                 const double** targets,
                                 const rk_params_t* params,
                                 rk_result_t* result) {
+    lbw::DispatchResult dres;
+    return lbw::calibrate(n, K, weights, group_ids, cat_counts, targets, params, result, dres);
+}
+
+int rk_design_effect(
+    const double* weights,
+    const double* outcome,
+    const int32_t* const* group_ids,
+    const int*    cat_counts,
+    int n, int K,
+    rk_design_effect_result_t* out
+) {
+    if (out == nullptr || weights == nullptr) return RK_ERR_BADARG;
+    return lbw::design_effect_compute(weights, outcome, group_ids, cat_counts, n, K, out);
+}
+
+} // extern "C"
+
+int lbw::calibrate(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
+                   const double** targets, const rk_params_t* params, rk_result_t* result, DispatchResult& dres) {
     rk_params_t defaults;
     rk_params_init(&defaults);
     const rk_params_t* p = params ? params : &defaults;
@@ -124,7 +158,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         }
         return RK_ERR_BADARG;
     }
-    int rc = validate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result, p->algorithm);
+    const int rc = lbw::validate_calibrate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result);
     if (rc != RK_OK) return rc;
 
     std::vector<std::vector<double>> target_store;
@@ -132,28 +166,7 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
 
     lbw::CalibState st;
     lbw::init_calib_state(st, n, K, *p, weights, group_ids, cat_counts, target_ptrs.data());
-    lbw::DispatchResult dres;
     lbw::dispatch_solver(p->algorithm, st, dres);
     pack_dispatch_result_c(result, dres);
-    // sinkhorn, greg, chebyshev and newton_kl leave an empty message empty.
-    const bool summary = requested != RK_ALG_SINKHORN && requested != RK_ALG_GREG &&
-                         requested != RK_ALG_CHEBYSHEV && requested != RK_ALG_NEWTON_KL;
-    if (result && summary && result->message[0] == '\0')
-        std::snprintf(result->message, sizeof(result->message), "%s: %d iters, max_error=%.2e",
-                      lbw::kAlgNames[dres.alg_used], dres.iterations, dres.max_error);
     return dres.status;
 }
-
-int rk_design_effect(
-    const double* weights,
-    const double* outcome,
-    const int*    data_codes,
-    const int*    cat_counts,
-    int n, int K,
-    rk_design_effect_result_t* out
-) {
-    if (out == nullptr || weights == nullptr) return RK_ERR_BADARG;
-    return lbw::design_effect_compute(weights, outcome, data_codes, cat_counts, n, K, out);
-}
-
-} // extern "C"

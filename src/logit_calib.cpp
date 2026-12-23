@@ -235,12 +235,10 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     if (be.best.best_metric < tol) {
         mark_converged(res, res.base.iterations);
     } else if (failed) {
-        std::snprintf(res.message, sizeof(res.message), "%s, %s at step %d", kLogitFailTag, failed,
+        std::snprintf(res.message, sizeof(res.message), "logit: numerical failure, %s at step %d", failed,
                       res.base.iterations);
     } else {
         res.base.status = unmet_status(res.base.iterations, st);
-        std::snprintf(res.message, sizeof(res.message),
-            "logit: stopped after %d Newton steps, tolerance not met", res.base.iterations);
     }
 
     if (rows && !best_z.empty()) {  // the exit then keeps the shares that the link gives the rows of a cell

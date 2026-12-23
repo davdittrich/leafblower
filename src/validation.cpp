@@ -1,5 +1,6 @@
 #include "validation.hpp"
-#include "calib_dispatch.hpp"  // kAlgNames
+#include "types.hpp"
+#include <cstddef>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -22,7 +23,7 @@ bool l1_weight_supported(rk_algorithm_t alg)
 int validate_calibrate_inputs(int n, int K,
     const double* weights, const int32_t** group_ids,
     const int* cat_counts, const double** targets,
-    const rk_params_t* p, rk_result_t* result, rk_algorithm_t alg)
+    const rk_params_t* p, rk_result_t* result)
 {
     auto err = [&](const char* msg) -> int {
         if (result) {
@@ -149,6 +150,8 @@ int validate_calibrate_inputs(int n, int K,
         }
     }
 
+    if (!(p->pct_tol >= 0.0 && std::isfinite(p->pct_tol) && p->absolute_tol >= 0.0 && std::isfinite(p->absolute_tol)))
+        return err("the convergence tolerances must be finite and >= 0");
     if (!std::isfinite(p->tol_abs) || p->tol_abs <= 0.0)
         return err("tol_abs must be finite and positive");
     if (p->inner_max_iter < 1)

@@ -44,12 +44,8 @@ test_that("CR-D10: recognized method strings still calibrate (regression)", {
     expect_no_error(.rk_call(method = m))
 })
 
-# CR-D9 (j7x8.9): bad scalar args (wrong type / length) now route through the
-# deferred-throw path (scalar_real/scalar_int set pre_error, the single throw ->
-# catch -> Rf_error site fires AFTER the RAII scope unwinds) instead of calling
-# Rf_error directly mid-parse (which longjmp-leaked live std::vectors). Verify
-# the graceful error still fires and names the offending parameter.
-test_that("CR-D9: bad scalar arg errors gracefully via deferred throw", {
+# CR-D9 (j7x8.9): a bad scalar argument (type or length) stops with the name of the parameter.
+test_that("CR-D9: bad scalar arg errors gracefully", {
   expect_error(.rk_call(min_weight = "x"), "min_weight.*must be a length-1 numeric")
   expect_error(.rk_call(max_weight = c(1, 2)), "max_weight.*must be a length-1 numeric")
   expect_error(.rk_call(verbose = 50), "verbose.*must be a length-1 integer")

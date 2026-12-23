@@ -219,9 +219,7 @@ data frame with weights column if \code{attach_weights=TRUE}, else a numeric
         \item \code{status}: integer status code. 0=converged (RK_OK): the run's
           selected convergence metric, computed on the returned weights, meets its
           tolerance, and the \code{convergence} rule is met;
-          1=numerical failure or rejected result (RK_ERR_NOCONV). When a log-space
-          overflow stops \code{"oris"}, the best weights
-          reached before it are returned;
+          1=numerical failure or rejected result (RK_ERR_NOCONV);
           2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
           4=\code{max_iterations} spent before the convergence criterion was met
           (RK_ERR_BUDGET);

@@ -1,5 +1,4 @@
 #include "leafblower.h"
-#include "validation.hpp"
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
@@ -14,17 +13,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include "cell_table.hpp"
-#include "types.hpp"
-#include "oris.hpp"
-#include "raking.hpp"
-#include "sinkhorn.hpp"
-#include "greg.hpp"
-#include "chebyshev.hpp"
 #include "calib_dispatch.hpp"
-#include "greenkhorn.hpp"
-#include "logit_calib.hpp"
-#include "newton_calib.hpp"
 static inline double scalar_real(SEXP x, const char* name) {
     if (TYPEOF(x) != REALSXP || LENGTH(x) != 1)
         Rf_error("leafblower: '%s' must be a length-1 numeric (got type %s length %d)",
@@ -35,41 +24,6 @@ static inline int scalar_int(SEXP x, const char* name) {
     if (TYPEOF(x) != INTSXP || LENGTH(x) != 1)
         Rf_error("leafblower: '%s' must be a length-1 integer (got type %s length %d)",
                  name, Rf_type2char(TYPEOF(x)), (int)LENGTH(x));
-    return INTEGER(x)[0];
-}
-
-// CR-D9 (j7x8.9): deferred-throw variants for the C_rk_calibrate hot path. The
-// direct-Rf_error versions above longjmp past live C++ destructors (group_ids,
-// tgt_storage, weights, dres.best_weights, pre_error/solver_error) -- a leak on
-// every bad-scalar arg. These set pre_error (first-error-wins) and return a
-// harmless 0 instead; the single deferred error exit at the end of
-// C_rk_calibrate releases all heap-backed locals before its Rf_error, so this
-// path is leak-free. The throwing 2-arg forms are kept only for the tiny
-// test-bridge helpers with no live RAII.
-static inline double scalar_real(SEXP x, const char* name, std::string& pre_error) {
-    if (TYPEOF(x) != REALSXP || LENGTH(x) != 1) {
-        if (pre_error.empty()) {
-            char buf[128];
-            std::snprintf(buf, sizeof(buf),
-                "leafblower: '%s' must be a length-1 numeric (got type %s length %d)",
-                name, Rf_type2char(TYPEOF(x)), (int)LENGTH(x));
-            pre_error = buf;
-        }
-        return 0.0;
-    }
-    return REAL(x)[0];
-}
-static inline int scalar_int(SEXP x, const char* name, std::string& pre_error) {
-    if (TYPEOF(x) != INTSXP || LENGTH(x) != 1) {
-        if (pre_error.empty()) {
-            char buf[128];
-            std::snprintf(buf, sizeof(buf),
-                "leafblower: '%s' must be a length-1 integer (got type %s length %d)",
-                name, Rf_type2char(TYPEOF(x)), (int)LENGTH(x));
-            pre_error = buf;
-        }
-        return 0;
-    }
     return INTEGER(x)[0];
 }
 
@@ -108,7 +62,7 @@ static void r_log_trampoline(const char* msg, void* /*ctx*/) {
 
 extern "C" {
 
-SEXP C_rk_design_effect(SEXP, SEXP, SEXP, SEXP, SEXP);  // defined below
+SEXP C_rk_design_effect(SEXP, SEXP, SEXP, SEXP);  // defined below
 
 void R_init_leafblower(DllInfo* dll) {
     static const R_CallMethodDef call_methods[] = {
@@ -120,14 +74,37 @@ void R_init_leafblower(DllInfo* dll) {
         {"C_lbw_metric_probe",   (DL_FUNC)&C_lbw_metric_probe,   7},
         {"C_lbw_weight_kl",      (DL_FUNC)&C_lbw_weight_kl,      3},
         {"C_lbw_chebyshev_warm", (DL_FUNC)&C_lbw_chebyshev_warm, 6},
-        {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           5},
+        {"C_rk_design_effect",           (DL_FUNC)&C_rk_design_effect,           4},
         {NULL, NULL, 0}
     };
     R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
 }
 
-// Main calibration bridge.
+// Every C++ object of a run lives here, and R allocates and stops only outside: Rf_error and a failed allocation jump
+// over destructors (R-exts 5.5). Writes the snapshot to best and sets have_best when there is one.
+static bool run_core(int n, int K, double* weights, const int32_t** group_ids, const int* cat_counts,
+                     const double** targets, const rk_params_t& p, rk_result_t& r, double* best, bool& have_best,
+                     double& lm_mu_final, char (&failure)[512]) {
+    try {
+        lbw::DispatchResult d;
+        if (lbw::calibrate(n, K, weights, group_ids, cat_counts, targets, &p, &r, d) == RK_ERR_BADARG) {
+            std::snprintf(failure, sizeof(failure), "leafblower: invalid arguments \342\200\224 %s", r.message);
+            return false;
+        }
+        have_best = d.best_weights.size() == static_cast<std::size_t>(n);
+        if (have_best) std::copy(d.best_weights.begin(), d.best_weights.end(), best);
+        lm_mu_final = d.lm_mu_final;
+        return true;
+    } catch (const std::exception& e) {
+        std::snprintf(failure, sizeof(failure), "leafblower: internal solver error \342\200\224 %s", e.what());
+    } catch (...) {
+        std::snprintf(failure, sizeof(failure), "leafblower: internal solver error \342\200\224 unknown exception");
+    }
+    return false;
+}
+
+// Main calibration bridge. No object with a destructor lives in it (run_core).
 // group_ids_sexp: VECSXP of K pre-encoded INTSXP (0-indexed, -1=OOV/NA)
 // cat_counts_sexp: INTSXP of length K (category counts)
 // targets_sexp: VECSXP of K REALSXP (proportions)
@@ -147,260 +124,68 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
                     SEXP accelerate_sexp,
                     /* Tikhonov ridge on dual λ; 0.0 = off. */
                     SEXP ridge_lambda_sexp) {
-    std::string pre_error;
-    if (TYPEOF(group_ids_sexp) != VECSXP)
-        pre_error = "group_ids must be a list";
-    int K = pre_error.empty() ? LENGTH(group_ids_sexp) : 0;
-    int n = scalar_int(n_obs_sexp, "n_obs", pre_error);
-    // CR-D7 (j7x8.7): range-check n BEFORE any n-sized allocation. A direct .Call
-    // with n_obs=-1 or NA_integer_ (=INT_MIN) reaches the std::vector<double>
-    // weights(n) below — OUTSIDE the solver try block — so a bad_alloc/length_error
-    // there would be uncaught → std::terminate → R session abort. Deferring via
-    // pre_error (not Rf_error) keeps the CR-D9 RAII-clean-unwind contract (every
-    // pre-dispatch error unwinds the live std::string/vectors before one throw); the
-    // guarded alloc below then stays empty so nothing throws before the deferred throw.
-    if (pre_error.empty() && n <= 0)
-        pre_error = "n_obs must be a positive integer";
-    // CR-D9a (j7x8.17): with K=0 (group_ids=list()) there are no per-margin
-    // LENGTH(gid)!=n cross-checks to constrain n, so a huge positive n_obs would
-    // still reach the pre-try weights(n) alloc -> bad_alloc -> std::terminate. A
-    // zero-margin calibration is degenerate anyway; reject it via the same deferred
-    // path so the guarded alloc below stays empty.
-    if (pre_error.empty() && K <= 0)
-        pre_error = "at least one margin is required (group_ids is empty)";
+    if (TYPEOF(group_ids_sexp) != VECSXP) Rf_error("group_ids must be a list");
+    const int K = LENGTH(group_ids_sexp);
+    const int n = scalar_int(n_obs_sexp, "n_obs");
+    if (n <= 0) Rf_error("n_obs must be a positive integer");
+    if (K <= 0) Rf_error("at least one margin is required (group_ids is empty)");
+    if (TYPEOF(cat_counts_sexp) != INTSXP) Rf_error("cat_counts must be an integer vector");
+    if (LENGTH(cat_counts_sexp) != K) Rf_error("cat_counts length != number of margins (K)");
+    if (TYPEOF(targets_sexp) != VECSXP || LENGTH(targets_sexp) < K)
+        Rf_error("targets must be a list of length >= number of margins (K)");
 
-    // CR-H6 (xc1s.6): alias R's INTSXP data directly instead of a K×n deep copy.
-    // Audit (all 8 solvers + cell_table/validation/newton) confirms group_ids is
-    // read-only (int g = group_ids[k][i]; zero writes, zero const_cast to mutable
-    // int32). The R INTSXP args stay PROTECT'd for the whole .Call and solvers run
-    // synchronously, so the aliased pointers outlive their use.
-    // is_same (not just sizeof) makes the reinterpret_cast a provable no-op —
-    // closes any strict-aliasing question. Holds on every R platform (glibc/musl/
-    // macOS/MinGW all typedef int32_t as int).
+    // The core reads the ids and the targets in place; the arguments stay protected during the call.
     static_assert(std::is_same<int, std::int32_t>::value,
                   "R INTSXP (C int) must be int32_t to alias as const int32_t*");
-    std::vector<const int32_t*> group_ids(K);
-    std::vector<int> cat_counts(K);
-    std::vector<std::vector<double>> tgt_storage(K);
-    std::vector<const double*> targets(K);
-
-    if (pre_error.empty()) {  // skip container validation if group_ids already failed (first-error-wins)
-        if (TYPEOF(cat_counts_sexp) != INTSXP)
-            pre_error = "cat_counts must be an integer vector";
-        // CXX.1: bound-check container lengths vs K (=LENGTH(group_ids_sexp))
-        // BEFORE any indexed read, so a malformed direct .Call cannot OOB-read.
-        else if (LENGTH(cat_counts_sexp) != K)
-            pre_error = "cat_counts length != number of margins (K)";
-        else if (TYPEOF(targets_sexp) != VECSXP || LENGTH(targets_sexp) < K)
-            pre_error = "targets must be a list of length >= number of margins (K)";
-        const int* cc = pre_error.empty() ? INTEGER(cat_counts_sexp) : nullptr;
-        for (int k = 0; k < K && pre_error.empty(); k++) {
-            cat_counts[k] = cc[k];
-            SEXP gid_vec = VECTOR_ELT(group_ids_sexp, k);
-            if (TYPEOF(gid_vec) != INTSXP) {
-                pre_error = "group_ids[[" + std::to_string(k + 1) + "]] must be an integer vector";
-                break;
-            }
-            if (LENGTH(gid_vec) != n) {
-                pre_error = "group_ids[[" + std::to_string(k + 1) + "]] length != n";
-                break;
-            }
-            const int* gp = INTEGER_RO(gid_vec);
-            group_ids[k] = reinterpret_cast<const int32_t*>(gp);  // alias, no copy
-            SEXP tgt_vec = VECTOR_ELT(targets_sexp, k);
-            if (TYPEOF(tgt_vec) != REALSXP) {
-                pre_error = "targets[[" + std::to_string(k + 1) + "]] must be a numeric vector";
-                break;
-            }
-            // CXX.1: guard the assign range — tp+cat_counts[k] must stay in bounds.
-            if (LENGTH(tgt_vec) != cat_counts[k]) {
-                pre_error = "targets[[" + std::to_string(k + 1) + "]] length != cat_counts[" + std::to_string(k + 1) + "]";
-                break;
-            }
-            const double* tp = REAL(tgt_vec);
-            tgt_storage[k].assign(tp, tp + cat_counts[k]);
-            targets[k] = tgt_storage[k].data();
-        }
+    const int* cat_counts = INTEGER(cat_counts_sexp);
+    const int32_t** group_ids = (const int32_t**) R_alloc(K, sizeof(int32_t*));
+    const double** targets = (const double**) R_alloc(K, sizeof(double*));
+    for (int k = 0; k < K; k++) {
+        SEXP gid = VECTOR_ELT(group_ids_sexp, k), tgt = VECTOR_ELT(targets_sexp, k);
+        if (TYPEOF(gid) != INTSXP) Rf_error("group_ids[[%d]] must be an integer vector", k + 1);
+        if (LENGTH(gid) != n) Rf_error("group_ids[[%d]] length != n", k + 1);
+        if (TYPEOF(tgt) != REALSXP) Rf_error("targets[[%d]] must be a numeric vector", k + 1);
+        if (LENGTH(tgt) != cat_counts[k]) Rf_error("targets[[%d]] length != cat_counts[%d]", k + 1, k + 1);
+        group_ids[k] = INTEGER_RO(gid);
+        targets[k] = REAL_RO(tgt);
     }
-
-    // Build weights (start weights of any positive scale; dispatch_solver scales them to sum n).
-    // CR-D7: size 0 when a pre_error is pending (e.g. n<=0) so this pre-try alloc
-    // never receives a negative/huge n — the deferred throw at :~623 handles it.
-    std::vector<double> weights(pre_error.empty() ? n : 0);
-    if (pre_error.empty()) {
-    if (Rf_isNull(start_weights_sexp)) {
-        for (int i = 0; i < n; i++) weights[i] = 1.0;
-    } else {
-        if (TYPEOF(start_weights_sexp) != REALSXP || LENGTH(start_weights_sexp) != n) {
-            char buf[128];
-            std::snprintf(buf, sizeof(buf),
-                "leafblower: start_weights must be numeric of length n=%d (got type %s length %d)",
-                n, Rf_type2char(TYPEOF(start_weights_sexp)), (int)LENGTH(start_weights_sexp));
-            pre_error = buf;
-        } else {
-            const double* sw = REAL(start_weights_sexp);
-            for (int i = 0; i < n; i++) weights[i] = sw[i];
-        }
-    }
-    } // if (pre_error.empty())
+    if (!Rf_isNull(start_weights_sexp) && (TYPEOF(start_weights_sexp) != REALSXP || LENGTH(start_weights_sexp) != n))
+        Rf_error("leafblower: start_weights must be numeric of length n=%d (got type %s length %d)",
+                 n, Rf_type2char(TYPEOF(start_weights_sexp)), (int)LENGTH(start_weights_sexp));
 
     // Set calibration params
     rk_params_t p;
     rk_params_init(&p);
-    p.min_weight     = scalar_real(min_weight_sexp, "min_weight", pre_error);
-    p.max_weight     = scalar_real(max_weight_sexp, "max_weight", pre_error);
-    p.verbose        = scalar_int(verbose_sexp, "verbose", pre_error);
-    p.accelerate     = scalar_int(accelerate_sexp, "accelerate", pre_error);
-    p.inner_max_iter = scalar_int(inner_max_iter_sexp, "max_iter", pre_error);
-    p.tol_abs        = scalar_real(tol_abs_sexp, "tol_abs", pre_error);
-    p.bounds_mode    = (rk_bounds_mode_t) scalar_int(bounds_mode_sexp, "bounds_mode", pre_error);
+    p.min_weight     = scalar_real(min_weight_sexp, "min_weight");
+    p.max_weight     = scalar_real(max_weight_sexp, "max_weight");
+    p.verbose        = scalar_int(verbose_sexp, "verbose");
+    p.accelerate     = scalar_int(accelerate_sexp, "accelerate");
+    p.inner_max_iter = scalar_int(inner_max_iter_sexp, "max_iter");
+    p.tol_abs        = scalar_real(tol_abs_sexp, "tol_abs");
+    p.bounds_mode    = (rk_bounds_mode_t) scalar_int(bounds_mode_sexp, "bounds_mode");
     p.log_fn         = (p.verbose > 0) ? r_log_trampoline : nullptr;
-    /* Overlay knobs */
-    {
-        if (pre_error.empty() && (TYPEOF(scheduler_sexp) != STRSXP || LENGTH(scheduler_sexp) != 1))
-            pre_error = "scheduler must be a length-1 character string";
-        const char* sched_str = pre_error.empty() ? CHAR(STRING_ELT(scheduler_sexp, 0)) : "";
-        p.scheduler = (strcmp(sched_str, "greedy") == 0) ? RK_SCHED_GREEDY : RK_SCHED_ROUND_ROBIN;
-    }
+    if (TYPEOF(scheduler_sexp) != STRSXP || LENGTH(scheduler_sexp) != 1)
+        Rf_error("scheduler must be a length-1 character string");
+    p.scheduler = strcmp(CHAR(STRING_ELT(scheduler_sexp, 0)), "greedy") == 0 ? RK_SCHED_GREEDY : RK_SCHED_ROUND_ROBIN;
     /* Convergence config (WU-A) */
-    p.pct_tol             = scalar_real(pct_tol_sexp, "pct_tol", pre_error);
-    p.absolute_tol        = scalar_real(absolute_tol_sexp, "absolute_tol", pre_error);
-    p.metric              = scalar_int(metric_sexp, "metric", pre_error);
-    p.rule                = scalar_int(rule_sexp, "rule", pre_error);
-    p.stop_when           = scalar_int(stop_when_sexp, "stop_when", pre_error);
+    p.pct_tol        = scalar_real(pct_tol_sexp, "pct_tol");
+    p.absolute_tol   = scalar_real(absolute_tol_sexp, "absolute_tol");
+    p.metric         = scalar_int(metric_sexp, "metric");
+    p.rule           = scalar_int(rule_sexp, "rule");
+    p.stop_when      = scalar_int(stop_when_sexp, "stop_when");
+    p.ridge_lambda   = scalar_real(ridge_lambda_sexp, "ridge_lambda");
+    if (TYPEOF(method_sexp) != STRSXP || LENGTH(method_sexp) != 1)
+        Rf_error("method must be a length-1 character string");
+    const char* method = CHAR(STRING_ELT(method_sexp, 0));
+    const auto alg = kAlgMap.find(method);
+    if (alg == kAlgMap.end()) Rf_error("method: unrecognized algorithm \"%s\"", method);
+    p.algorithm = alg->second;
 
-    if (pre_error.empty() && (TYPEOF(method_sexp) != STRSXP || LENGTH(method_sexp) != 1))
-        pre_error = "method must be a length-1 character string";
-    const char* method_str = pre_error.empty() ? CHAR(STRING_ELT(method_sexp, 0)) : "";
-    const auto alg_it = pre_error.empty() ? kAlgMap.find(method_str) : kAlgMap.end();
-    // CR-D10 (j7x8.10): reject unrecognized method instead of silently running
-    // ORIS. Direct .Call bypasses R's match.arg(), so an unknown string (typo
-    // "grg") previously validated as RAKING but executed ORIS — a silent
-    // contract mismatch. Name the offending string in a graceful pre_error.
-    if (pre_error.empty()) {
-        if (alg_it == kAlgMap.end())
-            pre_error = std::string("method: unrecognized algorithm \"") + method_str + "\"";
-        else
-            p.algorithm = alg_it->second;
-    }
-
-    // Full input validation — shared with c_api.cpp path via validation.hpp.
-    if (pre_error.empty()) {
-        rk_result_t validation_result;
-        rk_result_init(&validation_result);
-        // After CR-D10 (j7x8.10), pre_error.empty() here implies the method was
-        // recognized (a miss sets pre_error above), so p.algorithm is resolved.
-        rk_algorithm_t alg_for_validation = p.algorithm;
-        int vrc = lbw::validate_calibrate_inputs(
-            n, K,
-            weights.data(),
-            const_cast<const int32_t**>(group_ids.data()),
-            cat_counts.data(),
-            const_cast<const double**>(targets.data()),
-            &p, &validation_result, alg_for_validation);
-        if (vrc != RK_OK) {
-            char buf[300];
-            std::snprintf(buf, sizeof(buf),
-                "leafblower: invalid arguments \342\200\224 %s", validation_result.message);
-            pre_error = buf;
-        } else {
-            std::vector<std::vector<double>> divided;
-            targets = lbw::targets_over_sum(K, cat_counts.data(), targets.data(), divided);
-            tgt_storage.swap(divided);  // keeps the buffers that targets points to
-        }
-    }
-
-    // Calls the solvers through dispatch_solver, not through rk_calibrate, to get best_weights and lm_mu_final.
-    p.ridge_lambda = scalar_real(ridge_lambda_sexp, "ridge_lambda", pre_error);
-    lbw::CalibState st;
-    lbw::init_calib_state(st, n, K, p, weights.data(), group_ids.data(), cat_counts.data(), targets.data());
-    lbw::DispatchResult dres;
-
-    std::string solver_error;
-    {  // Rf_error longjmp skips C++ dtors; destroy all RAII objects before calling it (R-exts §5.5)
-    try {
-    // A1b: pre-dispatch validation errors are deferred to here so all std::vectors
-    // above are still in scope; throw converts them into solver_error and they are
-    // destroyed at '}' below before Rf_error fires (R-exts §5.5). CR-D9 (j7x8.9):
-    // this now includes bad-scalar-arg errors — scalar_real/scalar_int(...,
-    // pre_error) set pre_error instead of calling Rf_error directly, so EVERY
-    // pre-dispatch error path unwinds RAII cleanly (no leak).
-    if (!pre_error.empty()) throw std::runtime_error(pre_error);
-#ifdef __GLIBC__
-    malloc_trim(0);  // compact heap before solver — reduces fragmentation-induced LLC cache misses
-#endif
-    if (p.algorithm == RK_ALG_GREENKHORN && st.min_weight >= st.max_weight && st.max_weight > 0.0)
-        throw std::runtime_error("greenkhorn requires min_weight < max_weight");
-    lbw::dispatch_solver(p.algorithm, st, dres);
-    } catch (const std::exception& e) {
-        solver_error = e.what();
-    } catch (...) {
-        solver_error = "unknown exception";
-    }
-    }
-    if (!solver_error.empty()) {
-        // CR-D9 (j7x8.9): make this the single leak-free error exit. Rf_error
-        // longjmps past C++ dtors (R-exts §5.5), so copy the message to a stack
-        // buffer and explicitly release EVERY heap-backed function-scope local
-        // before it fires. CalibState/rk_params_t own no heap (verified), so the
-        // vectors + strings below are the complete set. Only runs on the error
-        // path (solver_error non-empty) — the success path keeps them intact for
-        // building the result. pre_error messages are already fully-qualified;
-        // solver errors get the "internal solver error" prefix.
-        char msg[512];
-        if (!pre_error.empty())
-            std::snprintf(msg, sizeof(msg), "%s", solver_error.c_str());
-        else
-            std::snprintf(msg, sizeof(msg),
-                          "leafblower: internal solver error \xe2\x80\x94 %s",
-                          solver_error.c_str());
-        std::string().swap(pre_error);
-        std::string().swap(solver_error);
-        std::vector<const int32_t*>().swap(group_ids);
-        std::vector<int>().swap(cat_counts);
-        std::vector<std::vector<double>>().swap(tgt_storage);
-        std::vector<const double*>().swap(targets);
-        std::vector<double>().swap(weights);
-        std::vector<double>().swap(dres.best_weights);
-        Rf_error("%s", msg);
-    }
-
-    const char* alg_name = lbw::kAlgNames[dres.alg_used];
-    // eb79.25: for ERROR statuses, surface the solver's own message (e.g. logit's
-    // structural-INFEAS margin name, a specific BADARG reason) when it set one — instead
-    // of the generic 'alg: N iters, max_error' summary that discarded it. Empty-message
-    // error paths (greg INFEAS/BADARG) and non-error statuses keep the summary.
-    // GH1-F6, T4b, F65: a status-0 or status-1 message that names its cause passes through too.
-    char message[256];
-    if (((dres.status == RK_ERR_INFEAS || dres.status == RK_ERR_BADARG)
-         && dres.solver_message[0] != '\0')
-        || ((dres.status == RK_OK || dres.status == RK_ERR_NOCONV)
-            && lbw::names_noconv_cause(dres.solver_message))) {
-        std::snprintf(message, sizeof(message), "%s", dres.solver_message);
-    } else {
-        std::snprintf(message, sizeof(message), "%s: %d iters, max_error=%.2e",
-                      alg_name, dres.iterations, dres.max_error);
-    }
-
-    // CR-D9b (j7x8.18): the result-list build below calls Rf_allocVector/Rf_mkChar,
-    // any of which can Rf_error (OOM) and longjmp past every function-scope C++ local
-    // -> leak. Only `weights` and `dres.best_weights` still feed the result; the
-    // input-side locals are dead. Swap-release them now (mirrors the error-site release
-    // above), shrinking the OOM-leak surface to just the two still-live result vectors.
-    std::string().swap(pre_error);
-    std::string().swap(solver_error);
-    std::vector<const int32_t*>().swap(group_ids);
-    std::vector<int>().swap(cat_counts);
-    std::vector<std::vector<double>>().swap(tgt_storage);
-    std::vector<const double*>().swap(targets);
-
-    // out owns wts and res; each scalar below is adopted by res before the next allocation.
+    // out owns wts, res and best; each scalar below is adopted by res before the next allocation.
     const char* out_names[] = {"weights", "result", ""};
     SEXP out = PROTECT(Rf_mkNamed(VECSXP, out_names));
     SEXP wts = Rf_allocVector(REALSXP, n);
     SET_VECTOR_ELT(out, 0, wts);
-    memcpy(REAL(wts), weights.data(), (size_t)n * sizeof(double));
-
     const char* names[] = {
         "status", "iterations", "max_error", "algorithm_used", "message", "n_bounds_violated", "n_bounds_clamped",
         "mean_error", "kl", "chi2", "l1_weight_change", "best_error", "best_iter", "best_weights", "grake_norm",
@@ -408,30 +193,45 @@ SEXP C_rk_calibrate(SEXP group_ids_sexp, SEXP cat_counts_sexp,
         "lm_mu_final", "margin_kl", ""};
     SEXP res = Rf_mkNamed(VECSXP, names);
     SET_VECTOR_ELT(out, 1, res);
-    SET_VECTOR_ELT(res, 0, Rf_ScalarInteger(dres.status));
-    SET_VECTOR_ELT(res, 1, Rf_ScalarInteger(dres.iterations));
-    SET_VECTOR_ELT(res, 2, Rf_ScalarReal(dres.max_error));
-    SET_VECTOR_ELT(res, 3, Rf_mkString(alg_name));
-    SET_VECTOR_ELT(res, 4, Rf_mkString(message));
-    SET_VECTOR_ELT(res, 5, Rf_ScalarInteger(dres.n_bounds_violated));
-    SET_VECTOR_ELT(res, 6, Rf_ScalarInteger(dres.n_bounds_clamped));
-    SET_VECTOR_ELT(res, 7, Rf_ScalarReal(dres.mean_error));
-    SET_VECTOR_ELT(res, 8, Rf_ScalarReal(dres.kl));
-    SET_VECTOR_ELT(res, 9, Rf_ScalarReal(dres.chi2));
-    SET_VECTOR_ELT(res, 10, Rf_ScalarReal(dres.l1_weight_change));
-    SET_VECTOR_ELT(res, 11, Rf_ScalarReal(dres.best_error));
-    SET_VECTOR_ELT(res, 12, Rf_ScalarInteger(dres.best_iter));
-    SEXP best = Rf_allocVector(REALSXP, (R_xlen_t)dres.best_weights.size());
+    SEXP best = Rf_allocVector(REALSXP, n);
     SET_VECTOR_ELT(res, 13, best);
-    std::copy(dres.best_weights.begin(), dres.best_weights.end(), REAL(best));
-    SET_VECTOR_ELT(res, 14, Rf_ScalarReal(dres.grake_norm));
-    SET_VECTOR_ELT(res, 15, Rf_ScalarInteger(dres.convergence_metric));
-    SET_VECTOR_ELT(res, 16, Rf_ScalarInteger(dres.convergence_rule));
-    SET_VECTOR_ELT(res, 17, Rf_ScalarReal(dres.convergence_tol));
-    SET_VECTOR_ELT(res, 18, Rf_ScalarInteger(dres.convergence_iter));
-    SET_VECTOR_ELT(res, 19, Rf_ScalarReal(dres.convergence_solver_objective));
-    SET_VECTOR_ELT(res, 20, Rf_ScalarReal(dres.lm_mu_final));
-    SET_VECTOR_ELT(res, 21, Rf_ScalarReal(dres.marginal_kl));
+
+    // The core replaces the start weights (any positive scale) by the result.
+    if (Rf_isNull(start_weights_sexp)) std::fill_n(REAL(wts), n, 1.0);
+    else memcpy(REAL(wts), REAL(start_weights_sexp), (size_t)n * sizeof(double));
+#ifdef __GLIBC__
+    malloc_trim(0);  // compact heap before solver — reduces fragmentation-induced LLC cache misses
+#endif
+    rk_result_t r;
+    rk_result_init(&r);
+    bool have_best = false;
+    double lm_mu_final = 0.0;
+    char failure[512];
+    if (!run_core(n, K, REAL(wts), group_ids, cat_counts, targets, p, r, REAL(best), have_best, lm_mu_final, failure))
+        Rf_error("%s", failure);
+    if (!have_best) SET_VECTOR_ELT(res, 13, Rf_allocVector(REALSXP, 0));
+
+    SET_VECTOR_ELT(res, 0, Rf_ScalarInteger(r.status));
+    SET_VECTOR_ELT(res, 1, Rf_ScalarInteger(r.iterations));
+    SET_VECTOR_ELT(res, 2, Rf_ScalarReal(r.max_error));
+    SET_VECTOR_ELT(res, 3, Rf_mkString(lbw::kAlgNames[r.algorithm_used]));
+    SET_VECTOR_ELT(res, 4, Rf_mkString(r.message));
+    SET_VECTOR_ELT(res, 5, Rf_ScalarInteger(r.n_bounds_violated));
+    SET_VECTOR_ELT(res, 6, Rf_ScalarInteger(r.n_bounds_clamped));
+    SET_VECTOR_ELT(res, 7, Rf_ScalarReal(r.mean_error));
+    SET_VECTOR_ELT(res, 8, Rf_ScalarReal(r.kl));
+    SET_VECTOR_ELT(res, 9, Rf_ScalarReal(r.chi2));
+    SET_VECTOR_ELT(res, 10, Rf_ScalarReal(r.l1_weight_change));
+    SET_VECTOR_ELT(res, 11, Rf_ScalarReal(r.best_error));
+    SET_VECTOR_ELT(res, 12, Rf_ScalarInteger(r.best_iter));
+    SET_VECTOR_ELT(res, 14, Rf_ScalarReal(r.grake_norm));
+    SET_VECTOR_ELT(res, 15, Rf_ScalarInteger(r.convergence_metric));
+    SET_VECTOR_ELT(res, 16, Rf_ScalarInteger(r.convergence_rule));
+    SET_VECTOR_ELT(res, 17, Rf_ScalarReal(r.convergence_tol));
+    SET_VECTOR_ELT(res, 18, Rf_ScalarInteger(r.convergence_iter));
+    SET_VECTOR_ELT(res, 19, Rf_ScalarReal(r.convergence_solver_objective));
+    SET_VECTOR_ELT(res, 20, Rf_ScalarReal(lm_mu_final));
+    SET_VECTOR_ELT(res, 21, Rf_ScalarReal(r.margin_kl));
     UNPROTECT(1);
     return out;
 }
@@ -731,52 +531,34 @@ extern "C" SEXP C_lbw_chebyshev_warm(SEXP group_ids, SEXP targets, SEXP weights,
     return ret;
 }
 
-SEXP C_rk_design_effect(SEXP weights_sexp, SEXP outcome_sexp,
-                         SEXP data_codes_sexp, SEXP cat_counts_sexp,
-                         SEXP K_sexp) {
+SEXP C_rk_design_effect(SEXP weights_sexp, SEXP outcome_sexp, SEXP group_ids_sexp, SEXP cat_counts_sexp) {
     if (TYPEOF(weights_sexp) != REALSXP)
         Rf_error("design_effect: 'weights' must be REALSXP (got TYPEOF=%d)", TYPEOF(weights_sexp));
-    if (TYPEOF(K_sexp) != INTSXP || Rf_length(K_sexp) != 1)
-        Rf_error("design_effect: 'K' must be INTSXP scalar");
-
     const int n = Rf_length(weights_sexp);
-    const int K = INTEGER(K_sexp)[0];
-    const double* weights = REAL(weights_sexp);
-
     const double* outcome = nullptr;
-    if (TYPEOF(outcome_sexp) == REALSXP) {
-        if (Rf_length(outcome_sexp) != n)
-            Rf_error("design_effect: 'outcome' length (%d) must equal length(weights) (%d)",
-                     Rf_length(outcome_sexp), n);
+    if (!Rf_isNull(outcome_sexp)) {
+        if (TYPEOF(outcome_sexp) != REALSXP || Rf_length(outcome_sexp) != n)
+            Rf_error("design_effect: 'outcome' must be NULL or a double vector of length %d", n);
         outcome = REAL(outcome_sexp);
-    } else if (TYPEOF(outcome_sexp) != NILSXP) {
-        Rf_error("design_effect: 'outcome' must be REALSXP or NULL (got TYPEOF=%d)",
-                 TYPEOF(outcome_sexp));
     }
-
-    const int* data_codes = nullptr;
+    const int K = outcome ? Rf_length(group_ids_sexp) : 0;
+    const int32_t** group_ids = nullptr;
     const int* cat_counts = nullptr;
-    if (K > 0 && outcome != nullptr) {
-        if (TYPEOF(data_codes_sexp) != INTSXP)
-            Rf_error("design_effect: 'data_codes' must be INTSXP (got TYPEOF=%d)",
-                     TYPEOF(data_codes_sexp));
-        // j7x8.24: n*K is a long-vector length. Rf_length returns int and TRUNCATES a
-        // vector longer than INT_MAX (exactly the overflow case), and int n*K overflows.
-        // Use XLENGTH (R_xlen_t) on both sides; (R_xlen_t)n * K (n,K <= INT_MAX) fits the
-        // signed 64-bit R_xlen_t without overflow.
-        const R_xlen_t expected_len = static_cast<R_xlen_t>(n) * static_cast<R_xlen_t>(K);
-        if (XLENGTH(data_codes_sexp) != expected_len)
-            Rf_error("design_effect: length(data_codes) must be n*K = %lld (got %lld)",
-                     static_cast<long long>(expected_len),
-                     static_cast<long long>(XLENGTH(data_codes_sexp)));
-        if (TYPEOF(cat_counts_sexp) != INTSXP || Rf_length(cat_counts_sexp) != K)
-            Rf_error("design_effect: 'cat_counts' must be INTSXP of length K=%d", K);
-        data_codes = INTEGER(data_codes_sexp);
+    if (K > 0) {
+        if (TYPEOF(group_ids_sexp) != VECSXP || TYPEOF(cat_counts_sexp) != INTSXP || Rf_length(cat_counts_sexp) != K)
+            Rf_error("design_effect: 'group_ids' must be a list and 'cat_counts' an integer vector of the same length");
         cat_counts = INTEGER(cat_counts_sexp);
+        group_ids = (const int32_t**) R_alloc(K, sizeof(int32_t*));
+        for (int k = 0; k < K; k++) {
+            SEXP g = VECTOR_ELT(group_ids_sexp, k);
+            if (TYPEOF(g) != INTSXP || Rf_length(g) != n)
+                Rf_error("design_effect: group_ids[[%d]] must be an integer vector of length %d", k + 1, n);
+            group_ids[k] = INTEGER_RO(g);
+        }
     }
 
     rk_design_effect_result_t out;
-    const int status = rk_design_effect(weights, outcome, data_codes, cat_counts, n, K, &out);
+    const int status = rk_design_effect(REAL(weights_sexp), outcome, group_ids, cat_counts, n, K, &out);
     if (status != RK_OK)
         Rf_error("design_effect: %s", out.message);
 

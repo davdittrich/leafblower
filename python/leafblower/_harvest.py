@@ -367,8 +367,7 @@ def harvest(
     pd.DataFrame (if attach_weights=True, diagnostics in .attrs) or a dict with
     "weights" (np.ndarray) and "result". result["status"]:
         0 = the convergence criterion is met on the returned weights;
-        1 = numerical failure or rejected result (a log-space overflow of "oris"
-            returns the best weights reached before it);
+        1 = numerical failure or rejected result;
         4 = max_iterations spent before the criterion was met;
         5 = stopped early without progress, the metric misses its tolerance;
         6 = best reached ("oris"): stopped before max_iterations, the
@@ -560,14 +559,14 @@ def harvest(
         }.get(result_dict["status"]),
     }
 
-    if result_dict["status"] == 1:
-        native = result_dict.get("message", "")
-        warnings.warn(
-            f"leafblower: {native}" if native.startswith(("chebyshev: numerical failure", "logit: numerical failure",
-                                                   "non-finite weights:")) else
-            f"leafblower: calibration did not converge (max_error={result_dict['max_error']:.2e})",
-            UserWarning, stacklevel=2
-        )
+    # The core owns the text of every status (rk_calibrate).
+    status, text = result_dict["status"], result_dict["message"]
+    if status == 2:
+        raise RuntimeError(f"leafblower: {text}")
+    if status == 3:
+        raise ValueError(f"leafblower: invalid arguments — {text}")
+    if status != 0:
+        warnings.warn(f"leafblower: {text}", UserWarning, stacklevel=2)
     if result_dict.get("n_bounds_violated", 0) > 0:
         warnings.warn(
             f"cell-mode bounds: {result_dict['n_bounds_violated']} weights fell outside "
@@ -576,44 +575,11 @@ def harvest(
     if result_dict.get("n_bounds_clamped", 0) > 0:
         warnings.warn(
             f"unit-mode bounds: {result_dict['n_bounds_clamped']} weights clamped "
-            f"to [{min_weight:.3f}, {max_weight:.3f}] during per-cell water-filling.",
+            f"to [{min_weight:.3f}, {max_weight:.3f}].",
             UserWarning, stacklevel=2)
-    if result_dict["status"] == 2:
-        # eb79.23: surface the solver's own message (naming the infeasible margin, e.g.
-        # logit's structural pre-check), matching R harvest.R:645 and the status==3 branch
-        # below. Fall back to a generic string only when the solver set no message (sinkhorn/
-        # oris currently leave it empty on INFEAS — behavior unchanged for them).
-        msg = result_dict.get("message") or ""
-        raise RuntimeError(
-            f"leafblower: {msg}" if msg else "leafblower: infeasible problem"
-        )
-    elif result_dict["status"] == 3:
-        raise ValueError(f"leafblower: invalid arguments — {result_dict['message']}")
-    e_final = result_dict.get("best_error", float("nan"))
-    b_iter  = result_dict.get("best_iter", 0)
-    iters   = result_dict.get("iterations", 0)
-    mstr    = result_dict["convergence_used"]["metric"]
-    if result_dict["status"] == 4:  # RK_ERR_BUDGET
-        warnings.warn(
-            f"leafblower: budget exhausted — {mstr}={e_final:.2e} "
-            f"at {iters} iters; the convergence criterion is not met.",
-            UserWarning, stacklevel=2)
-    if result_dict["status"] == 5:  # RK_ERR_STALL
-        warnings.warn(
-            f"leafblower: stopped without progress at {iters} iterations; "
-            f"{mstr}={e_final:.2e} misses the tolerance",
-            UserWarning, stacklevel=2)
-    if result_dict["status"] == 6:  # RK_ERR_BEST_REACHED (oris)
-        warnings.warn(
-            f"leafblower: oris best reached in {iters} iterations "
-            f"(best at iteration {b_iter}); {mstr}={e_final:.2e} misses the tolerance",
-            UserWarning, stacklevel=2)
-
     # Solver returns sum(weights) = n (enforced at exit by
     # lbw::finalize_weights_buf and checked by lbw::dispatch_solver, status 2 otherwise).
-    # No wrapper-level
-    # normalization — removing it preserves the bounds_mode="unit" strict-bounds
-    # guarantee (oris's water-fill clamps are final; not re-pushed by post-scale).
+    # No wrapper-level normalization — a scale here would push weights at a bound outside it.
 
     # NOTE: No post-normalization clamp to [min_weight, max_weight]. Clamping
     # here would break sum(weights * d) == target totals when per-cell mixing

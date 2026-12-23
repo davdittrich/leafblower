@@ -58,7 +58,7 @@ def test_solve_nan_still_rejected_as_non_finite():
 ])
 def test_raw_design_effect_rejects_negative(w, idx, txt):
     with pytest.raises(ValueError, match=txt.replace("[", r"\[").replace("]", r"\]")):
-        _design_effect(np.array(w), None, None, None, 0)
+        _design_effect(np.array(w))
 
 
 @pytest.mark.parametrize("fn", [design_effect, effective_sample_size])

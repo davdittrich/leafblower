@@ -168,9 +168,7 @@
 #'         \item \code{status}: integer status code. 0=converged (RK_OK): the run's
 #'           selected convergence metric, computed on the returned weights, meets its
 #'           tolerance, and the \code{convergence} rule is met;
-#'           1=numerical failure or rejected result (RK_ERR_NOCONV). When a log-space
-#'           overflow stops \code{"oris"}, the best weights
-#'           reached before it are returned;
+#'           1=numerical failure or rejected result (RK_ERR_NOCONV);
 #'           2=infeasible (RK_ERR_INFEAS); 3=bad argument (RK_ERR_BADARG);
 #'           4=\code{max_iterations} spent before the convergence criterion was met
 #'           (RK_ERR_BUDGET);
@@ -414,7 +412,7 @@ harvest <- function(
                as.integer(verbose),
                as.integer(max_iterations),
                sw_vec,
-               as.double(if (conv$absolute_tol > 0) conv$absolute_tol else 1e-6),  # legacy tol_abs
+               as.double(if (isTRUE(conv$absolute_tol > 0)) conv$absolute_tol else 1e-6),  # legacy tol_abs
                as.integer(bounds_mode_int),
                as.character(scheduler),
                ## Convergence config (WU-A)
@@ -463,22 +461,9 @@ harvest <- function(
   calib_result[c("convergence_metric", "convergence_rule", "convergence_tol",
                  "convergence_iter", "solver_objective")] <- NULL
 
-  # Check hard-stop statuses before normalization: status 2/3 mean weights are
-  # meaningless; normalizing near-zero weights before stopping produces NaN.
-  # NULL-guard required: `NULL == 2L` returns logical(0), and `if (logical(0))`
-  # throws "argument is of length zero" (it does NOT silently skip). The C layer
-  # always returns a status, so these guards are defensive-parity only.
-  if (!is.null(calib_result$status) && calib_result$status == 2L)
-    stop("leafblower: ", if (nchar(calib_result$message) > 0) calib_result$message
-         else "infeasible problem")
-  if (!is.null(calib_result$status) && calib_result$status == 3L)
-    stop("leafblower: invalid arguments \u2014 ", calib_result$message)
-
   # Solver returns sum(weights) = n (enforced at exit by
   # lbw::finalize_weights_buf and checked by lbw::dispatch_solver, status 2 otherwise).
-  # No wrapper-level
-  # normalization -- removing it preserves the bounds_mode="unit" strict-bounds
-  # guarantee (oris's water-fill clamps are final; not re-pushed by post-scale).
+  # No wrapper-level normalization -- a scale here would push weights at a bound outside it.
 
   # NOTE: No post-normalization clamp to [min_weight, max_weight]. Clamping
   # here would break sum(weights * d) == target totals when per-cell mixing
@@ -488,48 +473,10 @@ harvest <- function(
   # is the invariant that preserves calibration. See
   # tests/testthat/test-oris-nonuniform-d.R.
 
-  e_final  <- calib_result$best_error
-  b_iter   <- calib_result$best_iter
-  iters    <- calib_result$iterations
-  mstr     <- calib_result$convergence_used$metric
-  if (is.na(mstr)) mstr <- "<metric>"
-  if (!is.null(calib_result$status) && calib_result$status == 4L)
-    warning(sprintf(
-      "leafblower: budget exhausted -- %s=%.2e at %d iters; the convergence criterion is not met.",
-      mstr, e_final, iters), call. = FALSE)
-  # dtkn.15: guard the bare status-equality branches (NULL == 5L -> logical(0), which
-  # errors in `if`), matching the 2L/3L/4L guards (dtkn.10). Defensive-parity only --
-  # the C layer always returns a status.
-  if (!is.null(calib_result$status) && calib_result$status == 5L)
-    warning(sprintf(
-      "leafblower: stopped without progress at %d iterations; %s=%.2e misses the tolerance",
-      iters, mstr, e_final), call. = FALSE)
-  if (!is.null(calib_result$status) && calib_result$status == 6L)
-    warning(sprintf(
-      "leafblower: %s best reached in %d iterations (best at iteration %d); %s=%.2e misses the tolerance",
-      calib_result$algorithm_used, iters, b_iter, mstr, e_final), call. = FALSE)
-  if (!is.null(calib_result$status) && calib_result$status == 1L) {
-    if (isTRUE(grepl("^(chebyshev: numerical failure|logit: numerical failure|non-finite weights:)", calib_result$message)))
-      warning("leafblower: ", calib_result$message)
-    else
-      warning("leafblower: did not converge (status 1: numerical failure or rejected result)")
-  }
-
-  # Stall detection: PCT converged (status=0) but max_error >> pct_tol
-  # signals infeasible problem. Threshold: 10x pct_tol.
-  # Threshold derivation: well-posed problems have errRp/pct_change ratio 1-5x;
-  # infeasible stalls show 100x+; 10x cleanly separates the two regimes.
-  if (!is.null(calib_result$status) && calib_result$status == 0L &&
-      mstr %in% c("max_err", "mean_err") &&
-      !is.null(conv$pct_tol) && conv$pct_tol > 0 &&
-      !is.null(calib_result$max_error) &&
-      calib_result$max_error > 10 * conv$pct_tol) {
-    warning(sprintf(
-      "leafblower: PCT convergence stall: max_error=%.3g >> pct_tol=%.3g (%.0fx). Possible contradictory or infeasible targets.",
-      calib_result$max_error, conv$pct_tol,
-      calib_result$max_error / conv$pct_tol),
-      call. = FALSE)
-  }
+  # The core owns the text of every status (rk_calibrate); status 3 is an error of the bridge.
+  if (calib_result$status == 2L)
+    stop(errorCondition(paste0("leafblower: ", calib_result$message), class = "leafblower_infeasible"))
+  if (calib_result$status != 0L) warning("leafblower: ", calib_result$message, call. = FALSE)
 
   if (!is.null(calib_result$n_bounds_violated) && calib_result$n_bounds_violated > 0) {
     warning(sprintf(
@@ -538,7 +485,7 @@ harvest <- function(
   }
   if (!is.null(calib_result$n_bounds_clamped) && calib_result$n_bounds_clamped > 0) {
     warning(sprintf(
-      "unit-mode bounds: %d weights clamped to [%.3f, %.3f] during per-cell water-filling.",
+      "unit-mode bounds: %d weights clamped to [%.3f, %.3f].",
       calib_result$n_bounds_clamped, min_weight, max_weight))
   }
 

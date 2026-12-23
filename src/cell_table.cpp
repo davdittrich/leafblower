@@ -4,13 +4,11 @@
 
 namespace lbw {
 
-/// The ONE grouping rule: rows with equal category tuples form a cell, and a missing category
-/// (-1) sorts after the last one. Fills cell_of and returns the number of cells. Stable counting
-/// passes from the first margin to the last, so cells are in order of the last margin first,
-/// then the one before it, and so on. After each pass cell_of holds the cells of the margins so
-/// far. Time O(n * K + sum of cat_counts), no comparison sort.
-static int group_rows(int n, int K, const int32_t* const* group_ids, const int* cat_counts,
-                      std::vector<int>& cell_of) {
+// Stable counting passes from the first margin to the last, so cells are in order of the last margin
+// first, then the one before it, and so on. After each pass cell_of holds the cells of the margins so
+// far. Time O(n * K + sum of cat_counts), no comparison sort.
+int group_rows(int n, int K, const int32_t* const* group_ids, const int* cat_counts,
+               std::vector<int>& cell_of) {
     // Small margins share a pass while their joint categories fit the buckets; a larger margin
     // gets its own pass. The upper limit keeps the buckets in the L2 cache.
     const int64_t max_buckets = std::clamp(n, 1024, 65536);

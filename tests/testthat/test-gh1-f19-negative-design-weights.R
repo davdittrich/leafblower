@@ -16,7 +16,7 @@ test_that("zero and negative zero design weights stay valid", {
 })
 
 test_that("design_effect owner rejects a negative weight even when the sum is positive", {
-  expect_error(.Call("C_rk_design_effect", c(-1, 2), NULL, NULL, NULL, 0L, PACKAGE = "leafblower"),
+  expect_error(.Call("C_rk_design_effect", c(-1, 2), NULL, NULL, NULL, PACKAGE = "leafblower"),
                "weights[0] = -1 is negative", fixed = TRUE)
   expect_error(design_effect(c(-1, 2)), "weights[0] = -1 is negative", fixed = TRUE)
   expect_error(effective_sample_size(c(-1, 2)), "weights[0] = -1 is negative", fixed = TRUE)

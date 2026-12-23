@@ -190,9 +190,8 @@ PYBIND11_MODULE(_leafblower, m) {
     m.def("_design_effect",
         [](py::array_t<double, py::array::c_style | py::array::forcecast> weights,
            py::object outcome_obj,
-           py::object data_codes_obj,
-           py::object cat_counts_obj,
-           int K) -> py::dict {
+           std::vector<py::array_t<int32_t, py::array::c_style | py::array::forcecast>> group_ids_list,
+           std::vector<int> cat_counts) -> py::dict {
             py::buffer_info w_info = weights.request();
             // CR-E11 (5ye4.11): forcecast casts dtype but does NOT promote rank,
             // so a 0-d input (e.g. np.asarray(np.float64(1.0)) or a bare float)
@@ -209,21 +208,21 @@ PYBIND11_MODULE(_leafblower, m) {
             py::array_t<double, py::array::c_style | py::array::forcecast> y_arr;
             if (!outcome_obj.is_none()) {
                 y_arr = outcome_obj.cast<py::array_t<double, py::array::c_style | py::array::forcecast>>();
-                y_ptr = static_cast<const double*>(y_arr.request().ptr);
+                if (y_arr.size() != n) throw py::value_error("design_effect: outcome must have the length of weights");
+                y_ptr = y_arr.data();
             }
 
-            const int* dc_ptr = nullptr;
-            const int* cc_ptr = nullptr;
-            py::array_t<int32_t, py::array::c_style | py::array::forcecast> dc_arr, cc_arr;
-            if (K > 0 && y_ptr != nullptr) {
-                dc_arr = data_codes_obj.cast<py::array_t<int32_t, py::array::c_style | py::array::forcecast>>();
-                cc_arr = cat_counts_obj.cast<py::array_t<int32_t, py::array::c_style | py::array::forcecast>>();
-                dc_ptr = static_cast<const int*>(dc_arr.request().ptr);
-                cc_ptr = static_cast<const int*>(cc_arr.request().ptr);
+            const int K = static_cast<int>(group_ids_list.size());
+            if (cat_counts.size() != group_ids_list.size())
+                throw py::value_error("design_effect: group_ids and cat_counts must have the same length");
+            std::vector<const int32_t*> ids;
+            for (const auto& g : group_ids_list) {
+                if (g.size() != n) throw py::value_error("design_effect: each group_ids entry must have length n");
+                ids.push_back(g.data());
             }
 
             rk_design_effect_result_t out;
-            const int status = rk_design_effect(w_ptr, y_ptr, dc_ptr, cc_ptr, n, K, &out);
+            const int status = rk_design_effect(w_ptr, y_ptr, ids.data(), cat_counts.data(), n, K, &out);
             if (status == RK_ERR_BADARG)
                 throw py::value_error(std::string("design_effect: ") + out.message);
             if (status != RK_OK)
@@ -237,9 +236,8 @@ PYBIND11_MODULE(_leafblower, m) {
         },
         py::arg("weights"),
         py::arg("outcome") = py::none(),
-        py::arg("data_codes") = py::none(),
-        py::arg("cat_counts") = py::none(),
-        py::arg("K") = 0,
+        py::arg("group_ids") = py::list(),
+        py::arg("cat_counts") = py::list(),
         "Compute Kish (1965) deff_K and H&V (2015) Eq 3.5 deff_H.\n"
         "Returns dict with keys: deff_K, deff_H, message.\n"
         "Henry, K.A. & Valliant, R. (2015) Survey Methodology 41(2), 315-331."

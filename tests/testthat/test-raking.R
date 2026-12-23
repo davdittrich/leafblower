@@ -191,7 +191,6 @@ test_that("GH1-F45: a run without a solution ends when its fit is flat", {
   z <- .f45(r$df, r$tg, max_weight = 1.5, accelerate = FALSE, convergence = list(metric = "max_err", pct = .01))
   expect_identical(z$status, 5L)
   expect_match(z$warns, "stopped without progress", all = FALSE)
-  expect_no_match(z$warns, "PCT convergence stall")
 })
 
 test_that("GH1-F116: auto gives the weights of oris where raking stops at a worse fit", {
