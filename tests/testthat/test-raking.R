@@ -122,6 +122,12 @@ test_that("R8: accelerate=TRUE with greedy scheduler runs without error", {
   })
 })
 
+test_that("GH1-F123: accelerate takes TRUE, FALSE or NULL only", {
+  d <- data.frame(x = rep(c("A", "B"), 25))
+  for (a in list(1, "TRUE", c(TRUE, TRUE), NA))
+    expect_error(harvest(d, list(x = c(A = .5, B = .5)), method = "raking", accelerate = a), "accelerate")
+})
+
 # GH1-F45: scale-and-trim sweeps with a guarded SQUAREM between them (mirror: test_raking_accelerate.py).
 .f45 <- function(d, tg, ..., min_weight = 0, method = "raking") {
   warns <- character()

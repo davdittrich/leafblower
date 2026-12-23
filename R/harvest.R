@@ -363,8 +363,10 @@ harvest <- function(
   }
 
   # accelerate = TRUE for a method without acceleration is rejected by the C++ validator.
-  # NULL is the default of the method, resolved in C++: on for raking, also when auto picks it.
-  accelerate_int <- if (is.null(accelerate)) -1L else as.integer(isTRUE(accelerate))
+  # NULL is the default of the method, resolved in C++: on for raking.
+  if (!(is.null(accelerate) || isTRUE(accelerate) || isFALSE(accelerate)))
+    stop("accelerate must be TRUE, FALSE or NULL; got: ", deparse1(accelerate), call. = FALSE)
+  accelerate_int <- if (is.null(accelerate)) -1L else as.integer(accelerate)
 
   # design_weights: used as start_weights when supplied (any positive scale; dispatch_solver scales to sum n)
   if (!is.null(design_weights)) {
