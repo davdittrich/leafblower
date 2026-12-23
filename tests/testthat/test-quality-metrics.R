@@ -17,7 +17,7 @@ test_that("A7: all 5 quality metrics present in calib_result for oris", {
   expect_true(is.finite(result$max_error))
   expect_true(is.finite(result$mean_error))
   expect_true(is.finite(result$kl))
-  expect_true(is.finite(result$chi2) || is.infinite(result$chi2))  # chi2 can be Inf on degenerate
+  expect_true(is.finite(result$chi2))
   expect_true(is.finite(result$l1_weight_change))
 })
 

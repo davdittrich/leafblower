@@ -77,7 +77,7 @@ test_that("cap-active: tight bounds force cap with targets still met", {
                  convergence = list(metric = "max_err", absolute = 1e-6))
   # Target: x:y = 50:50; achieved by upweighting x ~5x
   # Some weights should hit the cap
-  expect_true(max(res$weights) >= 5 - 1e-6 || max(res$weights) <= 5 + 1e-6)
+  expect_equal(max(res$weights), 5, tolerance = 1e-6)
   # Verify target met (approximately)
   diag_row <- sum(res$weights[df$a == "x"]) / sum(res$weights)
   expect_lt(abs(diag_row - 0.5), 1e-4)

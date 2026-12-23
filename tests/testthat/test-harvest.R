@@ -92,8 +92,7 @@ test_that("K > 64 rejected with informative error", {
                regexp = "K.*64|too many margin", ignore.case = TRUE)
 })
 
-test_that("cat_counts <= 0 rejected", {
-  # Empty target list for a column — degenerate
+test_that("a margin without a target is rejected", {
   n <- 100
   data <- data.frame(a = sample(c("x", "y"), n, replace = TRUE))
   tgt <- list(a = setNames(numeric(0), character(0)))

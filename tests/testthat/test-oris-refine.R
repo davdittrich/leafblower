@@ -42,7 +42,7 @@ test_that("oris reaches the lowest margin KL within the caps (S)", {
 })
 
 test_that("oris fits survey-like margins better than its sweeps alone (gen_small)", {
-  g <- gh1_gen_small()
+  g <- gh1_gen()
   expect_lte(.rf_kl(.rf_run(g, 4), g), .0175767)
 })
 

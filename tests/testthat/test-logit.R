@@ -356,7 +356,6 @@ test_that("F34: a small solvable problem close to its bounds is solved (GH1-F84,
 .f88_cell <- interaction(.f88_df$a, .f88_df$b)           # x.p, y.p, x.q, y.q
 .f88_dw <- ifelse(.f88_cell == "x.p", 8, 1)
 .f88_D <- tapply(.f88_dw * 200 / sum(.f88_dw), .f88_cell, sum)
-.f88_err <- function(tol) list(metric = "max_err", absolute = tol)
 
 test_that("F88: the design weights decide which weights that meet the targets are returned", {
   # The margins leave one free cell x. The nearest weights have no interaction in logit(w) - logit(D).
@@ -368,7 +367,7 @@ test_that("F88: the design weights decide which weights that meet the targets ar
   expect_equal(x, 85.127279709, tolerance = 1e-9)
   for (mode in c("cell", "unit")) {
     o <- .f34_logit(.f88_df, .f88_tg, design_weights = .f88_dw, min_weight = 0, max_weight = 5,
-                    bounds_mode = mode, convergence = .f88_err(1e-10))
+                    bounds_mode = mode, convergence = .br_thr("max_err", 1e-10))
     expect_identical(o$r$status, 0L, label = mode)
     expect_lt(max(abs(tapply(o$w, .f88_cell, sum) - c(x, 100 - x, 120 - x, x - 20))), 1e-6, label = mode)
   }
@@ -376,10 +375,10 @@ test_that("F88: the design weights decide which weights that meet the targets ar
 
 test_that("F88: a large cap costs no steps and approaches raking", {
   rk <- as.numeric(harvest(.f88_df, .f88_tg, method = "raking", design_weights = .f88_dw, min_weight = 0,
-                           max_weight = 1e8, convergence = .f88_err(1e-12), attach_weights = FALSE))
+                           max_weight = 1e8, convergence = .br_thr("max_err", 1e-12), attach_weights = FALSE))
   for (cap in c(1e8, 1e308)) {
     o <- .f34_logit(.f88_df, .f88_tg, design_weights = .f88_dw, min_weight = 0, max_weight = cap,
-                    convergence = .f88_err(1e-9))
+                    convergence = .br_thr("max_err", 1e-9))
     expect_identical(o$r$status, 0L, label = format(cap))
     expect_lte(o$r$iterations, 10L, label = format(cap))
     expect_lt(max(abs(o$w - rk)), 1e-6, label = format(cap))
@@ -391,7 +390,7 @@ test_that("F88: 40 copies of one margin do not make the steps too long", {
   names(d) <- paste0("v", 1:40)
   tg <- setNames(rep(list(c(x = .5, y = .5)), 40), names(d))
   o <- .f34_logit(d, tg, design_weights = rep(c(1, .1), each = 10), min_weight = 0, max_weight = 1.5,
-                  convergence = .f88_err(1e-8), max_iterations = 200L)
+                  convergence = .br_thr("max_err", 1e-8), max_iterations = 200L)
   expect_identical(o$r$status, 0L)
   expect_lte(o$r$iterations, 20L)
 })
@@ -414,7 +413,7 @@ test_that("F88: a row with the smallest design weight can still move", {
 
 test_that("F88: a run ends when a step no longer changes the weights", {
   o <- .f34_logit(data.frame(a = factor(c("x", "y"))), list(a = c(x = .5 + 1e-14, y = .5 - 1e-14)),
-                  min_weight = 0, max_weight = 1e306, convergence = .f88_err(1e-16))
+                  min_weight = 0, max_weight = 1e306, convergence = .br_thr("max_err", 1e-16))
   expect_identical(o$r$status, 5L)
   expect_lt(o$r$iterations, 500L)
   expect_equal(o$w, c(1, 1), tolerance = 1e-12)

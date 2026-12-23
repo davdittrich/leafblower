@@ -146,32 +146,9 @@ test_that("hawe: ORIS does NOT warn PCT stall when metric=pct (l1_weight)", {
     var1 = c(A = 0.95, B = 0.05),
     var2 = c("1" = 0.95, "2" = 0.05)
   )
-  result <- suppressWarnings(
-    leafblower::harvest(data, target, max_weight = 1.5, method = "oris",
-                        max_iterations = 300,
-                        convergence = list(pct = 0.001),
-                        attach_weights = FALSE)
-  )
-  # Collect only the PCT stall warning specifically
-  w <- tryCatch(
-    withCallingHandlers(
-      leafblower::harvest(data, target, max_weight = 1.5, method = "oris",
-                          max_iterations = 300,
-                          convergence = list(pct = 0.001),
-                          attach_weights = FALSE),
-      warning = function(w) {
-        if (grepl("PCT convergence stall", conditionMessage(w))) {
-          stop(paste0("STALL_WARNING: ", conditionMessage(w)))
-        }
-        invokeRestart("muffleWarning")
-      }
-    ),
-    error = function(e) e
-  )
-  expect_false(
-    inherits(w, "error") && grepl("STALL_WARNING", conditionMessage(w)),
-    info = "PCT stall warning must NOT fire when metric=pct (l1_weight)"
-  )
+  expect_no_warning(leafblower::harvest(data, target, max_weight = 1.5, method = "oris", max_iterations = 300,
+                                        convergence = list(pct = 0.001), attach_weights = FALSE),
+                    message = "PCT convergence stall")
 })
 
 # CONFIRMATORY TEST (not TDD red-green): added in same commit as implementation.
@@ -200,38 +177,6 @@ test_that("A1: default convergence (kl+improvement) converges smooth synthetic",
                info = "default rule must be improvement")
   expect_equal(result$convergence_used$metric, "marginal_kl",
                info = "oris default metric must be marginal_kl (Task 0)")
-})
-
-# CONFIRMATORY TEST (not TDD red-green): added in same commit as implementation.
-# Retroactive analysis: this test WOULD fail on pre-WU-C code because
-# convergence_used$rule is NULL until harvest.R WU-E2 wires the nesting.
-# GH #1 T4a: the checks now score the capped weights. Before, the returned weights broke
-# the cap (up to 2.82 at cap 2) and the scores swung from .0515 (best) to .0881 (final);
-# capped, they are .1692 and .1710, so the old 0.9 ratio no longer holds.
-test_that("A2: oscillating input — best_error < max_error on NOCONV", {
-  set.seed(31415)
-  n <- 2000
-  data <- data.frame(
-    v1 = factor(sample(c("A","B","C","D"), n, replace = TRUE)),
-    v2 = factor(sample(c("X","Y","Z"), n, replace = TRUE)),
-    v3 = factor(sample(c("1","2","3","4","5"), n, replace = TRUE)),
-    v4 = factor(sample(c("p","q"), n, replace = TRUE)),
-    v5 = factor(sample(c("a","b","c","d","e","f"), n, replace = TRUE))
-  )
-  target <- list(
-    v1 = c(A=0.1, B=0.4, C=0.4, D=0.1),
-    v2 = c(X=0.5, Y=0.3, Z=0.2),
-    v3 = c("1"=0.1,"2"=0.1,"3"=0.4,"4"=0.3,"5"=0.1),
-    v4 = c(p=0.7, q=0.3),
-    v5 = c(a=0.05,b=0.05,c=0.5,d=0.2,e=0.15,f=0.05)
-  )
-  w <- leafblower::harvest(data, target, max_weight = 2, method = "oris",
-                           max_iterations = 500, attach_weights = FALSE)
-  result <- attr(w, "result")
-  expect_lte(result$best_error, result$max_error)
-  if (result$status %in% c(4L, 5L)) {
-    expect_lt(result$best_error, result$max_error)
-  }
 })
 
 # CONFIRMATORY TEST (not TDD red-green): added in same commit as implementation.
@@ -361,8 +306,8 @@ test_that("lj5j: convergence_used metric/rule are character strings (NA-safe ind
   w <- leafblower::harvest(data, target, max_weight=3, method="oris",
                            attach_weights=FALSE)
   r <- attr(w, "result")
-  expect_true(is.character(r$convergence_used$metric) || is.na(r$convergence_used$metric))
-  expect_true(is.character(r$convergence_used$rule)   || is.na(r$convergence_used$rule))
+  expect_type(r$convergence_used$metric, "character")
+  expect_type(r$convergence_used$rule, "character")
 })
 
 test_that("we1a: improvement+absolute without stop_when errors with actionable message", {

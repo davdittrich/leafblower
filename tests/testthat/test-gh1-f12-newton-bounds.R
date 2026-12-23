@@ -5,7 +5,6 @@
   r <- attr(w, "result")
   list(w = as.numeric(w), r = r, status = r$status)
 }
-.f12_abs <- function(tol) list(metric = "max_err", absolute = tol)
 
 test_that("T1: unit mode keeps the cap when at most 5% of the rows would pass it", {
   x <- .f12(data.frame(g = c("x", rep("y", 19))), list(g = c(x = 2.941176 / 20, y = 1 - 2.941176 / 20)),
@@ -47,7 +46,7 @@ test_that("T6: a problem with one category per margin still obeys the cap", {
 test_that("T7: a tiny design weight does not hide its category", {
   for (dp in c(1e-6, 1e-7, 1e-12)) for (lv in list(c("p", "q", "r"), c("q", "p", "r"))) {
     d <- data.frame(a = factor(rep(c("p", "q", "r"), c(1, 600, 399)), levels = lv))
-    x <- .f12(d, list(a = c(p = .001, q = .6, r = .399)[lv]), dw = c(dp, rep(1, 999)), conv = .f12_abs(1e-9))
+    x <- .f12(d, list(a = c(p = .001, q = .6, r = .399)[lv]), dw = c(dp, rep(1, 999)), conv = .br_thr("max_err", 1e-9))
     expect_identical(x$status, 0L)
     expect_equal(x$w[1], 1, tolerance = 1e-5)
   }
@@ -97,10 +96,10 @@ test_that("F46: rows in no category do not count in the reported error", {
 test_that("rows in no category: the fit equals the fit with an own category at their fitted share", {
   d <- withr::with_seed(3, data.frame(a = sample(c("x", "y", NA), 200, TRUE), b = sample(c("s", "t", NA), 200, TRUE)))
   tg <- list(a = c(x = .8, y = .2), b = c(s = .3, t = .7))
-  x <- .f12(d, tg, conv = .f12_abs(1e-10))
+  x <- .f12(d, tg, conv = .br_thr("max_err", 1e-10))
   own <- mapply(function(t, v) { s <- sum(x$w[is.na(v)]) / 200; c(t * (1 - s), none = s) }, tg, d, SIMPLIFY = FALSE)
   d[is.na(d)] <- "none"
-  y <- .f12(d, own, conv = .f12_abs(1e-10))
+  y <- .f12(d, own, conv = .br_thr("max_err", 1e-10))
   expect_identical(c(x$status, y$status), c(0L, 0L))
   expect_equal(x$w, y$w, tolerance = 1e-7)
 })
@@ -108,7 +107,7 @@ test_that("rows in no category: the fit equals the fit with an own category at t
 test_that("F26: a target of 1e-12 or smaller is met at an absolute tolerance of 1e-9 and 1e-12", {
   d <- data.frame(a = rep(c("x", "y", "z"), c(150, 90, 60)), b = rep(c("s", "t"), 150))
   for (z in c(0, 1e-15, 1e-12)) for (tol in c(1e-9, 1e-12)) {
-    x <- .f12(d, list(a = c(x = .6 - z, y = .4, z = z), b = c(s = .5, t = .5)), conv = .f12_abs(tol))
+    x <- .f12(d, list(a = c(x = .6 - z, y = .4, z = z), b = c(s = .5, t = .5)), conv = .br_thr("max_err", tol))
     expect_identical(x$status, 0L)
     expect_lt(x$r$max_error, tol)
   }
@@ -122,7 +121,7 @@ test_that("F36: the line search still sees a decrease far below one ulp of the d
       list(d = d, wt = exp(rnorm(60)))
     })
     tg <- lapply(p$d, function(f) { t <- tapply(p$wt, f, sum); setNames(as.numeric(t / sum(t)), names(t)) })
-    expect_identical(.f12(p$d, tg, hi = 1e3, conv = .f12_abs(1e-12))$status, 0L, label = paste("seed", s))
+    expect_identical(.f12(p$d, tg, hi = 1e3, conv = .br_thr("max_err", 1e-12))$status, 0L, label = paste("seed", s))
   }
 })
 

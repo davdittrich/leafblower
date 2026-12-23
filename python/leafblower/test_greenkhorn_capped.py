@@ -5,13 +5,13 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
-from leafblower.test_budget_status_per_solver import _capped
+from leafblower.test_helpers import capped
 
 
 @pytest.mark.parametrize("bounds_mode", ["cell", "unit"])
 @pytest.mark.parametrize("accelerate", [False, True])
 def test_greenkhorn_returns_the_closest_capped_weights(bounds_mode, accelerate):
-    (df, target, _), w, cap = _capped(2.)
+    (df, target, _), w, cap = capped(2.)
     out = harvest(df, target, method="greenkhorn", max_weight=cap, min_weight=0.,
                   bounds_mode=bounds_mode, accelerate=accelerate, max_iterations=3000,
                   convergence={"metric": "marginal_kl", "rule": "threshold", "tol": 1e-13},

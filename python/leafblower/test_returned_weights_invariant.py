@@ -34,7 +34,7 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
-from leafblower.test_oris_best_reached import _kl
+from leafblower.test_helpers import solver_kl
 
 _EPS = 1e-10
 
@@ -76,7 +76,7 @@ def _rederive(w, df, target):
         T = np.array([tv[c] for c in cats], dtype=np.float64)
         Sp = obs / W
         maxerr = max(maxerr, float(np.max(np.abs(Sp - T))))
-        kl = max(kl, _kl(T, Sp))
+        kl = max(kl, solver_kl(T, Sp))
         pop = T * W
         chi2 += float(np.sum(np.where(pop > _EPS, (obs - pop) ** 2 / pop, 0.0)))
     return maxerr, kl, chi2
@@ -118,7 +118,7 @@ def test_margin_kl_is_the_sum_over_the_margins_of_the_returned_weights(method, m
     want = 0.0
     for v, tv in target.items():
         obs = np.array([w[(df[v] == c).to_numpy()].sum() for c in tv])
-        want += _kl(np.array(list(tv.values())), obs / obs.sum())
+        want += solver_kl(np.array(list(tv.values())), obs / obs.sum())
     assert out["result"]["margin_kl"] == pytest.approx(want, rel=1e-8, abs=1e-12)
 
 

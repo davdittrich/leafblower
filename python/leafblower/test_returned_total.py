@@ -16,9 +16,8 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
+from leafblower.test_helpers import METHODS
 
-METHODS = ["raking", "greenkhorn", "sinkhorn", "chebyshev", "logit", "newton_kl",
-           "greg", "oris"]
 MODES = ["cell", "unit"]
 
 
@@ -54,10 +53,7 @@ def test_feasible_unit_table_with_unequal_design(m):
 def test_zero_target_cell_beside_full_cells(m, mode, last):
     df = pd.DataFrame({"m1": ["zero", "one", "one", last], "m2": ["one", "zero", "one", last]})
     tg = {"m1": {"zero": 0.0, "one": 1.0}, "m2": {"zero": 0.0, "one": 1.0}}
-    try:
-        w, status = _run(df, tg, m, mode)
-    except RuntimeError:
-        return
+    w, status = _run(df, tg, m, mode)
     _assert_total_n(w, 4)
     assert status != 0
 

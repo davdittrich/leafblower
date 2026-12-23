@@ -79,19 +79,7 @@ test_that("WU-1: oscillating streak (spec §4 edge case) returns NOCONV not INFE
     b  = c(a = 0.25, b = 0.50, c = 0.25),
     c_ = c(a = 0.33, b = 0.33, c = 0.34)
   )
-  # Low max_iter forces solver to exit before streak settles either way.
-  res_status <- tryCatch({
-    suppressWarnings(harvest(df, targets, method = "oris",
-                             max_weight = 5, min_weight = 0,
-                             max_iterations = 30L,
-                             convergence = list(metric = "max_err", absolute = 1e-10)))
-    "converged"
-  }, error = function(e) {
-    if (grepl("persistent empty cell", conditionMessage(e))) "infeas"
-    else "other_error"
-  })
-  # Must NOT be "infeas" on this near-degenerate but not structurally empty input
-  # with streak-resetting oscillation. "converged" (OK) or a non-infeas warning
-  # path are both acceptable per spec §4.
-  expect_false(res_status == "infeas")
+  r <- attr(suppressWarnings(harvest(df, targets, method = "oris", max_weight = 5, min_weight = 0, max_iterations = 30L,
+                                     convergence = list(metric = "max_err", absolute = 1e-10))), "result")
+  expect_identical(r$status, 4L)
 })

@@ -14,10 +14,10 @@ import pytest
 
 from leafblower import design_effect, diagnose_weights, effective_sample_size
 from leafblower._leafblower import _design_effect, calibrate
+from leafblower.test_helpers import ALG
 
 RK_BADARG = 3
 N = 100
-ALGORITHMS = [0, 1, 3, 4, 5, 6, 9, 10, 11]
 
 
 def _raw(alg, w):
@@ -32,7 +32,7 @@ def _w(*head):
     return np.array(list(head) + [1.0] * (N - len(head)))
 
 
-@pytest.mark.parametrize("alg", ALGORITHMS)
+@pytest.mark.parametrize("alg", ALG.values())
 @pytest.mark.parametrize("head,idx", [((-0.1,), 0), ((2.1, -5e-324), 1)])
 def test_solve_rejects_negative_weight(alg, head, idx):
     status, _w_out, res = _raw(alg, _w(*head))

@@ -6,17 +6,12 @@
        tgt = list(g = c(x = .63, y = .37)))
 }
 
-.t1_max_margin_err <- function(w, df) {
-  p <- tapply(w, df$g, sum) / sum(w)
-  max(abs(p - c(x = .63, y = .37)))
-}
-
 test_that("oris reports the max_error of its returned weights", {
   f <- .t1_fixture()
   r <- suppressWarnings(harvest(f$df, f$tgt, method = "oris", max_weight = 2.5,
                                 convergence = list(metric = "max_err", absolute = .001)))
   reported <- attr(r, "result")$max_error
-  returned <- .t1_max_margin_err(r$weights, f$df)
+  returned <- gh1_mxe(r$weights, f$df, f$tgt)
   .expect_resid(reported, returned)
 })
 

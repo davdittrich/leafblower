@@ -4,9 +4,8 @@ import pandas as pd
 import pytest
 
 from leafblower import harvest
+from leafblower.test_helpers import METHODS
 
-METHODS = ["oris", "raking", "sinkhorn", "greg",
-           "chebyshev", "greenkhorn", "logit", "newton_kl"]
 DF = pd.DataFrame({"x": ["x", "y", "y", "y"]})
 TG = {"x": {"x": 0.1, "y": 0.9}}
 

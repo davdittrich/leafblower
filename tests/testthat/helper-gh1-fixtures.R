@@ -1,31 +1,30 @@
-# GH #1 fixtures (issue plan, "Fixture code"). Reporter-like synthetic data: 8 margins,
-# zero-target 4-way cells that hold rows. gh1_gen(2): n = 200000; gh1_gen(3): n = 400000.
-gh1_gen <- function(v) withr::with_seed(1000 + v, {
-  P <- list(NULL, list(n = 200000, sk = 1.5, pz = 0.10, R = 24), list(n = 400000, sk = 1.5, pz = 0.10, R = 40))[[v]]
-  J <- expand.grid(reg = seq_len(P$R), wt = 1:3, age = 1:6, gen = 1:2, edu = 1:5)
-  pop <- exp(rnorm(nrow(J), 0, 0.8)) * (1 + J$reg / P$R)
+# GH #1 fixtures: reporter-like survey data with 8 margins and zero-target 4-way cells that hold rows. tg are
+# population targets: some categories need more than 4 per row, so no capped solution exists at cap 4. w_tilt
+# is a weight per row whose margins are solvable targets (gh1_targets_capped).
+gh1_gen <- function(n = 20000, R = 8, seed = 1003) withr::with_seed(seed, {
+  J <- expand.grid(reg = seq_len(R), wt = 1:3, age = 1:6, gen = 1:2, edu = 1:5)
+  pop <- exp(rnorm(nrow(J), 0, 0.8)) * (1 + J$reg / R)
   k4 <- paste(J$reg, J$wt, J$age, J$gen); u4 <- unique(k4)
-  pop[k4 %in% sample(u4, round(P$pz * length(u4)))] <- 0; pop <- pop / sum(pop)
-  q <- exp(rnorm(nrow(J), 0, P$sk)) * (pop + 0.3 / nrow(J)); q <- q / sum(q)
-  idx <- sample.int(nrow(J), P$n, TRUE, prob = q)
+  pop[k4 %in% sample(u4, round(0.10 * length(u4)))] <- 0; pop <- pop / sum(pop)
+  q <- exp(rnorm(nrow(J), 0, 1.5)) * (pop + 0.3 / nrow(J)); q <- q / sum(q)
+  idx <- sample.int(nrow(J), n, TRUE, prob = q)
   add <- function(x, f = identity) { x[] <- lapply(x, f)
     x$m_rwag <- interaction(x$reg, x$wt, x$age, x$gen, sep = "_")
     x$m_reg_edu_gen <- interaction(x$reg, x$edu, x$gen, sep = "_")
     x$m_age_edu <- interaction(x$age, x$edu, sep = "_"); x }
-  d <- add(J[idx, ], factor); JJ <- add(J, factor); rownames(d) <- NULL
-  # Population targets: some categories need more than 4 per row, so no capped solution exists at cap 4.
-  tg_pop <- lapply(setNames(names(d), names(d)), function(v) { t <- tapply(pop, JJ[[v]], sum); t[is.na(t)] <- 0
+  d <- droplevels(add(J[idx, ], factor)); JJ <- add(J, factor); rownames(d) <- NULL
+  tg <- lapply(setNames(names(d), names(d)), function(v) { t <- tapply(pop, JJ[[v]], sum); t[is.na(t)] <- 0
     t <- t[levels(d[[v]])]; setNames(as.numeric(t), levels(d[[v]])) })
-  list(d = d, tg_pop = tg_pop, w_tilt = (pop / q)[idx])
-})
+  list(d = d, tg = tg, w_tilt = (pop / q)[idx]) })
 gh1_waterfill <- function(w, U, N) { for (i in 1:500) { w <- pmin(w, U); if (abs(sum(w) - N) < 1e-10 * N) break
   f <- w < U & w > 0; w[f] <- w[f] * (N - sum(w[!f])) / sum(w[f]) }; w }
 # Solvable capped targets: margins of a known weight vector with max weight `cap`.
 gh1_targets_capped <- function(g, cap = 4) { n <- nrow(g$d); ws <- gh1_waterfill(g$w_tilt / mean(g$w_tilt), cap, n)
   lapply(g$d, function(f) { t <- tapply(ws, f, sum) / n; t[is.na(t)] <- 0; setNames(as.numeric(t), levels(f)) }) }
 # Shares of the weight of the rows without a missing value in the margin.
-gh1_margins <- function(w, d, tg) lapply(names(tg), function(v) { a <- as.numeric(tapply(w, d[[v]], sum))[match(names(tg[[v]]), levels(d[[v]]))]
+gh1_margins <- function(w, d, tg) lapply(names(tg), function(v) { a <- as.numeric(tapply(w, d[[v]], sum)[names(tg[[v]])])
   a[is.na(a)] <- 0; list(a = a / sum(w[!is.na(d[[v]])]), t = tg[[v]]) })
+# Unsmoothed KL, independent of the solver's: infinite when a positive target has no weight.
 gh1_mkl <- function(w, d, tg) sum(sapply(gh1_margins(w, d, tg), function(m) { i <- m$t > 0; sum(m$t[i] * log(m$t[i] / m$a[i])) }))
 gh1_mxe <- function(w, d, tg) max(sapply(gh1_margins(w, d, tg), function(m) max(abs(m$a - m$t))))
 
@@ -44,23 +43,6 @@ gh1_mxe <- function(w, d, tg) max(sapply(gh1_margins(w, d, tg), function(m) max(
   expect_lte(abs(reported - recomputed), 1e-11, label = label)
 }
 
-# GH1-T4b: shrunken gh1_gen(3) (runs in well under 2 s; no capped solution at cap 4).
-gh1_gen_small <- function(n = 20000, R = 8, seed = 1003, sk = 1.5, pz = 0.10) withr::with_seed(seed, {
-  J <- expand.grid(reg = seq_len(R), wt = 1:3, age = 1:6, gen = 1:2, edu = 1:5)
-  pop <- exp(rnorm(nrow(J), 0, 0.8)) * (1 + J$reg / R)
-  k4 <- paste(J$reg, J$wt, J$age, J$gen); u4 <- unique(k4)
-  pop[k4 %in% sample(u4, round(pz * length(u4)))] <- 0; pop <- pop / sum(pop)
-  q <- exp(rnorm(nrow(J), 0, sk)) * (pop + 0.3 / nrow(J)); q <- q / sum(q)
-  idx <- sample.int(nrow(J), n, TRUE, prob = q)
-  add <- function(x, f = identity) { x[] <- lapply(x, f)
-    x$m_rwag <- interaction(x$reg, x$wt, x$age, x$gen, sep = "_")
-    x$m_reg_edu_gen <- interaction(x$reg, x$edu, x$gen, sep = "_")
-    x$m_age_edu <- interaction(x$age, x$edu, sep = "_"); x }
-  d <- droplevels(add(J[idx, ], factor)); JJ <- add(J, factor); rownames(d) <- NULL
-  tg <- lapply(setNames(names(d), names(d)), function(v) { t <- tapply(pop, JJ[[v]], sum); t[is.na(t)] <- 0
-    t <- t[levels(d[[v]])]; setNames(as.numeric(t), levels(d[[v]])) })
-  list(d = d, tg = tg) })
-
 # GH1-T4b: five 5-level margins with one large target each.
 gh1_k5 <- function(seed) withr::with_seed(seed, { n <- 300
   d <- as.data.frame(setNames(lapply(1:5, function(k) factor(sample(letters[1:5], n, TRUE))), paste0("m", 1:5)))
@@ -78,6 +60,8 @@ gh1_kl <- function(T, S) {
 }
 # marginal_kl of the solver.
 gh1_mkl_solver <- function(w, d, tg) sum(sapply(gh1_margins(w, d, tg), function(m) gh1_kl(m$t, m$a)))
+# kl of the solver: the worst margin.
+gh1_kl_max <- function(w, d, tg) max(sapply(gh1_margins(w, d, tg), function(m) gh1_kl(m$t, m$a)))
 
 # Rounding bound of "never worse with budget" (leafblower-5gyp.11, section 3): the loop scores
 # cell masses, the exit expands them to n rows; each share moves by at most 8 (n + 4) 2^-53.
@@ -88,6 +72,47 @@ gh1_slack <- function(n, K) 8 * K * (n + 4) * 2^-53
 .sum_n_slack <- function(n) { k <- 4 * n + 17; n * (k * 2^-53 / (1 - k * 2^-53)) }
 .expect_total_n <- function(w, n, label = NULL)
   expect_lte(abs(Reduce(`+`, as.numeric(w)) - n), .sum_n_slack(n), label = paste(label, "|total - n|"))
+
+# The 20 arguments of C_rk_calibrate in order; `...` replaces some by name.
+.rk_args <- function(...) {
+  a <- list(group_ids = lapply(1:3, function(k) (0:11 + k) %% 3L), cat_counts = rep(3L, 3),
+            targets = rep(list(rep(1 / 3, 3)), 3), n_obs = 12L, min_weight = 0, max_weight = 100, method = "raking",
+            verbose = 0L, max_iterations = 50L, start_weights = rep(1, 12), tol_abs = 1e-6, bounds_mode = 0L,
+            scheduler = "round_robin", pct_tol = 0.001, absolute_tol = 0, metric = 0L, rule = 1L, stop_when = 0L,
+            accelerate = 0L, ridge_lambda = 0)
+  o <- list(...)
+  stopifnot(names(o) %in% names(a))
+  a[names(o)] <- o
+  a
+}
+.rk_call <- function(...) do.call(.Call, c("C_rk_calibrate", unname(.rk_args(...)), PACKAGE = "leafblower"))
+# In a subprocess, so that a crash fails one test and not the whole suite.
+.rk_call_isolated <- function(...) {
+  skip_if_not_installed("callr")
+  callr::r(function(args) {
+    library(leafblower)
+    do.call(.Call, c("C_rk_calibrate", unname(args), PACKAGE = "leafblower"))
+  }, list(args = .rk_args(...)))
+}
+
+# GH1-F14, GH1-F21: small problems without a capped solution. P: category t of b occurs only with p.
+gh1_P <- function() {
+  i <- 0:59
+  list(df = data.frame(a = factor(ifelse(i %% 10 < 6, "p", ifelse(i %% 10 < 9, "q", "r"))),
+                       b = factor(ifelse(i %% 5 == 0, "t", "s"))),
+       tg = list(a = c(p = .3, q = .4, r = .3), b = c(s = .5, t = .5)),
+       d = 0.5 + ((7 * i) %% 11) / 4)
+}
+gh1_G <- function() list(
+  df = data.frame(a = factor(rep(c("1", "2"), each = 50)), b = factor(rep(c("x", "y"), each = 50))),
+  tg = list(a = c("1" = .5, "2" = .5), b = c(x = .8, y = .2)))
+gh1_R20 <- function() list(
+  df = data.frame(a = factor(0:19 %% 5), b = factor(0:19 %/% 5)),
+  tg = list(a = setNames(c(.6, .1, .1, .1, .1), 0:4), b = setNames(rep(.25, 4), 0:3)))
+# GH1-F33: solvable, with a zero-target category and unequal design weights.
+gh1_d2p <- function(i = 0:299) list(
+  df = data.frame(a = factor(i %% 3L), b = factor(i %% 2L)), d = .2 + (37 * i) %% 11,
+  tg = list(a = c("0" = .6, "1" = .4, "2" = 0), b = c("0" = .5, "1" = .5)))
 
 # GH1-T4b, GH1-F23: run helpers and fixtures of the best-reached tests.
 .br_run <- function(d, tg, method, budget, ..., verbose = 0L) {
