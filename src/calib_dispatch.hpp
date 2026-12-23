@@ -1115,8 +1115,8 @@ inline void regate_on_selected_metric(CalibResult& base, const CalibState& st,
     if (criterion_met(st.convergence_cfg, st.tol_abs, returned, base.status == RK_OK)) {
         if (base.status != RK_OK) base.convergence_iter = base.best_iter;
         base.status = RK_OK;
-    } else if (base.status == RK_OK) {
-        base.status           = unmet_status(steps, st);
+    } else {
+        if (base.status == RK_OK) base.status = unmet_status(steps, st);
         base.convergence_iter = -1;
     }
 }
