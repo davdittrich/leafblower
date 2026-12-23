@@ -33,8 +33,7 @@
 #'   \code{accelerate} rejects. \code{"greenkhorn"} counts single margin steps, and with
 #'   \code{accelerate = TRUE} evaluations of as many steps as there are margins.
 #'   \code{"oris"} with the metric \code{marginal_kl} lowers the margin KL further when its
-#'   sweeps stall. The sweeps and this refinement each count from the sweep where the refinement
-#'   starts. If no proof ends the sweeps, both can use the rest of \code{max_iterations}.
+#'   sweeps stall. Sweeps and refinement steps count together.
 #' @param start_weights Starting weights vector or NULL (uniform). Any positive scale:
 #'   the core scales them to sum n.
 #' @param attach_weights If TRUE, return data frame with weights column. Default TRUE.

@@ -108,9 +108,7 @@ KlRefined kl_refine(const CalibState& st, BestExit be, const std::vector<double>
 void oris_finalize(
     CalibState&                               st,
     ORISResult&                               res,
-    const CellTable&                          ct,
-    BestExit&                                 be,
-    const std::vector<std::pair<int,double>>& probe_samples
+    BestExit&                                 be
 ) {
     constexpr double kInfeasStallRatio = 10.0;
 
@@ -169,8 +167,6 @@ void oris_finalize(
                       status_label, res.base.iterations, res.base.max_error);
         st.log(msg);
     }
-
-    write_trajectory_csv(probe_samples);
 }
 
 }  // namespace lbw

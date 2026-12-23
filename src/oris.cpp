@@ -96,30 +96,35 @@ ORISResult oris_solve(CalibState& st) {
     BestExit be(st, ct, X_init, &X_start, &sum_A);
     be.X_prev.resize(ct.M_cell);
 
-    // GH1-F64: at `mark`, kl_refine starts from the best masses. That is the regular check where the best
-    // margin KL b misses the tolerance and either fell by less than 0.1% since the last check or the stop
-    // rule fired, or the sweep after which over_relax proved the targets out of reach. The choice of `mark`
-    // does not read the budget.
+    // Sweeps and refinement steps share one budget; candidates have the count at their end as time stamp.
+    int& used = res.base.iterations;
+    // GH1-F64: kl_refine runs once, from the best masses: at the regular check where the best margin KL b misses
+    // the tolerance and either fell by less than 0.1% since the last check or the stop rule fired, or after the sweep
+    // where over_relax proved the targets out of reach. The choice does not read the budget. The refinement takes the
+    // steps that it needs and the sweeps get the rest. So a larger budget can end with a higher margin KL in one case:
+    // its sweeps then meet the tolerance, and they win over a refinement that went below it.
     KlRefined ref;
-    int mark = 0;
+    int ref_end = 0;  // the count at the end of the refinement; 0 before it
+    const auto refine = [&] {
+        ref = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - used);
+        ref_end = used += ref.steps;
+        res.base.out_of_reach = ref.out_of_reach;
+    };
     double best_prev = std::numeric_limits<double>::infinity();
     FlatFit fit_flat;
     const double tol_met = convergence_abs_tol(st.convergence_cfg, st.tol_abs);
 
-    for (int iter = 1; iter <= st.inner_max_iter; iter++) {
-        const bool check = iter == 1 || iter % kErrCheckInterval == 0 || iter == st.inner_max_iter;
+    for (int iter = 1; used < st.inner_max_iter; iter++) {
+        const bool check = iter == 1 || iter % kErrCheckInterval == 0 || used + 1 == st.inner_max_iter;
         be.X_prev.swap(X);  // the sweep starts from the end of the last one
         if (iter > 1 && over_relax(s) && (check || be.l1))
             s.bound(s.X.data(), be.X_prev.data(), 0, ct.M_cell);  // or from the masses after the longer step
         if (s.unreachable && metric == CalibMetric::MARGINAL_KL && !(be.best.best_metric < tol_met)) {
-            if (mark == 0) {
-                mark = iter - 1;
-                ref  = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - mark);
-            }
+            if (ref_end == 0) refine();
             break;
         }
         s.lf_in = s.lf;
-        res.base.iterations = iter;
+        const int now = ++used;
 
         for (int k = 0; k < st.K; k++) margin_step(s, k);
         end_sweep(s, X);
@@ -129,7 +134,7 @@ ORISResult oris_solve(CalibState& st) {
         // the same score.
         be.score(X);
         if (check || be.l1) be.cm.l1 = be.change(X);
-        be.keep(X, iter);
+        be.keep(X, now);
         const CellMetrics& cm = be.cm;
 
         // Convergence check.
@@ -191,21 +196,20 @@ ORISResult oris_solve(CalibState& st) {
                     return still_moving(st, ct, s.off, r, 1.0, s.L, s.U); });
 
                 const double b = be.best.best_metric;
-                if (metric == CalibMetric::MARGINAL_KL && mark == 0 &&
+                if (metric == CalibMetric::MARGINAL_KL && ref_end == 0 &&
                     iter % kErrCheckInterval == 0 && !(b < tol_met) &&
                     (converged || b > (1.0 - 1e-3) * best_prev)) {
-                    mark = iter;
-                    ref  = kl_refine(st, be, be.best.best_weights, st.inner_max_iter - mark);
+                    refine();
                     if (ref.out_of_reach) break;  // the targets cannot be met: the sweeps end, no rule fired
                 }
                 best_prev = b;
                 // The rule accepts the refined weights. They are not the closest ones to the design weights, so
                 // the sweeps still go on while they move.
-                if (rule_fired && mark > 0 && ref.kl < tol_met) res.base.status = RK_OK;
+                if (rule_fired && ref_end > 0 && ref.kl < tol_met) res.base.status = RK_OK;
 
                 if (converged) {
                     res.base.status = RK_OK;
-                    res.base.convergence_iter = iter;
+                    res.base.convergence_iter = now;
                     break;
                 }
                 // A tolerance alone ends no run that cannot meet it. Stop when the fit is flat since the last check
@@ -217,15 +221,12 @@ ORISResult oris_solve(CalibState& st) {
         }
     }
 
-    if (mark > 0 && !(be.best.best_metric < tol_met)) {
-        // Sweeps that meet the tolerance win: their weights are the closest to the design weights.
-        res.base.iterations = std::max(res.base.iterations, mark + ref.steps);
-        be.offer(ref.X, mark + ref.steps);
-    }
+    // Sweeps that meet the tolerance win: their weights are the closest to the design weights.
+    if (ref_end > 0 && !(be.best.best_metric < tol_met)) be.offer(ref.X, ref_end);
 
     // ════════════════════ Post-loop: obs expansion + bounds ════════════════════
-    oris_finalize(st, res, ct,
-                   be, probe_samples);
+    oris_finalize(st, res, be);
+    write_trajectory_csv(probe_samples);
     return res;
 }
 

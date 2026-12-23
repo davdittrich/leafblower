@@ -1,5 +1,22 @@
 # leafblower 0.1.2
 
+* `max_iterations` now caps the sweeps and the refinement steps of `"oris"` together, and `iterations` counts both.
+  Before, each had its own count, so a run could take almost twice as many steps. A run with a small budget can now
+  return status 4 where it met the tolerance before.
+
+* The metric `l1_weight` is the weight change of one sweep in every method. Before, `"oris"` and `"sinkhorn"` stopped on
+  the change over 10 sweeps but reported that of one sweep. Such runs now stop earlier, at a less exact fit; use a
+  smaller tolerance for a closer one. `l1_weight_change` of these two methods under another metric is now that of the
+  last sweep, too.
+
+* `"greg"` with `bounds_mode = "unit"` could run without end when design weights differ by many powers of ten. It now ends.
+
+* `"raking"` and `"sinkhorn"` no longer lose a row with an extremely small design weight (near 1e-320) that the targets
+  need.
+
+* `"greg"` reports status 1 after a numerical failure, as the other methods do, and `"newton_kl"` and `"chebyshev"` name
+  the part that failed. `"greenkhorn"` with `accelerate` no longer reports `fired_at_iter` when the status is not 0.
+
 * `harvest()` returns the columns of your data unchanged, also with `auto_collapse`. Before, it wrote `__other__` into
   the column, and `diagnose_weights()` then stopped on that data. The weights do not change.
 

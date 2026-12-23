@@ -1783,7 +1783,7 @@ inline void auto_solve(CalibState& st, DispatchResult& out) {
     const std::vector<double> design(st.weights, st.weights + st.n);
     st.oris_auto_selected = true;
     dispatch_solver(RK_ALG_ORIS, st, out);
-    if (!out.auto_retry || (out.status == RK_ERR_BEST_REACHED &&
+    if (!out.auto_retry || out.out_of_reach || (out.status == RK_ERR_BEST_REACHED &&
                             st.convergence_cfg.metric == CalibMetric::MARGINAL_KL)) return;
 
     if (st.verbose >= 1) st.log("auto: oris did not meet its criterion; retrying with newton_kl");
