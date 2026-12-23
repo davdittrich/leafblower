@@ -9,6 +9,7 @@
 #include <vector>
 
 #ifndef LBW_NO_R
+#  include <R_ext/BLAS.h>
 #  include <R_ext/Error.h>
 #  include <R_ext/Lapack.h>
 #  include <R_ext/RS.h>   // F77_CALL
@@ -18,6 +19,8 @@
 #else
 // System LAPACK declarations for Python build
 extern "C" {
+    void dsyrk_(const char* uplo, const char* trans, const int* n, const int* k, const double* alpha, const double* A,
+                const int* lda, const double* beta, double* C, const int* ldc);
     void dpotrf_(char* uplo, int* n, double* A, int* lda, int* info);
     void dpotrs_(char* uplo, int* n, int* nrhs, double* A, int* lda,
                  double* B, int* ldb, int* info);
@@ -220,11 +223,23 @@ int cholesky_factor_inplace(double* A, size_t n)
     return RK_OK;
 }
 
-static int cholesky_factor_upper(double* A, size_t n)
+// The first p rows and columns are a diagonal matrix: their part of the factor is a division, without cubic work.
+static int cholesky_factor_upper(double* A, size_t n, size_t p)
 {
-    char uplo = 'L';  // column-major lower is row-major upper
-    int n_int = static_cast<int>(n), info = 0;
-    F77_CALL(dpotrf)(&uplo, &n_int, A, &n_int, &info FCONE);
+    for (size_t i = 0; i < p; i++) {
+        double* Ai = A + i * n;
+        if (!(Ai[i] > 0.0)) return RK_ERR_BADARG;
+        const double root = std::sqrt(Ai[i]);
+        Ai[i] = root;
+        for (size_t j = p; j < n; j++) Ai[j] /= root;
+    }
+    if (p == n) return RK_OK;
+    char uplo = 'L', trans = 'N';  // column-major lower is row-major upper
+    int lda = static_cast<int>(n), done = static_cast<int>(p), rest = lda - done, info = 0;
+    const double minus = -1.0, one = 1.0;
+    double* R = A + p * n + p;
+    F77_CALL(dsyrk)(&uplo, &trans, &rest, &done, &minus, A + p, &lda, &one, R, &lda FCONE FCONE);
+    F77_CALL(dpotrf)(&uplo, &rest, R, &lda, &info FCONE);
     return info == 0 ? RK_OK : RK_ERR_BADARG;
 }
 
@@ -235,7 +250,11 @@ int cholesky_factor_shifted(double* A, size_t n)
         diag[i] = A[i * n + i];
         for (size_t j = 0; j < i; j++) A[i * n + j] = A[j * n + i];
     }
-    for (double shift = 0.0; cholesky_factor_upper(A, n) != RK_OK;) {
+    // The categories of one margin exclude each other, so the block of the first margin is often diagonal.
+    size_t p = 0;
+    while (p < n && std::all_of(A + p * n, A + p * n + p, [](double x) { return x == 0.0; })) p++;
+    if (p < 64) p = 0;  // dpotrf is as fast then
+    for (double shift = 0.0; cholesky_factor_upper(A, n, p) != RK_OK;) {
         shift = std::max(10.0 * shift, n * std::numeric_limits<double>::epsilon());
         if (!(shift < 1.0)) return RK_ERR_BADARG;
         for (size_t i = 0; i < n; i++) {

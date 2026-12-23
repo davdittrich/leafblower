@@ -418,3 +418,19 @@ test_that("F88: a run ends when a step no longer changes the weights", {
   expect_lt(o$r$iterations, 500L)
   expect_equal(o$w, c(1, 1), tolerance = 1e-12)
 })
+
+test_that("a large first margin gives the steps that it gives as the last one", {
+  # The Cholesky factor of a first margin with 64 or more categories has its own code. A wrong factor costs steps.
+  set.seed(4); n <- 4000
+  d <- data.frame(big = sample(80, n, TRUE), a = sample(4, n, TRUE), b = sample(3, n, TRUE))
+  tg <- lapply(d, function(x) { p <- as.vector(table(x)) * exp(rnorm(max(x), 0, .1)); setNames(p / sum(p), seq_along(p)) })
+  for (m in c("logit", "greg")) {
+    fit <- function(v) harvest(d, tg[v], method = m, max_weight = 5, attach_weights = FALSE,
+                               convergence = list(metric = "max_err", absolute = 1e-10))
+    first <- fit(c("big", "a", "b")); last <- fit(c("b", "a", "big")); one <- fit("big")  # one: all of the matrix is diagonal
+    expect_equal(as.numeric(first), as.numeric(last), tolerance = 1e-8, label = m)
+    expect_identical(attr(first, "iterations"), attr(last, "iterations"), label = m)
+    expect_identical(c(attr(first, "result")$status, attr(one, "result")$status), c(0L, 0L), label = m)
+    expect_lte(attr(one, "iterations"), 5L, label = m)
+  }
+})
