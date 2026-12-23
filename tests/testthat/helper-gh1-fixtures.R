@@ -112,13 +112,6 @@ gh1_slack <- function(n, K) 8 * K * (n + 4) * 2^-53
   list(d = data.frame(a = factor(sample(c("p", "q", "r"), n, TRUE, c(.6, .3, .1))),
                       b = factor(sample(c("s", "t"), n, TRUE, c(.8, .2)))),
        dw = rlnorm(n, 0, 1), tg = list(a = c(p = .3, q = .4, r = .3), b = c(s = .5, t = .5))) })
-.br_stepstone <- function() {
-  skip_if_not_installed("arrow")
-  d <- as.data.frame(arrow::read_parquet(test_path("fixtures", "stepstone_small.parquet")))
-  tg <- readRDS(test_path("fixtures", "stepstone_small_targets.rds"))
-  d <- d[names(tg)]; d[] <- lapply(d, factor)
-  list(d = d, tg = tg)
-}
 
 # GH1-N2: w is a product of category factors, cut at the cap, so by the KKT conditions it is the
 # closest vector of weights for its own shares.

@@ -151,6 +151,7 @@ test_that("chebyshev warm-start: returned weights realize the calibrated margins
   df = data.frame(a = factor(rep(c("x", "y", "z"), c(150, 90, 60))), b = factor(rep(c("s", "t"), 150))),
   tg = list(a = setNames(t, c("x", "y", "z")), b = c(s = .5, t = .5)))
 .f21_small <- function() {
+  skip_if_not(file.exists(test_path("fixtures/stepstone_small.parquet")), "fixtures/ is not in the built package")
   df <- as.data.frame(arrow::read_parquet(test_path("fixtures/stepstone_small.parquet")))
   tg <- readRDS(test_path("fixtures/stepstone_small_targets.rds"))
   list(df = as.data.frame(lapply(df[names(tg)], factor)), tg = tg)
