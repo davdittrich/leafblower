@@ -67,7 +67,7 @@ test_that("T3: the oris warm start of chebyshev spends the same max_iterations",
   r <- .f14_run(f, "chebyshev", 1L)
   expect_equal(r$max_error, .f14_run(f, "oris", 1L)$max_error, tolerance = 1e-9)
   expect_lt(r$max_error, .f14_resid(f, f$d))
-  for (B in c(1L, 5L, 50L, 52L)) {
+  for (B in c(1L, 5L, 30L, 37L)) {
     r <- .f14_run(f, "chebyshev", B)
     expect_identical(c(r$status, r$iterations), c(4L, B), label = paste("chebyshev", B))
   }

@@ -7,7 +7,7 @@ namespace lbw {
 struct GregResult {
     CalibResult base;
     // ── GREG-specific extras ──
-    // Set in greg.cpp: convergence_rule=0 and
+    // Set in greg.cpp:
     // convergence_solver_objective = the design distance sum (x - d)^2 / d of the returned weights.
     char   message[256]                 = {};
     // CR-D11 (j7x8.11): cell-mode per-obs bound-violation diagnostic (count-only)

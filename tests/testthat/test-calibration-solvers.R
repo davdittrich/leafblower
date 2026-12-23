@@ -535,10 +535,9 @@ test_that("status-budget: budget exhausted emits status=4, not status=1", {
     v2 = setNames(c(0.4, 0.3, 0.2, 0.1), as.character(1:4)),
     v3 = setNames(c(0.5, 0.3, 0.2), as.character(1:3))
   )
-  # Explicit max_err so budget fires before kl-based convergence (default kl
-  # converges within 5 iters on this well-conditioned problem).
+  # max_err: after 3 sweeps the error is 2e-7 and no history rule has fired.
   r <- leafblower::harvest(df, tgt, method = "raking", accelerate = FALSE,
-    max_weight = 5, max_iterations = 5L,
+    max_weight = 5, max_iterations = 3L,
     convergence = list(metric = "max_err"), attach_weights = FALSE)
   expect_equal(attr(r, "result")$status, 4L,
                label = "budget exhausted must return status=4 (RK_ERR_BUDGET)")

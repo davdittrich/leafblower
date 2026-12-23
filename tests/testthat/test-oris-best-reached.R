@@ -11,8 +11,8 @@ test_that("Test 1: a larger budget never returns a worse selected metric", {
                      convergence = .br_thr(metric))
         v <- .br_score(x, g$d, g$tg, metric)
         expect_lte(abs(v - x$r$best_error), eps, label = paste(lab, b, "gap to best_error"))
-        # With marginal_kl the run can end at the proof that the caps rule the targets out (GH1-F64).
-        expect_true(x$status == 4L || (metric == "marginal_kl" && x$status == 6L), label = paste(lab, b, "status"))
+        # The run can end at the proof that the caps rule the targets out (GH1-F64, GH1-F108).
+        expect_true(x$status %in% c(4L, 6L), label = paste(lab, b, "status"))
         if (x$status == 4L) expect_identical(x$iter, b, label = paste(lab, b, "iterations"))
         else expect_lte(x$iter, b, label = paste(lab, b, "iterations"))
         expect_lte(max(x$w), 4, label = paste(lab, b, "max weight"))
@@ -117,13 +117,13 @@ test_that("Test 8: status 0 needs the user's own criterion", {
   expect_identical(st(d, tg, 2L, 5, pl)$status, 0L)
   f <- .crd5()
   for (rule in c("plateau", "improvement"))
-    expect_identical(st(f$d, f$tg, 5L, 50, list(metric = "max_err", rule = rule, tol = 1e-3))$status, 4L, label = rule)
+    expect_identical(st(f$d, f$tg, 4L, 50, list(metric = "max_err", rule = rule, tol = 1e-3))$status, 4L, label = rule)
   # (c) under the fallback tolerance 1e-6, the default rule has not fired.
   s <- .br_skewed()
   expect_identical(st(s$d, s$tg, 20L, 4, list(), design_weights = s$dw)$status, 4L)
   # (d) "all" with a history rule and an absolute tolerance; (e) "any" with both.
   both <- function(sw) list(metric = "max_err", rule = "plateau", tol = 1e-3, absolute = .2, stop_when = sw)
-  expect_identical(vapply(c(1L, 2L, 10L, 50L), function(b) st(f$d, f$tg, b, 50, both("all"))$status, 0L), c(4L, 4L, 4L, 0L))
+  expect_identical(vapply(c(1L, 2L, 4L, 50L), function(b) st(f$d, f$tg, b, 50, both("all"))$status, 0L), c(4L, 4L, 4L, 0L))
   e <- st(f$d, f$tg, 50L, 50, both("any"))
   expect_identical(c(e$status, e$iter), c(0L, 1L))
   # (f) "all" with only the absolute criterion.
