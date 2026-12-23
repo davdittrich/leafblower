@@ -45,7 +45,7 @@
     "bounds": {
       "type": "object",
       "required": ["min", "max"],
-      "description": "Weight box bounds, passed to harvest()'s min_weight/max_weight. null means unbounded on that side: min -> 0 (weights are non-negative by convention), max -> +Inf (harvest.R:454 explicitly allows +Inf as 'unbounded').",
+      "description": "Weight box bounds, passed to harvest()'s min_weight/max_weight. null means unbounded on that side: min -> 0 (weights are non-negative by convention), max -> +Inf (harvest() explicitly allows +Inf as 'unbounded').",
       "properties": {
         "min": { "type": ["number", "null"] },
         "max": { "type": ["number", "null"] }

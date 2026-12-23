@@ -23,17 +23,13 @@
 #          "linear"/chi-square GREG distance; DESIGN.md Section 2 "chi2
 #          linear -- GREG").
 #   logit  Sum[(w_i-L)log(w_i-L) + (U-w_i)log(U-w_i)] (re-derived from
-#          leafblower's ACTUAL logit KKT structure: src/logit_calib.cpp:286-
-#          296 solves w_c = L_c + (U_c-L_c)*sigma(z_c) with z_c a linear
+#          the logit KKT structure w = L + (U-L)*sigma(z) with z a linear
 #          combination of duals -- i.e. dD/dw = log((w-L)/(U-w)) = z at the
 #          optimum. Integrating gives the objective above (verified:
 #          d/dw[(w-L)log(w-L)+(U-w)log(U-w)] = log((w-L)/(U-w))). NOTE this
-#          is a symmetric binary-entropy-type distance with NO d_i anchor
-#          term -- logit_calib.cpp's design-weight use is confined to a
-#          Newton warm-start (Layer 2), not the objective/halt test. This
-#          differs from the classical Deville-Sarndal(1992) asymmetric-scale
-#          logit link in src/logit.hpp (LinkFn, unused by logit_calib.cpp);
-#          the anchor here matches the solver actually shipped.
+#          distance has NO d_i anchor term. src/logit_calib.cpp minimizes the
+#          distance to the design weights inside the bounds, so the two agree
+#          only for equal design weights.
 #   minimax  min_w max_{k,j} |S_kj/N - T_kj|  s.t. Sum(w)==N (population
 #          total preserved -- standard calibration convention; also the
 #          convention that makes this genuinely an LP, matching DESIGN.md

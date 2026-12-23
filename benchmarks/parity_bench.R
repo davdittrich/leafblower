@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # benchmarks/parity_bench.R
 # R side of R-Python parity benchmark on stepstone fulldata.
-# All methods, defaults (per-method natural metric), tol=1e-4.
+# All methods, tol=1e-4, the default metric of each method (src/calib_dispatch.hpp).
 # Saves per-method weights to feather for cross-language comparison.
 
 suppressPackageStartupMessages({
@@ -15,7 +15,7 @@ WDIR    <- "benchmarks/results/parity/weights_R"
 OUT_CSV <- "benchmarks/results/parity/parity_bench_R.csv"
 MAX_ITER <- 3000L; MAX_WT <- 5; TOL <- 1e-4
 NREPS   <- 3L
-DEF     <- list(tol = TOL)   # defaults: per-method natural metric (harvest.R switch)
+DEF     <- list(tol = TOL)   # the default metric of each method
 
 dir.create(WDIR, recursive = TRUE, showWarnings = FALSE)
 

@@ -398,7 +398,7 @@ w_lb <- r_lb$result$weights
 
 cat(sprintf("  time:     %.0f ms (%.1f s)\n", r_lb$ms, r_lb$ms/1000))
 cat(sprintf("  weights:  min=%.3f  med=%.3f  max=%.3f\n", min(w_lb), median(w_lb), max(w_lb)))
-cat(sprintf("  w > 5:    0 (strict Dykstra box)\n"))
+cat(sprintf("  w > 5:    %d (%.2f%%)\n", sum(w_lb > 5), 100*mean(w_lb > 5)))
 cat(sprintf("  DEFF:     %.3f  |  ESS: %s\n\n",
     leafblower::design_effect(w_lb),
     format(round(leafblower::effective_sample_size(w_lb)), big.mark=",")))
