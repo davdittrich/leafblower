@@ -1420,6 +1420,8 @@ inline int solver_setup_ct_base(
 }
 
 /// Weight-space KL: Σ_c X[c]*log(X[c]/X_init[c]) / n.
+/// A mass without design mass (a row with design weight 0 at min_weight) counts with X[c]: every solution
+/// has the same one, and with totals of n on both sides the value then stays >= 0.
 /// ratio_buf and weight_buf are caller-owned scratch of size >= M_cell.
 /// A zero mass contributes 0. A non-finite mass gives NaN, never a masked 0.
 inline double compute_weight_kl(
@@ -1444,6 +1446,8 @@ inline double compute_weight_kl(
             } else {  // |log r| > 708: the difference of the logs does not cancel
                 tail += X[c] * (std::log(X[c]) - std::log(X_init[c])) * inv_n;
             }
+        } else {
+            tail += X[c] * inv_n;
         }
     }
     lbw::bulk_log(ratio_buf, ratio_buf, valid);
@@ -1566,7 +1570,8 @@ struct FlatFit {
 /// GH1-F23: writes the winner of `be` to st.weights (design weights on entry) and to
 /// base.best_weights, and reports the run from it. Sanctioned order: scale to n, bounds, one
 /// expansion (finalize_weights_buf); nothing rescales after it, and nothing clamps rows in cell
-/// mode (that distorts the margins). Returns the run's selected metric on the returned weights
+/// mode (that distorts the margins). GH1-F92: the reported design distance is that of the returned
+/// rows. Returns the run's selected metric on the returned weights
 /// (report_returned_metrics), the value for regate_on_selected_metric.
 inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
                           int& n_bounds_violated, int& n_bounds_clamped) {
@@ -1575,12 +1580,13 @@ inline double return_best(CalibState& st, const BestExit& be, CalibResult& base,
     base.best_iter          = be.best.best_iter;
     base.convergence_metric = static_cast<int>(be.metric);  // best_error is on this scale
     if (be.l1) base.l1_weight_change = be.best.best_metric;
-    std::vector<double> ratio(be.ct.M_cell), mass(be.ct.M_cell);
-    base.convergence_solver_objective =
-        compute_weight_kl(X, be.D, be.ct.M_cell, st.n, ratio.data(), mass.data());
-    finalize_weights_buf(X.data(), be.D.data(), st.weights, st.weights, st, be.ct,
+    const std::vector<double> design(st.weights, st.weights + st.n);
+    finalize_weights_buf(X.data(), be.D.data(), design.data(), st.weights, st, be.ct,
                          n_bounds_violated, n_bounds_clamped);
     base.best_weights.assign(st.weights, st.weights + st.n);
+    std::vector<double> ratio(st.n), mass(st.n);
+    base.convergence_solver_objective =
+        compute_weight_kl(base.best_weights, design, st.n, st.n, ratio.data(), mass.data());
     return report_returned_metrics(st, be.ct, st.weights, base);
 }
 

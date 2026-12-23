@@ -1,5 +1,10 @@
 # leafblower 0.1.2
 
+* `convergence_used$solver_objective` (Python: `objective`) is now the design distance of the returned weights, in both
+  bounds modes. Before, it was that of the cell totals before the last scaling and capping. In unit mode it was too
+  low, in the median by 25% to 41%, and `"raking"` could report a negative distance. Rows with design weight 0 stay at
+  `min_weight` in every solution; they add their weight to the KL distance and nothing to the chi-square distance.
+
 * Python reads `convergence` as R does. `absolute` sets only the absolute tolerance, `improvement` and `pct` only the
   relative one, and `tol` the one that the rule uses. Before, Python put the value of a shorthand into the tolerance
   of the named rule: `{"absolute": x, "rule": "improvement"}` set the relative tolerance to `x`.
