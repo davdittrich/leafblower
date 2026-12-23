@@ -167,7 +167,7 @@ def test_chebyshev_default_tol_parity(tmp_path):
     """R and Python must agree on weights, iter count, and status for chebyshev at tol=1e-4.
 
     Fixture: K=9 margins with 50 unique interaction cells from n=5000 rows
-    (reuses _make_correlated_fixture from yh0l T5).
+    (_make_correlated_fixture).
 
     The oris warm start takes up to 50 sweeps of max_iterations, so the run spends its 40 steps
     in the warm start, and the test compares that vector.
