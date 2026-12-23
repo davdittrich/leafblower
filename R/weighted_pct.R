@@ -6,13 +6,13 @@
 #' @export
 weighted_pct <- function(x, weights) {
   .check_nonneg_weights(weights, "weighted_pct")
-  lvls    <- if (is.factor(x)) levels(x) else sort(unique(x[!is.na(x)]))
+  x       <- as.factor(x)  # one level per text
   total_w <- .pow2_sum(weights[!is.na(x)])
   # xc1s.13(f): one split pass instead of L masked scans. NA obs fall out, an empty level
   # sums to 0. Base sum() keeps the long-double accumulation (NOT rowsum, whose C kernel
   # accumulates in plain double).
-  s <- lapply(split(weights, factor(as.character(x), levels = lvls)), .pow2_sum)
-  stats::setNames(vapply(s, .pow2_share, numeric(1), total_w), lvls)
+  s <- lapply(split(weights, x), .pow2_sum)
+  stats::setNames(vapply(s, .pow2_share, numeric(1), total_w), levels(x))
 }
 
 # The one check of the weights of the standalone aggregators.
