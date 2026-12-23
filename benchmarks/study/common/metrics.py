@@ -2,16 +2,13 @@
 
 Shared quality metrics for the leafblower benchmark study (DESIGN.md Section 6).
 Python twin of metrics.R -- kept formula-identical for the R<->Python rtol=1e-6
-parity gate. Reconciles THREE existing, mutually-inconsistent implementations:
-  benchmarks/stepstone_all_methods.R:22   fit_metrics      (:34 t>0&S>0 gate BUG, :37 d_i=1 BUG)
-  benchmarks/python_ipf_benchmark.py:31   compute_metrics  (same two bugs)
-  benchmarks/allmethod_bench.R:30         compute_metrics  (3rd, differently-normalised weight_kl/chi2)
-None of the three files above are modified here (read-only reference).
+parity gate.
 
 Guards enforced (see metrics.R docstring for full rationale):
  - margin KL is divergent-aware: T_kj>0 & p_kj<=0 -> +inf, `divergent=True`,
    term NEVER dropped (no t>0&p>0 gate).
  - weight_kl uses the REAL per-problem design weights d_i (never hardcoded 1),
+   scales w to their total first,
    reported family-native with an explicit neutral-axis caveat.
  - DEFF reported as "Kish weighting DEFF/UWE" (raw w) plus a separate
    g-weight efficiency 1+CV^2(g), g=w/d, when d_i != 1 (Deville-Saerndal).
@@ -131,7 +128,9 @@ def ess_deff(w, d=None):
 # ---- closeness-to-design weight_kl (family-native) -------------------------
 
 def weight_kl(w, d, family=None):
-    """weight_kl = sum(w_i*log(w_i/d_i)), REAL per-problem d_i (never hardcoded 1).
+    """weight_kl = sum(u_i*log(u_i/d_i)), u = w scaled to the total of d, so the
+    value is the same for w and any multiple of w; REAL per-problem d_i (never
+    hardcoded 1).
 
     Rows with d_i==0 excluded (0*inf guard on a divergent shift); w_i==0
     contributes 0 by convention (0*log(0/d)=0).
@@ -139,14 +138,18 @@ def weight_kl(w, d, family=None):
     w = np.asarray(w, dtype=float)
     d = np.asarray(d, dtype=float)
     use = d > 0
-    w_u, d_u = w[use], d[use]
-    safe_w = np.where(w_u > 0, w_u, 1.0)  # avoid log(0); masked out by the where() below
-    term = np.where(w_u > 0, w_u * np.log(safe_w / d_u), 0.0)
+    d_u = d[use]
+    r = w[use] * (d_u.sum() / w[use].sum()) / d_u
+    # sum d (r - 1) = 0, so sum d r log r = sum d (r log r - r + 1), whose terms are >= 0.
+    # Near r = 1 those cancel: use the series, whose first dropped term is t^4 / 15 relative (< 1e-13).
+    t = r - 1
+    phi = np.where(np.abs(t) < 1e-3, t**2 / 2 * (1 - t / 3 + t**2 / 6 - t**3 / 10),
+                   r * np.log(np.where(r > 0, r, 1.0)) - t)
     native = family in KL_NATIVE_FAMILIES
     note = ("weight_kl IS this family's objective (KL/raking dual) -- not a neutral cross-family axis"
             if native else
             "weight_kl reported as closeness-to-design diagnostic (non-native for this family)")
-    return dict(weight_kl=float(term.sum()), excluded_zero_design=int(np.sum(~use)),
+    return dict(weight_kl=float(np.sum(d_u * phi)), excluded_zero_design=int(np.sum(~use)),
                 family=family, neutral_axis_note=note)
 
 

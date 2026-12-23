@@ -584,7 +584,10 @@ def run_balance(problem: dict) -> tuple:
     s = float(weights.sum())
     if s > 0:
         weights = weights * (W / s)
-    return weights, None, "converged", None
+    # 0 = max_iteration spent. balance poststratifies a single margin, which is
+    # exact, and that model has no "converged".
+    status = "converged" if adjusted.model.get("converged", 1) else "budget"
+    return weights, None, status, None
 
 
 # ---------------------------------------------------------------------------

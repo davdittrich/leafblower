@@ -20,6 +20,10 @@ test_that("default routing selects ORIS for large complexity", {
   # oris is the default; no method arg needed
   result <- harvest(df, tgt, convergence = list(metric = "max_err", absolute = 1e-6))
   expect_identical(attr(result, "algorithm"), "oris")
+  # Without a cap and with an explicit metric too.
+  result <- harvest(df, tgt, max_weight = Inf, min_weight = 0,
+                    convergence = list(metric = "max_err", absolute = 1e-3))
+  expect_identical(attr(result, "algorithm"), "oris")
 })
 
 test_that("convergence$absolute is forwarded to solver", {

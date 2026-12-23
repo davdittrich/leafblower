@@ -1,22 +1,21 @@
 #!/usr/bin/env Rscript
 # benchmarks/stepstone_benchmark.R
 #
-# Real-world benchmark: autumn vs R leafblower vs Python leafblower
+# Real-world benchmark: autumn vs R leafblower
 # Mirrors the calibration structure of:
 #   22-weighting-create-weights-2025-firmsize.Rmd
 #
 # 9 margins, 835 categories, n=200K.
 # Simulates German salary-survey data with realistic biases (~5-10% relative).
-# Saves calibration-ready parquet for the Python companion script.
+# Saves calibration-ready parquet and targets, which tests read.
 #
 # Convergence notes:
 #   - All methods use tol=1e-3 (0.1% worst margin error, survey-adequate).
-#   - ORIS (cyclic IPF + Dykstra box) converges to 1e-3 in ~130ms.
 #   - Tightening to 1e-4 causes all cyclic IPF methods to stall: the
 #     overlapping 9-margin system oscillates with no further progress.
 #     This is structural, not a leafblower bug.
 #   - autumn does not enforce max_weight as an inner-loop constraint;
-#     leafblower enforces [0, max_weight] strictly via Dykstra.
+#     leafblower enforces [0, max_weight] strictly.
 
 suppressPackageStartupMessages({
   library(tidyverse)
@@ -164,7 +163,7 @@ cat(sprintf("Data saved → %s\n\n", DATA_PATH))
 # ── 5. Benchmark settings ─────────────────────────────────────────────────────
 MAX_ITER   <- 500L
 MAX_WEIGHT <- 5
-TOL        <- 1e-3   # 0.1% worst margin error; ORIS converges in ~130ms at this level
+TOL        <- 1e-3   # 0.1% worst margin error
                      # Tightening to 1e-4 causes oscillation in all cyclic IPF methods.
 AUTUMN_CONV <- c(pct = 1e-15, absolute = TOL)
 
@@ -211,7 +210,7 @@ r_lb <- time_one(leafblower::harvest(data_survey, target_anes, method="oris",
 w_lb <- r_lb$result$weights
 cat(sprintf("  time:     %.0f ms\n", r_lb$ms))
 cat(sprintf("  weights:  min=%.3f  med=%.3f  max=%.3f\n", min(w_lb), median(w_lb), max(w_lb)))
-cat(sprintf("  w > 5:    %d observations (0%% — box constraint strictly enforced)\n", sum(w_lb > 5)))
+cat(sprintf("  w > 5:    %d observations (%.1f%%)\n", sum(w_lb > 5), 100*mean(w_lb > 5)))
 cat(sprintf("  DEFF:     %.3f  |  ESS: %.0f / %d\n\n",
     leafblower::design_effect(w_lb),
     leafblower::effective_sample_size(w_lb), n))
@@ -223,6 +222,5 @@ cat(sprintf("Weight correlation autumn ↔ leafblower: r = %.4f\n\n", cor(w_a, w
 speedup <- r_autumn$ms / r_lb$ms
 cat("=== Summary (n=200K, 9 margins, 835 categories, tol=1e-3, max_weight=5) ===\n")
 cat(sprintf("  autumn:       %5.0f ms  |  max_weight enforced: NO  (post-hoc clip)\n", r_autumn$ms))
-cat(sprintf("  R leafblower: %5.0f ms  |  max_weight enforced: YES (Dykstra box)\n", r_lb$ms))
+cat(sprintf("  R leafblower: %5.0f ms  |  max_weight enforced: YES\n", r_lb$ms))
 cat(sprintf("  Speedup:      %.1fx\n", speedup))
-cat("\nRun benchmarks/stepstone_benchmark.py for the Python comparison.\n")

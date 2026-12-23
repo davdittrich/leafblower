@@ -192,4 +192,45 @@ test_that("sampling_calib_logit / laeken / icarus reject infinite bounds as bad_
   expect_equal(res_unb$status, "bad_arg")
 })
 
+# ---- convergence status -------------------------------------------------------
+
+# Two margins that agree on 95 % of the rows, with sample shares of about
+# .9/.08/.02 and targets close to the reverse for one of them. Each of the nine
+# cells holds a row, so the targets can be met, but only slowly.
+.two_margins <- function(id, x, y, every_cell = TRUE) {
+  set.seed(1)
+  n <- 400L; lv <- c("a", "b", "c")
+  a <- sample(lv, n, TRUE, c(.9, .08, .02))
+  b <- ifelse(runif(n) < .95, a, sample(lv, n, TRUE))
+  if (every_cell) { a[1:9] <- rep(lv, 3); b[1:9] <- rep(lv, each = 3) }
+  list(id = id, data = data.frame(x = factor(a, lv), y = factor(b, lv)), design_weights = rep(1, n),
+       margins = c("x", "y"), targets = list(x = setNames(x, lv), y = setNames(y, lv)),
+       bounds = list(min = 0, max = Inf), tol = 1e-6, objective_families = "kl", K = 2L)
+}
+EASY <- .two_margins("easy", c(.85, .10, .05), c(.84, .11, .05))
+SLOW <- .two_margins("slow", c(.001, .200, .799), c(.799, .200, .001))
+# No row has x = c with y = a or b, so the target of x = c cannot be met.
+CONFLICT <- .two_margins("conflict", c(.001, .200, .799), c(.799, .200, .001), every_cell = FALSE)
+
+run_minimax <- function(problem) { problem$objective_families <- "minimax"; run_weightit(problem) }
+
+test_that("a run that converged is converged", {
+  for (fn in list(run_regenesees, run_weightit, run_minimax, run_gecal))
+    expect_equal(suppressWarnings(fn(EASY))$status, "converged")
+})
+
+test_that("a run that did not converge is not converged", {
+  status <- function(fn, problem) {
+    res <- suppressWarnings(fn(problem))
+    expect_contract_shape(res, problem)
+    res$status
+  }
+  expect_equal(status(run_regenesees, SLOW), "no_conv")
+  expect_equal(status(run_nonprobsvy, SLOW), "no_conv")
+  expect_equal(status(run_weightit, CONFLICT), "no_conv")
+  expect_equal(status(run_minimax, CONFLICT), "infeasible")
+  # GECal gives NA weights when its solver fails: no usable weights, so a hard failure.
+  expect_equal(status(run_gecal, CONFLICT), "error")
+})
+
 cat("\nAll test_competitors.R suites completed.\n")

@@ -41,6 +41,10 @@ require_single_thread_blas <- function() {
   }
 }
 
+# leafblower statuses with a usable result: 0 = converged; 5, 6 = stopped early above
+# the tolerance (weights valid, the bound is legitimately active). 1-4 are not.
+USABLE_STATUS <- c(0L, 5L, 6L)
+
 # Shared, arm-independent accuracy metric — applied identically to every
 # arm's returned weight vector. Never reads a package's self-reported
 # convergence number. Accumulates the achieved proportion directly (no
@@ -128,9 +132,7 @@ run_input_class <- function(input_class, df, tgt, max_weight, n_categories) {
   # NOT normalized — see the comment on normalize_to_n() above.
   w_lb_n <- as.numeric(w_lb)
   max_error_lb <- margin_max_error(w_lb_n, df, tgt)
-  # status 0 = converged; 5, 6 = stopped early above the tolerance (weights valid,
-  # the bound is legitimately active) — both are a usable result. 1-4 are not.
-  ok_lb <- isTRUE(res_lb$status %in% c(0L, 5L, 6L))
+  ok_lb <- isTRUE(res_lb$status %in% USABLE_STATUS)
   note_lb <- sprintf("convergence=list(metric='marginal_kl',rule='improvement',tol=0.001) (oris canonical default) requested; status=%d, iterations=%d",
                       res_lb$status, res_lb$iterations)
   row_lb <- arm_row(input_class, n, n_margins, n_categories, m_cell, max_weight,
@@ -379,17 +381,13 @@ lb_only_arm_row <- function(method_name, arm_label) {
   # ok mirrors every competitor arm in this file (icarus_calibration's
   # ok_ic, ReGenesees_e_calibrate's ok_rg, survey_calibrate's ok_sv): the
   # solver's own self-reported status is NOT taken at face value -- the
-  # returned weights are independently re-graded against max_weight=3
-  # (03-REVIEW.md WR-01: newton_kl reports RK_ERR_NOCONV rather than
-  # clamping bound violations, so status alone would silently mark that
-  # arm ok=TRUE despite a visible bound violation).
-  ok_lb <- isTRUE(res_lb$status %in% c(0L, 5L, 6L)) && max(w_lb_n) <= 3 + 1e-6
+  # returned weights are independently re-graded against max_weight=3.
+  ok_lb <- isTRUE(res_lb$status %in% USABLE_STATUS) && max(w_lb_n) <= 3 + 1e-6
   note_lb <- sprintf(
-    "convergence=list() (per-method natural default per R/harvest.R:424); status=%d, iterations=%d%s",
+    "convergence=list() (per-method natural default); status=%d, iterations=%d%s",
     res_lb$status, res_lb$iterations,
     if (max(w_lb_n) > 3 + 1e-6)
-      sprintf("; max_w=%.4f exceeds max_weight=3 -- %s reports rather than clamping bound violations (documented solver contract, not a benchmark-script bug; see leafblower-73d7)",
-              max(w_lb_n), method_name)
+      sprintf("; max_w=%.4f exceeds max_weight=3", max(w_lb_n))
     else "")
   row <- arm_row("medium_100k_5margins", n, K, nj, m_cell_medium,
                   3, arm_label, as.numeric(bm_lb$median), max_error_lb,
@@ -613,10 +611,9 @@ if (!file.exists(large_parquet_path) || !file.exists(large_targets_path)) {
   res_lb_large <- attr(w_lb_large, "result")
   w_lb_large_n <- as.numeric(w_lb_large)
   max_error_lb_large <- margin_max_error(w_lb_large_n, df_large, tgt_large[margin_cols_large])
-  # status 0 = converged; 5, 6 = stopped early above the tolerance -- both usable, as
-  # in the medium class (many cells here are legitimately water-filled to the
-  # bound given 688 flagged sparse categories in this fixture).
-  ok_lb_large <- isTRUE(res_lb_large$status %in% c(0L, 5L, 6L))
+  # Many cells here are legitimately water-filled to the bound given 688 flagged
+  # sparse categories in this fixture.
+  ok_lb_large <- isTRUE(res_lb_large$status %in% USABLE_STATUS)
   note_lb_large <- sprintf(
     "convergence=list(metric='marginal_kl',rule='improvement',tol=0.001) (oris canonical default) requested; status=%d, iterations=%d",
     res_lb_large$status, res_lb_large$iterations)
@@ -715,7 +712,7 @@ w_kk_lb   <- kk_lb_call()
 res_kk_lb <- attr(w_kk_lb, "result")
 w_kk_lb_n <- as.numeric(w_kk_lb)
 max_error_kk_lb <- margin_max_error(w_kk_lb_n, df_kk, tgt_kk)
-ok_kk_lb <- isTRUE(res_kk_lb$status %in% c(0L, 5L, 6L))
+ok_kk_lb <- isTRUE(res_kk_lb$status %in% USABLE_STATUS)
 note_kk_lb <- sprintf(
   "max_iterations=%d budget (kk1204-order-of-magnitude cap per docs/investigations/2026-04-23-kk1204-convergence.md); status=%d, iterations=%d; skewed target (0.3/0.175x4 per that investigation), NOT test-bench-gate.R's uniform 1/5 -- see 03-02-SUMMARY.md",
   kk_iter_budget, res_kk_lb$status, res_kk_lb$iterations)
@@ -729,10 +726,8 @@ cat(sprintf("  %-22s wall=%7.4fs status=%d max_err=%.3e max_w=%.3f n_eff=%.1f\n"
             "leafblower_oris", row_kk_lb$wall_s, res_kk_lb$status,
             row_kk_lb$max_error, row_kk_lb$max_w, row_kk_lb$n_eff))
 
-# D-04 fallback: raking-with-acceleration is the documented path for
-# zero-compression-benefit inputs -- this arm is the measurement backing
-# that statement. Standing rule: raking's own canonical convergence
-# (metric="marginal_kl", rule="improvement") is used untouched, no override; only
+# Raking with acceleration on the same zero-compression input. Standing rule:
+# raking's own canonical convergence (metric="marginal_kl", rule="improvement") is used untouched, no override; only
 # `accelerate` and the shared iteration budget are set. The flag selects SQUAREM, the
 # default of raking (docs/methods/raking.md).
 cat("  leafblower_raking_accelerated solving...\n")
@@ -746,7 +741,7 @@ w_kk_raking   <- kk_raking_call()
 res_kk_raking <- attr(w_kk_raking, "result")
 w_kk_raking_n <- as.numeric(w_kk_raking)
 max_error_kk_raking <- margin_max_error(w_kk_raking_n, df_kk, tgt_kk)
-ok_kk_raking <- isTRUE(res_kk_raking$status %in% c(0L, 5L))
+ok_kk_raking <- isTRUE(res_kk_raking$status %in% USABLE_STATUS)
 note_kk_raking <- sprintf(
   "accelerate=TRUE (the default of raking: SQUAREM); raking's own canonical metric='marginal_kl',rule='improvement' default, no convergence override (standing rule); max_iterations=%d budget; status=%d, iterations=%d",
   kk_iter_budget, res_kk_raking$status, res_kk_raking$iterations)
