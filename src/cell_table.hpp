@@ -140,6 +140,11 @@ struct RowBounds {
         const int p = piece(c, Z = std::min(Z, DBL_MAX));
         return fixed[p] + slope[p] * Z;
     }
+    /// False when no row bound acts inside a cell with the masses X.
+    inline bool act(const std::vector<double>& X) const noexcept {
+        for (std::size_t c = 0; on && c < X.size(); c++) if (!(X[c] >= in0[c] && X[c] <= in1[c])) return true;
+        return false;
+    }
     /// R is constant below low(c) and above high(c).
     inline double low(int c) const noexcept { return start[c] + 1 < start[c + 1] ? from[start[c] + 1] : 0.0; }
     inline double high(int c) const noexcept {
@@ -222,12 +227,6 @@ int build_cell_table(int n, int K,
                      const int* cat_counts,
                      const double* weights,
                      CellTable& out);
-
-// Cell count for AUTO routing, without the full CellTable. K <= 8: the exact count.
-// K > 8: the product of cat_counts, or n once that product reaches n.
-int estimate_M_cell(int n, int K,
-                    const int32_t* const* group_ids,
-                    const int* cat_counts);
 
 // Maximum K supported (prevents unbounded key allocation).
 inline constexpr int K_MAX = 64;

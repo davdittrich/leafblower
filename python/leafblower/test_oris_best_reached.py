@@ -135,6 +135,43 @@ def test_auto_keeps_a_better_retry():
     assert w.max() <= 130
 
 
+def test_auto_does_not_retry_a_proven_best_fit(gen_small):
+    # GH1-F116: with marginal_kl, status 6 of oris is the best fit within .1%.
+    _, _, G, T = gen_small
+    f = (len(G[0]), [g.astype(np.int32) for g in G], T)
+    p = dict(inner_max_iter=2000, max_weight=4., min_weight=0., verbose=1)
+    w, r, log = _raw(f, algorithm=0, **p)
+    w_oris, r_oris, _ = _raw(f, algorithm=1, **p)
+    assert r["status"] == r_oris["status"] == 6 and r["algorithm_used"] == 1
+    assert not any("newton_kl" in m for m in log), log
+    np.testing.assert_array_equal(w, w_oris)
+
+
+def _many_categories():
+    rng = np.random.default_rng(41005)
+    G = [rng.integers(0, m, 200).astype(np.int32) for m in (18, 19, 20)]
+    return 200, G, [t / t.sum() for t in (rng.exponential(size=m) + .1 for m in (18, 19, 20))]
+
+
+def _moderate():
+    rng = np.random.default_rng(1)
+    G = [rng.choice(5, 300, p=[.1, .15, .2, .25, .3]).astype(np.int32) for _ in range(5)]
+    return 300, G, [np.array([.32, .26, .2, .14, .08])] * 5
+
+
+@pytest.mark.parametrize("make,cap,other,ratio", [(_many_categories, 2., 3, .9), (_moderate, 1.5, 11, .995)])
+def test_auto_starts_with_oris_on_every_shape(make, cap, other, ratio):
+    # GH1-F116: raking (3) and newton_kl (11) alone stop at a higher margin KL here.
+    f = make()
+    p = dict(inner_max_iter=500, max_weight=cap, min_weight=0.)
+    w, r, _ = _raw(f, algorithm=0, **p)
+    w_oris, _, _ = _raw(f, algorithm=1, **p)
+    w_other, _, _ = _raw(f, algorithm=other, **p)
+    assert (r["algorithm_used"], r["status"]) == (1, 6)
+    np.testing.assert_array_equal(w, w_oris)
+    assert _mkl(w, *f[1:]) < ratio * _mkl(w_other, *f[1:])
+
+
 def test_auto_retry_stays_inside_the_allowance():
     f = _keep()
     w, r, _ = _raw(f, algorithm=0, inner_max_iter=8, **_KEEP)

@@ -6,7 +6,6 @@
 #include "sinkhorn.hpp"   // KL Bregman Dykstra
 #include "greg.hpp"       // Newton QP chi2 (GREG, Deville-Sarnal 1992)
 #include "chebyshev.hpp"  // Chebyshev LP-based solver
-#include "cell_table.hpp" // estimate_M_cell for AUTO routing
 #include "calib_dispatch.hpp" // SC1: shared dispatch table (leafblower-rywn)
 #include "greenkhorn.hpp"
 #include "logit_calib.hpp"
@@ -151,25 +150,13 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         }
         return RK_ERR_BADARG;
     }
-    // Before AUTO routing, which reads group_ids, targets and cat_counts[k] + 1.
     int rc = validate_inputs(n, K, weights, group_ids, cat_counts, targets, p, result, p->algorithm);
     if (rc != RK_OK) return rc;
 
-    // Before the routing, which reads the targets.
     std::vector<std::vector<double>> target_store;
     std::vector<const double*> target_ptrs = lbw::targets_over_sum(K, cat_counts, targets, target_store);
 
-    rk_algorithm_t alg = p->algorithm;
-    bool auto_selected = false;
-    if (alg == RK_ALG_AUTO) {
-        // SC1 (leafblower-rywn): the routing DECISION lives in the single
-        // lbw::route_auto() (calib_dispatch.hpp, plan 07), shared with
-        // r_bridge.cpp's "auto" branch.
-        lbw::AutoRouteResult route = lbw::route_auto(
-            n, K, group_ids, cat_counts, target_ptrs.data());
-        alg           = route.algorithm;
-        auto_selected = true;  // route_auto ran
-    }
+    const rk_algorithm_t alg = p->algorithm;
 
     // Build CalibState
     lbw::CalibState st;
@@ -183,14 +170,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.tol_abs       = p->tol_abs;
     st.inner_max_iter = p->inner_max_iter;
     st.verbose       = p->verbose;
-    // types.hpp: "true iff AUTO routing selected ORIS" — precise per-algorithm
-    // semantics (R's pre-existing, fixture-pinned behavior). Plan 07 found this
-    // site previously set the flag true for ANY AUTO pick (including
-    // newton_kl/raking), a latent divergence from r_bridge.cpp; adopted R's
-    // narrower contract since only oris_solve() reads this (verbose prefix
-    // only, no result-field impact) — see leafblower-* filed alongside this
-    // migration.
-    st.oris_auto_selected = auto_selected && (alg == RK_ALG_ORIS);
     st.bounds_mode   = p->bounds_mode;
     st.log_fn        = p->log_fn;
     st.log_ctx       = p->log_ctx;
@@ -205,15 +184,10 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
     st.convergence_cfg.stop_when    = static_cast<lbw::CalibStopWhen>(p->stop_when);
     st.accelerate = p->accelerate;
     st.ridge_lambda = p->ridge_lambda;  /* Tikhonov ridge on dual λ */
-    // Only the auto-fallback path needs this; skip O(n) copy for explicit method calls.
-    const std::vector<double> weights_backup = (p->algorithm == RK_ALG_AUTO)
-        ? std::vector<double>(weights, weights + n)
-        : std::vector<double>();
     int status;
     int iterations;
     double max_error;
     rk_algorithm_t used;
-    bool auto_retry = false;  // set on the arms AUTO reaches: raking and oris
 
     if (alg == RK_ALG_RAKING) {
         // SC1 (leafblower-rywn): routed through the shared dispatch table
@@ -223,7 +197,6 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
         lbw::dispatch_solver(alg, st, dres_rk);
         pack_dispatch_result_c(result, dres_rk);
         status = dres_rk.status;
-        auto_retry = dres_rk.auto_retry;
         iterations = dres_rk.iterations;
         max_error = dres_rk.max_error;
         used = RK_ALG_RAKING;
@@ -283,28 +256,15 @@ LBW_NODISCARD int rk_calibrate(int n, int K,
             pack_dispatch_result_c(result, dres_cheb);
             return dres_cheb.status;
         } else {
-            // Default / ORIS (src/oris.cpp)
+            // ORIS, and AUTO (lbw::auto_solve)
             // SC1 (leafblower-rywn): routed through the shared dispatch table.
             lbw::DispatchResult dres_or;
-            lbw::dispatch_solver(RK_ALG_ORIS, st, dres_or);
+            lbw::dispatch_solver(alg, st, dres_or);
             status = dres_or.status;
-            auto_retry = dres_or.auto_retry;
             iterations = dres_or.iterations;
             max_error = dres_or.max_error;
-            used = RK_ALG_ORIS;
+            used = dres_or.alg_used;
             pack_dispatch_result_c(result, dres_or);
-        }
-    }
-
-    // GH #1 T4b: the newton_kl retry of AUTO; auto_retry_newton_kl owns the decision.
-    if (p->algorithm == RK_ALG_AUTO) {
-        lbw::DispatchResult dres_fb;
-        if (lbw::auto_retry_newton_kl(st, alg, auto_retry, weights_backup, dres_fb)) {
-            status     = dres_fb.status;
-            iterations = dres_fb.iterations;
-            max_error  = dres_fb.max_error;
-            used       = RK_ALG_NEWTON_KL;
-            pack_dispatch_result_c(result, dres_fb);
         }
     }
 

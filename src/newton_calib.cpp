@@ -223,9 +223,9 @@ NewtonCalibResult newton_calibrate(CalibState& st) {
     }
     res.lm_mu_final = mu;
     res.base.iterations = step;
-    if (be.best.best_metric < tol) mark_converged(res, st.convergence_cfg, step, st.tol_abs);
+    if (be.best.best_metric < tol) mark_converged(res, step);
     else if (!failed) res.base.status = unmet_status(step, st);
-    regate_on_selected_metric(res.base, st, return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped), step);
+    regate_on_selected_metric(res.base, st, return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false), step);
     return res;
 }
 

@@ -16,8 +16,6 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     LogitCalibResult res;
     // Logit defaults differ from CalibResult — override here to preserve existing behavior.
     res.base.status                       = RK_ERR_NOCONV;
-    res.base.convergence_rule             = 0;
-    res.base.convergence_tol             = 0.0;
     res.base.convergence_iter             = -1;
     res.base.convergence_solver_objective = std::numeric_limits<double>::infinity();
     res.base.best_iter                    = 1;
@@ -224,10 +222,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
     }
 
     if (be.best.best_metric < tol) {
-        res.base.status           = RK_OK;
-        res.base.convergence_rule = static_cast<int>(CalibRule::THRESHOLD);
-        res.base.convergence_tol  = tol;
-        res.base.convergence_iter = res.base.iterations;
+        mark_converged(res, res.base.iterations);
     } else if (failed) {
         std::snprintf(res.message, sizeof(res.message), "%s, %s at step %d", kLogitFailTag, failed,
                       res.base.iterations);
@@ -243,7 +238,7 @@ LogitCalibResult logit_calibrate(CalibState& st) {
         std::fill(X_init.begin(), X_init.end(), 0.0);
         for (int i = 0; i < m; i++) X_init[ct.cell_of[i]] += y[i];
     }
-    const double returned = lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
+    const double returned = lbw::return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
 
     std::vector<double> w_ret(m, 0.0);  // the returned weights of the units
     for (int i = 0; i < st.n; i++) w_ret[rows ? i : ct.cell_of[i]] += st.weights[i];

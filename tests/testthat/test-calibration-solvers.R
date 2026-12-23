@@ -84,9 +84,7 @@ test_that("A1: sinkhorn weight KL <= oris weight KL when a capped solution exist
   expect_lte(mean(w_s * log(w_s)), mean(w_o * log(w_o)) + 1e-8)
 })
 
-test_that("T-routing: AUTO uses raking when incompressible (M_cell/n > 0.9)", {
-  # 200 obs each in its own group → M_cell = 200, ratio = 1.0 (fully incompressible).
-  # AUTO must select raking (not ORIS) because there is no cell compression benefit.
+test_that("T-routing: AUTO uses oris when each row is its own cell", {
   set.seed(99)
   n2 <- 200
   # Each obs is its own group for margin 'a' → M_cell = n2
@@ -104,9 +102,7 @@ test_that("T-routing: AUTO uses raking when incompressible (M_cell/n > 0.9)", {
   expect_equal(r$status, 0L,
                label = "AUTO must converge even with incompressible data")
   expect_lt(r$max_error, 0.1)
-  # Routing check: RK_ALG_RAKING == 3
-  expect_equal(r$algorithm_used, "raking",
-               label = "AUTO must select raking when M_cell/n > 0.9")
+  expect_equal(r$algorithm_used, "oris")
 })
 
 test_that("A5: raking on stepstone keeps the weight bounds and its fit", {
@@ -180,9 +176,7 @@ test_that("T-overflow: AUTO routing + algorithm_used populated", {
   r <- attr(w, "result")
   expect_equal(r$status, 0L)
   expect_lt(r$max_error, 0.01)
-  # algorithm_used: AUTO with M_cell << n should route to oris (algorithm=1)
-  expect_equal(r$algorithm_used, "oris",
-               info="AUTO must select oris when M_cell/n << 0.9")
+  expect_equal(r$algorithm_used, "oris")
 })
 
 test_that("T-auto-kl: method='oris' defaults to marginal_kl convergence metric", {
@@ -535,10 +529,9 @@ test_that("status-budget: budget exhausted emits status=4, not status=1", {
     v2 = setNames(c(0.4, 0.3, 0.2, 0.1), as.character(1:4)),
     v3 = setNames(c(0.5, 0.3, 0.2), as.character(1:3))
   )
-  # Explicit max_err so budget fires before kl-based convergence (default kl
-  # converges within 5 iters on this well-conditioned problem).
+  # max_err: after 3 sweeps the error is 2e-7 and no history rule has fired.
   r <- leafblower::harvest(df, tgt, method = "raking", accelerate = FALSE,
-    max_weight = 5, max_iterations = 5L,
+    max_weight = 5, max_iterations = 3L,
     convergence = list(metric = "max_err"), attach_weights = FALSE)
   expect_equal(attr(r, "result")$status, 4L,
                label = "budget exhausted must return status=4 (RK_ERR_BUDGET)")

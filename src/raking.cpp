@@ -254,6 +254,7 @@ RakingResult raking_solve(CalibState& st) {
 
     Raker s(st, ct, D, L, U);
     BestExit be(st, ct, D);
+    be.rows = &s.rows;
     const bool greedy = st.scheduler == SchedulerMode::GREEDY, accel = st.accelerate != 0;
     std::vector<double> err(st.K, 0.0);
     std::vector<int> order(st.K);
@@ -337,7 +338,7 @@ RakingResult raking_solve(CalibState& st) {
         // Between the checks an accelerated run stops on success only: without a baseline no history rule fires.
         double none = std::numeric_limits<double>::infinity();
         if (check ? check_convergence(st, be.cm, prev, moving) : accel && check_convergence(st, be.cm, none)) {
-            if (!s.out_of_box) mark_converged(res, st.convergence_cfg, iter, st.tol_abs);
+            mark_converged(res, iter);
             break;
         }
         // A tolerance alone ends no run without a solution: stop when the fit is flat since the last

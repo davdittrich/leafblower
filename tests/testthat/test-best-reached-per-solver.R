@@ -87,9 +87,9 @@ test_that("Test 5: scoring a candidate does not change when a loop stops", {
   # status and iterations at cfa7e81, before BestExit (sinkhorn max_err: 40 since GH1-F17, which
   # empties the zero-target categories, so the plateau comes sooner). The "max_err" rows name no metric
   # there: they pin the run of metric "kl", named here since GH1-F83 changed sinkhorn's and
-  # greenkhorn's default. raking: values of GH1-F45, which stops on a flat fit out of reach.
+  # greenkhorn's default. raking and sinkhorn stop on a flat fit out of reach (GH1-F45, GH1-F108).
   for (x in list(list("raking", "marginal_kl", 5L, 50L), list("raking", "max_err", 5L, 20L),
-                 list("sinkhorn", "marginal_kl", 4L, 150L), list("sinkhorn", "max_err", 5L, 40L),
+                 list("sinkhorn", "marginal_kl", 5L, 30L), list("sinkhorn", "max_err", 5L, 40L),
                  list("greenkhorn", "marginal_kl", 4L, 150L), list("greenkhorn", "max_err", 5L, 20L))) {
     r <- .br_run(g$d, g$tg, x[[1]], 150L, max_weight = 4, min_weight = 0,
                  convergence = if (x[[2]] == "max_err") list(metric = "kl") else .br_thr(x[[2]]))

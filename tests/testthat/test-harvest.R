@@ -158,7 +158,7 @@ test_that("B13: partial NA (some obs assigned) does not trigger INFEAS", {
   )
 })
 
-test_that("R4: K=9 with 2 cats each routes to oris via AUTO (not raking)", {
+test_that("R4: AUTO on 9 margins with 2 categories returns oris", {
   set.seed(42)
   n <- 10000L
   cats <- paste0("m", 1:9)

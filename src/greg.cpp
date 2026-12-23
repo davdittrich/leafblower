@@ -390,12 +390,16 @@ GregResult greg_solve(CalibState& st) {
     res.base.status = RK_OK;  // the gate below sets 4 or 5 when the returned weights miss the tolerance
     if (failed) std::snprintf(res.message, sizeof(res.message), "greg: %s failed at step %d", failed, step);
     else std::snprintf(res.message, sizeof(res.message), "greg: %d Newton steps", step);
-    const std::vector<double> design(st.weights, st.weights + st.n);
-    const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped);
+    const bool unit = st.bounds_mode == RK_BOUNDS_UNIT;
+    const std::vector<double> design(st.weights, st.weights + (unit ? st.n : 0));
+    const double sel = return_best(st, be, res.base, res.n_bounds_violated, res.n_bounds_clamped, false);
     regate_on_selected_metric(res.base, st, sel, step);
     double dist = 0.0;  // greg's own objective: the design distance of the returned weights
-    for (int i = 0; i < st.n; i++)
-        if (design[i] > 0.0) dist += (st.weights[i] - design[i]) / design[i] * (st.weights[i] - design[i]);
+    if (!unit) be.score(be.best.best_weights);  // cell mode: the cell masses of the exit
+    const double* wt = unit ? st.weights : be.exit_cells().data();
+    const double* w0 = unit ? design.data() : d.data();
+    for (int i = 0; i < (unit ? st.n : M); i++)
+        if (w0[i] > 0.0) dist += (wt[i] - w0[i]) / w0[i] * (wt[i] - w0[i]);
     res.base.convergence_solver_objective = dist;
     return res;
 }

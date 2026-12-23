@@ -67,6 +67,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
     // 10 and every 10th step; with accelerate, every evaluation. shortcut: a better step between
     // two multiples of 10 is not seen; scoring each step costs about 20% more run time.
     BestExit be(st, ct, X_init);
+    be.rows = &rows;
 
     // The margin KL of X per margin, for the greedy pick.
     double W = 0.0;
@@ -388,7 +389,7 @@ GreenkornResult greenkhorn_solve(CalibState& st) {
                            lbw::proven_out_of_reach(st, ct, cat_offset, lam, L_cell, U_cell);
         if (!met && !last_steps && !proof) continue;
         if (met || be.best.best_metric < tol)
-            lbw::mark_converged(res, st.convergence_cfg, steps, st.tol_abs);
+            lbw::mark_converged(res, steps);
         if (!accel || be.best.best_metric < tol) break;
         // The accelerated run ends without a fit: the first plain steps from the start weights are
         // candidates too, so it does not end at a worse fit than they do.

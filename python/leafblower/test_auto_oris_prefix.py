@@ -1,9 +1,7 @@
-"""GH1-F3 (leafblower-s36o): the AUTO route to ORIS keeps its "[AUTO->ORIS] " log prefix.
+"""GH1-F3 (leafblower-s36o): the ORIS run of AUTO keeps its "[AUTO->ORIS] " log prefix.
 
-AUTO is reachable only through a direct rk_calibrate caller (harvest() rejects
-method="auto"; the R bridge routes itself), so this drives the raw binding with
-algorithm=0 (RK_ALG_AUTO). A compressed table (M_cell << n) routes to ORIS, and
-oris_solve prefixes its entry message when c_api.cpp flags the AUTO selection.
+harvest() in Python rejects method="auto", so this drives the raw binding with
+algorithm=0 (RK_ALG_AUTO).
 """
 
 import os
@@ -43,5 +41,5 @@ def _run(algorithm):
 
 def test_auto_route_to_oris_logs_auto_prefix():
     r, msgs = _run(RK_ALG_AUTO)
-    assert r["algorithm_used"] == RK_ALG_ORIS, "compressed table must AUTO-route to ORIS"
+    assert r["algorithm_used"] == RK_ALG_ORIS
     assert any(m.startswith("[AUTO->ORIS] ORIS:") for m in msgs), msgs

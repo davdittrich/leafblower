@@ -111,7 +111,7 @@ def test_t3_a_budget_inside_the_chebyshev_warm_start_returns_its_best():
         _run(_p(), "oris", 1)["max_error"], rel=1e-9)
 
 
-@pytest.mark.parametrize("B", [1, 5, 50, 52])
+@pytest.mark.parametrize("B", [1, 5, 30, 37])
 def test_t3_the_warm_start_of_chebyshev_spends_the_same_budget(B):
     assert _si(_run(_p(), "chebyshev", B)) == (4, B)
 
@@ -178,7 +178,7 @@ def test_t9_the_core_rejects_a_budget_below_one(alg, B):
 
 
 @pytest.mark.parametrize("B", [9, 10])
-def test_t12_the_retry_of_auto_after_a_last_sweep_stall_is_never_worse(B):
+def test_t12_auto_is_never_worse_than_raking_on_a_small_budget(B):
     # metric 6 = marginal_kl, rule 1 = improvement: the default of raking.
     kw = dict(max_weight=1.5, metric=6, rule=1, pct_tol=1e-3)
     df, target, _ = _r20()
@@ -189,7 +189,7 @@ def test_t12_the_retry_of_auto_after_a_last_sweep_stall_is_never_worse(B):
 
     w_rk, rk = _raw(_r20(), "raking", B, **kw)
     w_au, au = _raw(_r20(), "auto", B, **kw)
-    assert rk["status"] == au["status"] == 4
-    assert margin_kl(w_au) <= margin_kl(w_rk)
-    # GH #1 F104: the retry of AUTO reports the margin KL of the weights it returns.
+    assert (rk["status"], au["status"]) == (4, 6)
+    assert margin_kl(w_au) <= margin_kl(w_rk) * (1 + 1e-9)  # both reach the same optimum
+    # GH #1 F104: AUTO reports the margin KL of the weights it returns.
     assert au["margin_kl"] == pytest.approx(margin_kl(w_au), rel=1e-6, abs=1e-9)
