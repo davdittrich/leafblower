@@ -363,13 +363,10 @@ harvest <- function(
   accelerate_int <- if (is.null(accelerate)) -1L else as.integer(accelerate)
 
   # design_weights: used as start_weights when supplied (any positive scale; the core scales to sum n)
-  if (!is.null(design_weights)) {
-    if (!is.null(start_weights))
-      warning("leafblower: both design_weights and start_weights supplied; design_weights ignored")
-    else
-      start_weights <- design_weights
-  }
-  sw_vec  <- as_start_weights(start_weights, nrow(data))
+  if (!is.null(design_weights) && !is.null(start_weights))
+    warning("leafblower: both design_weights and start_weights supplied; design_weights ignored")
+  sw_vec  <- if (is.null(start_weights)) as_start_weights(design_weights, nrow(data), "design_weights")
+             else as_start_weights(start_weights, nrow(data), "start_weights")
   if (add_na_proportion) margins <- .pin_missing(margins, sw_vec)
 
   # parse_bounds_mode() is match.arg-based over c("cell","unit"), so it either
@@ -459,8 +456,10 @@ harvest <- function(
   # tests/testthat/test-oris-nonuniform-d.R.
 
   # The core owns the text of every status (rk_calibrate); status 3 is an error of the bridge.
-  if (calib_result$status == 2L)
+  if (calib_result$status == 2L) {
+    calib_result$message <- .name_category(calib_result$message, margins)
     stop(errorCondition(paste0("leafblower: ", calib_result$message), class = "leafblower_infeasible"))
+  }
   if (calib_result$status != 0L) warning("leafblower: ", calib_result$message, call. = FALSE)
 
   if (!is.null(calib_result$n_bounds_violated) && calib_result$n_bounds_violated > 0) {
@@ -512,6 +511,8 @@ harvest <- function(
 # The 0-based category of every row (-1 for a missing value) per target variable, matched by level name.
 # A value without a target is an error. The values of the targets are not read.
 .level_ids <- function(data, target) {
+  if (length(target) > 0L && is.null(names(target)))
+    stop("leafblower: the target list has no variable names; write it as list(variable = c(level = share, ...))", call. = FALSE)
   absent <- setdiff(names(target), names(data))
   if (length(absent) > 0L)
     stop("leafblower: variable(s) not found in data: ", paste(absent, collapse = ", "), call. = FALSE)
@@ -520,6 +521,9 @@ harvest <- function(
     # SPSS and Stata codes match as plain numbers or text. col keeps its class: is.na() then knows the SPSS missing codes.
     x    <- if (inherits(col, "haven_labelled")) unclass(col) else col
     levs <- names(unlist(target[[v]]))
+    if (is.null(levs))
+      stop(sprintf("leafblower: the target of variable '%s' has no level names; write it as c(level = share, ...)", v),
+           call. = FALSE)
     # Numbers match as numbers (15 digits): the text of 1e5 is "1e+05" or "100000", by options(scipen).
     num  <- is.numeric(x) && !is.object(x)
     key  <- if (num) suppressWarnings(as.numeric(levs)) else levs
@@ -555,11 +559,22 @@ harvest <- function(
   ids <- .level_ids(data, target)
   lapply(stats::setNames(nm = names(target)), function(v) {
     t <- unlist(target[[v]])
-    if (!(is.numeric(t) && isTRUE(all(t >= 0)) && abs(sum(t) - 1) <= 1e-6))
-      stop(sprintf("leafblower: the target of variable '%s' does not sum to 1 (within 1e-6) or has a negative value", v),
+    if (!(is.numeric(t) && isTRUE(all(t >= 0))))
+      stop(sprintf("leafblower: the target of variable '%s' must have numbers of 0 or more", v), call. = FALSE)
+    if (!(abs(sum(t) - 1) <= 1e-6))
+      stop(sprintf("leafblower: the target of variable '%s' does not sum to 1 (within 1e-6): the sum is %.10g", v, sum(t)),
            call. = FALSE)
     list(name = v, ids = ids[[v]], t = stats::setNames(as.double(t), names(t)))
   })
+}
+
+# The core knows only numbers from 1: "margin 2, category 3" becomes "variable 'sex', level 'other'".
+.name_category <- function(text, margins) {
+  at <- as.integer(regmatches(text, regexec("margin ([0-9]+), category ([0-9]+)", text))[[1L]][-1L])
+  if (length(at) == 0L) return(text)
+  m <- margins[[at[1L]]]
+  sub(sprintf("margin %d, category %d", at[1L], at[2L]), sprintf("variable '%s', level '%s'", m$name, names(m$t)[at[2L]]),
+      text, fixed = TRUE)
 }
 
 # Which categories of a margin are rare: a target below .RARE$target or fewer rows than .RARE$obs.
@@ -730,17 +745,17 @@ parse_convergence <- function(convergence) {
        metric = metric, rule = rule, stop_when = stop_when)
 }
 
-as_start_weights <- function(start_weights, n) {
+as_start_weights <- function(start_weights, n, arg) {
   if (is.null(start_weights)) return(NULL)
   # CR-E10b (5ye4.14): reject a 2-D (matrix/array) start_weights for parity with the
   # Python 1-D guard; as.double() would otherwise silently flatten it.
   if (!is.null(dim(start_weights)) && length(dim(start_weights)) > 1L)
-    stop("start_weights must be a 1-D vector")
+    stop(arg, " must be a 1-D vector")
   if (length(start_weights) == 1) {
     sw <- rep(as.double(start_weights), n)
   } else {
     if (length(start_weights) != n)
-      stop("start_weights length must equal nrow(data)")
+      stop(sprintf("%s has length %d, expected %d (one per row of data)", arg, length(start_weights), n))
     sw <- as.double(start_weights)
   }
   sw

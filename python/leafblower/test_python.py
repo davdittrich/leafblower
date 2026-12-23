@@ -508,7 +508,7 @@ def test_sparseness_table_lists_a_level_below_the_share_or_the_row_count():
 
 def test_an_infeasible_run_still_gives_the_sparseness_warning():
     df = pd.DataFrame({"a": ["x"] * 100 + ["y"] * 20 + [None] * 15})
-    with pytest.warns(UserWarning, match="2 sparse categories detected"), pytest.raises(RuntimeError, match="0 observations"):
+    with pytest.warns(UserWarning, match="2 sparse categories detected"), pytest.raises(RuntimeError, match="but no rows"):
         harvest(df, {"a": {"x": .5, "y": .4, "z": .1}})
 
 
@@ -522,5 +522,5 @@ def test_newton_kl_reports_its_final_damping():
 def test_a_target_with_nan_names_its_variable(bad):
     import pandas as pd
     from leafblower import harvest
-    with pytest.raises(ValueError, match="target of variable 'a' does not sum to 1"):
+    with pytest.raises(ValueError, match="target of variable 'a' must have numbers of 0 or more"):
         harvest(pd.DataFrame({"a": ["x", "y"]}), {"a": {"x": bad, "y": 1.0}})

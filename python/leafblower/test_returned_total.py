@@ -85,7 +85,7 @@ def test_cap_below_the_target_share(m):
 @pytest.mark.parametrize("m", METHODS)
 def test_capacity_just_below_n_stops_at_entry(m, mode):
     df = pd.DataFrame({"a": ["x", "y", "y"]})
-    with pytest.raises(RuntimeError, match=r"sum\(U_c\)=2\.9999997 < n=3"):
+    with pytest.raises(RuntimeError, match=r"sum to n=3, but max_weight=.* allows a sum of at most 2\.9999997$"):
         _run(df, {"a": {"x": 1 / 3, "y": 2 / 3}}, m, mode, max_weight=.9999999)
 
 

@@ -86,8 +86,11 @@ int validate_calibrate_inputs(int n, int K,
     // Initial weight checks
     bool any_positive = false;   // a flag, not a sum: a sum has a scale and can overflow
     for (int i = 0; i < n; i++) {
-        if (!std::isfinite(weights[i]))
-            return err("NaN or Inf in initial weights[]");
+        if (!std::isfinite(weights[i])) {
+            char msg[256];
+            std::snprintf(msg, sizeof(msg), "weights[%d] is NaN or Inf; design weights must be finite", i);
+            return err(msg);
+        }
         // Sign rule on the RAW d_i, before any scaling (-0.0 and 0 stay valid).
         if (weights[i] < 0.0) {
             char msg[256];

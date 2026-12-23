@@ -19,17 +19,17 @@
 
 test_that("Z1 stops at entry with the capacity error, both modes, every method", {
   for (mode in c("cell", "unit")) for (m in .f32_methods)
-    expect_error(.z1_run(m, mode, 0), "sum\\(U_c\\)=3\\.5999999999999996 < n=4", label = paste(m, mode))
+    expect_error(.z1_run(m, mode, 0), "sum to n=4, but max_weight=.* allows a sum of at most 3\\.6$", label = paste(m, mode))
 })
 
 test_that("zero-support cell with min_weight above 0 stops at check 3b, both modes", {
   for (mode in c("cell", "unit")) for (m in .f32_methods)
-    expect_error(.z1_run(m, mode, 0.2), "X_init=0 but L_c=0.2 > 0", label = paste(m, mode))
+    expect_error(.z1_run(m, mode, 0.2), "min_weight=0.2 is above 0, but rows with the design weight 0", label = paste(m, mode))
 })
 
 test_that("check 3b is strict: min_weight 1e-12 on a zero-support cell is infeasible", {
   for (mode in c("cell", "unit")) for (m in .f32_methods)
-    expect_error(.z1_run(m, mode, 1e-12, hi = 2), "X_init=0 but L_c=1e-12 > 0",
+    expect_error(.z1_run(m, mode, 1e-12, hi = 2), "min_weight=1e-12 is above 0, but rows with the design weight 0",
                  label = paste(m, mode))
 })
 

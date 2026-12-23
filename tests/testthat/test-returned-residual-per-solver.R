@@ -129,7 +129,7 @@ test_that("unit capacity below n stops at entry for every method; cell mode stil
   for (m in .methods) {
     expect_error(.hq(df, tg, method = m, bounds_mode = "unit", design_weights = d,
                          max_weight = 1.5, min_weight = 0, attach_weights = FALSE),
-                 "sum\\(U_c\\)=3 < n=4", label = m)
+                 "sum to n=4, but max_weight=.* allows a sum of at most 3$", label = m)
     w <- suppressWarnings(harvest(df, tg, method = m, bounds_mode = "cell", design_weights = d,
                                   max_weight = 1.5, min_weight = 0, attach_weights = FALSE))
     expect_identical(attr(w, "result")$status, 0L, label = m)
@@ -144,7 +144,7 @@ test_that("newton_kl and every other method reject d = (2, 0, 1 x 18) at cap 1.0
   for (m in c(.methods, "auto")) {
     expect_error(.hq(df, tg, method = m, bounds_mode = "unit", design_weights = d,
                          max_weight = 1.02, min_weight = 0, attach_weights = FALSE),
-                 "sum\\(U_c\\)=19\\.379999999999999 < n=20", label = m)
+                 "sum to n=20, but max_weight=.* allows a sum of at most 19\\.38$", label = m)
     w <- .hq(df, tg, method = m, bounds_mode = "cell", design_weights = d,
                  max_weight = 1.02, min_weight = 0, attach_weights = FALSE)
     expect_identical(attr(w, "result")$status, 0L, label = m)
@@ -169,7 +169,7 @@ test_that("oris: a capacity below n at max_weight stops at preentry", {
   df <- withr::with_seed(5, data.frame(a = factor(sample(c("x", "y"), 300L, TRUE)), b = factor(sample(c("p", "q"), 300L, TRUE)),
                                        cc = factor(sample(c("m", "o"), 300L, TRUE))))
   tg <- list(a = c(x = .5, y = .5), b = c(p = .5, q = .5), cc = c(m = .5, o = .5))
-  expect_error(.hq(df, tg, method = "oris", max_weight = 0.8, attach_weights = FALSE), "sum\\(U_c\\)=240 < n=300")
+  expect_error(.hq(df, tg, method = "oris", max_weight = 0.8, attach_weights = FALSE), "sum to n=300, but max_weight=.* allows a sum of at most 240$")
   # feasible control: capacity 1.2 n
   expect_identical(attr(.hq(df, tg, method = "oris", max_weight = 1.2, attach_weights = FALSE), "result")$status, 0L)
 })
@@ -180,7 +180,7 @@ test_that("raw max_weight = Inf reaches preentry as Inf, not as the 1e300 sentin
     expect_error(suppressWarnings(harvest(df, list(g = c(x = .5, y = .5)), method = m,
                    bounds_mode = mode, design_weights = rep(1, 4), max_weight = Inf,
                    min_weight = 1e301, max_iterations = 500L, attach_weights = FALSE)),
-                 "sum\\(L_c\\)", label = paste(m, mode))
+                 "min_weight=.* forces a sum of at least", label = paste(m, mode))
 })
 
 # ---------------------------------------------------------------------------

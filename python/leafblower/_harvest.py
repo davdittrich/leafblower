@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 import warnings
 import numpy as np
 import pandas as pd
@@ -68,11 +69,21 @@ def _margin_view(df, targets):
     margins = {}
     for v, ids in _level_ids(df, targets).items():
         t = np.array(list(targets[v].values()), dtype=np.float64)
-        if not (np.all(t >= 0) and abs(t.sum() - 1.0) <= _TARGET_SUM_TOL):
-            raise ValueError(f"leafblower: the target of variable '{v}' does not sum to 1 (within 1e-6) "
-                             "or has a negative value")
+        if not np.all(t >= 0):
+            raise ValueError(f"leafblower: the target of variable '{v}' must have numbers of 0 or more")
+        if not abs(t.sum() - 1.0) <= _TARGET_SUM_TOL:
+            raise ValueError(f"leafblower: the target of variable '{v}' does not sum to 1 (within 1e-6): "
+                             f"the sum is {t.sum():.10g}")
         margins[v] = (ids, list(targets[v]), t)
     return margins
+
+
+def _name_category(text, margins):
+    """The core knows only numbers from 1: "margin 2, category 3" becomes "variable 'sex', level 'other'"."""
+    def names(at):
+        v, (_, levels, _) = list(margins.items())[int(at[1]) - 1]
+        return f"variable '{v}', level '{levels[int(at[2]) - 1]}'"
+    return re.sub(r"margin (\d+), category (\d+)", names, text, count=1)
 
 
 # Which categories of a margin are rare: a target below "target" or fewer rows than "obs".
@@ -496,7 +507,7 @@ def harvest(
         if w.shape[0] != n:
             raise ValueError(
                 f"start_weights has length {w.shape[0]}, expected {n} "
-                "(one per observation)"
+                "(one per row of data)"
             )
     else:
         w = np.ones(n, dtype=np.float64)
@@ -556,7 +567,7 @@ def harvest(
             UserWarning, stacklevel=2,
         )
     if status == 2:
-        raise RuntimeError(f"leafblower: {text}")
+        raise RuntimeError(f"leafblower: {_name_category(text, margins)}")
     if status != 0:
         warnings.warn(f"leafblower: {text}", UserWarning, stacklevel=2)
     if result_dict.get("n_bounds_violated", 0) > 0:

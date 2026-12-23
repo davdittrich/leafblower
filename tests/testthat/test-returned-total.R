@@ -60,7 +60,7 @@ test_that("T6: a capacity 3e-7 below n stops at entry, both modes, every method"
   df <- data.frame(a = factor(c("x", "y", "y")))
   for (mode in .f20_modes) for (m in .f20_methods)
     expect_error(.f20_run(df, list(a = c(x = 1 / 3, y = 2 / 3)), m, mode, max_weight = .9999999),
-                 "sum\\(U_c\\)=2\\.9999997 < n=3", label = paste(m, mode))
+                 "sum to n=3, but max_weight=.* allows a sum of at most 2\\.9999997$", label = paste(m, mode))
 })
 
 test_that("infeasible random tables keep total n and the bounds in unit mode", {

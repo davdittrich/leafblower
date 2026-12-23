@@ -58,8 +58,8 @@ def test_nearly_all_design_weight_on_one_row(method, row, cap, mode):
     np.testing.assert_allclose(w.sum(), 300., rtol=1e-12)
 
 
-@pytest.mark.parametrize("tg,msg", [({"x": .5, "y": .25, "z": .25}, "target=0.25 but 0 observations"),
-                                    ({"x": .5, "y": .5 - 1e-13, "z": 1e-13}, "structural zero")])
+@pytest.mark.parametrize("tg,msg", [({"x": .5, "y": .25, "z": .25}, "level 'z' has the target 0.25, but no rows"),
+                                    ({"x": .5, "y": .5 - 1e-13, "z": 1e-13}, "level 'z' has the target 1e-13, but no rows")])
 def test_a_positive_target_without_rows_is_rejected(tg, msg, mode):
     with pytest.raises(RuntimeError, match=msg):
         _run({"a": ["x", "y"]}, {"a": tg}, mode, levels=["x", "y", "z"])

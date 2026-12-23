@@ -36,9 +36,7 @@ inline bool total_off_n(double W, int n) noexcept {
  * Checks (in order):
  * 1. n_cats_total <= kNCatsTotalMax        → RK_ERR_BADARG  ("too many categories")
  * 2. L_c <= U_c for all cells              → RK_ERR_BADARG  with cell index
- * 3. X_init[c]==0 && L_c>0 for any cell   → RK_ERR_INFEAS  ("structural zero")
- * 3c. a category with a target above 0 whose cells all have start mass 0
- *                                          → RK_ERR_INFEAS
+ * 3. X_init[c]==0 && L_c>0 for any cell   → RK_ERR_INFEAS
  * 4. sum(L_c) - n <= sum_n_slack(n) and
  *    n - sum(U_c) <= sum_n_slack(n)         → RK_ERR_INFEAS  ("total capacity"; unit mode counts only design-weight>0 rows at max_weight, see cell_box)
  * 5. |sum(T_kj) - 1| <= 1e-6 for all k   → RK_ERR_BADARG  (normalize before calling)

@@ -180,19 +180,25 @@ int lbw::calibrate(int n, int K, double* weights, const int32_t** group_ids, con
     lbw::CellTable cells;
     lbw::build_cell_table(n, K, group_ids, cat_counts, weights, cells);  // the validation owns its limits
     std::vector<int> rows;
+    std::vector<char> has_mass;
     int status = RK_OK;
     for (int k = 0; k < K; k++) {
         rows.assign(cat_counts[k], 0);
-        for (int c = 0; c < cells.M_cell; c++) if (const int g = cells.g_per_cell[k][c]; g >= 0) rows[g] += cells.n_per_cell[c];
+        has_mass.assign(cat_counts[k], 0);
+        for (int c = 0; c < cells.M_cell; c++) if (const int g = cells.g_per_cell[k][c]; g >= 0) {
+            rows[g] += cells.n_per_cell[c];
+            has_mass[g] |= cells.mass[c] > 0.0;
+        }
         if (category_rows) std::copy(rows.begin(), rows.end(), category_rows[k]);
-        // B13: no weights give a category without rows its target.
-        for (int j = 0; j < cat_counts[k] && status == RK_OK; j++) if (rows[j] == 0 && targets[k][j] > 1e-12) {
+        // Every method scales the design weights, so a category without design weight stays at 0. R and Python replace
+        // "margin <k>, category <j>" by the names.
+        for (int j = 0; j < cat_counts[k] && status == RK_OK; j++) if (!has_mass[j] && targets[k][j] > 0.0) {
             status = RK_ERR_INFEAS;
             if (!result) continue;
             result->status = status;
             std::snprintf(result->message, sizeof(result->message),
-                          "margin %d, category %d: target=%.6g but 0 observations assigned "
-                          "(all NA or missing); structurally infeasible problem", k, j, targets[k][j]);
+                          "infeasible problem: margin %d, category %d has the target %.6g, but %s",
+                          k + 1, j + 1, targets[k][j], rows[j] ? "all its rows have the design weight 0" : "no rows");
         }
     }
     if (status != RK_OK) return status;

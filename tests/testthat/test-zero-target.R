@@ -65,8 +65,8 @@ test_that("a zero-target level without rows is valid for every method", {
     expect_equal(r$w, c(1, 1), tolerance = 1e-12, label = paste(m, mode))
     expect_identical(r$status, 0L, label = paste(m, mode))
   }
-  expect_error(.f17(d, list(a = c(x = .5, y = .25, z = .25))), "target=0.25 but 0 observations")
-  expect_error(.f17(d, list(a = c(x = .5, y = .5 - 1e-13, z = 1e-13))), "structural zero")
+  expect_error(.f17(d, list(a = c(x = .5, y = .25, z = .25))), "level 'z' has the target 0.25, but no rows")
+  expect_error(.f17(d, list(a = c(x = .5, y = .5 - 1e-13, z = 1e-13))), "level 'z' has the target 1e-13, but no rows")
 })
 
 test_that("sinkhorn meets solvable capped targets with zero-target cells", {
@@ -117,7 +117,7 @@ test_that("sinkhorn accepts every box that preentry accepts, and preentry alone 
   d <- data.frame(a = factor(c("x", "y", "y")))
   for (mode in .f17_modes)
     expect_error(.f17(d, list(a = c(x = 1, y = 2) / 3), mode = mode, max_weight = .9999999),
-                 "sum\\(U_c\\)")
+                 "max_weight=.* allows a sum of at most")
 })
 
 test_that("the box projection keeps a share whose multiplier is below the smallest normal double", {

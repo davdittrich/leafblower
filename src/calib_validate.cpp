@@ -1,6 +1,5 @@
 #include "calib_validate.hpp"
 #include <cmath>
-#include <vector>
 #include <cstring>
 #include <cstdio>
 
@@ -76,38 +75,13 @@ int calib_validate_preentry(const CellTable& ct,
         // floor is out of reach of a multiplicative solver)
         if (X_init != nullptr && X_init[c] <= 0.0 && L_c > 0.0) {
             char msg[256];
-            std::snprintf(msg, sizeof(msg),
-                "cell %d: X_init=0 but L_c=%.4g > 0; multiplicative solver cannot "
-                "move zero cell above lower bound", c, L_c);
+            std::snprintf(msg, sizeof(msg), "infeasible problem: min_weight=%.4g is above 0, but rows with the design weight 0 "
+                "keep the weight 0; use min_weight=0 or leave these rows out", st.min_weight);
             return fail(RK_ERR_INFEAS, msg);
         }
 
         sum_L += L_c;
         sum_U += U_c;
-    }
-
-    // 3c. Structural zero-start margin: a category with target > 0 whose cells all
-    // have X_init <= 0 can never gain mass under a multiplicative update. Shared by
-    // every preentry caller so no method returns RK_OK with the start weights
-    // unchanged.
-    if (X_init != nullptr) {
-        for (int k = 0; k < st.K; k++) {
-            std::vector<char> has_mass(static_cast<size_t>(st.cat_counts[k]), 0);
-            for (int c = 0; c < ct.M_cell; c++) {
-                const int j = ct.g_per_cell[k][c];  // -1 = NA
-                if (j >= 0 && X_init[c] > 0.0) has_mass[j] = 1;
-            }
-            for (int j = 0; j < st.cat_counts[k]; j++) {
-                if (st.targets[k][j] > 0.0 && !has_mass[j]) {
-                    char msg[256];
-                    std::snprintf(msg, sizeof(msg),
-                        "infeasible: margin %d category %d has target %.4g > 0 but no "
-                        "positive start weight (structural zero)",
-                        k + 1, j + 1, st.targets[k][j]);
-                    return fail(RK_ERR_INFEAS, msg);
-                }
-            }
-        }
     }
 
     // 4. Total capacity vs target mass n
@@ -116,13 +90,15 @@ int calib_validate_preentry(const CellTable& ct,
     if (sum_L - n > slack) {
         char msg[256];
         std::snprintf(msg, sizeof(msg),
-            "sum(L_c)=%.17g > n=%.17g: lower bounds exceed total target mass", sum_L, n);
+            "infeasible problem: the weights sum to n=%d, but min_weight=%.6g forces a sum of at least %.15g",
+            st.n, st.min_weight, sum_L);
         return fail(RK_ERR_INFEAS, msg);
     }
     if (n - sum_U > slack) {
         char msg[256];
         std::snprintf(msg, sizeof(msg),
-            "sum(U_c)=%.17g < n=%.17g: upper bounds cannot contain total target mass", sum_U, n);
+            "infeasible problem: the weights sum to n=%d, but max_weight=%.6g allows a sum of at most %.15g",
+            st.n, st.max_weight, sum_U);
         return fail(RK_ERR_INFEAS, msg);
     }
 

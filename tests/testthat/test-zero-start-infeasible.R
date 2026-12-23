@@ -12,7 +12,7 @@ test_that("zero-start category with positive target errors on every method (S1b)
   for (m in zs_methods)
     expect_error(suppressWarnings(harvest(zs_df, zs_tg, method = m, min_weight = 0,
                                           design_weights = c(0, 4 / 3, 4 / 3, 4 / 3))),
-                 "^leafblower: .*structural zero", info = m)
+                 "^leafblower: infeasible problem: variable 'x', level 'x' has the target 0.1, but all its rows have the design weight 0$", info = m)
 })
 
 test_that("positive start mass in every target category runs without error (S1b)", {

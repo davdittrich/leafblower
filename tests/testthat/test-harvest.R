@@ -178,7 +178,7 @@ test_that("R4: AUTO on 9 margins with 2 categories returns oris", {
 test_that("a target with NA stops with the name of its variable", {
   d <- data.frame(a = c("x", "y"))
   for (t in list(c(x = NA, y = 1), c(x = NaN, y = 1)))
-    expect_error(harvest(d, list(a = t)), "target of variable 'a' does not sum to 1")
+    expect_error(harvest(d, list(a = t)), "target of variable 'a' must have numbers of 0 or more")
 })
 
 test_that("a tolerance that is negative or not finite is an error", {
@@ -191,7 +191,7 @@ test_that("a tolerance that is negative or not finite is an error", {
 
 test_that("an infeasible problem stops with a condition of its own class", {
   d <- data.frame(a = c("x", "y"))
-  expect_error(suppressWarnings(harvest(d, list(a = c(x = .5, y = .4, z = .1)))), "structurally infeasible",
+  expect_error(suppressWarnings(harvest(d, list(a = c(x = .5, y = .4, z = .1)))), "variable 'a', level 'z' has the target 0.1, but no rows",
                class = "leafblower_infeasible")
   e <- tryCatch(suppressWarnings(harvest(d, list(a = c(x = .5, y = .5)), max_weight = -1)), error = identity)
   expect_false(inherits(e, "leafblower_infeasible"))

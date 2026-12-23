@@ -158,7 +158,7 @@ def _xxyy():
 def test_unit_capacity_below_n_stops_at_entry(method):
     df, tg = _xxyy()
     d = np.array([1., 0., 1., 0.])
-    with pytest.raises(RuntimeError, match=r"sum\(U_c\)=3 < n=4"):
+    with pytest.raises(RuntimeError, match=r"sum to n=4, but max_weight=.* allows a sum of at most 3$"):
         _run(df, tg, method, "unit", d, 1.5)
     out = _run(df, tg, method, "cell", d, 1.5)
     assert out["result"]["status"] == 0
@@ -170,7 +170,7 @@ def test_newton_kl_class_entry_rejection(method):
     df = pd.DataFrame({"g": pd.Categorical(["x"] * 20)})
     tg = {"g": {"x": 1.0}}
     d = np.array([2., 0.] + [1.] * 18)
-    with pytest.raises(RuntimeError, match=r"sum\(U_c\)=19\.379999999999999 < n=20"):
+    with pytest.raises(RuntimeError, match=r"sum to n=20, but max_weight=.* allows a sum of at most 19\.38$"):
         _run(df, tg, method, "unit", d, 1.02)
     assert _run(df, tg, method, "cell", d, 1.02)["result"]["status"] == 0
 
@@ -192,7 +192,7 @@ def test_raw_inf_max_weight_reaches_preentry_as_inf():
     df = pd.DataFrame({"g": pd.Categorical(["x", "x", "y", "y"])})
     for m in ("raking", "oris"):
         for mode in ("cell", "unit"):
-            with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum\(L_c\)"):
+            with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"min_weight=.* forces a sum of at least"):
                 warnings.simplefilter("ignore")
                 harvest(df, {"g": {"x": .5, "y": .5}}, method=m, bounds_mode=mode,
                         design_weights=np.ones(4), max_weight=float("inf"), min_weight=1e301,
@@ -374,7 +374,7 @@ def _f18_data(n=300):
 @pytest.mark.parametrize("method", ["oris"])
 def test_f18_capacity_below_n_stops_at_preentry(method):
     df, tg = _f18_data()
-    with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum\(U_c\)=240\.00000000000006 < n=300"):
+    with warnings.catch_warnings(), pytest.raises(RuntimeError, match=r"sum to n=300, but max_weight=.* allows a sum of at most 240$"):
         warnings.simplefilter("ignore")
         harvest(df, tg, method=method, max_weight=0.8, attach_weights=False)
     with warnings.catch_warnings():

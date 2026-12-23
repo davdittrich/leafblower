@@ -103,3 +103,18 @@ test_that("weight_column must be one name", {
   expect_named(suppressWarnings(harvest(d, tg, weight_column = "w")), c("a", "w"))
   expect_named(suppressWarnings(harvest(d, tg, weight_column = NULL)), c("a", "weights"))
 })
+
+test_that("an input mistake stops with the name of the variable, the level or the argument", {
+  d <- data.frame(a = rep(c("x", "y"), 50), b = c(rep("p", 98), "q", "r")); t <- list(a = c(x = .5, y = .5))
+  says <- function(text, ...) expect_error(suppressWarnings(harvest(d, ...)), text, fixed = TRUE)
+  says("the target list has no variable names", list(c(x = .5, y = .5)))
+  says("the target of variable 'a' has no level names", list(a = c(.5, .5)))
+  says("the target of variable 'a' does not sum to 1 (within 1e-6): the sum is 100", list(a = c(x = 50, y = 50)))
+  says("design_weights has length 3, expected 100 (one per row of data)", t, design_weights = 1:3)
+  says("start_weights has length 3, expected 100 (one per row of data)", t, start_weights = 1:3)
+  says("the weights sum to n=100, but max_weight=0.5 allows a sum of at most 50", t, max_weight = .5)
+  says("the weights sum to n=100, but min_weight=2 forces a sum of at least 200", t, min_weight = 2)
+  # The levels q and r become "__other__": the names are those of the solved margins.
+  says("variable 'b', level '__other__' has the target 0.01, but all its rows have the design weight 0",
+       c(t, list(b = c(p = .99, q = .005, r = .005))), collapse_vars = "b", design_weights = rep(1:0, c(98, 2)))
+})

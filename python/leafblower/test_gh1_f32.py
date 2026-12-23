@@ -37,21 +37,21 @@ def _z1(m, mode, lo, hi=1.2):
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("method", METHODS)
 def test_z1_stops_at_entry_with_capacity_error(method, mode):
-    with pytest.raises(RuntimeError, match=r"sum\(U_c\)=3\.5999999999999996 < n=4"):
+    with pytest.raises(RuntimeError, match=r"sum to n=4, but max_weight=.* allows a sum of at most 3\.6$"):
         _z1(method, mode, 0.0)
 
 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("method", METHODS)
 def test_zero_support_cell_with_positive_floor_stops_at_check_3b(method, mode):
-    with pytest.raises(RuntimeError, match=r"X_init=0 but L_c=0.2 > 0"):
+    with pytest.raises(RuntimeError, match=r"min_weight=0.2 is above 0, but rows with the design weight 0"):
         _z1(method, mode, 0.2)
 
 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("method", METHODS)
 def test_check_3b_is_strict_at_1e_minus_12(method, mode):
-    with pytest.raises(RuntimeError, match=r"X_init=0 but L_c=1e-12 > 0"):
+    with pytest.raises(RuntimeError, match=r"min_weight=1e-12 is above 0, but rows with the design weight 0"):
         _z1(method, mode, 1e-12, hi=2.0)
 
 

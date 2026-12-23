@@ -49,7 +49,7 @@ def test_solve_accepts_zero_and_negative_zero(head):
 def test_solve_nan_still_rejected_as_non_finite():
     status, _w_out, res = _raw(3, _w(np.nan))
     assert status == RK_BADARG
-    assert "NaN or Inf in initial weights" in res["message"]
+    assert "weights[0] is NaN or Inf" in res["message"]
 
 
 @pytest.mark.parametrize("w,idx,txt", [

@@ -12,7 +12,7 @@ TG = {"x": {"x": 0.1, "y": 0.9}}
 
 @pytest.mark.parametrize("method", METHODS)
 def test_zero_start_positive_target_raises(method):
-    with pytest.raises(RuntimeError, match="^leafblower: .*structural zero"):
+    with pytest.raises(RuntimeError, match="^leafblower: infeasible problem: variable 'x', level 'x' has the target 0.1, but all its rows have the design weight 0$"):
         harvest(DF, TG, method=method, min_weight=0.0,
                 start_weights=np.array([0.0, 4 / 3, 4 / 3, 4 / 3]),
                 attach_weights=False)
