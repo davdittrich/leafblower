@@ -8,26 +8,25 @@ below was read from the log of the named run.
 
 ## Test environments for 0.1.2
 
-* **Local**, commit `d16dc35d`: Arch Linux, x86_64, R 4.6.2, g++ 16.2.1,
+* **Local**, commit `f3349df1`: Arch Linux, x86_64, R 4.6.2, g++ 16.2.1,
   `R CMD check --as-cran`: **0 errors, 0 warnings, 3 NOTEs**.
-* **GitHub Actions**, commit `765e7bd6`,
-  [run 51455299820](https://github.com/davdittrich/leafblower/actions/runs/51455299820),
+* **GitHub Actions**, commit `f3349df1`,
+  [run 51463695203](https://github.com/davdittrich/leafblower/actions/runs/51463695203),
   R 4.6.2, `R CMD check --as-cran`:
   * Ubuntu 26.04, x86_64, g++ 15.2.0: **0 errors, 0 warnings, 2 NOTEs**.
   * Windows Server, x86_64: **0 errors, 0 warnings, 1 NOTE**.
-  * Ubuntu 24.04: the 1441 Python tests pass, with those that compare R and Python.
-* **r-universe**, commit `718abb33`, which is older than the release
+  * macOS 26, arm64, Apple clang 21: **0 errors, 0 warnings, 1 NOTE**.
+  * Ubuntu 24.04: the 1442 Python tests pass, with those that compare R and Python.
+* **r-universe**, commit `f3349df1`
   (https://davdittrich.r-universe.dev/api/packages/leafblower): each of the
   15 jobs reports `OK`. They cover the source package, Linux (devel, release;
   arm64, x86_64), macOS (release, oldrel; arm64, x86_64), Windows (devel and
   release on arm64 and x86_64, oldrel on x86_64) and WebAssembly.
-* **Python wheels**, commit `765e7bd6`,
-  [run 51455299837](https://github.com/davdittrich/leafblower/actions/runs/51455299837):
+* **Python wheels**, commit `f3349df1`,
+  [run 51463695289](https://github.com/davdittrich/leafblower/actions/runs/51463695289):
   the wheels for Python 3.9 to 3.15 build on Ubuntu (x86_64) and `macos-15`
   (arm64), and each passes the Python tests. No CI job builds a wheel for macOS
   on x86_64.
-
-Commit `765e7bd6` differs from `d16dc35d` only in a workflow file.
 
 ## R CMD check results
 
@@ -37,7 +36,7 @@ requirement for them. The test results are:
 
 ```
 Local:            [ FAIL 0 | WARN 83 | SKIP 21 | PASS 9618 ]
-Ubuntu, Windows:  [ FAIL 0 | WARN 83 | SKIP 18 | PASS 9685 ]
+GitHub Actions:   [ FAIL 0 | WARN 83 | SKIP 18 | PASS 9685 ]
 ```
 
 The skipped tests need files that the package does not contain or an opt-in
@@ -48,9 +47,9 @@ benchmark setting. The local run also skips 9 tests that are off on CRAN. None i
 * NOTE (compilation flags used, local and Ubuntu): `-mavx2`. `configure` adds
   it only if the compiler accepts it; see "Notes on build configuration". The
   local run also lists `-march=native`, from a personal `~/.R/Makevars`.
-* NOTE (HTML version of manual, all three): `package 'V8' unavailable`; on
+* NOTE (HTML version of manual, all four): `package 'V8' unavailable`; on
   Ubuntu also `no command 'tidy' found`. These tools only validate the HTML
-  manual. The PDF manual check is `OK` in all three.
+  manual. The PDF manual check is `OK` in all four.
 
 ## Notes on build configuration
 
