@@ -73,8 +73,6 @@ None confirmed.
 None confirmed.
 
 Open tickets on this date:
-- `leafblower-v3ux`: publish 0.1.2 to PyPI.
-- `leafblower-juc1`: fix the findings of the repository audit. Its children `leafblower-31nh` (pytest on wheels) and `leafblower-347v` (cp314) were not closed. `python/pyproject.toml` already runs pytest and builds cp314.
 - `leafblower-2ouc`: benchmark study.
 
 ## Test Coverage Gaps

@@ -24,7 +24,7 @@ See: .planning/PROJECT.md (updated 2026-12-23)
 
 **Core value:** Calibrated weights that are numerically correct, bound-respecting, and
 identical from R and from Python.
-**Current focus:** publish 0.1.2 (`leafblower-v3ux`, waits for the owner), then plan Phase 06
+**Current focus:** plan Phase 06 (0.1.2 is on PyPI since 2026-12-24)
 
 ## Current Position
 
@@ -41,13 +41,13 @@ issue #1, the fixes of the whole-repo audit (`leafblower-juc1`) and three improv
 `.planning/PROJECT.md` holds the owner rulings.
 
 **Brownfield.** Eight solvers and the router `auto` ship in both languages. `DESCRIPTION` and
-`python/pyproject.toml` are at 0.1.2; PyPI still has 0.1.0.
+`python/pyproject.toml` are at 0.1.2, the version on PyPI (tag `v0.1.2`, commit `f3349df1`).
 
 ## Repository Facts
 
-- Branch `master`; the remote `origin` is the public repository `davdittrich/leafblower`. Local
-  `master` holds a rewritten history that is not pushed. Until the owner orders the force push:
-  no push, no `git pull`, no tag push (a tag push publishes to PyPI).
+- Branch `master`; the remote `origin` is the public repository `davdittrich/leafblower`. The
+  rewritten history is on GitHub since the force push of 2026-12-23. Push only when the owner asks;
+  a tag push publishes to PyPI.
 - CI: `.github/workflows/r-check.yml` and `.github/workflows/python-wheels.yml`.
 - `bd` (beads) holds the live task queue: `bd ready`, `bd list --status=open`. Roadmap phases sit
   ABOVE beads and reference existing ticket IDs.
@@ -143,9 +143,7 @@ None captured yet.
 
 ### Blockers/Concerns
 
-- **Release of 0.1.2** waits for the owner: force push of `master` and the tags, then the CI run
-  that settles `leafblower-31nh` (tests run on the wheels) and `leafblower-347v` (Python 3.14 and
-  newer), then `leafblower-v3ux`.
+None.
 
 ### Roadmap Evolution
 
@@ -161,7 +159,7 @@ None captured yet.
 
 ## Session Continuity
 
-Last session: 2026-12-23
-Stopped at: local `master` is complete and not pushed
-Next: the release of 0.1.2 on the owner's word, then plan Phase 6
+Last session: 2026-12-24
+Stopped at: 0.1.2 is released on PyPI
+Next: plan Phase 6
 Resume file: None

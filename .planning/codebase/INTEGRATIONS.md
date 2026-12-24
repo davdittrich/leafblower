@@ -32,7 +32,7 @@ None in the library.
 **Hosting:** GitHub, remote `origin` = `github.com/davdittrich/leafblower`.
 
 **CI Pipeline** (`.github/workflows/`, on every push and pull request):
-- `r-check.yml`: `R CMD check --as-cran` on Ubuntu and Windows; a warning fails the job. The job `r-python-parity` runs the Python tests with the R package and loads the R package on an emulated CPU without AVX2.
+- `r-check.yml`: `R CMD check --as-cran` on Ubuntu, Windows and macOS; a warning fails the job. The job `r-python-parity` runs the Python tests with the R package and loads the R package on an emulated CPU without AVX2.
 - `python-wheels.yml`: cibuildwheel on Ubuntu and macOS 15 (runs pytest on each wheel), an sdist build, and on a tag the jobs of `r-check.yml`, then a publish to PyPI.
 
 **Distribution:** PyPI by tag push (trusted publishing, environment `pypi`). A tag push publishes. r-universe builds R binaries from the GitHub repository. CRAN is a manual submission (`cran-comments.md`).
